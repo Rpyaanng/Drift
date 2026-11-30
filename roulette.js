@@ -12,7 +12,7 @@
 const WHEEL = [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26];
 const REDS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
 const RULES = { start: 1000, back: 500, min: 5, spot: 1000, seats: 8 };       // start: a new player's chips; back: out of chips, what you're back in with; min: the smallest bet; spot: the most on any one bet
-const TIMES = { bet: 25000, spin: 6000, done: 6000, out: 20000 };       // ms: betting once someone has bet, the ball going round, looking at the result, crapped out
+const TIMES = { bet: 25000, spin: 6000, done: 6000, out: 8000 };       // ms: betting once someone has bet, the ball going round, looking at the result, crapped out
 
 const BETS = (() => {
   const B = new Map(), set = (nums) => { const s = [...nums].sort((a, b) => a - b); B.set(s.join('-'), s); };

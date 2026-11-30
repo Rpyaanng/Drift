@@ -74,7 +74,7 @@ ok('even money', pays('red') === 1 && pays('low') === 1 && !BETS.get('red').incl
   ok('kept chips', t.me().chips === 20);
   t.move('a', { do: 'bet', key: 'red', amount: 20 }); t.spinTo(2);       // 2 is black
   t.wait(6000);
-  ok('out of chips', t.me().outMs === 20000 && t.me().chips === 0, t.me());
+  ok('out of chips', t.me().outMs === 8000 && t.me().chips === 0, t.me());
   ok('can\'t bet while out', !!t.move('a', { do: 'bet', key: 'red', amount: 5 }).error);
   t.leave('a'); t.sit('a', 'Ann');
   ok('standing up doesn\'t skip the wait', t.me().outMs > 0);

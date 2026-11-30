@@ -50,12 +50,21 @@ window.SCENES = [
   { id: 'seaside', name: 'Ocean Sunset',  group: 'land' },
   { id: 'meadow',  name: 'Rolling Hills', group: 'land' },
   { id: 'canyon',  name: 'Canyon Night',  group: 'land' },
+  { id: 'rain',    name: 'Rainy Window',  group: 'weather' },
+  { id: 'storm',   name: 'Thunderstorm',  group: 'weather' },
+  { id: 'snow',    name: 'Snowfall',      group: 'weather' },
+  { id: 'fog',     name: 'Valley Fog',    group: 'weather' },
   { id: 'blackjack', name: 'Blackjack', group: 'games', game: true },       // the Games room: never in the rotation (main.js GAMES)
   { id: 'roulette', name: 'Roulette', group: 'games', game: true },
   { id: 'poker', name: "Texas Hold'em", group: 'games', game: true },
   { id: 'sketch', name: 'Sketch & Guess', group: 'multi', game: true },       // (a hub only: it needs people)
   { id: 'pachinko', name: 'Pachinko', group: 'games', game: true },       // (one machine everyone at it plays together)
   { id: 'crane', name: 'Crane Game', group: 'games', game: true },       // (one seat: everyone else watches, in line)
+  { id: 'pusher', name: 'Coin Pusher', group: 'games', game: true },       // (one machine everyone drops coins into: pusher.js)
+  { id: 'stacker', name: 'Stacker', group: 'games', game: true },       // (everyone their own tower: stacker.js)
+  { id: 'scratch', name: 'Scratch Cards', group: 'games', game: true },       // (scratch.js)
+  { id: 'derby', name: 'Cat Derby', group: 'games', game: true },       // (one race everyone bets on: derby.js)
+  { id: 'mines', name: 'Mines', group: 'games', game: true },       // (everyone their own grid: mines.js)
   { id: 'slots', name: 'Scene Slots', group: 'games', game: true },       // (always your own: a scene token in, a locked scene unlocked: renderer/slots.js)
 ];
 
@@ -1159,30 +1168,65 @@ vec3 scene(vec2 uv, vec2 p){
   return col + pal(0.85) * beatRings(p, vec2(0.0, 0.12), 0.5) * 0.2;
 }`,
 
+// The sea at sunset: long swells rolling in, and the sky (sun, clouds and all) reflected in them. Each point of the water
+// reflects what its slope points it at, so the sun's road is just the wave faces tipped towards the sun, and the water reflects
+// more the lower we look across it: a mirror near the horizon, dark between the crests at our feet. Swells too fine to see far
+// off aren't drawn; they roughen the water there instead, spreading the sun's reflection into a soft glitter.
 seaside: `
+const vec3 SS_SUN = vec3(0.0, 0.035, 1.0);          // towards the sun (the picture's units: across, up from the horizon, 1)
+vec3 ssSwell(vec2 q, float fx, float fz, out float rough){   // the sea's height at q (across, out), and its slope along each
+  vec3 h = vec3(0.0);                                // fx, fz: how much sea one pixel spans, across and out
+  rough = 0.0;
+  for (int i = 0; i < 4; i++){
+    float fi = float(i), L = 3.4 * pow(0.56, fi), k = 6.2832 / L;          // longest first; each about half the last
+    vec2 dn = normalize(vec2(sin(fi * 2.3 + 0.4) * 0.45, -1.0));         // all rolling in towards us, a little across
+    float s = 0.065 * (i > 1 ? 1.0 + 0.8 * uAudio.y : 1.0), A = s / k;    // (as steep as each other; the small ones rise with the mids)
+    float on = smoothstep(0.45, 0.2, (fx * abs(dn.x) + fz * abs(dn.y)) / L);
+    float ph = k * dot(q, dn) - uTime * sqrt(k) * 0.8 + fi * 1.7 + 1.4 * noise(q * 0.13 + fi * 5.0) * on;   // (crests wander a little)
+    float c = 0.5 + 0.5 * sin(ph), sq = sqrt(c);
+    h.x += A * (2.0 * c * sq - 1.0) * on;            // sharp crests, wide troughs
+    h.yz += 1.5 * A * sq * cos(ph) * k * dn * on;
+    rough += s * s * 0.5 * (1.0 - on);
+  }
+  return h;
+}
 vec3 scene(vec2 uv, vec2 p){
   float t = uTime * 0.05, y = p.y + 0.06;
-  float sd = length(vec2(p.x, y - 0.035));
-  float sr = 0.085 * (1.0 + 0.2 * uAudio.x + 0.2 * uBeat * uReact);
-  if (y > 0.0){
-    vec3 col = mix(pal(0.78), pal(0.18), smoothstep(0.0, 0.6, y));
-    col += pal(0.98) * (smoothstep(sr + 0.004, sr, sd) * 0.9 + 0.34 * exp(-sd * 3.6) * (1.0 + 1.3 * uAudio.x));
-    col += vec3(1.0) * stars(p, 42.0) * smoothstep(0.25, 0.55, y) * 0.4;
-    float cz = 1.0 / (y + 0.22);                                      // clouds on a flat layer overhead, drifting this way
-    float cl = fbm(vec2(p.x * cz * 0.9, cz * 1.6 + t * 0.6));
-    float cm = smoothstep(0.48, 0.78, cl) * smoothstep(0.02, 0.2, y);
-    return mix(col, mix(pal(0.36), pal(0.9), exp(-sd * 2.2)), cm * 0.7);   // undersides lit near the sun
+  // below the horizon, the point in the sky the water there reflects (the sky is looked up once, here or mirrored: the
+  // compiler copies a function into every place it's called)
+  vec2 at = vec2(p.x, y);
+  float sea = step(y, -1e-6), d = max(-y, 1e-4), F = 0.0, glint = 0.0, crest = 0.0;
+  if (sea > 0.0){
+    float z = 1.0 / d, px = uView.w / uRes.y, rough;
+    vec3 v = normalize(vec3(p.x, -d, 1.0));          // our line of sight, from eyes a unit above the water
+    vec3 h = ssSwell(vec2(p.x * z, z), px * z, px * z * z, rough);
+    vec3 n = normalize(vec3(-h.y, 1.0, -h.z)), r = reflect(v, n);
+    at = vec2(r.x, max(r.y, 0.0)) / max(r.z, 1e-3);
+    F = 0.02 + 0.98 * pow(1.0 - clamp(dot(-v, n), 0.0, 1.0), 5.0);
+    // the sun off the ripples too small to draw: wherever some of them face it
+    vec3 hv = normalize(normalize(SS_SUN) - v);
+    vec2 miss = (hv.xz / max(hv.y, 1e-3) + h.yz) * vec2(0.3, 1.0);   // (how far this point's slope is from the one that would show the
+                                                     // sun; the small waves are tipped across as well as along, so wider across)
+    float s2 = rough + 0.002;
+    glint = exp(-dot(miss, miss) / (2.0 * s2)) * 0.004 / s2 * (0.02 + 0.98 * pow(1.0 - dot(hv, -v), 5.0));
+    crest = smoothstep(-0.2, 1.0, h.x / 0.03) * exp(-d * 4.0);
   }
-  float d = -y, z = 1.0 / (d + 0.012);                                 // distance out to sea
-  vec2 w = vec2(p.x * z, z);
-  float swell = noise(vec2(w.x * 0.5, w.y * 1.3 + t * 3.0)) - 0.5;
-  float chop = noise(vec2(w.x * 2.4 - t * 2.0, w.y * 6.0 + t * 9.0)) - 0.5;
-  float wv = 0.5 + swell * exp(-z * z / 320.0) + chop * 0.7 * exp(-z * z / 49.0) * (1.0 + 1.2 * uAudio.y);   // detail melts into haze far out
-  vec3 col = mix(pal(0.1), pal(0.5), smoothstep(0.25, 0.8, wv) * (0.35 + 0.65 * exp(-d * 5.0)));
-  col = mix(col, pal(0.7), exp(-d * 30.0) * 0.6);
-  float path = exp(-abs(p.x) / (0.035 + d * 0.55));                    // the sun's road across the water
-  col += pal(0.98) * path * pow(max(wv, 0.0), 3.0) * (1.6 + 2.5 * spec(0.2 + d));
-  return col + pal(0.85) * beatRings(vec2(p.x, d * 3.0), vec2(0.0, 0.7), 0.5) * 0.2;
+  float ay = max(at.y, 0.0), sd = length(vec2(at.x, ay - 0.035));
+  float sr = 0.085 * (1.0 + 0.2 * uAudio.x + 0.2 * uBeat * uReact);
+  vec3 col = mix(pal(0.78), pal(0.18), smoothstep(0.0, 0.6, ay));
+  col += pal(0.98) * (smoothstep(sr + 0.004, sr, sd) * 0.9 + 0.34 * exp(-sd * 3.6) * (1.0 + 1.3 * uAudio.x));
+  col += vec3(1.0) * stars(at + vec2(0.0, -0.06), 42.0) * smoothstep(0.25, 0.55, ay) * 0.4;
+  float cz = 1.0 / (ay + 0.22);                                       // clouds on a flat layer overhead, drifting this way
+  float cl = fbm(vec2(at.x * cz * 0.9, cz * 1.6 + t * 0.6));
+  float cm = smoothstep(0.48, 0.78, cl) * smoothstep(0.02, 0.2, ay);
+  col = mix(col, mix(pal(0.36), pal(0.9), exp(-sd * 2.2)), cm * 0.7);   // undersides lit near the sun
+  if (sea > 0.0){
+    // the water itself, seen where it reflects little: dark, its thin crests glowing with the sun behind them
+    vec3 body = pal(0.08) * 0.7 + pal(0.5) * 0.12 * crest;
+    col = mix(body, col * 0.95, F) + pal(0.98) * glint * (1.0 + 2.5 * spec(0.2 + d));
+    col += pal(0.85) * beatRings(vec2(p.x, d * 3.0), vec2(0.0, 0.7), 0.5) * 0.2;
+  }
+  return col;
 }`,
 
 meadow: `
@@ -1252,6 +1296,860 @@ vec3 scene(vec2 uv, vec2 p){
   }
   return col + pal(0.85) * beatRings(p, vec2(0.0, 0.3), 0.5) * 0.2;
 }`,
+
+// Weather. Rain on a window at night, the camera focused on the glass. Outside, a street: buildings with lit windows, lamps,
+// cars passing, their lights in the wet road, all out of focus, so every point of light opens into a flat disc (bokeh). The
+// glass is misted, which blurs and dims it more. Each drop is a little lens: in it the street is small, sharp and upside down,
+// with a dark rim where the light bends away and a glint. Running drops cling, then slip in jerks, wander as they go, wipe the
+// mist away behind them and leave beads in their trail; the beads they run into are swept up.
+rain: `
+float rnPx(){ return uView.w / uRes.y; }
+float rnDisc(vec2 d, float R){                       // a bokeh disc: flat, a touch brighter at the rim, soft by a pixel or two
+  float r = length(d), e = max(R * 0.08, rnPx() * 1.5);
+  return smoothstep(R, R - e, r) * (0.85 + 0.25 * smoothstep(R * 0.4, R, r));
+}
+float rnDot(float d, float r){                       // how much of a pixel a bead r across, d off, covers; one smaller than a pixel is a faint soft spot
+  float px = rnPx(), R = max(r, px);
+  return smoothstep(R, R - px * 1.5, d) * (r / R) * (r / R);
+}
+float rnGain(float R){ float k = 0.012 / (R + 0.012); return 2.6 * k * k; }   // a light spread wider is dimmer (as good as: its light is the same)
+float rnBox(float x, float a, float b, float w){ return smoothstep(a - w, a + w, x) - smoothstep(b - w, b + w, x); }   // 1 between a and b, blurred by w
+vec3 rnLamps(vec2 p, float blur){                    // lamps, signs and windows far off: points of light, gathered along the street
+  vec3 col = vec3(0.0);
+  vec2 cs = vec2(0.15, 0.1), id0 = floor(p / cs);
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++){
+    vec2 id = id0 + vec2(float(i), float(j));
+    vec2 c = (id + 0.5 + (vec2(hash21(id + 5.1), hash21(id + 9.7)) - 0.5) * 0.8) * cs;
+    float dy = (c.y + 0.1) / 0.12, dens = dy < 0.0 ? 1.2 : exp(-dy * dy);   // (thinning upwards from the street; below it, all lit)
+    // (whether there's a light here fades in over a narrow band of the hash, not a cliff: the hash is only good to about
+    // 1/1000, and the same scene compiled twice must not differ by a whole light)
+    float wl = smoothstep(dens * 0.9 + 0.02, dens * 0.9 - 0.02, hash21(id + 0.37));
+    if (wl <= 0.0) continue;
+    float hb = hash21(id + 2.9), R = blur * (0.4 + 0.85 * hash21(id + 4.4)) + 0.002;      // (nearer lights spread wider; at most a cell, the cells round it are all looked at)
+    float I = wl * mix(0.7, 3.2, hb * hb) * (0.9 + 0.1 * sin(uTime * (0.4 + 2.0 * hb) + hb * 40.0)) * (1.0 + 0.4 * uBeat * uReact + 1.2 * spec(hb));
+    col += pal(0.6 + 0.38 * hash21(id + 7.7)) * rnDisc(p - c, R) * I * rnGain(R);
+  }
+  return col;
+}
+vec3 rnCars(vec2 p, float blur, float lane, float dir, float seed, vec3 lc){   // a lane of cars: pairs of lights, and their streaks in the wet road
+  vec3 col = vec3(0.0);
+  float cs = 0.32, sp = 0.07 * dir * (0.8 + 0.4 * hash21(vec2(seed, 1.0)));
+  float id0 = floor((p.x - uTime * sp) / cs);
+  for (int i = -1; i <= 1; i++){
+    float id = id0 + float(i), h = hash21(vec2(id, seed));
+    float wc = smoothstep(0.38, 0.42, h);
+    if (wc <= 0.0) continue;
+    float cx = (id + 0.2 + 0.6 * hash21(vec2(id, seed + 1.0))) * cs + uTime * sp;
+    for (int k = 0; k < 2; k++){
+      vec2 c = vec2(cx + (float(k) - 0.5) * 0.024, lane);
+      float R = blur * (0.85 + 0.3 * h) + 0.002;
+      col += lc * rnDisc(p - c, R) * 2.6 * rnGain(R) * wc;
+      float dy = lane - p.y, sw = 0.003 + blur * 0.45;       // its reflection: a streak down the wet road, broken by the rain on it
+      col += lc * wc * smoothstep(0.0, 0.01, dy) * exp(-abs(p.x - c.x) / sw) * exp(-dy * 7.0) * 0.16
+           * (0.55 + 0.45 * noise(vec2(p.x * 50.0, p.y * 120.0 + uTime * 2.0)));
+    }
+  }
+  return col;
+}
+vec3 rnCity(vec2 p, float blur){                     // the street outside, every point of it spread to a disc 'blur' wide
+  float w = blur * 0.6 + rnPx();
+  vec3 col = mix(pal(0.17), pal(0.04), smoothstep(-0.1, 0.5, p.y)) + pal(0.45) * exp(-abs(p.y + 0.1) * 6.0) * 0.16;   // the night sky, lit by the town
+  float bw = 0.19, bid0 = floor(p.x / bw), m = 0.0;  // the buildings across the street: blocks against the sky, windows lit here and there
+  vec3 lit = vec3(0.0);
+  for (int k = -1; k <= 1; k++){
+    float b = bid0 + float(k), top = 0.0 + 0.42 * hash21(vec2(b, 2.0));
+    float cov = rnBox(p.x, b * bw + 0.004, (b + 1.0) * bw - 0.004, w) * smoothstep(top + w, top - w, p.y);
+    m += cov;
+    vec2 cw = vec2(0.024, 0.034) * (0.8 + 0.4 * hash21(vec2(b, 4.0)));
+    vec2 g = (p - vec2(b * bw, 0.0)) / cw, wid = floor(g), f = fract(g);
+    float thr = 0.45 + 0.4 * hash21(vec2(b, 6.0)), on = smoothstep(thr - 0.02, thr + 0.02, hash21(wid + b * 13.0));
+    float win = rnBox(f.x, 0.22, 0.78, 0.02) * rnBox(f.y, 0.25, 0.75, 0.02) * on;
+    float dens = (1.0 - thr) * 0.4;                  // (the share of the wall that's lit window, on average)
+    float k2 = clamp(blur / 0.025, 0.0, 1.0);        // out of focus, the windows run together into a glow
+    lit += pal(mix(0.66 + 0.28 * hash21(wid + b * 7.0 + 1.0), 0.8, k2)) * cov * mix(win, dens, k2) * 1.1;
+  }
+  col = mix(col, pal(0.06) * 0.8, clamp(m, 0.0, 1.0)) + lit;
+  col += rnLamps(p, blur);
+  float road = smoothstep(-0.245 + w, -0.245 - w, p.y);       // the wet road below
+  col = mix(col, pal(0.07) * 0.7 + pal(0.4) * 0.05, road);
+  for (int i = 0; i < 2; i++){                       // headlights coming, tail lights going (a loop: see scene())
+    bool on = i == 0;
+    col += rnCars(p, blur, on ? -0.262 : -0.3, on ? -1.0 : 1.0, on ? 3.0 : 8.0, on ? pal(0.98) * 0.5 + vec3(0.5) : pal(0.62));
+  }
+  return col;
+}
+// a running drop's path down the glass, across from its line: it runs straight, then veers to the next bead below and takes it
+// in, and on from there. The beads sit at knots every sp up the glass; sl is the path's slope (across per down).
+// (pid is whole numbers, and the hashes' keys are only sums of whole numbers: hash21 magnifies its key's last bit into a
+// different answer, and a key like a * 3.7 + b can be rounded once or twice depending on how the scene happens to compile)
+float rnOff(float k, vec2 pid, float W){ return (hash21(vec2(k + pid.x, pid.y)) - 0.5) * 0.24 * W; }
+float rnPath(float y, vec2 pid, float W, out float sl){
+  float sp = W * 1.1, kf = y / sp, k = floor(kf), fr = kf - k;
+  float o0 = rnOff(k, pid, W), o1 = rnOff(k + 1.0, pid, W);
+  // how far above the bead it starts to turn towards it: most of the way back to the last one, so it bends gently, easing
+  // into the turn and out of it (smootherstep: no sudden change in how hard it's turning, which read as a kink)
+  float j = 0.55 + 0.4 * hash21(vec2(k + pid.x + 0.5, pid.y + 9.0));
+  float u = clamp(fr / j, 0.0, 1.0);
+  sl = (o1 - o0) * 30.0 * u * u * (1.0 - u) * (1.0 - u) / (j * sp);
+  return mix(o0, o1, u * u * u * (u * (u * 6.0 - 15.0) + 10.0));
+}
+// (a slow meander and a faint quicker one; quicker still, it read as the drop jittering)
+float rnWob(float y, float cx, float W, float seed){ return W * 0.05 * (noise(vec2(y * 9.0, cx * 3.1 + seed)) - 0.5) + W * 0.012 * (noise(vec2(y * 20.0, cx)) - 0.5); }
+// The running drops run in lanes 0.12 wide: most lanes carry big drops, some are split in two for small ones. Every drop
+// stays inside its lane, so a big drop and a small one never meet. (Two sets of drops laid over each other ran straight
+// through each other; and since every drop runs the whole height of the glass, merging them instead would leave no small
+// drop anywhere a big one runs.) Returns the lane's drop width W, and its clock and seed.
+float rnLane(float x, float t, out float tl, out float seed){
+  bool split = fract(floor(x / 0.12) * 0.6180339 + 0.27) < 0.4;
+  tl = split ? t * 1.13 : t; seed = split ? 7.0 : 1.0;
+  return split ? 0.06 : 0.12;
+}
+// the running drop of the cell at p: where it is in its cell (cy, f the point's place there), its size r, whether it's
+// there at all (on), and its path's keys (pid, x0)
+void rnDrop(vec2 p, float t, float W, float seed, out vec2 id, out vec2 f, out float n, out float slip, out float cy, out float r, out float on, out vec2 pid, out float x0){
+  float H = W * 4.0, colm = floor(p.x / W);
+  // this column's rhythm, and each drop's place in it. (From golden-ratio steps, not hash21: time multiplies any error in
+  // them, and hash21 is only good to about 1/1000, which would put a running drop a pixel off from one compile to the next.)
+  float s = t / (2.4 + 2.6 * fract((colm + seed * 7.0) * 0.6180339 + 0.31));
+  vec2 g = vec2(p.x / W, (p.y + s * H) / H);                    // the cells slide down the glass at the drops' average pace
+  id = floor(g); f = fract(g) - 0.5;
+  n = fract(id.y * 0.6180339 + id.x * 0.4142136 + seed * 0.1);
+  float ph = fract(s + n);
+  slip = smoothstep(0.55 + 0.25 * n, 1.0, ph);
+  cy = -0.42 + (ph - slip) * 0.95;                             // clinging it keeps up with the cell (it's still on the glass), then it runs
+  r = W * (0.1 + 0.07 * hash21(id + seed * 3.7 + 2.9)); on = smoothstep(0.23, 0.27, hash21(id + seed * 3.7 + 0.5));
+  pid = vec2(id.x * 37.0 + seed * 11.0, id.y + seed * 5.0);    // its path is fixed on the glass, so the trail follows it
+  x0 = (id.x + 0.5 + (n - 0.5) * 0.1) * W;                     // (all of it, leaning and running, kept inside its column)
+}
+// how far the running drop in the lane at x has swept up a bead at c, rb across: gone from the moment the drop touches it,
+// back (condensing again) only as the mist returns far above the drop. Judged at the bead's middle, so it goes whole.
+float rnSwept(vec2 c, float rb, float x, float t){
+  float tl, seed, W = rnLane(x, t, tl, seed), n, slip, cy, r, on, x0, dum; vec2 id, f, pid;
+  rnDrop(vec2(x, c.y), tl, W, seed, id, f, n, slip, cy, r, on, pid, x0);
+  float cx = x0 + rnPath(c.y, pid, W, dum) + rnWob(c.y, id.x, W, seed), px = rnPx();
+  float across = smoothstep(r + rb + px, r + rb, abs(c.x - cx));
+  float gap = (cy - f.y) * W * 4.0 - r - rb;                   // (how far the drop's foot still is from it)
+  return across * smoothstep(px, 0.0, gap) * pow(smoothstep(0.5, cy, f.y), 1.5) * on;
+}
+// running drops, one to a cell: q (the drop's shape, |q| < 1 inside), m (how much of the pixel it covers), rad (its size),
+// trail (the mist wiped away); qB, mB, rB the same for a bead on its path here, waiting for it or left behind it
+void rnRun(vec2 p, float t, float W, float seed, out vec2 q, out float m, out float trail, out float rad, out vec2 qB, out float mB, out float rB){
+  float H = W * 4.0, n, slip, cy, r, on, x0, sl, slc; vec2 id, f, pid;
+  rnDrop(p, t, W, seed, id, f, n, slip, cy, r, on, pid, x0);
+  float cx = x0 + rnPath(p.y, pid, W, sl) + rnWob(p.y, id.x, W, seed);
+  float yc = p.y - (f.y - cy) * H;                              // the drop, on its path, leaning the way it's going
+  vec2 dw = vec2(p.x - x0 - rnPath(yc, pid, W, slc) - rnWob(yc, id.x, W, seed), p.y - yc);
+  vec2 dir = normalize(vec2(clamp(slc * 0.6, -0.5, 0.5), 1.0));
+  dw = vec2(dw.x * dir.y - dw.y * dir.x, dot(dw, dir));
+  q = dw / r;
+  q.y *= dw.y > 0.0 ? mix(0.75, 0.55, slip * (1.0 - slip) * 4.0) : 1.0;       // a round foot and a longer back, longer still as it runs
+  float aa = rnPx() * 1.5 / r;
+  m = smoothstep(1.0, 1.0 - aa, length(q)) * on; rad = r;
+  float above = smoothstep(cy * H, cy * H + r, f.y * H) * pow(smoothstep(0.5, cy, f.y), 1.5);
+  trail = smoothstep(r * 0.7, r * 0.35, abs(p.x - cx) / sqrt(1.0 + sl * sl)) * above * on;
+  // the beads waiting below it on its path, the ones it'll veer to; gone once it's reached them
+  float spk = W * 1.1, kn = floor(p.y / spk + 0.5), yk = kn * spk, dum;
+  float hk = hash21(vec2(kn + pid.x + 0.25, pid.y + 4.0));
+  vec2 bc = vec2(x0 + rnPath(yk, pid, W, dum) + rnWob(yk, id.x, W, seed), yk);
+  float wr = r * (0.3 + 0.3 * hk), fb = f.y + (yk - p.y) / H;
+  float gap = (cy - fb) * H - r * 1.05 - wr;                    // (how far the drop's foot still is from it: it's taken in as they touch)
+  float wait = smoothstep(0.0, 0.004, gap) * smoothstep(1.5 * wr, 1.5 * wr + 0.004, (fb + 0.5) * H) * smoothstep(0.13, 0.17, hk) * on;
+  float wm = rnDot(length(p - bc), wr) * wait;
+  mB = wm; qB = (p - bc) / wr; rB = wr;              // (a bead is handed back on its own, not chosen against the drop: where they
+                                                     // touch, which covers more is a coin toss from one compile to the next)
+  // beads left in the trail, fixed on the glass, smaller the older they are
+  float sp = W * 0.2, ky = floor(p.y / sp);                     // (a fixed spacing: one from the hashed size would multiply its slop by ky)
+  float hb = hash21(vec2(ky, id.x + seed));
+  vec2 bd = vec2(p.x - cx - (hb - 0.5) * r * 0.6, (fract(p.y / sp) - 0.5) * sp);
+  float fc = f.y + ((ky + 0.5) * sp - p.y) / H;                  // (judged at the bead's middle, so none is cut in two)
+  float bAbove = smoothstep(cy * H + r * 2.25, cy * H + r * 2.25 + 0.004, fc * H) * pow(smoothstep(0.5, cy, fc), 1.5);
+  float br = r * (0.16 + 0.22 * hash21(vec2(ky, id.x + seed) + 1.7)) * bAbove + 1e-5;
+  float bm = rnDot(length(bd), br) * on * smoothstep(0.18, 0.22, hb);
+  if (bm > mB){ qB = bd / max(br, 1e-4); mB = bm; rB = max(br, 1e-4); }   // (a waiting bead and a left one are never near each other)
+  float edge = smoothstep(0.0, rnPx() * 1.5, (0.5 - abs(f.x)) * W);   // (nothing's cut at the column's side: it fades out a pixel before)
+  m *= edge; mB *= edge; trail *= edge;
+}
+// beads sitting on the glass: each condenses, sits and slowly dries; clr is the clear ring of glass round it
+void rnBeads(vec2 p, float t, float cell, float seed, out vec2 q, out float m, out float clr, out float rad){
+  vec2 g = p / cell, id = floor(g), f = fract(g) - 0.5;
+  float n = hash21(id + seed);
+  float life = fract(t * 0.03 + n);
+  float sz = hash21(id + seed + 5.3), rc = 0.06 + 0.28 * sz * sz * sz;     // many small, few big
+  float r = cell * rc * smoothstep(0.0, 0.2, life) * smoothstep(1.0, 0.85, life) + 1e-5;
+  vec2 c = (vec2(hash21(id + seed + 3.1), hash21(id + seed + 9.2)) - 0.5) * 2.0 * (0.47 - rc);   // (kept inside its cell)
+  vec2 dw = (f - c) * cell;
+  q = dw / r;
+  float on = smoothstep(0.43, 0.47, hash21(id + seed + 0.77)) * smoothstep(0.27, 0.33, noise((id + 0.5) * cell * 7.0 + seed));     // in patches, as rain hits a window
+  float edge = smoothstep(0.0, rnPx() * 1.5, (0.5 - max(abs(f.x), abs(f.y))) * cell);   // (fading out a pixel before the cell's edge)
+  float keep = on * edge;
+  if (keep > 0.0){ vec2 cw = (id + 0.5 + c) * cell; keep *= 1.0 - rnSwept(cw, r, cw.x, t); }   // a running drop takes it in whole as it reaches it
+  m = rnDot(length(dw), r) * keep;
+  clr = smoothstep(2.6, 1.0, length(q)) * 0.3 * keep; rad = r;
+}
+vec3 rnLens(vec3 city, vec2 q, float e){            // a drop: a lens, the street in it (city) small, sharp and upside down
+  vec3 thru = city * 1.25 * (1.0 - 0.65 * smoothstep(0.7, 1.0, e));   // dark at the rim, where the light bends away
+  vec2 gl = q - vec2(-0.32, 0.42);
+  return thru + (pal(0.95) * 0.5 + vec3(0.35)) * exp(-dot(gl, gl) * 30.0) * 0.45;
+}
+// the two front-most drops at a pixel, offered front to back: a, then b behind it
+void rnTake(vec2 q, float m, float r, inout vec2 qa, inout float ma, inout float ra, inout vec2 qb, inout float mb, inout float rb){
+  if (m <= 0.0 || mb > 0.0) return;
+  if (ma <= 0.0){ qa = q; ma = m; ra = r; } else { qb = q; mb = m; rb = r; }
+}
+vec3 scene(vec2 uv, vec2 p){
+  float t = uTime;
+  vec2 q1, q3, q4, qB1; float m1, m3, m4, t1, c3, c4, r1, r3, r4, mB1, rB1, tl, seed;
+  float W = rnLane(p.x, t, tl, seed);
+  rnRun(p, tl, W, seed, q1, m1, t1, r1, qB1, mB1, rB1);
+  for (int i = 0; i < 2; i++){                       // beads, big and small (each running drop sweeps them up as it reaches them: see rnSwept)
+    vec2 qi; float mi, ci, ri;
+    rnBeads(p, t, i == 0 ? 0.034 : 0.017, i == 0 ? 3.0 : 5.0, qi, mi, ci, ri);
+    if (i == 0){ q3 = qi; m3 = mi; c3 = ci; r3 = ri; } else { q4 = qi; m4 = mi; c4 = ci; r4 = ri; }
+  }
+  float trail = t1;
+  // the two front-most drops here (the running ones are on top): the one behind is drawn, then the one in front over it.
+  // (Never "whichever covers more": where two touch, that's a coin toss from one compile of the scene to the next.)
+  vec2 qa = vec2(0.0), qb = vec2(0.0); float ma = 0.0, mb = 0.0, ra = 1.0, rb = 1.0;
+  rnTake(q1, m1, r1, qa, ma, ra, qb, mb, rb);
+  rnTake(qB1, mB1, rB1, qa, ma, ra, qb, mb, rb);
+  rnTake(q3, m3, r3, qa, ma, ra, qb, mb, rb);
+  rnTake(q4, m4, r4, qa, ma, ra, qb, mb, rb);
+  // the glass: misted, but clear where a drop has run, and round each bead
+  float clear = clamp(trail + max(c3, c4), 0.0, 1.0);
+  float mist = (1.0 - clear) * (0.7 + 0.3 * fbm(p * 2.5 + 1.7));
+  // the street is looked at three times: through the glass, then through the drop behind and the one in front, over it.
+  // (One loop, so the street is written once: the compiler copies a function into every place it's called, and four
+  // copies of the street took seconds to build.)
+  vec3 col = vec3(0.0);
+  for (int i = 0; i < 3; i++){
+    float w = i == 0 ? 1.0 : (i == 1 ? mb : ma);
+    if (w <= 0.0) continue;
+    vec2 q = i == 1 ? qb : qa;
+    float rad = i == 1 ? rb : ra;
+    q /= max(1.0, length(q));                        // (a speck smaller than its pixel is all rim: keep q on the drop)
+    float e = length(q), K = 0.3 + 0.25 * e * e;    // a wide view: most of the street in every drop
+    // the glass: out of focus (the camera's on it), more so where misted; a drop: the street shrunk into it, blurred by what
+    // one pixel of the drop takes in, or its lights would fall between pixels
+    vec3 c = rnCity(i == 0 ? p : p - q * K, i == 0 ? mix(0.062, 0.1, mist) : rnPx() * 1.5 * K / rad + 0.002);
+    if (i == 0){
+      col = mix(c, c * 0.66 + pal(0.4) * 0.1 + vec3(0.025), mist);   // misted glass: its light scattered into a grey veil
+      col += (pal(0.9) * 0.05 + vec3(0.03)) * trail * (1.0 - trail) * 4.0;   // the wet edge of each trail, catching the light
+    } else col = mix(col, rnLens(c, q, e), w);
+  }
+  return col;
+}`,
+
+// A thunderstorm over the sea at dusk. A heavy deck of cloud overhead, seen in perspective, its underside churning slowly; far
+// off it breaks, leaving a strip of clear light along the horizon, and grey shafts of rain hang down against it. Lightning
+// lights the cloud from inside (brightest where it's thin, so each flash shows its shape), and now and then a bolt comes down:
+// jagged, branching, shorter and dimmer the farther off it strikes. The sea reflects all of it. A strike is at most two strokes,
+// seconds apart from the next (no strobing).
+storm: `
+const float ST_YH = -0.12, ST_DECK = 0.25, ST_EYE = 0.03;   // the horizon, the cloud deck's height and ours (in the picture's units)
+float stJag(float y, float seed){                    // a lightning channel's sideways wander: straight runs, sharp kinks, at four scales
+  float x = 0.0, a = 1.0, L = 0.22;
+  for (int k = 0; k < 5; k++){
+    float fk = float(k), s = y / L + seed * 17.0 + fk * 3.7, i = floor(s), f = fract(s);
+    x += (mix(hash21(vec2(i, seed + fk)), hash21(vec2(i + 1.0, seed + fk)), f) - 0.5) * a * L;
+    a *= 1.1; L *= 0.45;                             // (the small kinks sharp for their size: a bolt is tortuous all the way down)
+  }
+  return x;
+}
+vec3 stSky(vec2 p, float t, float flash, vec2 sp){   // sp: where on the deck the lightning is (across, how far)
+  float a = max(p.y - ST_YH, 0.0), z = ST_DECK / (a + 0.03);   // (the deck curves down to meet the far sea)
+  vec2 w = vec2(p.x * z, z);                         // the point on the cloud deck this line of sight meets
+  vec2 wd = w * vec2(0.6, 0.45) + vec2(t * 0.5, -t * 0.3);
+  vec2 warp = vec2(fbm(wd + 3.1), fbm(wd * 1.3 + 7.7));
+  float d = fbm(wd + warp * 1.7);
+  float d2 = fbm(wd + warp * 1.7 + vec2(0.04, 0.06));
+  float lump = smoothstep(0.25, 0.8, d);
+  float relief = clamp(0.5 + (d - d2) * 10.0, 0.0, 1.0);       // lumps hanging from the deck, lit on the side towards the light
+  float cover = smoothstep(0.035, 0.11, a + (d - 0.5) * 0.12); // its ragged lower edge, the clear strip under it
+  float glow = exp(-a * 14.0);                       // the strip's light, falling on the deck's underside near it
+  vec3 clear = mix(pal(0.88), pal(0.55), smoothstep(0.0, 0.1, a));
+  vec3 cloud = (pal(0.1) * (0.4 + 1.2 * relief) + pal(0.45) * glow * (0.2 + 0.9 * relief)) * (1.35 - 0.75 * lump);
+  vec3 col = mix(clear, cloud, cover);
+  float thin = smoothstep(0.75, 0.3, d);
+  float L = exp(-length((w - sp) * vec2(1.0, 0.55)) * 1.1) * (0.15 + 1.5 * thin);   // lit from inside, through its thin places
+  // the bass: lightning far inside the storm, never breaking out, a soft rumble of light deep in the cloud that swells with
+  // the music's low end and pulses on its beats. Wide and dim, in the palette's own colour rather than a flash's white, and
+  // wandering slowly along the deck so it isn't always in one place.
+  float rumble = smoothstep(0.1, 1.2, uAudio.x) * 0.45 + uBeat * uReact * 0.25;
+  vec2 rp = vec2(sin(uTime * 0.037) * 1.6 + sin(uTime * 0.011 + 2.0) * 0.6, 2.6);
+  float R = exp(-length((w - rp) * vec2(1.0, 0.6)) * 1.5) * (0.04 + 1.2 * thin * thin) * cover;
+  return col + (pal(0.9) * 0.5 + vec3(0.35)) * flash * (L * 1.4 + 0.05 * cover) + (pal(0.7) * 0.4 + pal(0.95) * 0.15) * rumble * R;
+}
+vec3 stShafts(vec3 col, vec2 p, float t, float flash){       // shafts of rain hanging from the deck to the sea
+  for (int i = 0; i < 4; i++){
+    float fi = float(i), z = 1.4 + fi * 0.9 + hash21(vec2(fi, 3.0));
+    float xc = mod((hash21(vec2(fi, 5.0)) - 0.5) * 2.4 + t * 0.9 / z + 1.3, 2.6) - 1.3;   // drifting with the storm
+    float top = ST_YH + ST_DECK / z, bot = ST_YH - ST_EYE / z;
+    if (p.y > top || p.y < bot) continue;
+    float yy = (p.y - ST_YH) * z;                    // height above the sea, in the shaft's own units
+    float xs = (p.x - xc) * z - (ST_DECK - yy) * 0.9;            // leaning: the wind carries the rain as it falls
+    float edge = fbm(vec2(xs * 1.2, yy * 2.0 - t * 2.0) + fi * 7.0);
+    float hw = 0.25 + 0.35 * hash21(vec2(fi, 8.0));
+    float dens = smoothstep(hw + 0.3, hw - 0.3, abs(xs) + (edge - 0.5) * 1.6);
+    dens *= smoothstep(bot, ST_YH + 0.002, p.y) * smoothstep(top, mix(ST_YH, top, 0.4), p.y);   // up top it goes into the cloud
+    dens *= 0.7 + 0.3 * noise(vec2(xs * 14.0 + yy * 2.0, yy * 1.5 + t * 6.0));   // streaks in it
+    vec3 sc = mix(pal(0.22), pal(0.55), 0.55) + (pal(0.9) * 0.5 + vec3(0.3)) * flash * 0.5;
+    col = mix(col, sc, dens * 0.6);
+  }
+  return col;
+}
+float stBolt(vec2 p, float xs, float top, float bot, float seed){   // a bolt from the deck (top) to the sea (bot), with branches
+  float h = top - bot, px = uView.w / uRes.y;
+  if (abs(p.x - xs) > h * 0.7 || p.y < bot - h * 0.1 || p.y > top + h * 0.05) return 0.0;
+  float w = px * 0.7 + h * 0.002, b = 0.0;
+  float x = xs + stJag((p.y - bot) / h, seed) * h * 1.1;
+  float d = abs(p.x - x), inside = smoothstep(bot - px, bot + px, p.y) * smoothstep(top + h * 0.03, top - h * 0.03, p.y);
+  b += (smoothstep(w * 2.0, w * 0.4, d) * 1.6 + exp(-d / (h * 0.025)) * 0.35 + exp(-d / (h * 0.15)) * 0.08) * inside;
+  for (int i = 0; i < 3; i++){
+    float fi = float(i), hb = hash21(vec2(seed, fi + 1.0));
+    float y0 = bot + h * (0.35 + 0.55 * hb), len = h * (0.18 + 0.32 * hash21(vec2(seed, fi + 5.0)));
+    float dir = hash21(vec2(seed, fi + 9.0)) > 0.5 ? 1.0 : -1.0, sl = (0.35 + 0.7 * hash21(vec2(seed, fi + 13.0))) * dir;
+    if (p.y > y0 || p.y < y0 - len) continue;
+    float x0 = xs + stJag((y0 - bot) / h, seed) * h * 1.1;
+    float xb = x0 + (y0 - p.y) * sl + (stJag((p.y - bot) / h, seed + fi + 1.0) - stJag((y0 - bot) / h, seed + fi + 1.0)) * h * 0.7;
+    float db = abs(p.x - xb) / sqrt(1.0 + sl * sl), fade = (p.y - (y0 - len)) / len;
+    b += (smoothstep(w * 1.6, w * 0.3, db) * 0.9 + exp(-db / (h * 0.015)) * 0.2) * fade * fade;
+  }
+  return b;
+}
+vec3 stScene(vec2 p, float t, float flash, vec2 sp, float bolt, float bx, float btop, float bbot, float seed){   // everything but the sea
+  vec3 col = stShafts(stSky(p, t, flash, sp), p, t, flash);
+  if (bolt > 0.0) col += (pal(0.95) * 0.45 + vec3(0.6)) * stBolt(p, bx, btop, bbot, seed) * bolt;
+  return col;
+}
+// Rain falling between us and the storm, one layer at one distance: streaks as long as a drop falls while the eye takes it in,
+// leaning with the wind as the shafts do. cw: the columns' width, lc: a column's repeat, sl: a streak's length, v: how fast it
+// falls (all in the picture's units); wpx: how wide, in pixels (a near drop is out of focus: wider and fainter); dens: how
+// many. A layer whose columns are finer than a pixel fades out rather than shimmer.
+float stRain(vec2 p, float cw, float lc, float sl, float v, float wpx, float dens, float seed){
+  vec2 q = rot(0.13) * p;
+  float px = uView.w / uRes.y, cx = floor(q.x / cw), w = wpx * px;
+  float y = (q.y + uTime * v) / lc + hash21(vec2(cx, seed)) * 9.0, iy = floor(y), fy = fract(y);
+  float on = smoothstep(1.0 - dens - 0.03, 1.0 - dens + 0.03, hash21(vec2(cx, iy + seed)));
+  float xo = (hash21(vec2(cx, iy + seed + 3.0)) - 0.5) * max(1.0 - 2.5 * w / cw, 0.0);   // (kept a little in from the column's edges)
+  float d = abs(fract(q.x / cw) - 0.5 - xo) * cw, f = sl / lc;
+  float along = smoothstep(0.0, f * 0.35, fy) * smoothstep(f, f * 0.55, fy);            // soft at both ends, blurred by its speed
+  return smoothstep(w, 0.0, d) * along * on * (1.3 / wpx) * (0.45 + 0.55 * hash21(vec2(cx, iy + seed + 7.0))) * smoothstep(0.7, 1.6, cw / px);
+}
+// Drops landing on the sea close by: each a ring spreading on the water, flattened by how low we look across it. w: the point
+// on the sea (across, how far). Returns how much the rings tilt the water here.
+float stSplash(vec2 w){
+  float s = 0.0;
+  for (int i = 0; i < 2; i++){
+    float fi = float(i), cs = 0.016;
+    vec2 g = w / cs + fi * 0.5, id = floor(g), f = fract(g);
+    float ph = uTime * 0.9 + hash21(id + vec2(fi * 17.0, 3.0)), cyc = floor(ph), tt = ph - cyc;
+    vec2 c = vec2(hash21(id + vec2(cyc, fi * 17.0 + 5.0)), hash21(id + vec2(cyc, fi * 17.0 + 9.0))) * 0.4 + 0.3;
+    float d = length(f - c), r = 0.22 * sqrt(tt);   // (a ring at most 0.27 of a cell across from a centre 0.3 in: it stays inside)
+    float on = smoothstep(0.45, 0.5, hash21(id + vec2(cyc, fi * 17.0 + 13.0)));
+    s += sin((d - r) * 80.0) * exp(-pow((d - r) * 22.0, 2.0)) * pow(1.0 - tt, 3.0) * on;
+  }
+  return s;
+}
+vec3 scene(vec2 uv, vec2 p){
+  float t = uTime * 0.03;
+  // the lightning: one chance every 5.5 s, at a random moment in it; nothing, a flash inside the cloud, or a bolt to the sea
+  float per = 5.5, k = floor(uTime / per), since = uTime - k * per - (0.5 + 3.0 * hash21(vec2(k, 5.1)));
+  float hk = hash21(vec2(k, 1.3)), zs = mix(0.7, 3.5, pow(hash21(vec2(k, 7.7)), 1.5));
+  float bx = (hash21(vec2(k, 9.7)) - 0.5) * uAspect * 0.8;
+  float env = step(0.0, since) * exp(-max(since, 0.0) * 7.0) + step(0.0, since - 0.32) * exp(-max(since - 0.32, 0.0) * 9.0) * 0.6 * step(0.4, hash21(vec2(k, 2.2)));
+  float flash = env * step(0.3, hk) * mix(1.0, 0.45, (zs - 0.7) / 2.8);   // (the music's beats: stSky's rumble)
+  float bolt = step(0.6, hk) * (env + step(0.0, since) * exp(-max(since, 0.0) * 3.0) * 0.25);   // (the channel glows a moment after)
+  vec2 sp = vec2(bx * zs, zs + (step(hk, 0.6) * 3.0));        // (a flash in the cloud: a little farther off)
+  float btop = ST_YH + ST_DECK / zs - 0.03, bbot = ST_YH - ST_EYE / zs;      // (from where its line of sight meets the deck)
+  // the sky, or below the horizon the sea: the sky mirrored in it, broken by waves (finer and flatter far off), stronger near
+  // the horizon. (The sky is looked up once, here or mirrored: the compiler copies a function into every place it's called,
+  // and two copies of the sky took seconds to build.)
+  vec2 at = p;
+  float sea = step(p.y, ST_YH - 1e-6), dd = max(ST_YH - p.y, 1e-6), ring = 0.0;
+  if (sea > 0.0){
+    float z = ST_EYE / dd;
+    ring = stSplash(vec2(p.x * z, z)) * smoothstep(0.2, 0.07, z);   // (only close by: farther off a ring is finer than a pixel)
+    vec2 w = vec2(p.x * z, z) * vec2(1.0, 2.5) + vec2(t * 2.0, -t * 6.0), g = vec2(0.0);
+    float e = 0.05, h0 = 0.0;
+    for (int j = 0; j < 3; j++){                     // the waves' height here, and a little across and along (a loop: see above)
+      vec2 o = j == 0 ? vec2(0.0) : (j == 1 ? vec2(e, 0.0) : vec2(0.0, e));
+      float h = noise((w + o) * 3.0) + 0.5 * noise((w + o) * 7.0 + 3.0);
+      if (j == 0) h0 = h; else if (j == 1) g.x = (h - h0) / e; else g.y = (h - h0) / e;
+    }
+    float calm = 1.0 / (1.0 + z * 0.5);
+    at = vec2(p.x + g.x * 0.006 * calm, ST_YH + dd + (g.y * 0.012 * calm + ring * 0.05) * (1.0 + 2.0 * uAudio.y));
+  }
+  vec3 col = stScene(at, t, flash, sp, bolt, bx, btop, bbot, k);
+  if (sea > 0.0){
+    float fres = 0.05 + 0.95 * pow(1.0 - smoothstep(0.0, 0.35, dd), 3.0);
+    col = pal(0.05) * 0.6 + col * fres * 0.9 + (pal(0.9) * 0.5 + vec3(0.3)) * flash * 0.04;
+    col += (pal(0.55) * 0.07 + vec3(0.012) + (pal(0.9) * 0.5 + vec3(0.3)) * flash * 0.3) * max(ring, 0.0);   // a ring's near side tilts up to the sky
+  }
+  // rain close by: three layers, farther ones finer, denser and slower across the picture, the nearest out of focus. It comes
+  // in gusts sweeping through with the wind. A drop has no light of its own: it scatters what's behind it, most of all looking
+  // into the light, so it shows against the clear strip and the lit sea and hardly at all against the dark deck, and every
+  // drop lights up with a flash.
+  float gust = 0.35 + 0.65 * smoothstep(0.3, 0.75, noise(vec2(p.x * 1.4 - uTime * 0.45, p.y * 0.7 + uTime * 0.12)));
+  float r = stRain(p, 1.0 / 250.0, 0.35, 0.07, 1.0, 1.0, 0.3, 1.0) * 0.32
+          + stRain(p, 1.0 / 130.0, 0.6, 0.14, 1.7, 1.2, 0.22, 4.0) * 0.4
+          + stRain(p, 1.0 / 55.0, 1.1, 0.26, 2.7, 2.6, 0.14, 8.0) * 0.55;
+  vec3 lit = col * 1.1 + pal(0.88) * 0.12 * exp(-abs(p.y - ST_YH) * 5.0) + pal(0.6) * 0.025 + (pal(0.9) * 0.6 + vec3(0.3)) * flash * 0.45;
+  col += lit * r * gust * (1.0 + 1.5 * spec(0.6));
+  return col * (1.0 - 0.35 * smoothstep(0.45, 1.0, length(p * vec2(0.8, 1.2))));
+}`,
+
+// A snowy night in the woods, painted soft and round like a picture book. A big moon behind puffy clouds lined with silver,
+// stars twinkling; plump firs with snow heaped on every tier; a little log cabin under a pillowy roof of snow, its arched
+// windows glowing, a wreath on its door, puffs of smoke rising from its chimney. Footprints lead past a warm lamp to its door.
+// Snow falls in soft round flakes, gold in the lamp's light, and now and then a big crystal turns as it drifts past.
+// (Cheap on purpose: shapes and sines rather than summed noise, and each part only worked out where it can be seen.)
+snow: `
+const vec3 SN_LAMP = vec3(-0.85, 0.72, 3.6);        // the lamp, in the world (x across, y up from our eyes, z away)
+const vec3 SN_CAB = vec3(1.25, 0.0, 7.0);           // the cabin: the middle of its front (x), how far (z)
+const float SN_EYE = 0.5, SN_Y0 = -0.04;            // our height above the snow; where the horizon is in the picture
+const vec2 SN_MOON = vec2(0.5, 0.3);                // the moon, in the picture
+vec3 snLight(){ return vec3(1.0, 0.7, 0.36) * 0.85 + pal(0.95) * 0.15; }        // lamplight
+vec3 snWarm(){ return vec3(1.0, 0.64, 0.3) * 0.85 + pal(0.9) * 0.15; }          // firelight in the cabin's windows
+vec3 snMoon(){ return vec3(0.75, 0.8, 0.88) + pal(0.95) * 0.25; }               // moonlight
+vec3 snNight(){ return pal(0.45) * 0.22 + pal(0.75) * 0.08 + vec3(0.06, 0.09, 0.17); }   // the blue of the night
+vec3 snHaze(){ return pal(0.4) * 0.28 + pal(0.75) * 0.08 + vec3(0.08, 0.11, 0.2); }
+vec3 snSnow(float lit){ return mix(snNight() * 1.3 + vec3(0.04, 0.06, 0.12), snMoon() * 0.42 + snNight() * 0.6, lit); }   // snow, in shadow (0) .. moonlit (1)
+float snHood(vec3 q){ vec3 d = SN_LAMP - q; return smoothstep(0.08, 0.4, d.y / max(length(d), 1e-3)); }   // the lamp's light goes down
+float snAir(vec3 rd, float T){                       // the lamp's light scattered towards us by the air up to T away
+  float t0 = dot(SN_LAMP, rd), h = length(SN_LAMP - rd * t0) + 0.015;
+  float a = (atan((T - t0) / h) - atan(-t0 / h)) / h;
+  return a * mix(0.06, 1.0, snHood(rd * clamp(t0, 0.0, T)));
+}
+float snPath(float z){ return 0.15 - 0.6 * smoothstep(0.0, 3.6, z) + 1.7 * smoothstep(3.6, SN_CAB.z, z); }   // the path: past the lamp, to the cabin's door
+vec2 snPrints(vec2 g){                               // how trodden the path is here (x), and a footprint (y)
+  float dx = g.x - snPath(g.y), end = smoothstep(SN_CAB.z - 0.1, SN_CAB.z - 0.5, g.y);
+  float st = g.y / 0.5, k = floor(st), side = mod(k, 2.0) * 2.0 - 1.0;
+  vec2 fp = vec2(dx - side * 0.08 - (hash21(vec2(k, 3.0)) - 0.5) * 0.03, (fract(st) - 0.5) * 0.5);
+  return vec2(smoothstep(0.28, 0.1, abs(dx)), smoothstep(1.0, 0.7, length(fp / vec2(0.045, 0.085)))) * end;
+}
+vec3 snGroundN(vec2 g){                              // the snow's soft rolling drifts, as their normal
+  float a = g.x * 0.55 + 0.9 * sin(g.y * 0.21), b = g.y * 0.38 + g.x * 0.17;   // (h = 0.5 sin a + 0.3 sin b)
+  float hx = 0.275 * cos(a) + 0.051 * cos(b), hz = 0.0945 * cos(a) * cos(g.y * 0.21) + 0.114 * cos(b);
+  return normalize(vec3(-hx, 1.0, -hz));
+}
+float snCrystal(vec2 q, float R, float px){          // a six-armed snow crystal of radius R, q from its middle: 1 on it
+  float r = length(q), a = mod(atan(q.y, q.x) + 0.5236, 1.0472) - 0.5236;   // (folded into one arm's sector)
+  vec2 u = vec2(cos(a), abs(sin(a))) * r;            // along the arm, across it
+  float d = sdSeg(u, vec2(0.0), vec2(R, 0.0)) - R * 0.08;
+  d = min(d, sdSeg(u, vec2(R * 0.42, 0.0), vec2(R * 0.68, R * 0.26)) - R * 0.06);   // its branches
+  d = min(d, sdSeg(u, vec2(R * 0.68, 0.0), vec2(R * 0.86, R * 0.15)) - R * 0.05);
+  d = min(d, r - R * 0.2);
+  return smoothstep(px * 0.8, -px * 0.8, d);
+}
+// a plump fir, w from its foot, in the world's units: 1 inside. Its tiers are fat rounded cones with lobed skirts, each heaped
+// with snow, each one's skirt hanging over the snow on the one below. snowy: how much is snow; shade: 0 dark .. 1 moonlit
+float snFir(vec2 w, float hgt, float seed, float aa, out float snowy, out float shade){
+  float n = 4.0 + step(0.65, seed), base = hgt * 0.16, span = hgt * 0.8 / n, th = span * 1.75;
+  float m = floor((w.y - base) / span);
+  float cov = smoothstep(hgt * 0.06 + aa, hgt * 0.06 - aa, abs(w.x)) * smoothstep(-aa, aa, w.y) * step(w.y, base + span);   // its trunk
+  snowy = 0.0; shade = 0.15;
+  for (int j = 0; j < 3; j++){                       // the tiers that can reach this height, lowest first
+    float k = m - 1.0 + float(j);
+    if (k < 0.0 || k > n - 1.0) continue;
+    float yb = base + k * span, wb = hgt * (0.42 - 0.26 * k / n);
+    float s = (w.y - yb) / th, u = w.x / wb;         // up the tier 0..1, across it -1..1
+    float wp = wb * pow(clamp(1.0 - s, 0.0, 1.15), 1.3);   // (its sides curve in: each tier stands out from the one above)
+    float dS = (abs(w.x) - wp) * th / sqrt(th * th + wb * wb * 1.7);
+    float dB = (-0.13 * (0.5 + 0.5 * cos(u * 7.85 + seed * 7.0 + k * 2.3)) - 0.12 * min(u * u, 1.2) - s) * th;   // the lobes of its skirt, its tips drooping
+    float c = smoothstep(aa, -aa, max(dS, dB));
+    float sl = 0.3 + 0.1 * sin(u * 5.5 + k * 1.7 + seed * 11.0) + 0.14 * u * u, ea = aa / th;   // the snow on it, its edge wavy
+    float sn = smoothstep(sl - ea, sl + ea, s);
+    float sh = clamp(0.5 + 0.6 * u, 0.0, 1.0) * 0.6 + 0.4 * smoothstep(-0.12, 0.45, s);   // lit on the moon's side, dark underneath
+    snowy = mix(snowy, sn, c); shade = mix(shade, sh, c); cov = max(cov, c);
+  }
+  return cov;
+}
+// a line of snowy hills z away, its crest catching the moonlight
+vec3 snHill(vec3 col, vec2 p, float z, float amp, float ph, float px){
+  float x = p.x * z;
+  float hy = SN_Y0 + (-SN_EYE + amp * (0.55 + 0.3 * sin(x * 0.11 + ph) + 0.15 * sin(x * 0.27 + ph * 2.0))) / z, hb = SN_Y0 - SN_EYE / z;
+  float m = smoothstep(hy + px, hy - px, p.y) * smoothstep(hb - px, hb + px, p.y);
+  vec3 hc = snSnow(0.3 + 0.55 * smoothstep(hy - 0.03, hy, p.y));
+  return mix(col, mix(hc, snHaze(), 1.0 - exp(-z * 0.045)), m);
+}
+// long low clouds, three bands of them drifting at their own speeds: each a flat-bottomed body heaped with round puffs, the
+// puffs biggest in a cloud's middle and dwindling to its ends, lit silver on the moon's side. Each puff is drawn over the ones
+// before it, so they read as round heaps.
+float snCloudE(float x, float fb){ return clamp((noise(vec2(x * 0.16, fb * 7.0 + 2.0)) - 0.5) / 0.25, 0.0, 1.0); }   // how much cloud, along a band (x in puffs)
+vec3 snClouds(vec3 col, vec2 p, float t, float px){
+  float y = p.y - SN_Y0;
+  vec3 M = snMoon(), dark = snNight() * 1.05 + vec3(0.0, 0.01, 0.03), light = M * 0.38 + snNight() * 0.65;
+  for (int b = 0; b < 3; b++){
+    float fb = float(b), cw = 0.04 + 0.012 * fb, y0 = 0.09 + 0.1 * fb;
+    if (y < y0 - 0.06 || y > y0 + cw * 1.2) continue;
+    float xs = p.x - t * (0.003 + 0.002 * fb) + fb * 5.0, gx = xs / cw, c0 = floor(gx);
+    float e0 = snCloudE(gx, fb), bot = y0 - cw * 0.5 * e0;
+    vec2 cs0 = vec2(p.x, SN_Y0 + y0);
+    float nearB = exp(-length(SN_MOON - cs0) * 3.0);
+    col = mix(col, mix(dark, light, 0.25) + M * 0.05 * nearB, smoothstep(y0 + px, y0 - px, y) * smoothstep(bot - px, bot + px, y) * smoothstep(0.3, 0.5, e0));   // its body (none past its puffs)
+    for (int k = -1; k <= 1; k++){
+      float id = c0 + float(k), e = snCloudE(id + 0.5, fb);
+      if (e <= 0.0) continue;
+      float h = hash21(vec2(id, 7.0 + fb * 13.0));
+      float r = cw * (0.5 + 0.6 * e) * (0.85 + 0.15 * h);   // (they overlap: a heap, not a row)
+      vec2 c = vec2((id + 0.5 + (h - 0.5) * 0.3) * cw, y0 + r * (0.45 * h - 0.2));
+      vec2 d = vec2(xs, y) - c;
+      float dl = length(d), a = smoothstep(r + px, r - px, dl) * smoothstep(bot - px, bot + px, y) * smoothstep(0.0, 0.1, e);
+      vec2 cs = c + vec2(p.x - xs, SN_Y0);           // its middle, in the picture
+      float lit = dot(d / r, normalize(SN_MOON - cs)), near = exp(-length(SN_MOON - cs) * 3.0);
+      vec3 pc = mix(dark, light, 0.3 + 0.35 * smoothstep(-0.6, 0.8, lit)) + M * (0.05 + 0.35 * near) * smoothstep(0.55, 0.95, dl / r) * smoothstep(0.0, 0.6, lit);
+      col = mix(col, pc, a);
+    }
+  }
+  return col;
+}
+vec3 snSky(vec2 p, float t, float px){
+  float y = p.y - SN_Y0;
+  vec3 M = snMoon();
+  vec3 col = mix(snHaze() * 1.15, pal(0.05) * 0.45 + pal(0.3) * 0.12 + vec3(0.02, 0.04, 0.11), smoothstep(0.0, 0.5, y));
+  vec2 mq = p - SN_MOON;
+  float md = length(mq), up = smoothstep(0.04, 0.3, y) * smoothstep(0.07, 0.22, md);
+  col += M * (0.07 * exp(-md * 9.0) + 0.05 * exp(-md * 3.0)) * (1.0 + 0.6 * spec(0.1));   // the moon's glow in the air
+  col += M * stars(p, 60.0) * 0.5 * up;
+  vec2 sg = p * 7.0, sid = floor(sg), sq = (fract(sg) - 0.5) / 7.0;   // a few bright stars: four-pointed glints
+  float sh = hash21(sid + vec2(17.0, 0.0));
+  if (sh > 0.82){
+    vec2 q = abs(sq - (vec2(hash21(sid + vec2(3.0, 9.0)), hash21(sid + vec2(11.0, 5.0))) - 0.5) * 0.06);
+    float g = exp(-q.x * 900.0) * exp(-q.y * 150.0) + exp(-q.y * 900.0) * exp(-q.x * 150.0) + exp(-length(q) * 300.0);
+    col += M * g * 0.6 * (0.6 + 0.4 * sin(t * 1.3 + sh * 40.0)) * smoothstep(0.83, 0.835, sh) * up;
+  }
+  float R = 0.05;                                    // the moon: a soft disc, faintly marked
+  col = mix(col, (M * 1.05 + pal(0.9) * 0.08) * (1.0 - 0.08 * smoothstep(0.35, 0.7, noise(mq * 45.0 + 3.0))), smoothstep(R + px, R - px, md));
+  col = snClouds(col, p, t, px);
+  return col + M * 0.03 * exp(-md * 6.0);
+}
+// the cabin, q from the foot of its front's middle, in the world's units: what colour it is here, how much of it there is (a),
+// and how much is lit window (win)
+vec3 snCabin(vec2 q, float aa, float t, float lampE, out float a, out float win){
+  vec3 W = snWarm(), M = snMoon(), L = snLight();
+  float ax = abs(q.x);
+  float rt = 1.42 - 0.78 * sqrt(ax * ax + 0.015);    // the roof's line (its ridge rounded)
+  // the walls: round logs one above another, their cut ends stacked at the corners
+  float walls = smoothstep(0.64 + aa, 0.64 - aa, ax) * smoothstep(rt - 0.04 + aa, rt - 0.04 - aa, q.y) * step(-0.05, q.y);
+  float lf = fract(q.y * 8.0);
+  vec3 col = (vec3(0.16, 0.085, 0.045) + pal(0.2) * 0.06) * (0.6 + 0.4 * sin(lf * 3.1416)) + M * 0.03 * step(0.0, q.x) + L * lampE * 0.05;
+  float le = length(vec2(ax - 0.66, (lf - 0.5) / 8.0));
+  float ends = smoothstep(0.055 + aa, 0.055 - aa, le) * step(0.0, q.y) * step(q.y, 0.88);
+  col = mix(col, (vec3(0.24, 0.15, 0.08) + pal(0.3) * 0.05) * (0.75 + 0.25 * smoothstep(0.02, 0.035, le)), ends);
+  // the windows: arched, a pale frame, glowing, crossed by their bars, snow on the sill
+  vec2 wq = vec2(ax - 0.38, q.y - 0.4);
+  float wd = wq.y > 0.08 ? length(wq - vec2(0.0, 0.08)) - 0.12 : max(abs(wq.x) - 0.12, -0.15 - wq.y);
+  float frame = smoothstep(aa, -aa, wd), glass = smoothstep(aa, -aa, wd + 0.022);
+  float bar = max(smoothstep(0.009 + aa, 0.009 - aa, abs(wq.x)), smoothstep(0.009 + aa, 0.009 - aa, abs(wq.y + 0.01)));
+  float flick = 0.9 + 0.1 * noise(vec2(t * 3.0, 1.0));
+  col = mix(col, vec3(0.3, 0.22, 0.15) + pal(0.8) * 0.05, frame);
+  col = mix(col, W * (1.5 - 0.6 * smoothstep(-0.15, 0.2, wq.y)) * flick, glass * (1.0 - bar));
+  float sill = smoothstep(1.0 + aa / 0.03, 1.0 - aa / 0.03, length(vec2(wq.x / 0.16, (wq.y + 0.165) / 0.03)));
+  col = mix(col, snSnow(0.7), sill);
+  // the door: arched, planked, a wreath with a red bow on it
+  float dd = q.y > 0.48 ? length(vec2(q.x, q.y - 0.48)) - 0.13 : max(ax - 0.13, -q.y);
+  float door = smoothstep(aa, -aa, dd);
+  col = mix(col, (vec3(0.1, 0.05, 0.03) + pal(0.15) * 0.05) * (0.75 + 0.25 * smoothstep(0.0, 0.3, abs(fract(q.x * 15.0) - 0.5) * 2.0)) + W * 0.05, door);
+  vec2 wr = vec2(q.x, q.y - 0.4);
+  float ring = smoothstep(0.016 + aa, 0.016 - aa, abs(length(wr) - 0.05)) * door;
+  float bow = smoothstep(0.018 + aa, 0.018 - aa, length(wr + vec2(0.0, 0.052))) * door;
+  col = mix(col, vec3(0.06, 0.2, 0.1) + pal(0.6) * 0.04 + W * 0.04, ring);
+  col = mix(col, vec3(0.55, 0.08, 0.07) + W * 0.05, bow);
+  // the roof's edge, the chimney, and the snow heaped on both: a soft band along the roof, rounded at the eaves, drips hanging
+  float board = smoothstep(0.92 + aa, 0.92 - aa, ax) * smoothstep(rt - 0.08 - aa, rt - 0.08 + aa, q.y) * smoothstep(rt + aa, rt - aa, q.y);
+  col = mix(col, vec3(0.07, 0.035, 0.02) + pal(0.1) * 0.1, board);
+  float chx = q.x - 0.36;
+  float chim = smoothstep(0.08 + aa, 0.08 - aa, abs(chx)) * step(rt, q.y) * smoothstep(1.62 + aa, 1.62 - aa, q.y);
+  col = mix(col, vec3(0.12, 0.1, 0.11) + pal(0.2) * 0.1 + M * 0.04 * smoothstep(-0.02, 0.06, chx), chim);
+  float lobe = pow(max(cos(q.x * 26.0), 0.0), 3.0) * smoothstep(0.2, 0.5, ax);
+  float dy = q.y - (rt + 0.07), dyN = dy / (dy < 0.0 ? 0.11 + 0.04 * lobe : 0.11);
+  float rsnow = smoothstep(1.0 + aa / 0.1, 1.0 - aa / 0.1, length(vec2(max(ax - 0.8, 0.0) / 0.13, dyN)));
+  col = mix(col, snSnow(0.25 + 0.55 * smoothstep(-0.6, 0.9, dyN) + 0.15 * clamp(q.x * 3.0, -1.0, 1.0)) + W * 0.02, rsnow);
+  float cap = smoothstep(1.0 + aa / 0.05, 1.0 - aa / 0.05, length(vec2(chx / 0.115, (q.y - 1.62) / 0.06))) * smoothstep(1.6 - aa, 1.6 + aa, q.y);
+  col = mix(col, snSnow(0.75), cap);
+  // snow banked against its walls, sloping away at the corners (dug out in front of the door)
+  float drift = smoothstep(aa, -aa, q.y - 0.1 - 0.05 * sin(q.x * 6.0 + 1.0) + 0.06 * door + 0.35 * max(ax - 0.6, 0.0));
+  col = mix(col, snSnow(0.55), drift);
+  a = max(max(max(walls, ends), max(board, chim)), max(rsnow, cap));
+  a = max(a, drift * smoothstep(-0.06, 0.06, q.y)) * step(-0.06, q.y);   // (the bank's foot fades into the snow round it)
+  win = glass * (1.0 - bar) * flick * (1.0 - drift);
+  return col;
+}
+vec3 scene(vec2 uv, vec2 p){
+  float t = uTime, px = uView.w / uRes.y;
+  vec3 rd = normalize(vec3(p.x, p.y - SN_Y0, 1.0));
+  vec3 L = snLight(), W = snWarm(), M = snMoon(), night = snNight(), haze = snHaze();
+  float T = rd.y < 0.0 ? SN_EYE / -rd.y : 40.0;
+  vec3 col;
+  if (rd.y < 0.0){
+    // the snow: soft drifts in two tones, shadow and moonlight; the path and the footprints in it; gold under the lamp and
+    // in front of the cabin's windows; glittering
+    vec3 g = rd * T;
+    float fade = smoothstep(16.0, 5.0, T);
+    vec3 n = normalize(mix(vec3(0.0, 1.0, 0.0), snGroundN(g.xz), 0.2 + 0.8 * fade));   // (far off, too fine to see)
+    vec2 pr = snPrints(g.xz);
+    float lit = smoothstep(0.16, 0.36, dot(n, normalize(vec3(SN_MOON.x, SN_MOON.y - SN_Y0, 1.0))));
+    col = snSnow(lit * (1.0 - 0.35 * pr.x) * (1.0 - 0.75 * pr.y * fade));
+    vec3 q = vec3(g.x, -SN_EYE, g.z), tl = SN_LAMP - q;
+    float dl = length(tl), E = max(dot(n, tl / dl), 0.0) / (dl * dl) * snHood(q) * (1.0 - 0.4 * pr.y * fade);
+    float Ew = 0.0;
+    for (int k = 0; k < 2; k++){
+      vec3 wl = vec3(SN_CAB.x + (float(k) * 2.0 - 1.0) * 0.38, -SN_EYE + 0.42, SN_CAB.z - 0.05) - q;
+      float d2 = dot(wl, wl), dw = sqrt(d2);
+      Ew += max(dot(n, wl / dw), 0.0) / d2 * smoothstep(0.0, 0.5, wl.z / dw);
+    }
+    col += L * E * 1.2 + W * Ew * 0.22;
+    vec2 gc = floor(p / (px * 3.0));                 // glitter: crystals catching the light, a few pixels each
+    float gh = hash21(gc);
+    if (gh > 0.995 && T < 9.0){
+      float gl = smoothstep(0.995, 0.9965, gh) * pow(0.5 + 0.5 * sin(t * (0.7 + 2.0 * hash21(gc + 1.0)) + hash21(gc + 2.0) * 40.0), 6.0);
+      col += (L * min(E, 1.0) * 5.0 + M * 0.5 + W * min(Ew, 2.0) * 0.6) * gl * smoothstep(9.0, 1.5, T);
+    }
+    col = mix(col, haze, 1.0 - exp(-T * 0.045));     // the falling snow hides what's far off
+  } else col = snSky(p, t, px);
+  col = snHill(col, p, 30.0, 2.4, 1.0, px);
+  // the cabin, worked out here and laid in among the firs below. (Not in their loop: the compiler builds a loop's body as one
+  // piece, and the cabin in it made the scene take seconds to build.)
+  vec2 cq = vec2(p.x * SN_CAB.z - SN_CAB.x, (p.y - SN_Y0) * SN_CAB.z + SN_EYE);
+  float aa = px * SN_CAB.z, ca = 0.0;
+  vec3 cc = vec3(0.0);
+  if (abs(cq.x) < 1.0 && cq.y > -0.1 && cq.y < 1.75){
+    vec3 tlc = SN_LAMP - SN_CAB;
+    float cw;
+    cc = snCabin(cq, aa, t, 1.0 / dot(tlc, tlc), ca, cw);
+    cc = mix(cc, haze, (1.0 - exp(-SN_CAB.z * 0.045)) * (1.0 - cw * 0.7));
+  }
+  // firs, row behind row (far first), each fainter in the snowfall; nearer hills and the cabin among them, the path clear
+  for (int i = 0; i < 4; i++){
+    float fi = float(i), z = 22.0 / pow(1.55, fi);   // 22 .. 5.9
+    if (i == 1) col = snHill(col, p, 17.0, 1.3, 4.0, px);
+    if (i == 3){
+      col = mix(col, cc, ca);
+      if (cq.x > 0.1 && cq.x < 1.6 && cq.y > 1.55 && cq.y < 3.4){
+        for (int k = 0; k < 4; k++){                 // smoke from its chimney: round puffs, rising, growing, fading
+          float ph = fract(t * 0.06 + float(k) * 0.25);
+          vec2 c = vec2(0.36 + ph * 0.75 + 0.05 * sin(ph * 7.0 + float(k)), 1.7 + ph * 1.35);
+          float r = 0.06 + ph * 0.17, dl = length(cq - c);
+          float al = smoothstep(r + aa, r - aa, dl) * (1.0 - ph) * smoothstep(0.0, 0.12, ph);
+          float lit = dot((cq - c) / r, vec2(0.74, 0.67));
+          vec3 pc = mix(M * 0.3 + night * 0.9, M * 0.62 + night * 0.5, smoothstep(-0.4, 0.7, lit));   // (pale, moonlit on one side)
+          col = mix(col, pc, al * 0.85);
+        }
+      }
+      for (int k = 0; k < 2; k++){                   // the windows' glow in the snowy air
+        vec2 wc = vec2((SN_CAB.x + (float(k) * 2.0 - 1.0) * 0.38) / SN_CAB.z, (-SN_EYE + 0.42) / SN_CAB.z + SN_Y0);
+        col += W * exp(-length(p - wc) * 55.0) * 0.14;
+      }
+    }
+    vec2 w = vec2(p.x, p.y - SN_Y0) * z;
+    if (w.y + SN_EYE > 3.4 * 1.15 + px * z || w.y + SN_EYE < -px * z) continue;   // (above the tallest fir, or below this row's feet: nearer snow)
+    vec3 tq = vec3(w.x, w.y, z), tl = SN_LAMP - tq;
+    float E = 1.0 / dot(tl, tl) * snHood(tq);
+    float cwd = 1.5, c0 = floor(w.x / cwd + fi * 0.37);
+    for (int k = -1; k <= 1; k++){                   // (a big fir is wider than its cell: its neighbours' boughs reach into this one)
+      float id = c0 + float(k);
+      float hs = hash21(vec2(id, fi)), hgt = 1.6 + 1.8 * hash21(vec2(id, fi + 5.0));
+      if (hs < 0.3 + 0.15 * fi) continue;
+      float tx = (id - fi * 0.37 + 0.5 + (hs - 0.5) * 0.3) * cwd;
+      vec2 tw = vec2(w.x - tx, w.y + SN_EYE);
+      if (abs(tw.x) > hgt * 0.52 + px * z || tw.y > hgt * 1.15 + px * z) continue;   // (no fir is wider or taller)
+      if (z < SN_CAB.z && (abs(tx - snPath(z)) < 0.5 + hgt * 0.25 || abs(tx - SN_CAB.x * z / SN_CAB.z) < 0.9 + hgt * 0.3)) continue;
+      float sn, sh, m = snFir(tw, hgt, hs, px * z, sn, sh);
+      vec3 tc = mix((pal(0.2) * 0.3 + vec3(0.05, 0.15, 0.14)) * (0.45 + 0.9 * sh), snSnow(sh), sn) + L * E * (0.08 + 0.9 * sn);
+      col = mix(col, mix(tc, haze, 1.0 - exp(-z * 0.045)), m);
+    }
+  }
+  // the lamp: its post, its lantern, a cap of snow on it, a round halo
+  vec2 lp = vec2(SN_LAMP.x, SN_LAMP.y) / SN_LAMP.z + vec2(0.0, SN_Y0);
+  float post = smoothstep(0.0045 + px, 0.0045, abs(p.x - lp.x)) * step(SN_Y0 - SN_EYE / SN_LAMP.z, p.y) * step(p.y, lp.y - 0.02);
+  col = mix(col, pal(0.08) * 0.6 + L * 0.03, post);
+  vec2 lq = p - lp;                                  // a lantern: glass panes in a dark frame, a cap and a finial
+  if (abs(lq.x) < 0.04 && abs(lq.y) < 0.05){
+    float hw = 0.011 + (lq.y + 0.02) * 0.12;         // (wider at the top)
+    float glass = smoothstep(hw + px, hw, abs(lq.x)) * smoothstep(-0.02 - px, -0.02, lq.y) * smoothstep(0.016 + px, 0.016, lq.y);
+    float frame = glass * (1.0 - smoothstep(0.0012, 0.0012 + px, abs(lq.x))) ;
+    float lcw = 0.018 - (lq.y - 0.016) * 0.9;
+    float cap = smoothstep(lcw + px, lcw, abs(lq.x)) * smoothstep(0.016, 0.017, lq.y) * smoothstep(0.03 + px, 0.03, lq.y);
+    float fin = smoothstep(0.0025 + px, 0.0025, length(lq - vec2(0.0, 0.033)));
+    float base = smoothstep(0.009 + px, 0.009, abs(lq.x)) * smoothstep(-0.026, -0.025, lq.y) * smoothstep(-0.019, -0.02, lq.y);
+    col = mix(col, L * 2.4, glass);
+    col = mix(col, pal(0.08) * 0.5 + L * 0.2, max(frame, base));
+    col = mix(col, pal(0.08) * 0.5 + L * 0.06, max(cap, fin));
+    float lsn = smoothstep(1.0 + px / 0.008, 1.0 - px / 0.008, length(vec2(lq.x / 0.02, (lq.y - 0.02) / 0.009))) * smoothstep(0.018 - px, 0.018 + px, lq.y);
+    col = mix(col, snSnow(0.7) + L * 0.15, lsn);
+  }
+  col += L * (snAir(rd, T) * 0.085 * (1.0 + 0.4 * uAudio.x) + exp(-length(lq) * 45.0) * 0.18);   // its glow in the snowy air
+  // the flakes, far to near: soft and round, each lit by the lamp as near as it is to it
+  float gust = (noise(vec2(t * 0.08, 3.0)) - 0.5) * 2.0;
+  for (int i = 0; i < 5; i++){
+    float fi = float(i), z = 5.5 / pow(1.55, fi);   // 5.5 .. 1.0 (none right in front of us)
+    float s = 0.12;
+    vec2 w = vec2(p.x, p.y - SN_Y0) * z;
+    vec2 g = (w + vec2(t * (0.06 + 0.1 * gust), t * 0.3 + uATime * 0.2)) / s;   // a light, slow fall
+    float row = floor(g.y);
+    g.x += 0.35 * sin(t * (0.5 + 0.4 * fract(row * 0.618034 + fi * 0.3)) + hash21(vec2(row, fi + 2.0)) * 6.28);   // each one sways as it falls
+    vec2 id = floor(g), f = fract(g) - 0.5;
+    float h = hash21(id + vec2(fi * 13.0, 0.0)), cut = mix(0.8, 0.93, fi / 4.0);
+    if (h < cut - 0.01) continue;                    // (sparse: a few flakes, fewer still near)
+    vec2 c = (vec2(hash21(id + vec2(31.0 + fi, 0.0)), hash21(id + vec2(0.0, 79.0 + fi))) - 0.5) * 0.5;
+    float rS = (0.004 + 0.005 * fract(h * 7.1)) / z, coc = 0.005 * abs(1.0 / z - 1.0 / SN_LAMP.z);
+    float R = max(rS + coc, px * 0.8), d = length(f - c) * s / z;
+    float a = smoothstep(R, R * 0.35 - px, d) * min(1.0, pow(rS / R, 1.3) * 1.6 + 0.1) * smoothstep(cut, cut + 0.003, h);
+    vec3 fq = vec3(w, z), tl = SN_LAMP - fq;
+    float E = 1.0 / (dot(tl, tl) + 0.02) * snHood(fq);
+    col += (M * 0.3 + night * 0.4 + L * E * 1.1) * a * exp(-z * 0.06);
+  }
+  // now and then a big crystal close by, turning slowly as it falls, flashing as a face turns to the light
+  {
+    float z = 1.6, s = 0.34;
+    vec2 w = vec2(p.x, p.y - SN_Y0) * z;
+    vec2 g = (w + vec2(t * (0.05 + 0.08 * gust), t * 0.22 + uATime * 0.15)) / s;
+    float row = floor(g.y);
+    g.x += 0.25 * sin(t * (0.4 + 0.3 * fract(row * 0.618034)) + row * 2.4);
+    vec2 id = floor(g), f = fract(g) - 0.5;
+    float h = hash21(id + vec2(57.0, 3.0));
+    if (h > 0.9){
+      vec2 c = (vec2(hash21(id + vec2(5.0, 41.0)), hash21(id + vec2(23.0, 2.0))) - 0.5) * 0.4;
+      float Rs = (0.016 + 0.01 * fract(h * 13.7)) / z;
+      float spin = t * (fract(dot(id, vec2(0.618034, 0.381966))) - 0.5) * 0.8 + h * 6.28;
+      vec2 q = rot(spin) * ((f - c) * s / z);
+      float m = snCrystal(q, Rs, px), glow = exp(-length(q) / Rs * 2.5) * 0.25;
+      vec3 fq = vec3(w, z), tl = SN_LAMP - fq;
+      float E = 1.0 / (dot(tl, tl) + 0.02) * snHood(fq);
+      col += (M * 0.25 + night * 0.4 + L * E * 1.2) * (m * (0.65 + 0.35 * pow(0.5 + 0.5 * sin(spin * 6.0), 4.0)) + glow) * smoothstep(0.91, 0.915, h);
+    }
+  }
+  // a painted look: the faint grain of brushwork, and a soft dark edge
+  return col * (0.98 + 0.04 * noise(p * vec2(16.0, 22.0))) * (1.0 - 0.25 * smoothstep(0.5, 1.1, length(p * vec2(0.75, 1.15))));
+}`,
+
+// Fog in the valleys at sunrise. Ridge behind ridge, the near ones forested, the far ones fading into the sky's own colour, which
+// is brighter towards the sun. The fog is thickest on the valley floor and thins with height, summed along each line of sight,
+// so it pools in the valleys and the ridges rise out of it; its top billows and drifts. Where the trees on the near ridges
+// break, the low sun's light streams through the haze towards us.
+fog: `
+const float FG_Y0 = 0.03, FG_CAM = 1.0;              // the horizon in the picture; our height above the valley floor
+vec2 fgSun(){ return vec2(uAspect * 0.17, 0.1); }
+vec3 fgSunCol(){ return pal(0.95) * 0.7 + vec3(0.35); }
+float fgShape(float x, float fi){                    // a ridge's line: sharp crests and rough shoulders, 0..1
+  float a = 1.0 - abs(noise(vec2(x * 0.35 + fi * 7.3, fi * 1.7)) * 2.0 - 1.0);
+  float b = 1.0 - abs(noise(vec2(x * 0.95 + fi * 3.1, fi * 4.9)) * 2.0 - 1.0);
+  return a * a * 0.6 + b * 0.3 + noise(vec2(x * 2.7, fi * 2.3)) * 0.1;
+}
+float fgZ(float fi){ return 1.5 * pow(1.7, fi); }    // how far off ridge i is (1.5 .. 21)
+float fgStand(float x, float fi){ return smoothstep(0.3, 0.55, noise(vec2(x * 1.3, fi * 5.0))); }   // where the forest is
+float fgGround(float px, float fi){                  // ridge i's line in the picture, its forest's canopy but no single trees
+  float z = fgZ(fi), x = px * z;
+  float ys = -0.21 + 0.06 * fi + (0.1 + 0.025 * fi) * fgShape(x * (1.4 / (1.0 + fi * 0.5)), fi);
+  if (fi < 2.5) ys += fgStand(x, fi) * 0.018 / z;
+  return ys;
+}
+// the firs standing up out of the canopy on a near ridge: how much of this pixel they cover, and how far inside one it is
+float fgTrees(vec2 p, float fi, float px, out float din){
+  float z = fgZ(fi), cw = 0.03, x = p.x * z, c0 = floor(x / cw), cov = 0.0;
+  din = 0.0;
+  for (int k = -1; k <= 1; k++){
+    float id = c0 + float(k), hr = hash21(vec2(id, fi)), hx = hash21(vec2(id, fi + 9.0));
+    float cx = (id + 0.5 + (hx - 0.5) * 0.7) * cw, st = fgStand(cx, fi);
+    if (hr < 0.15 || st < 0.05) continue;
+    float ht = cw * (1.4 + 2.2 * hr * hr) * st / z, sx = cx / z;
+    float base = fgGround(sx, fi) - 0.006 / z;
+    float v = (p.y - base) / ht;
+    if (v < 0.0 || v > 1.0) continue;
+    float tiers = 5.0 + floor(hx * 4.0), tr = fract(v * tiers + hr * 3.0);
+    float hw = ht * 0.26 * pow(1.0 - v, 0.85) * (0.62 + 0.38 * pow(1.0 - tr, 0.7));   // boughs in tiers, widest at each tier's foot
+    hw *= 0.85 + 0.3 * noise(vec2(p.y * z * 400.0, id * 3.0));                           // ragged with needles
+    float dx = abs(p.x - sx), a = smoothstep(hw + px * 0.6, hw - px * 0.6, dx);
+    if (a > cov){ cov = a; din = hw - dx; }
+  }
+  return cov;
+}
+float fgYs(float px, float fi){                      // ridge i's line, trees and all, roughly: what the sun's rays are blocked by
+  float z = fgZ(fi), x = px * z;
+  float ys = -0.21 + 0.06 * fi + (0.1 + 0.025 * fi) * fgShape(x * (1.4 / (1.0 + fi * 0.5)), fi);
+  if (fi < 2.5){                                     // the near ridges are forested: firs along the crest, in clumps, with gaps
+    float cw = 0.03, id = floor(x / cw), f = fract(x / cw) - 0.5;
+    float hr = hash21(vec2(id, fi)), stand = smoothstep(0.3, 0.55, noise(vec2(x * 1.3, fi * 5.0)));
+    float ht = cw * (1.3 + 1.6 * hr) * step(0.15, hr) * stand;
+    float sp = max(0.0, 1.0 - abs(f - (hr - 0.5) * 0.4) * (2.2 + 1.2 * noise(vec2(x * 160.0, fi))));   // ragged with boughs
+    ys += ht * pow(sp, 1.6) / z + stand * 0.006 / z * 3.0;
+  }
+  return ys;
+}
+vec3 fgSky(vec2 p){                                  // the sky, and the colour of the haze looking that way
+  vec2 sv = p - fgSun(); float sd = length(sv * vec2(1.0, 1.4));
+  vec3 col = mix(pal(0.62), pal(0.25), smoothstep(-0.1, 0.5, p.y));
+  return col + fgSunCol() * (exp(-sd * 5.0) * 0.45 + exp(-sd * 18.0) * 0.6);   // the glow round the sun, as haze scatters it forward
+}
+// the valley fog between za and zb along this line of sight: thick on the floor, thinning with height, its top billowing.
+// (It's looked up where the line of sight comes down to the fog, so its billows lie flat and recede, not hang in columns.)
+float fgFog(vec2 p, float za, float zb, float t){
+  float k = p.y - FG_Y0, H = 0.2;
+  float zs = k < -1e-3 ? clamp((0.15 - FG_CAM) / k, za, zb) : za;
+  float n = fbm(vec2(p.x * zs * 0.3 - t * 6.0, zs * 0.6 + t * 2.0));
+  float floorH = 0.12 + 0.6 * (n - 0.5) + 0.1 * uAudio.x;
+  float base = exp(-(FG_CAM - floorH) / H) * (0.5 + n);
+  float tau = abs(k) < 1e-4 ? base * (zb - za) : base * H / k * (exp(min(-k * za / H, 60.0)) - exp(min(-k * zb / H, 60.0)));
+  return 1.0 - exp(-tau * 2.2);
+}
+vec3 scene(vec2 uv, vec2 p){
+  float t = uTime * 0.01, px = uView.w / uRes.y;
+  vec2 sv = p - fgSun();
+  vec3 sky = fgSky(p);
+  vec3 fogc = pal(0.75) * 0.5 + vec3(0.32) + fgSunCol() * exp(-length(sv) * 3.0) * 0.5;   // the fog, lit by the sun, brightest towards it
+  vec3 col = sky + fgSunCol() * smoothstep(0.03 + px, 0.03, length(sv)) * 1.2;   // the sun, low and soft
+  // far to near: the fog in front of each ridge laid over it, then the next ridge over that, and last the fog this side of
+  // the nearest ridge. (Everything looked up once, in the loop: the compiler copies a function into every place it's
+  // called, and the copies took seconds to build.)
+  float zb = 60.0, fogA = 0.0;
+  for (int i = 5; i >= -1; i--){
+    float fi = float(i), z = i < 0 ? 0.0 : fgZ(fi);
+    fogA = fgFog(p, z, zb, t);
+    col = mix(col, fogc, fogA);
+    if (i < 0) break;
+    zb = z;
+    // its line here; its slope over a pixel either side; then how far below the line we are, square to it (so steep crests
+    // are smooth too); and its slope over a wider span, for the light on its face (which spreads further down it)
+    float ys = 0.0, sl = 0.0, sw = 0.0, dd = 0.0, e = px, ga = 0.0;
+    for (int k = 0; k < 5; k++){
+      float o = k == 0 ? 0.0 : (k == 1 || k == 3 ? e : -e);
+      float g = fgGround(p.x + o, fi);
+      if (k == 0) ys = g;
+      else if (k == 1 || k == 3) ga = g;
+      else if (k == 2){
+        sl = (ga - g) / (2.0 * e);
+        dd = (ys - p.y) / sqrt(1.0 + sl * sl);
+        e = px + max(dd, 0.0) * 0.6;
+      } else sw = (ga - g) / (2.0 * e);
+    }
+    float cov = smoothstep(-px * 0.6, px * 0.6, dd), din = dd;
+    if (fi < 2.5){
+      float tdin, tc = fgTrees(p, fi, px, tdin);
+      if (tc > cov){ cov = tc; din = tdin; }
+    }
+    if (cov <= 0.0) continue;
+    float near = 1.0 - fi / 5.0, x = p.x * z;
+    float face = exp(-max(dd, 0.0) * 9.0);           // the slope's light near the crest, spreading and fading down the face
+    vec3 rc = mix(pal(0.3), pal(0.1) * 0.7, near) * (0.85 + clamp(-sw * 0.5, -0.25, 0.3) * face);
+    rc *= 0.9 + 0.2 * noise(vec2(x * 2.0, p.y * z * 5.0));   // gullies and spurs down the face
+    if (fi < 2.5) rc *= 0.8 + 0.25 * noise(vec2(x * 45.0, p.y * z * 45.0)) * smoothstep(px * 3.0, px * 8.0, max(dd, 0.0)) + 0.1 * smoothstep(px * 8.0, px * 3.0, max(dd, 0.0));
+    rc += fgSunCol() * exp(-max(din, 0.0) / px * 0.35) * exp(-length(sv) * 2.5) * 0.35 * (1.0 - near * 0.3);   // backlit: the sun catching every edge
+    rc = mix(rc, sky, 1.0 - exp(-z * 0.075));        // far off, the air's own colour
+    col = mix(col, rc, cov);
+  }
+  // shafts of sunlight through the trees on the near ridges, out through the haze towards us
+  float lit = 0.0, j0 = hash21(p * 517.0 + fract(uTime));
+  for (int j = 0; j < 16; j++){
+    vec2 q = mix(p, fgSun(), (float(j) + j0) / 16.0);
+    float open = 1.0;
+    for (int i = 0; i < 3; i++) open *= step(fgYs(q.x, float(i)), q.y);   // (a loop: see the ridges above)
+    lit += open;
+  }
+  float rays = lit / 16.0;
+  col += fgSunCol() * rays * exp(-length(sv) * 2.2) * 0.35 * (0.5 + 0.7 * fogA) * (1.0 + 0.6 * uAudio.y);
+  return col + pal(0.85) * beatRings(p, fgSun(), 0.5) * 0.12;
+}`,
 };
 // Roulette's and Hold'em's rooms are the Blackjack table's: the same lamp over a different table (renderer/roulette.js, renderer/poker.js)
-SCENE_SRC.roulette = SCENE_SRC.poker = SCENE_SRC.sketch = SCENE_SRC.pachinko = SCENE_SRC.crane = SCENE_SRC.slots = SCENE_SRC.blackjack;       // (Sketch & Guess too: its drawing board under the same lamp)
+SCENE_SRC.roulette = SCENE_SRC.poker = SCENE_SRC.sketch = SCENE_SRC.pachinko = SCENE_SRC.crane = SCENE_SRC.slots = SCENE_SRC.blackjack;
+SCENE_SRC.pusher = SCENE_SRC.stacker = SCENE_SRC.scratch = SCENE_SRC.derby = SCENE_SRC.mines = SCENE_SRC.blackjack;       // (1.14.0's games, under the same lamp)       // (Sketch & Guess too: its drawing board under the same lamp)

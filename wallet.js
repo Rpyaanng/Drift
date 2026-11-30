@@ -10,7 +10,7 @@
 // table is out at all of them for the wait, and back in with fresh chips at all of them. Computer players aren't the
 // wallet's (owns says no): their chips stay their own.
 function createWallet(opts = {}) {
-  const start = opts.start || 500;
+  const start = opts.start || 1000;
   const owns = opts.owns || (() => true);
   const all = new Map();       // id -> { chips, outUntil }
   let rev = 0;

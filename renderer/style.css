@@ -1,4 +1,21 @@
-:root { --accent: #22c08a; --hi: #b58cff; --ink: rgba(255,255,255,.92); --dim: rgba(255,255,255,.55); --line: rgba(255,255,255,.09); }
+:root { --accent: #22c08a; --hi: #b58cff; --ink: rgba(255,255,255,.92); --dim: rgba(255,255,255,.55); --line: rgba(255,255,255,.09);
+  /* Motion, one set for the whole app, kept quick: it should follow a click, never make it wait. --ease starts briskly and settles
+     without a long crawl at the end; a hover or press answers in --t-quick, a menu or popup appears in --t-pop, and the panel
+     slides and fades in --t-move. The panel's page grows and shrinks to fit in panel-motion.js, at a pace set by how far it goes,
+     between its own bounds there (110 to 200 ms). */
+  --ease: cubic-bezier(.25, .8, .25, 1); --t-quick: .15s; --t-pop: .16s; --t-move: .32s;
+  /* Sizes. The panel's pages keep to a band, so going from tab to tab it changes a little but never swings. --page-h is the
+     middle of it (inside the page's padding): the Hub's chat is that tall, and Settings at least that. A short page is filled out
+     to --page-shrink below it, so it doesn't leave the panel a sliver; a long one grows to --page-grow above it, then scrolls
+     (Settings → Keys does). A menu or popup scrolls past --pop-max-h. */
+  --page-h: min(46vh, 440px); --page-shrink: 60px; --page-grow: 100px; --page-pad: 24px;       /* (--page-pad: #content's padding, top and bottom) */
+  --page-min-h: calc(var(--page-h) - var(--page-shrink) + var(--page-pad)); --page-max-h: calc(var(--page-h) + var(--page-grow) + var(--page-pad));
+  --pop-max-h: min(70vh, 520px); }
+/* every menu and popup comes in the same way: a short fade, a few pixels' travel and a slight growth from where it opens
+   (--pop-y: up from below for one that opens above its button, the default; a negative value for one that drops down) */
+@keyframes popIn { from { opacity: 0; transform: translateY(var(--pop-y, 4px)) scale(.97); } }
+@keyframes fadeIn { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { :root { --t-quick: 0s; --t-pop: 0s; --t-move: 0s; } }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: var(--ink);
   font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; user-select: none; -webkit-font-smoothing: antialiased; }
@@ -216,11 +233,34 @@ canvas#vbg { position: absolute; display: none; transform: scale(1.12); }       
 #clockFace .rule i { position: absolute; inset: 0; background: var(--accent); transform-origin: left; transform: scaleX(0); box-shadow: 0 0 10px var(--accent), 0 0 2px var(--accent); }
 #clockFace .date { padding-left: .34em; font: 400 clamp(10px, 1.45vh, 17px)/1 "Segoe UI Variable Text", "Segoe UI", system-ui; letter-spacing: .34em; text-transform: uppercase; color: rgba(255,255,255,.6); }
 @keyframes clockPulse { 0%, 100% { opacity: .9; } 50% { opacity: .3; } }
+#clockFace.still .hm b { animation: none; opacity: .6; }       /* media playing: nothing that moves each frame (app.js tickOverlays) */
+/* the clock's Customise options (app.js: p-* where, s-* size, nodate): --ck scales its type */
+#clockFace { --ck: 1; }
+#clockFace.s-s { --ck: .68; }
+#clockFace.s-l { --ck: 1.4; }
+#clockFace .time { font-size: calc(clamp(56px, 11vh, 150px) * var(--ck)); }
+#clockFace .ap { font-size: calc(clamp(11px, 1.5vh, 18px) * max(var(--ck), .85)); }
+#clockFace .date { font-size: calc(clamp(10px, 1.45vh, 17px) * max(var(--ck), .85)); }
+#clockFace .rule { width: calc(clamp(120px, 18vh, 240px) * var(--ck)); }
+#clockFace.nodate .date { display: none; }
+#clockFace.p-bottom { top: auto; bottom: 9vh; }
+#clockFace.p-tl, #clockFace.p-tr { top: 5vh; }
+#clockFace.p-br { top: auto; bottom: 5vh; }
+#clockFace.p-tl { left: 5vh; right: auto; align-items: flex-start; }
+#clockFace.p-tr, #clockFace.p-br { left: auto; right: 5vh; align-items: flex-end; }
+#clockFace.p-tr .ap, #clockFace.p-br .ap { left: auto; right: 100%; margin: 0 .5em 0 0; }       /* (AM/PM to the left: the edge is on the right) */
+#clockFace.p-tl .date { padding-left: 0; }
 #breath { position: fixed; left: 50%; top: 50%; width: 34vh; height: 34vh; margin: -17vh 0 0 -17vh; display: grid; place-items: center; opacity: 0; transition: opacity 1.2s; pointer-events: none; }
 #breath.on { opacity: 1; }
 #breath .ring { position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.55); background: radial-gradient(circle, rgba(255,255,255,.10), rgba(255,255,255,.02) 70%);
-  box-shadow: 0 0 60px rgba(255,255,255,.12); transform: scale(.45); }
+  box-shadow: 0 0 60px rgba(255,255,255,.12); transform: scale(.45); will-change: transform; }   /* (its own layer: scaling it doesn't paint the glow again) */
 #breath span { position: relative; font: 300 2.2vh/1 "Segoe UI Variable Display", system-ui; letter-spacing: .32em; text-transform: uppercase; color: rgba(255,255,255,.8); padding-left: .32em; }
+/* the breathing guide's Customise options (app.js: s-* size, nowords) */
+#breath { --bk: 1; width: calc(34vh * var(--bk)); height: calc(34vh * var(--bk)); margin: calc(-17vh * var(--bk)) 0 0 calc(-17vh * var(--bk)); }
+#breath.s-s { --bk: .7; }
+#breath.s-l { --bk: 1.4; }
+#breath span { font-size: calc(2.2vh * max(var(--bk), .85)); }
+#breath.nowords span { display: none; }
 /* a web page watched together fills this screen, under the panel; the strip along the bottom edge is still ours, so the mouse can call the panel up */
 webview.web { position: fixed; inset: 0; background: #000; visibility: hidden; box-shadow: 0 0 0 100vmax #000; }       /* (the shadow: black bars round a page shrunk to fit) */
 webview.web.on { visibility: visible; }       /* the tab in front */
@@ -316,7 +356,7 @@ body.idle .bcTile.live:not(:hover) .bcTFoot { opacity: 0; }
 #bcBar .bcWho { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw; }
 #bcBar .bcVol { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
 #bcBar .bcVol input { width: 90px; accent-color: var(--accent); }
-.bcBtn { all: unset; cursor: pointer; padding: 5px 12px; border-radius: 999px; font-size: 12px; color: var(--ink); background: rgba(255,255,255,.08); border: 1px solid var(--line); white-space: nowrap; transition: background .2s, border-color .2s; }
+.bcBtn { all: unset; cursor: pointer; padding: 5px 12px; border-radius: 999px; font-size: 12px; color: var(--ink); background: rgba(255,255,255,.08); border: 1px solid var(--line); white-space: nowrap; transition: background var(--t-quick), border-color var(--t-quick); }
 .bcBtn:hover { background: rgba(255,255,255,.16); }
 .bcBtn.ico { display: inline-flex; align-items: center; gap: 5px; padding-left: 9px; }
 .bcBtn.ico svg { width: 14px; height: 14px; flex: none; }
@@ -384,12 +424,12 @@ body.surfing #surfBar { display: flex; }
 @keyframes sbSpin { to { transform: rotate(360deg); } }
 #surfBar .sbTab .sbTitle { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; -webkit-mask: linear-gradient(to right, #000 calc(100% - 18px), transparent); }
 #surfBar .sbTab .sbAud { flex: none; width: 15px; height: 15px; color: var(--dim); }
-#surfBar .sbTab i { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; color: var(--dim); transition: background .15s, color .15s; }
+#surfBar .sbTab i { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; color: var(--dim); transition: background var(--t-quick), color var(--t-quick); }
 #surfBar .sbTab i svg { width: 10px; height: 10px; }
 #surfBar .sbTab i:hover { background: rgba(255,255,255,.14); color: var(--ink); }
 @container (max-width: 66px) { #surfBar .sbTab .sbTitle, #surfBar .sbTab .sbAud { display: none; } }       /* (its content box: the tab less its padding) */
 @container (max-width: 40px) { #surfBar .sbTab:not(.active) i { display: none; } }
-#surfBar .sbAdd { flex: none; width: 30px; height: 30px; margin: 0 0 2px 6px; border-radius: 50%; display: grid; place-items: center; color: var(--dim); transition: background .15s, color .15s; }
+#surfBar .sbAdd { flex: none; width: 30px; height: 30px; margin: 0 0 2px 6px; border-radius: 50%; display: grid; place-items: center; color: var(--dim); transition: background var(--t-quick), color var(--t-quick); }
 #surfBar .sbAdd:hover { background: rgba(255,255,255,.08); color: var(--ink); }
 #surfBar .sbAdd svg { width: 16px; height: 16px; }
 
@@ -474,6 +514,87 @@ body.surfing #surfBar { display: flex; }
 #surfBar.t-min .sbOmni.pretty:not(:focus-within) .sbUrlView { position: static; -webkit-mask: none; color: var(--ink); font-weight: 600; }
 #surfBar.t-min .sbOmni.pretty:not(:focus-within) .sbPath { display: none; }
 #surfBar.t-min .sbOmni.pretty:not(:focus-within) #sbUrl { position: absolute; inset: 0; opacity: 0; }
+
+/* -- in the address box: the zoom (while it isn't 100%) and the bookmark star (app.js syncSurfBar) -- */
+#surfBar .sbIn { flex: none; height: 26px; min-width: 26px; border-radius: 13px; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 0 5px; color: var(--dim); transition: background var(--t-quick), color var(--t-quick); }
+#surfBar .sbIn:last-child { margin-right: -8px; }
+#surfBar .sbIn:hover { background: rgba(255,255,255,.1); color: var(--ink); }
+#surfBar .sbIn svg { width: 16px; height: 16px; }
+#surfBar .sbZoom { padding: 0 9px 0 6px; font-size: 12px; font-variant-numeric: tabular-nums; background: rgba(255,255,255,.06); }
+#surfBar #sbStar.lit { color: var(--accent); }
+#surfBar #sbStar.lit svg { fill: currentColor; }
+/* -- the downloads button: a ring of how far along, a dot for one finished and not yet looked at -- */
+#surfBar .sbDl { position: relative; }
+#surfBar .sbDl .sbRing { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); opacity: 0; pointer-events: none; fill: none; stroke-width: 2.2; transition: opacity .3s; }
+#surfBar .sbRing circle { stroke: color-mix(in srgb, var(--accent) 22%, transparent); }
+#surfBar .sbRing .v { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: calc(100 - var(--p, 0)); transition: stroke-dashoffset .6s; transform-box: fill-box; transform-origin: center; }
+#surfBar .sbDl.going { color: var(--accent); }
+#surfBar .sbDl.going .sbRing { opacity: 1; }
+#surfBar .sbDl.unknown .sbRing .v { stroke-dasharray: 22 78; stroke-dashoffset: 0; }
+#surfBar.show .sbDl.unknown .sbRing .v { animation: sbSpin 1s linear infinite; }
+#surfBar .sbDot { position: absolute; right: 5px; top: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px rgba(14,16,22,.9); display: none; }
+#surfBar .sbDl.done .sbDot { display: block; }
+#surfBar .sbDl.lit { background: rgba(255,255,255,.1); }
+/* -- what drops down from the bar: the address box's suggestions and the downloads list -- */
+#surfBar .sbSuggest, #surfBar .sbDlPop { position: absolute; top: calc(100% + 6px); z-index: 2; box-sizing: border-box; border-radius: 14px; background: rgba(16,18,25,.97); backdrop-filter: blur(24px) saturate(150%);
+  box-shadow: 0 0 0 1px rgba(255,255,255,.09), 0 20px 50px -8px rgba(0,0,0,.7); color: var(--ink); font-size: 13px; }
+#surfBar .sbSuggest { padding: 6px; }
+#surfBar .sgRow { display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 12px; border-radius: 9px; cursor: pointer; min-width: 0; }
+#surfBar .sgRow.on { background: rgba(255,255,255,.08); }
+#surfBar .sgIco { flex: none; display: grid; color: var(--dim); }
+#surfBar .sgIco svg { width: 16px; height: 16px; }
+#surfBar .sgRow b { flex: 0 1 auto; max-width: 62%; font-weight: 400; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#surfBar .sgRow em { flex: 1 1 0; min-width: 0; font-style: normal; font-size: 12.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#surfBar .sgRow em::before { content: '–  '; }
+#surfBar .sgRow:first-child em { color: var(--accent); }
+#surfBar .sbDlPop { right: 8px; width: 380px; max-width: calc(100% - 16px); overflow: hidden; }
+#surfBar .dpHead { display: flex; align-items: center; justify-content: space-between; padding: 10px 8px 4px 16px; }
+#surfBar .dpHead button, #surfBar .dpBtns button { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: var(--dim); transition: background var(--t-quick), color var(--t-quick); }
+#surfBar .dpHead button:hover, #surfBar .dpBtns button:hover { background: rgba(255,255,255,.1); color: var(--ink); }
+#surfBar .dpHead svg, #surfBar .dpBtns svg { width: 16px; height: 16px; }
+#surfBar .dpList { max-height: calc(var(--pop-max-h) - 120px);       /* (the whole popup within --pop-max-h: 120px is its head and foot) */ overflow-y: auto; padding: 0 6px; }
+#surfBar .dpItem { display: flex; align-items: center; gap: 12px; padding: 8px 6px 8px 10px; border-radius: 10px; }
+#surfBar .dpItem:hover { background: rgba(255,255,255,.06); }
+#surfBar .dpItem.ok { cursor: pointer; }
+#surfBar .dpIco { flex: none; width: 30px; height: 36px; box-sizing: border-box; border-radius: 5px; display: grid; place-items: end center; padding-bottom: 5px; font: 700 8.5px/1 "Segoe UI", system-ui; letter-spacing: .02em; color: #fff;
+  background: linear-gradient(160deg, hsl(var(--h, 200) 32% 34%), hsl(var(--h, 200) 26% 20%)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
+#surfBar .dpMid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+#surfBar .dpMid b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#surfBar .dpMid small { font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+#surfBar .dpItem.bad b { color: var(--dim); text-decoration: line-through; }
+#surfBar .dpItem.bad small { color: #ff9a9a; }
+#surfBar .dpBar { display: block; height: 3px; margin-top: 3px; border-radius: 2px; background: rgba(255,255,255,.1); overflow: hidden; position: relative; }
+#surfBar .dpBar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width .6s; }
+#surfBar .dpBar.paused i { background: var(--dim); }
+#surfBar .dpBar.unknown i { position: absolute; top: 0; width: 30% !important; animation: sbProg 1.2s ease-in-out infinite; }
+#surfBar .dpBtns { flex: none; display: flex; gap: 2px; }
+#surfBar .dpAll { display: flex; justify-content: space-between; align-items: center; width: 100%; box-sizing: border-box; margin-top: 6px; padding: 12px 16px; border-top: 1px solid rgba(255,255,255,.08); }
+#surfBar .dpAll:hover { background: rgba(255,255,255,.05); }
+#surfBar .dpAll kbd { font: 11.5px/1 inherit; color: var(--dim); }
+#surfBar.t-day .sbSuggest, #surfBar.t-day .sbDlPop { background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.1), 0 20px 50px -8px rgba(0,0,0,.35); }
+#surfBar.t-day .sgRow.on, #surfBar.t-day .dpItem:hover, #surfBar.t-day .dpAll:hover, #surfBar.t-day .sbIn:hover, #surfBar.t-day .dpHead button:hover, #surfBar.t-day .dpBtns button:hover, #surfBar.t-day .sbDl.lit { background: rgba(0,0,0,.06); }
+#surfBar.t-day .dpAll { border-top-color: rgba(0,0,0,.08); }
+#surfBar.t-day .sbZoom { background: rgba(0,0,0,.05); }
+#surfBar.t-day #sbStar.lit, #surfBar.t-day .sbDl.going, #surfBar.t-day .sgRow:first-child em { color: #15946b; }
+#surfBar.t-day .dpBar { background: rgba(0,0,0,.08); }
+#surfBar.t-graphite .sbSuggest, #surfBar.t-graphite .sbDlPop { background: #292a2d; backdrop-filter: none; }
+
+/* -- Ctrl+F: the find box (app.js openFind). Under the bar while it's down, at the top while it's away -- */
+#sbFind { position: fixed; top: 104px; right: max(24px, calc((100vw - 1280px) / 2 + 12px)); z-index: 6; display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 6px 0 14px; box-sizing: border-box;
+  border-radius: 12px; background: rgba(16,18,25,.96); backdrop-filter: blur(24px); box-shadow: 0 0 0 1px rgba(255,255,255,.1), 0 16px 40px -8px rgba(0,0,0,.6);
+  font: 13px/1 "Segoe UI Variable Text", "Segoe UI", system-ui; color: var(--ink); transition: top .3s cubic-bezier(.22, 1, .36, 1); }
+#surfBar:not(.show) ~ #sbFind { top: 12px; }
+#sbFind[hidden], body:not(.surfing) #sbFind { display: none; }
+#sbFindQ { width: 220px; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
+#sbFind.none #sbFindQ { color: #ff9a9a; }
+#sbFindN { min-width: 46px; text-align: right; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+#sbFind > i { width: 1px; height: 22px; margin: 0 6px; background: rgba(255,255,255,.12); }
+#sbFind button { all: unset; box-sizing: border-box; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; color: var(--dim); transition: background var(--t-quick), color var(--t-quick); }
+#sbFind button:hover { background: rgba(255,255,255,.1); color: var(--ink); }
+#sbFind button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#sbFind button svg { width: 16px; height: 16px; }
+body.windowed.surfing #sbFind, body.windowed.surfing #surfBar:not(.show) ~ #sbFind { top: calc(2 * var(--wbRow) + 8px); }
+@media (prefers-reduced-motion: reduce) { #surfBar.show .sbDl.unknown .sbRing .v, #surfBar .dpBar.unknown i { animation-duration: 3s; } }
 #mShare:empty { display: none; }
 #panel.notab #content { display: none !important; }       /* Surf: the browser is the page, nothing to open in the panel */
 body.web #algo, body.web #clockFace, body.web #breath { display: none; }
@@ -526,11 +647,15 @@ body:has(#confirm.on) { cursor: auto; }
 
 /* ---------- panel ---------- */
 #panel { position: fixed; z-index: 22; left: 50%; bottom: 28px; width: min(1040px, 94vw); transform: translate(-50%, 16px); opacity: 0; pointer-events: none;
-  transition: opacity .35s ease, transform .35s ease; background: rgba(11,13,19,.66); backdrop-filter: blur(30px) saturate(150%);
+  transition: opacity var(--t-move) var(--ease), transform var(--t-move) var(--ease); background: rgba(11,13,19,.66); backdrop-filter: blur(30px) saturate(150%);
   border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 24px 80px rgba(0,0,0,.5); }
 #panel.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
-#content { display: none; padding: 18px 20px 6px; max-height: min(64vh, 620px); overflow-y: auto; border-bottom: 1px solid var(--line); }
-#panel.open #content { display: block; }
+/* the page sits in a clip that panel-motion.js eases from one height to the next (opening, closing, another tab or view); the
+   rule under it is the clip's, so it stays at the panel's edge while the page inside changes */
+#contentClip { overflow: clip; }
+#panel.open #contentClip, #contentClip[data-shut] { border-bottom: 1px solid var(--line); }
+#content { display: none; padding: 18px 20px 6px; min-height: var(--page-min-h); max-height: var(--page-max-h); overflow-y: auto; }
+#panel.open #content, #contentClip[data-shut] #content { display: block; }       /* (data-shut: kept up while it closes) */
 #content section { display: none; }
 #content section.active { display: block; }
 #content::-webkit-scrollbar { width: 8px; }
@@ -560,6 +685,7 @@ label output, label .o { float: right; color: var(--ink); font-variant-numeric: 
 #tiles h3.sub { margin: 14px 0 10px; }
 .tile { position: relative; aspect-ratio: 16/9; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: #0c0f16 center/cover; cursor: pointer;
   transition: transform .2s, border-color .2s, box-shadow .2s; padding: 0; color: var(--ink); font: inherit; }
+.tile > canvas.thumb, #slTable .slPic > canvas.thumb { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }       /* (a scene's picture: app.js paintScenePic. First in its tile, so the name and marks over it come after) */
 .tile:hover { transform: translateY(-2px); border-color: rgba(255,255,255,.3); }
 .tile.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent), 0 6px 24px rgba(0,0,0,.4); }
 .tile span { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 8px 6px; font-size: 11.5px; text-align: left; background: linear-gradient(transparent, rgba(0,0,0,.72)); }
@@ -591,10 +717,10 @@ label output, label .o { float: right; color: var(--ink); font-variant-numeric: 
 
 /* controls */
 .seg { display: inline-flex; background: rgba(255,255,255,.06); border-radius: 10px; padding: 3px; }
-.seg button, .tabs button { all: unset; cursor: pointer; padding: 6px 14px; border-radius: 8px; color: var(--dim); font-size: 12.5px; transition: background .2s, color .2s; }
+.seg button, .tabs button { all: unset; cursor: pointer; padding: 6px 14px; border-radius: 8px; color: var(--dim); font-size: 12.5px; transition: background var(--t-quick), color var(--t-quick); }
 .seg button:hover, .tabs button:hover { color: var(--ink); }
 .seg button.active { background: rgba(255,255,255,.14); color: var(--ink); }
-.btn { all: unset; cursor: pointer; padding: 7px 14px; border-radius: 9px; background: rgba(255,255,255,.1); color: var(--ink); font-size: 12.5px; transition: background .2s; }
+.btn { all: unset; cursor: pointer; padding: 7px 14px; border-radius: 9px; background: rgba(255,255,255,.1); color: var(--ink); font-size: 12.5px; transition: background var(--t-quick); }
 .btn:hover { background: rgba(255,255,255,.18); }
 .btn.ghost { background: transparent; border: 1px solid var(--line); color: var(--dim); }
 .btn.ghost:hover { color: var(--ink); border-color: rgba(255,255,255,.3); }
@@ -608,7 +734,7 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 14px; height:
 .chk { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); font-size: 12.5px; cursor: pointer; position: relative; white-space: nowrap; }
 .chk input { position: absolute; opacity: 0; width: 0; height: 0; margin: 0; pointer-events: none; }
 .chk input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
-.chk i { width: 30px; height: 17px; border-radius: 9px; background: rgba(255,255,255,.16); position: relative; transition: background .2s; flex: none; }
+.chk i { width: 30px; height: 17px; border-radius: 9px; background: rgba(255,255,255,.16); position: relative; transition: background var(--t-quick); flex: none; }
 .chk i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff; transition: transform .2s; }
 .chk input:checked + i { background: var(--accent); }
 .chk input:checked + i::after { transform: translateX(13px); }
@@ -628,7 +754,7 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 14px; height:
 .preset.off.active b { color: var(--ink); }
 .grid5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 20px; }
 @media (max-width: 760px) { #presets, .grid5 { grid-template-columns: 1fr 1fr; gap: 8px; } }
-.preset { all: unset; cursor: pointer; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255,255,255,.04); transition: background .2s, border-color .2s; }
+.preset { all: unset; cursor: pointer; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255,255,255,.04); transition: background var(--t-quick), border-color var(--t-quick); }
 .preset:hover { background: rgba(255,255,255,.09); }
 .preset.active { border-color: var(--accent); background: rgba(255,255,255,.1); }
 .preset b { display: block; font-weight: 600; font-size: 13px; margin-bottom: 2px; }
@@ -645,8 +771,7 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 14px; height:
 /* the volume mixer: opens above the speaker, one row per sound, as Windows' own does */
 #mixer { display: none; position: fixed; left: 0; top: 0; width: 320px; padding: 16px 16px 10px; box-sizing: border-box; z-index: 32;       /* placed over the speaker by app.js */
   background: rgba(11,13,19,.82); backdrop-filter: blur(30px) saturate(150%); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 24px 80px rgba(0,0,0,.5); }       /* the panel's glass, a little denser: it often sits over a playing video */
-#mixer.open { display: block; animation: mixIn .18s ease; }
-@keyframes mixIn { from { opacity: 0; transform: translateY(6px); } }
+#mixer.open { display: block; }       /* (it comes in as every popup does: "Menus and popups", at the end) */
 #mixer .mixHead { margin: 2px 2px 14px; }
 .mixRow { display: flex; align-items: center; gap: 12px; padding: 10px 13px 10px 11px; border-top: 1px solid var(--line); }       /* in line with the Drift card's insides */
 .mixRow.master { margin-bottom: 6px; padding: 12px 12px 12px 10px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.035); }       /* an option card, as in Settings */
@@ -657,7 +782,7 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 14px; height:
 .mixTop em { flex: 1; min-width: 0; font-style: normal; font-size: 11.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mixTop output { margin-left: auto; font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
 .mixIco { all: unset; flex: none; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; color: var(--ink); cursor: pointer; position: relative;
-  background: rgba(255,255,255,.06); transition: background .2s, color .2s; }
+  background: rgba(255,255,255,.06); transition: background var(--t-quick), color var(--t-quick); }
 .mixIco:hover { background: rgba(255,255,255,.14); }
 .mixIco:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .mixIco:disabled { cursor: default; }
@@ -694,7 +819,7 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 14px; height:
 .quick { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .quick .sep { width: 1px; height: 18px; background: var(--line); margin: 0 6px; }
 #barClock { font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--ink); opacity: .8; white-space: nowrap; padding: 0 4px; cursor: default; }
-.icon { all: unset; cursor: pointer; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--ink); font-size: 15px; transition: background .2s; }
+.icon { all: unset; cursor: pointer; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--ink); font-size: 15px; transition: background var(--t-quick); }
 .icon:hover { background: rgba(255,255,255,.12); }
 .icon:disabled { opacity: .3; cursor: default; background: none; }
 .icon.exit { color: var(--dim); font-size: 13px; }
@@ -862,7 +987,54 @@ input.num { width: 46px; text-align: center; padding: 6px 4px; }
 #modeRow { margin-top: 4px; }
 #modeRow .seg { flex: none; }
 .monNote { margin: 8px 0 10px; }
-[data-tab="settings"] .cols { align-items: start; grid-template-columns: 1fr 1fr; gap: 14px; }
+/* Settings: a bar of categories on the left, one category at a time on the right (app.js "Settings categories"). The height is
+   held, so the panel's top edge stays put as you move between categories */
+.setWrap { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 28px; min-height: var(--page-h); }
+.setNav { position: sticky; top: 0; align-self: start; display: flex; flex-direction: column; gap: 2px; padding-right: 18px; border-right: 1px solid var(--line); }
+.setNav button { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 11px; width: 100%; padding: 8px 10px; border-radius: 9px; cursor: pointer;
+  color: var(--dim); font: 500 13px/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui; }
+.setNav button > svg:first-child { flex: none; width: 17px; height: 17px; opacity: .8; }
+.setNav button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setNav button:hover { background: rgba(255,255,255,.06); color: var(--ink); }
+.setNav button:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: -2px; }
+.setNav button.on { background: rgba(255,255,255,.09); color: var(--ink); box-shadow: inset 3px 0 0 var(--accent); }
+.setNav button.on > svg:first-child { color: var(--accent); opacity: 1; }
+.setNav .updIcon { color: var(--accent); filter: drop-shadow(0 0 6px var(--accent)); }
+.setNav button[data-cat="reset"] { margin-top: 10px; }
+.setNav button[data-cat="reset"].on { box-shadow: inset 3px 0 0 #ff7a5a; }
+.setNav button[data-cat="reset"].on > svg:first-child { color: #ff9a80; }
+.finding .setNav button.none { opacity: .35; }       /* (while finding: the categories with nothing that matches) */
+.setPanes { min-width: 0; max-width: 660px; padding-bottom: 8px; }
+.setPane { display: none; }
+.setPane.on, .finding .setPane { display: block; }
+.setHead { margin: 2px 0 18px; }
+.setHead h2 { margin: 0; font: 600 20px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui; color: var(--ink); }
+.setHead p { margin: 6px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--dim); }
+.finding .setHead { margin: 6px 0 10px; }
+.finding .setHead h2 { font-size: 15px; }
+.finding .setHead p { display: none; }
+[data-tab="settings"] .setPane .optCard { padding: 18px 22px 8px; margin-bottom: 16px; }
+[data-tab="settings"] .setPane .optRow { padding: 14px 0; gap: 20px; }
+/* a category with one card: the pane's own heading names it, so the card's goes (back while finding, where cards from every category mix) */
+[data-tab="settings"]:not(.finding) .optCard.solo > h3:first-child { display: none; }
+[data-tab="settings"]:not(.finding) .optCard.solo > h3:first-child + * { border-top: 0; padding-top: 0; }
+@media (max-width: 760px) {
+  .setWrap { grid-template-columns: 1fr; gap: 14px; min-height: 0; }
+  .setNav { position: static; flex-direction: row; flex-wrap: wrap; gap: 4px; padding: 0 0 12px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .setNav .setFind { flex: 1 0 100%; }
+  .setNav button { width: auto; padding: 6px 10px; }
+  .setNav button[data-cat="reset"] { margin-top: 0; }
+  .setNav button.on { box-shadow: inset 0 -2px 0 var(--accent); }
+}
+/* Find a setting (app.js): rows and cards that don't match step out; the panel's own search box, as Media's */
+.setFind { display: flex; align-items: center; gap: 8px; max-width: 360px; margin: 0 0 12px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255,255,255,.05); color: var(--dim); }
+.setNav .setFind { max-width: none; margin: 0 0 10px; }
+.setFind:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, transparent); color: var(--ink); }
+.setFind svg { flex: none; width: 15px; height: 15px; }
+.setFind input { flex: 1; min-width: 0; margin: 0; padding: 8px 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; font-size: 13px; }
+.setNone { margin: 0 0 12px; }
+[data-tab="settings"] .findOut { display: none !important; }
+.optText em kbd { font: 600 10.5px/1.3 "Segoe UI", system-ui; padding: 0 5px; border-radius: 4px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.07); color: var(--ink); }
 [data-tab="settings"] .optRow select { width: min(240px, 50%); }
 [data-tab="settings"] .chk.optRow { display: flex; white-space: normal; margin: 0; font-size: inherit; }
 [data-tab="settings"] .optCard > h3.sub { margin: 4px 0 8px; }
@@ -872,12 +1044,33 @@ input.num { width: 46px; text-align: center; padding: 6px 4px; }
 .keyGrid span { display: flex; align-items: center; gap: 8px; }
 .keyGrid kbd { flex: none; min-width: 22px; box-sizing: border-box; text-align: center; padding: 2px 7px; border-radius: 6px; border: 1px solid rgba(255,255,255,.14); border-bottom-width: 2px;
   background: rgba(255,255,255,.07); color: var(--ink); font: 600 11px/1.4 "Segoe UI", system-ui; }
+/* Shortcuts: each changeable key is a button (app.js drawKeys); the one waiting for its new key glows */
+.keyHow { margin: 0 0 12px; }
+.keyBtn { flex: none; display: inline-flex; gap: 4px; padding: 0; margin: 0; border: 0; background: none; cursor: pointer; border-radius: 7px; }
+.keyBtn:hover kbd, .keyBtn:focus-visible kbd { border-color: color-mix(in srgb, var(--accent) 70%, transparent); color: #fff; }
+.keyBtn:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
+.keyBtn.want kbd { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 26%, transparent); color: #fff; animation: keyWant 1.2s ease-in-out infinite; }
+@keyframes keyWant { 50% { opacity: .55; } }
+/* Customise: a setting's own options, folded under its switch (app.js .moreBtn) */
+.moreBtn { flex: none; display: inline-flex; align-items: center; gap: 3px; margin: 0 4px 0 0; padding: 4px 6px 4px 9px; border: 1px solid transparent; border-radius: 7px; background: none;
+  color: var(--dim); font: inherit; font-size: 11.5px; cursor: pointer; }
+.moreBtn:hover, .moreBtn.on { color: var(--ink); border-color: var(--line); background: rgba(255,255,255,.05); }
+.moreBtn svg { width: 14px; height: 14px; transition: transform .2s; }
+.moreBtn.on svg { transform: rotate(180deg); }
+.optMore { margin: 0 0 10px 6px; padding: 2px 0 2px 14px; border-left: 2px solid color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.optMore.findOpen { display: block !important; }
+.optMore > .optRow:first-child { border-top: 0; }
+.optMore .optRow { padding: 8px 0; }
+#brCustomRow[hidden] { display: none; }       /* (.optRow's flex would show it) */
+.brSecs { display: flex; gap: 8px; }
+.brSecs label { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10.5px; color: var(--dim); letter-spacing: .04em; }
+.brSecs input { width: 48px; margin: 0; padding: 5px 4px; text-align: center; box-sizing: border-box; }
 .optCard.danger { border-color: rgba(255,110,70,.22); }
 .btn.ghost.dangerBtn:hover { color: #ffb6a3; border-color: rgba(255,110,70,.6); background: rgba(255,90,90,.12); }
 @media (max-width: 760px) { .keyGrid { grid-template-columns: 1fr; } }
 
 /* ---- Chat tab ---- */
-#chat { display: grid; grid-template-columns: 230px 1fr; gap: 18px; height: min(54vh, 520px); }
+#chat { display: grid; grid-template-columns: 230px 1fr; gap: 18px; height: var(--page-h); }       /* (one page height: style.css :root) */
 #chSide { overflow-y: auto; padding-right: 6px; border-right: 1px solid var(--line); }
 #chSide::-webkit-scrollbar, #chList::-webkit-scrollbar { width: 6px; }
 #chSide::-webkit-scrollbar-thumb, #chList::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 3px; }
@@ -1118,6 +1311,106 @@ input.num { width: 46px; text-align: center; padding: 6px 4px; }
 #chat.opts #shOptsBtn { color: var(--ink); border-color: var(--accent); }
 @media (max-width: 760px) { .optRow { flex-wrap: wrap; } .optRow:has(> select, > .seg) .optText { flex-basis: 100%; } #content [data-tab] .optRow select { width: 100%; } }
 #chat.carded #shHost .row, #chat.carded #shGuest .row, #chat.carded #shPeople { display: none; }
+/* The hub's look, which its host picks (chat.js drawBanner): a banner over the chat, and a style for the hub's side and chat.
+   The banner without a picture is the hub's colour; with one, a shade at the bottom keeps the name readable. */
+#chBanner, .chBannerLike { position: relative; flex: none; display: flex; align-items: flex-end; height: 92px; margin-bottom: 10px; padding: 12px 16px; box-sizing: border-box; border-radius: 12px; overflow: hidden;
+  background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 58%, #0b0d13), color-mix(in srgb, var(--accent) 16%, #0b0d13)) center / cover no-repeat; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+#chBanner[hidden] { display: none; }
+#chBanner.pic::before, .chBannerLike.pic::before { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, rgba(8,10,16,.78), rgba(8,10,16,.1) 75%); }
+.bnText { position: relative; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.bnText b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 21px/1.15 "Segoe UI Variable Display", "Segoe UI", system-ui; color: #fff; text-shadow: 0 1px 8px rgba(0,0,0,.45); }
+.bnText span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: rgba(255,255,255,.84); text-shadow: 0 1px 6px rgba(0,0,0,.5); }
+.bnText span:empty { display: none; }
+[data-look="neon"].chBannerLike, #chBanner[data-look="neon"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent), 0 0 22px -6px var(--accent); }
+[data-look="neon"] .bnText b { text-transform: uppercase; letter-spacing: .12em; text-shadow: 0 0 14px var(--accent), 0 0 2px var(--accent); }
+[data-look="cozy"].chBannerLike, #chBanner[data-look="cozy"] { border-radius: 20px; }
+[data-look="cozy"] .bnText b { font: 600 23px/1.15 Georgia, "Palatino Linotype", serif; }
+[data-look="cozy"] .bnText span { font-style: italic; }
+[data-look="arcade"].chBannerLike, #chBanner[data-look="arcade"] { border-radius: 2px; box-shadow: inset 0 0 0 2px var(--accent); }
+[data-look="arcade"] .bnText b { font: 700 18px/1.2 "Cascadia Mono", Consolas, ui-monospace, monospace; text-transform: uppercase; letter-spacing: .04em; }
+[data-look="arcade"] .bnText span { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; font-size: 11.5px; }
+[data-look="minimal"].chBannerLike:not(.pic), #chBanner[data-look="minimal"]:not(.pic) { background: transparent; border-bottom: 2px solid var(--accent); }
+[data-look="minimal"].chBannerLike, #chBanner[data-look="minimal"] { border-radius: 0; box-shadow: none; }
+[data-look="minimal"] .bnText b { font-weight: 300; font-size: 24px; }
+/* Neon: dark, glowing edges and big capitals */
+#chat[data-look="neon"] #chSide { border-right-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+#chat[data-look="neon"] .chHub.on, #chat[data-look="neon"] .chChan.on { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 2px 0 0 var(--accent), 0 0 14px -6px var(--accent); color: #fff; }
+#chat[data-look="neon"] #chHead b { text-transform: uppercase; letter-spacing: .1em; color: var(--accent); text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent); }
+#chat[data-look="neon"] #chSide h3.sub { color: var(--accent); }
+#chat[data-look="neon"] .chBy b { color: color-mix(in srgb, var(--accent) 65%, #fff); }
+#chat[data-look="neon"] #chCompose { border-color: color-mix(in srgb, var(--accent) 40%, transparent); box-shadow: 0 0 16px -8px var(--accent); }
+/* Cozy: rounded and warm, with a serif */
+#chat[data-look="cozy"] .chHub, #chat[data-look="cozy"] .chChan, #chat[data-look="cozy"] .chMsg { border-radius: 12px; }
+#chat[data-look="cozy"] .chHub.on, #chat[data-look="cozy"] .chChan.on { background: color-mix(in srgb, var(--accent) 16%, rgba(255,214,170,.06)); }
+#chat[data-look="cozy"] #chHead b, #chat[data-look="cozy"] .chHub b, #chat[data-look="cozy"] .chBy b { font-family: Georgia, "Palatino Linotype", serif; }
+#chat[data-look="cozy"] #chHead b { font-size: 15.5px; }
+#chat[data-look="cozy"] #chCompose { border-radius: 18px; background: rgba(255,226,196,.07); }
+/* Arcade: square corners, chunky borders, monospace */
+#chat[data-look="arcade"] .chHub, #chat[data-look="arcade"] .chChan, #chat[data-look="arcade"] .chMsg, #chat[data-look="arcade"] #chCompose, #chat[data-look="arcade"] .mini, #chat[data-look="arcade"] .liveCard { border-radius: 2px; }
+#chat[data-look="arcade"] .face { border-radius: 4px; }
+#chat[data-look="arcade"] .chHub.on, #chat[data-look="arcade"] .chChan.on { background: var(--accent); color: #0b0d13; }
+#chat[data-look="arcade"] .chHub.on em, #chat[data-look="arcade"] .chChan.on .badge { color: #0b0d13; }
+#chat[data-look="arcade"] #chHead b, #chat[data-look="arcade"] .chHub b, #chat[data-look="arcade"] .chChan, #chat[data-look="arcade"] .chBy b, #chat[data-look="arcade"] #chSide h3.sub { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; }
+#chat[data-look="arcade"] #chHead { border-bottom: 2px solid var(--accent); }
+#chat[data-look="arcade"] #chSide { border-right: 2px dashed var(--line); }
+#chat[data-look="arcade"] #chCompose { border-width: 2px; }
+/* Minimal: flat and thin, lines rather than fills */
+#chat[data-look="minimal"] .chHub.on, #chat[data-look="minimal"] .chChan.on, #chat[data-look="minimal"] .chHub:hover, #chat[data-look="minimal"] .chChan:hover { background: transparent; }
+#chat[data-look="minimal"] .chChan.on { box-shadow: inset 2px 0 0 var(--accent); }
+#chat[data-look="minimal"] .chHub.on b { color: var(--accent); }
+#chat[data-look="minimal"] #chHead b { font-weight: 400; font-size: 15px; }
+#chat[data-look="minimal"] #chCompose { background: transparent; border-width: 0 0 1px; border-radius: 0; }
+#chat[data-look="minimal"] .mini { background: transparent; }
+/* the host's editor for it, in the chat's place like Options */
+#hubLook { display: none; overflow-y: auto; min-width: 0; padding: 2px 6px 8px 2px; }
+#chat.look #hubLook { display: block; }
+#chat.look #chMain { display: none; }
+#hubLook::-webkit-scrollbar { width: 6px; }
+#hubLook::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 3px; }
+#hubLook .chBannerLike { margin-bottom: 8px; }
+.lkNote { margin: 0 0 12px; font-size: 11.5px; }
+.lkBtns { flex: none; display: flex; gap: 6px; }
+#hubLook .optRow input[type=search] { flex: none; width: 230px; margin: 0; }
+/* Drift's own banners, to pick from */
+.lkPresets { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; padding: 4px 0 14px; }
+.lkPreset { all: unset; cursor: pointer; position: relative; display: block; aspect-ratio: 4 / 1; border-radius: 8px; overflow: hidden; box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); }
+.lkPreset img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .25s; }
+.lkPreset:hover img { transform: scale(1.04); }
+.lkPreset span { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 8px 4px; font-size: 11px; font-weight: 600; color: #fff; background: linear-gradient(to top, rgba(8,10,16,.75), transparent); text-shadow: 0 1px 3px rgba(0,0,0,.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lkPreset.on { box-shadow: 0 0 0 2px #0e1016, 0 0 0 4px var(--accent); }
+.lkPreset.busy { cursor: progress; opacity: .6; }
+.lkPreset:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.lkStyles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; padding-bottom: 12px; }
+.lkStyle { all: unset; cursor: pointer; box-sizing: border-box; display: flex; flex-direction: column; gap: 3px; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255,255,255,.03); }
+.lkStyle:hover { background: rgba(255,255,255,.06); }
+.lkStyle.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.lkStyle b { font-size: 13px; font-weight: 600; color: var(--ink); }
+.lkStyle > span:last-child { font-size: 11px; line-height: 1.4; color: var(--dim); }
+.lkSwatch { display: flex; flex-direction: column; gap: 5px; height: 46px; margin-bottom: 5px; padding: 8px; box-sizing: border-box; border-radius: 7px; background: rgba(0,0,0,.28); }
+.lkSwatch i { display: block; height: 6px; border-radius: 3px; background: rgba(255,255,255,.18); }
+.lkSwatch i:first-child { width: 55%; background: var(--accent); }
+.lkSwatch i:nth-child(2) { width: 82%; }
+.lkSwatch i:nth-child(3) { width: 40%; }
+.lkStyle[data-look="neon"] .lkSwatch { background: #07060f; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.lkStyle[data-look="neon"] .lkSwatch i:first-child { box-shadow: 0 0 8px var(--accent); }
+.lkStyle[data-look="neon"] b { text-transform: uppercase; letter-spacing: .1em; font-size: 12px; }
+.lkStyle[data-look="cozy"] .lkSwatch { border-radius: 14px; background: rgba(70,42,22,.35); }
+.lkStyle[data-look="cozy"] .lkSwatch i:not(:first-child) { background: rgba(255,220,180,.26); }
+.lkStyle[data-look="cozy"] b { font-family: Georgia, "Palatino Linotype", serif; font-size: 14px; }
+.lkStyle[data-look="arcade"] .lkSwatch { border-radius: 0; box-shadow: inset 0 0 0 2px rgba(255,255,255,.2); }
+.lkStyle[data-look="arcade"] .lkSwatch i { height: 7px; border-radius: 0; }
+.lkStyle[data-look="arcade"] b { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; }
+.lkStyle[data-look="minimal"] .lkSwatch { background: transparent; box-shadow: inset 0 0 0 1px var(--line); justify-content: center; }
+.lkStyle[data-look="minimal"] .lkSwatch i { height: 2px; border-radius: 0; }
+.lkStyle[data-look="minimal"] b { font-weight: 400; }
+.lkColors { display: flex; flex-wrap: wrap; gap: 9px; padding: 2px 2px 12px; }
+.lkColor { all: unset; position: relative; cursor: pointer; flex: none; width: 28px; height: 28px; border-radius: 50%; box-sizing: border-box; background: var(--c); box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); }
+.lkColor.on { box-shadow: 0 0 0 2px #0e1016, 0 0 0 4px var(--ink); }
+.lkColor.own, .lkColor.any:not(.on) { background: conic-gradient(#22c08a, #3fa7ff, #8b7bff, #ff5fa2, #ff7a45, #f2c94c, #22c08a); }
+.lkColor.any:not(.on)::after { content: '+'; position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font: 700 15px/1 "Segoe UI", system-ui; text-shadow: 0 1px 3px rgba(0,0,0,.6); pointer-events: none; }
+.lkColor.any input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.lkStyle:focus-visible, .lkColor:focus-visible, .lkColor.any:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
+@media (max-width: 760px) { #hubLook .optRow input[type=search] { width: 100%; } #chBanner, .chBannerLike { height: 76px; } }
 /* faces: a picture, or an initial on the person's own colour */
 .face { --hue: 200; display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; overflow: hidden; box-sizing: border-box;
   background: hsl(var(--hue) 45% 38%); color: #fff; font: 600 13px/1 "Segoe UI", system-ui; user-select: none; }
@@ -1135,6 +1428,7 @@ input.num { width: 46px; text-align: center; padding: 6px 4px; }
 .chMe { display: flex; align-items: flex-start; gap: 16px; padding-bottom: 12px; }
 .chMeBody { flex: 1; min-width: 0; }
 .chMeBody label { margin: 0; }
+.chMeBody label.meStatusLbl { display: block; margin-top: 12px; }
 .chMeBtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 /* voice: the call in the side, locks, safety numbers, and the bar over the scenes */
 .vcWho { display: flex; align-items: center; gap: 7px; padding: 3px 8px; font-size: 12px; color: var(--ink); }
@@ -1184,14 +1478,29 @@ input.num { width: 46px; text-align: center; padding: 6px 4px; }
 #callBar .cbBtn[data-n]::after, #callBar .cbWatchBc::after { position: absolute; right: -4px; top: -4px; box-sizing: border-box; border-radius: 8px; border: 2px solid #12141b; background: #e5484d; }
 #callBar .cbBtn[data-n]::after { content: attr(data-n); min-width: 16px; height: 16px; padding: 0 3px; color: #fff; font: 700 9px/12px "Segoe UI", system-ui; text-align: center; }
 #callBar .cbWatchBc::after { content: ''; width: 11px; height: 11px; box-shadow: 0 0 8px #ff5a5f; }       /* someone's live: a red dot on Watch */
-.cbFly { position: absolute; left: calc(100% + 10px); top: -1px; min-width: 170px; max-width: 280px; box-sizing: border-box; padding: 10px 12px; border-radius: 14px; display: flex; flex-direction: column; gap: 5px;
-  background: rgba(14,16,23,.94); border: 1px solid var(--line); box-shadow: 0 16px 40px rgba(0,0,0,.5); backdrop-filter: blur(16px);
+.cbFly { position: absolute; left: calc(100% + 10px); top: -1px; min-width: 220px; max-width: 280px; box-sizing: border-box; padding: 12px 14px 13px; border-radius: 14px; display: flex; flex-direction: column; gap: 7px; overflow: hidden;
+  background: rgba(14,16,23,.95); border: 1px solid var(--line); box-shadow: 0 16px 40px rgba(0,0,0,.5); backdrop-filter: blur(16px);
   opacity: 0; transform: translateX(-6px); pointer-events: none; transition: opacity .15s, transform .15s; }       /* (opacity, not display: its words stay in the page) */
-#callBar:hover .cbFly, #callBar:focus-within .cbFly { opacity: 1; transform: none; }
+#callBar:has(.cbHead:hover, .cbHead:focus-visible) .cbFly, #callBar.flyPin .cbFly { opacity: 1; transform: none; }
+#callBar.flyPin .cbFly { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }       /* kept open by a click */       /* (the hub's card is the badge's: each face has its own) */
 .cbName { display: flex; align-items: center; gap: 6px; font: 600 13px/1.25 "Segoe UI Variable Text", "Segoe UI", system-ui; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cbName .lock { font-size: 11px; }
 .cbLine { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cbLine em { font-style: normal; opacity: .75; }
+/* the hub card's head: a glow of the accent behind it, the hub's monogram (as on the rail), its name and whose it is, a rule under */
+.cbFly::before { content: ''; position: absolute; inset: 0 0 auto; height: 56px; pointer-events: none;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 22%, transparent), transparent); }
+.cfTop { position: relative; display: flex; align-items: center; gap: 10px; padding-bottom: 10px; margin-bottom: 2px; border-bottom: 1px solid var(--line); }
+.cfMono { width: 30px; height: 30px; flex: none; border-radius: 9px; display: grid; place-items: center; font: 800 13px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; color: #06110d;
+  background: linear-gradient(140deg, var(--accent), color-mix(in srgb, var(--accent) 45%, #b58cff)); }
+.cfWho { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cfWho .cbName { font-size: 13.5px; }
+.cfSub { font-size: 10.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cbFly .cbLine .ico { flex: none; opacity: .7; }
+.cbFly .cbLine .ico svg { width: 13px; height: 13px; }
+.cbLine.cfNote { align-items: flex-start; white-space: normal; line-height: 1.35; padding: 6px 8px; border-radius: 8px; background: rgba(255,255,255,.04); }
+.cbLine.cfNote .ico { margin-top: 1px; }
+.cbLine.cfNote.ok { color: #8ff0b4; background: rgba(30,215,96,.08); }
 .cbLine.cbMic { color: var(--accent); }
 .cbLine.cbLive { color: #ffb0b0; }
 .cbPip { width: 7px; height: 7px; flex: none; border-radius: 50%; background: #ff5a5f; box-shadow: 0 0 7px #ff5a5f; }
@@ -1232,7 +1541,6 @@ body.idle #callBar:not(.hot):not(:hover):not(:focus-within) .cbBtn:not(.off) { b
 #callBar .cbFace { all: unset; position: relative; display: inline-flex; border-radius: 50%; cursor: pointer; transition: opacity .15s, transform .15s; }
 #callBar .cbFace.me { cursor: default; }
 #callBar .cbFace:not(.me):hover { transform: scale(1.08); }
-#callBar .cbFace:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; }
 #callBar .cbFace.away .face { opacity: .5; filter: saturate(.4); }
 #callBar .cbFace.away:hover .face { opacity: .85; }
 #callBar .cbFace::before { content: ''; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid transparent; pointer-events: none; }
@@ -1249,6 +1557,76 @@ body.idle #callBar:not(.hot):not(:hover):not(:focus-within) .cbBtn:not(.off) { b
 .cbWhere .ico svg { width: 8px; height: 8px; stroke-width: 2.6; }
 .cbFace.sharing i { right: auto; left: -3px; }       /* (the "!" of a bad connection moves aside for the screen badge) */
 .cbBtn.leave .ico { opacity: .8; }
+/* each face wears its owner's colour (--pc, their accent) as a soft ring when pointed at; the hub's own card steps aside for theirs */
+/* pointed at, or reached with Tab: a ring and a glow in their colour (the badge's in the accent), lifted a little, while its card is up */
+#callBar .cbFace:hover .face, #callBar .cbFace:focus-visible .face, #callBar .cbFace.pinned .face { box-shadow: 0 0 0 2px var(--pc, var(--accent)), 0 0 12px color-mix(in srgb, var(--pc, var(--accent)) 55%, transparent); filter: brightness(1.12); }
+#callBar .cbFace:focus-visible { outline: none; transform: scale(1.08); }
+#callBar .cbHead { transition: transform .15s, box-shadow .15s; outline: none; }
+#callBar .cbHead { cursor: pointer; }
+#callBar .cbFace.pinned { transform: scale(1.08); }
+#callBar .cbHead:hover, #callBar .cbHead:focus-visible, #callBar.flyPin .cbHead { transform: scale(1.06);
+  box-shadow: 0 0 0 2px #12141b, 0 0 0 4px var(--accent), 0 0 20px color-mix(in srgb, var(--accent) 50%, transparent); }
+#callBar .cbFace.me { cursor: context-menu; }
+.chWho, .chBy b, .msgFace { cursor: context-menu; }
+.chWho .nm.link { cursor: pointer; }
+
+/* a person's card (chat.js drawCard): beside the hub bar, level with their face. A strip in their colour, their picture over it,
+   their name and their own line, then what they're up to. Words only: it never takes the pointer */
+#cbCard { position: fixed; left: 0; top: 0; z-index: 33; width: 250px; box-sizing: border-box; border-radius: 14px; overflow: hidden; pointer-events: none;
+  background: rgba(14,16,23,.95); border: 1px solid var(--line); box-shadow: 0 16px 40px rgba(0,0,0,.5); backdrop-filter: blur(16px); color: var(--ink);
+  font: 12px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui; opacity: 0; transform: translateX(-6px); transition: opacity .12s ease, transform .12s ease; visibility: hidden; }
+#cbCard.on { opacity: 1; transform: none; visibility: visible; }
+#cbCard.pinned { pointer-events: auto; border-color: color-mix(in srgb, var(--pc) 50%, var(--line)); }       /* kept open by a click: it takes the pointer, for its buttons */
+.ccFoot.ccActs { flex-wrap: nowrap; gap: 6px; padding: 9px 10px 10px; }
+.ccBtn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; cursor: pointer; font: 600 11.5px/1.2 "Segoe UI", system-ui;
+  color: var(--ink); background: rgba(255,255,255,.07); transition: background-color .12s; }
+.ccBtn:hover, .ccBtn:focus-visible { background: rgba(255,255,255,.14); }
+.ccBtn:focus-visible { outline: 2px solid var(--pc); outline-offset: 1px; }
+.ccBtn.go { flex: 1; min-width: 0; background: color-mix(in srgb, var(--pc) 28%, transparent); color: color-mix(in srgb, var(--pc) 40%, #fff); }
+.ccBtn.go:hover { background: color-mix(in srgb, var(--pc) 42%, transparent); }
+.ccBtn .ico svg { width: 13px; height: 13px; }
+.ccStrip { height: 44px; background: linear-gradient(135deg, var(--pc), color-mix(in srgb, var(--pc) 35%, #0e1017)); }
+.ccTop { display: flex; align-items: flex-end; gap: 10px; padding: 0 12px; margin-top: -22px; }
+.face.ccFace { width: 48px; height: 48px; font-size: 19px; box-shadow: 0 0 0 3px rgba(14,16,23,.95); }
+.ccWho { min-width: 0; flex: 1; padding-bottom: 2px; display: flex; flex-direction: column; gap: 3px; }
+.ccWho b { font: 600 14px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ccTags { display: flex; gap: 4px; flex-wrap: wrap; }
+.ccTags:empty { display: none; }
+.ccTags em { font: 600 9.5px/1 "Segoe UI", system-ui; font-style: normal; text-transform: uppercase; letter-spacing: .04em; padding: 3px 5px; border-radius: 5px;
+  background: color-mix(in srgb, var(--pc) 22%, transparent); color: color-mix(in srgb, var(--pc) 55%, #fff); }
+.ccTags em.ok { background: rgba(30,215,96,.16); color: #8ff0b4; }
+.ccStatus { margin: 9px 12px 0; padding: 7px 9px; border-radius: 9px; background: rgba(255,255,255,.05); border-left: 2px solid var(--pc); font-style: italic; overflow-wrap: anywhere; }
+.ccStatus.none { font-style: normal; color: var(--dim); border-left-color: var(--line); }
+.ccRows { display: flex; flex-direction: column; gap: 5px; padding: 10px 12px 0; }
+.ccRow { display: flex; align-items: flex-start; gap: 8px; color: var(--ink); }
+.ccRow .ico { flex: none; margin-top: 1px; opacity: .8; }
+.ccRow .ico svg { width: 13px; height: 13px; }
+.ccRow span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.ccRow.dim { color: var(--dim); }
+.ccRow.green .ico { color: #1ed760; opacity: 1; }
+.ccRow.red .ico { color: #ff6b6b; opacity: 1; }
+.ccRow.live { color: #ffb0b0; }
+.ccRow.live .ico { color: #ff5a5f; opacity: 1; }
+.ccFoot { display: flex; flex-wrap: wrap; gap: 3px 10px; margin-top: 10px; padding: 8px 12px 9px; border-top: 1px solid var(--line); font-size: 10.5px; color: var(--dim); }
+.ccFoot b { font-weight: 600; color: var(--ink); }
+
+/* speech bubbles (chat.js bubble): someone went live, shared something or sat down at a game. Beside their face, with a tail
+   pointing at it; a click goes there. Outside the bar, so they show while it's faded or slid away */
+#cbBubbles { position: fixed; inset: 0; z-index: 32; pointer-events: none; }
+.cbBubble { all: unset; position: fixed; pointer-events: auto; cursor: pointer; display: flex; align-items: center; gap: 6px; max-width: 300px; box-sizing: border-box;
+  padding: 7px 8px 7px 11px; border-radius: 13px; transform: translateY(-50%); --bc: var(--pc, var(--accent));
+  background: rgba(14,16,23,.95); border: 1px solid color-mix(in srgb, var(--bc) 55%, transparent); box-shadow: 0 10px 28px rgba(0,0,0,.45), 0 0 16px color-mix(in srgb, var(--bc) 22%, transparent);
+  backdrop-filter: blur(14px); color: var(--ink); font: 12px/1.3 "Segoe UI Variable Text", "Segoe UI", system-ui; animation: cbBubIn .16s ease-out; transition: opacity .15s ease; }
+.cbBubble.bc { --bc: #ff5a5f; }
+.cbBubble.live { --bc: #1ed760; }
+.cbBubble::before { content: ''; position: absolute; left: -6px; top: 50%; width: 10px; height: 10px; margin-top: -5px; transform: rotate(45deg); box-sizing: border-box;
+  background: inherit; border-left: inherit; border-bottom: inherit; backdrop-filter: none; }
+.cbBubble b { font-weight: 600; white-space: nowrap; }
+.cbBubble:hover { border-color: var(--bc); }
+.cbBubGo { flex: none; padding: 3px 8px; border-radius: 8px; font-weight: 600; font-size: 11px; background: color-mix(in srgb, var(--bc) 26%, transparent); color: color-mix(in srgb, var(--bc) 50%, #fff); }
+.cbBubble:hover .cbBubGo { background: color-mix(in srgb, var(--bc) 42%, transparent); }
+.cbBubble.out, .cbBubble.hid { opacity: 0; pointer-events: none; }
+@keyframes cbBubIn { from { opacity: 0; transform: translate(-6px, -50%) scale(.96); } }
 /* chat over the video */
 #chatOverlay { position: fixed; left: 28px; bottom: 18px; width: min(440px, 40vw); z-index: 30; pointer-events: none; display: flex; flex-direction: column; gap: 6px; transition: opacity .22s ease; }
 #chatOverlay.moving { opacity: 0; }
@@ -1358,21 +1736,36 @@ body.surfing.inHub #chatOverlay.typing #coBtn { bottom: calc(50% - 17px); }     
 @keyframes catBang { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .coCat, .coCat * { animation: none !important; } }
 @keyframes coIn { from { opacity: 0; transform: translateY(6px); } }
-/* Scenes tab, in the same cards as Settings */
-[data-tab="scenes"] .cols { grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
-.cardHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; min-height: 26px; }
-.cardHead h3 { margin: 0; }
-.cardHead .btn { padding: 4px 10px; font-size: 11.5px; }
-[data-tab="scenes"] #tiles { margin-bottom: 4px; }
-[data-tab="scenes"] #tiles h3.sub { margin: 16px 0 10px; }
+/* Scenes tab: one view at a time (app.js scView), picked at the top. The tiles sit straight on the panel, with no card around
+   them; Colour & motion and Sound are two cards side by side, in the same cards as Settings. */
+.scHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+.scHead .btn { padding: 4px 10px; font-size: 11.5px; }
+.scPane { display: none; }
+.scPane.on { display: block; }
+.cols.scPane.on { display: grid; }
+[data-tab="scenes"] .cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+[data-tab="scenes"] .chk.optRow { display: flex; white-space: normal; margin: 0; font-size: inherit; }
+/* the scene categories: one at a time (app.js scCat). Its heading stays for screen readers; the chip names it on screen. */
+.scCats { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; }
+.scCats button { all: unset; position: relative; cursor: pointer; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); font-size: 12px;
+  transition: color .2s, border-color .2s, background .2s; }
+.scCats button:hover { color: var(--ink); border-color: rgba(255,255,255,.2); }
+.scCats button.active { color: var(--ink); border-color: var(--accent); background: rgba(255,255,255,.06); }
+.scCats button.playing::after { content: ""; position: absolute; top: 3px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+.scCats button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#tiles .tgroup { display: none; }
+#tiles .tgroup.on { display: block; }
+#tiles .tgroup > h3.sub { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
+[data-tab="scenes"] #tiles { margin-bottom: 16px; }
+[data-tab="scenes"] .rotRow { margin-bottom: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
 [data-tab="scenes"] .optRow select { width: min(200px, 50%); }
 [data-tab="scenes"] .optCard > h3 { margin: 0 0 12px; }
-[data-tab="scenes"] .optCard > h3.sub { margin: 12px 0 4px; }
-[data-tab="scenes"] .optCard > h3.sub + .optRow { border-top: 0; }
-.rotRow { margin-top: 10px; }
-.rotRow .inline { flex: none; margin: 0; }
+.rotRow { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; margin: 0 0 18px; color: var(--dim); font-size: 12.5px; }
+.rotRow select { flex: none; width: 150px; margin: 0; padding-top: 5px; padding-bottom: 5px; }
 .rotRow .chk { margin: 0; line-height: 17px; }
-.rotRow .inline select { width: 160px; }
+.rotRow .chk:has(:disabled) { opacity: .4; }
+.rotRow em { flex-basis: 100%; font-style: normal; font-size: 12px; }
+.rotRow em:empty { display: none; }
 #palettes { margin-bottom: 12px; }
 #palettes .sw { width: 46px; height: 28px; }
 [data-tab="scenes"] #customRow { margin: 0 0 12px; }
@@ -1380,11 +1773,76 @@ body.surfing.inHub #chatOverlay.typing #coBtn { bottom: calc(50% - 17px); }     
 .slideRow b output { float: none; margin-left: 8px; color: var(--dim); font-weight: 400; font-variant-numeric: tabular-nums; }
 .slideRow input[type=range] { flex: none; width: 50%; margin: 0; }
 .sfxTry { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 12px; }
-.ambNote { margin: -6px 0 10px; }
-.ambNote:empty { display: none; }
-[data-tab="scenes"] #presets { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin-bottom: 8px; }
-[data-tab="scenes"] .preset { padding: 10px 12px; }
 @media (max-width: 760px) { [data-tab="scenes"] .cols { grid-template-columns: 1fr; } }
+/* Scenes → Sound. The ambient music across the top as picture tiles (like the scenes'), its level and switch in a strip under
+   them; then the nature sounds as a mixer of four tiles, each lit in the accent while it plays, beside the games' sounds. */
+.sndHead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.ambNote { margin: 0; font-size: 11.5px; text-align: right; color: color-mix(in srgb, var(--accent), white 35%); }
+.ambNote:empty { display: none; }
+[data-tab="scenes"] #presets { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 0; }
+[data-tab="scenes"] .preset { position: relative; display: flex; flex-direction: column; padding: 0 0 10px; overflow: hidden; background: rgba(255,255,255,.03);
+  transition: background var(--t-quick), border-color var(--t-quick), transform var(--t-quick); }
+[data-tab="scenes"] .preset:hover { transform: translateY(-2px); border-color: rgba(255,255,255,.22); }
+[data-tab="scenes"] .preset.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 6px 22px rgba(0,0,0,.35); background: rgba(255,255,255,.06); }
+[data-tab="scenes"] .preset:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[data-tab="scenes"] .preset b { margin: 9px 12px 1px; }
+[data-tab="scenes"] .preset span { margin: 0 12px; line-height: 1.35; }
+/* each one's picture: its mood in the palette's colours (Morning Light keeps its sunrise) */
+.pArt { display: block; height: 62px; border-bottom: 1px solid var(--line); background-color: #0d1020; }
+.preset[data-id="pads"] .pArt { background: radial-gradient(55% 95% at 28% 78%, color-mix(in srgb, var(--accent) 70%, transparent), transparent 70%),
+  radial-gradient(50% 90% at 72% 30%, color-mix(in srgb, var(--hi) 65%, transparent), transparent 72%), radial-gradient(40% 70% at 92% 92%, color-mix(in srgb, var(--accent) 40%, transparent), transparent 70%),
+  linear-gradient(160deg, #1b1f36, #0d1020); }
+.preset[data-id="space"] .pArt { background: radial-gradient(1.2px 1.2px at 14% 28%, #fff 50%, transparent), radial-gradient(1px 1px at 34% 64%, rgba(255,255,255,.8) 50%, transparent),
+  radial-gradient(1.4px 1.4px at 52% 20%, #fff 50%, transparent), radial-gradient(1px 1px at 66% 52%, rgba(255,255,255,.7) 50%, transparent), radial-gradient(1px 1px at 24% 84%, rgba(255,255,255,.6) 50%, transparent),
+  radial-gradient(1.2px 1.2px at 44% 44%, rgba(255,255,255,.9) 50%, transparent), radial-gradient(1px 1px at 8% 56%, rgba(255,255,255,.6) 50%, transparent),
+  radial-gradient(circle 44px at 84% 135%, color-mix(in srgb, var(--hi) 40%, #10142c) 0 42px, color-mix(in srgb, var(--hi), white 30%) 43px, transparent 44px),
+  radial-gradient(70% 120% at 84% 100%, color-mix(in srgb, var(--hi) 30%, transparent), transparent 70%), linear-gradient(180deg, #03040c, #0e1230); }
+.preset[data-id="bells"] .pArt { background: repeating-radial-gradient(circle at 50% 135%, transparent 0 11px, color-mix(in srgb, var(--accent) 50%, transparent) 11px 12.5px),
+  radial-gradient(60% 100% at 50% 100%, color-mix(in srgb, var(--accent) 35%, transparent), transparent 75%), linear-gradient(180deg, #08131a, #0d1f26); }
+.preset[data-id="dawn"] .pArt { background: radial-gradient(circle at 50% 112%, #fff3cf 0 15px, rgba(255,214,140,.55) 16px, transparent 44px),
+  linear-gradient(0deg, #ffb27a 0%, #e5819f 38%, #7a5fb0 72%, #2d2e66 100%); }
+.preset.off .pArt { background: rgba(255,255,255,.03) center / 26px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='rgba(255,255,255,.4)' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 9.5h3.5L12 5.5v13l-4.5-4H4z' fill='rgba(255,255,255,.4)' stroke='none'/%3E%3Cpath d='M16 9.5l5 5M21 9.5l-5 5'/%3E%3C/svg%3E"); }
+/* the one that's on: a small level mark on its picture */
+.preset.active .pArt::after { content: ""; position: absolute; top: 8px; right: 8px; width: 22px; height: 18px; border-radius: 6px;
+  background: linear-gradient(var(--accent), var(--accent)) 5px 8px / 3px 6px no-repeat, linear-gradient(var(--accent), var(--accent)) 9.5px 4px / 3px 10px no-repeat,
+    linear-gradient(var(--accent), var(--accent)) 14px 7px / 3px 7px no-repeat, rgba(8,10,18,.62); }
+.preset.off.active .pArt::after { display: none; }
+.sndFoot { display: flex; align-items: center; gap: 12px 24px; flex-wrap: wrap; margin-top: 14px; padding: 12px 0; border-top: 1px solid var(--line); }
+.sndVol { flex: 1 1 320px; display: flex; align-items: center; gap: 10px; }
+.sndVol b { font-weight: 600; font-size: 13px; }
+.sndVol input[type=range] { flex: 1; margin: 0; }
+.sndVol output { min-width: 36px; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+.sndVolIcon { display: grid; color: var(--dim); }
+.sndVolIcon svg { width: 18px; height: 18px; }
+.sndCols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.sndCols > .optCard { margin-bottom: 12px; }
+.sndNature { padding-bottom: 14px; }
+.natGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.nat { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 10px; border-radius: 11px; border: 1px solid var(--line); background: rgba(255,255,255,.025);
+  transition: background var(--t-quick), border-color var(--t-quick); }
+.nat.on { border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.natIcon { all: unset; flex: none; cursor: pointer; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: var(--dim); background: rgba(255,255,255,.06);
+  transition: color var(--t-quick), background var(--t-quick); }
+.natIcon:hover { color: var(--ink); background: rgba(255,255,255,.12); }
+.natIcon:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.natIcon svg { width: 19px; height: 19px; }
+.nat.on .natIcon { color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.natBody { flex: 1; min-width: 0; }
+.natBody b { display: flex; justify-content: space-between; gap: 6px; font-weight: 600; font-size: 12.5px; white-space: nowrap; }
+.natBody output { color: var(--dim); font-weight: 400; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.natBody input[type=range] { margin: 5px 0 0; }
+.nat:not(.on) input[type=range]::-webkit-slider-runnable-track { background: rgba(255,255,255,.14); }
+/* the games' sounds: a chip per game (like the scene categories), that game's samples under it; dimmed while they're off */
+.sfxGames { display: flex; flex-wrap: wrap; gap: 4px; padding: 12px 0 10px; border-top: 1px solid var(--line); }
+.sfxGames button { all: unset; cursor: pointer; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); font-size: 11.5px;
+  transition: color var(--t-quick), border-color var(--t-quick), background var(--t-quick); }
+.sfxGames button:hover { color: var(--ink); border-color: rgba(255,255,255,.2); }
+.sfxGames button.active { color: var(--ink); border-color: var(--accent); background: rgba(255,255,255,.06); }
+.sfxGames button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sndGame .sfxTry { padding-top: 0; align-content: flex-start; min-height: 62px; }
+.sndGame :is(.slideRow, .sfxGames, .sfxTry) { transition: opacity var(--t-quick); }
+.sndGame:has(#sfxTable:not(:checked)) :is(.slideRow, .sfxGames, .sfxTry) { opacity: .4; }
+@media (max-width: 760px) { [data-tab="scenes"] #presets { grid-template-columns: repeat(3, minmax(0, 1fr)); } .sndCols { grid-template-columns: 1fr; } }
 /* Media tab, in the same cards as Settings */
 [data-tab="media"] .vlib { grid-template-columns: 236px 1fr; gap: 14px; align-items: start; }
 [data-tab="media"] .vlib aside .optCard > h3 { margin: 0 0 10px; }
@@ -1480,18 +1938,18 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
    Over the room the shader draws: a lamp's pool of light in the accent, a felt from the palette's second colour, a rail lit
    by a thin line of the accent, and a small spot of each player's colour at their seat. app.js sets the colours (--bjAccent,
    --bjFelt, --bjFeltDeep, --bjHi, --bjDark, --bjLamp) from the palette, again on every change. */
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) { position: fixed; inset: 0; z-index: 2; display: none; pointer-events: none; color: #f4f1ea;
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) { position: fixed; inset: 0; z-index: 2; display: none; pointer-events: none; color: #f4f1ea;
   --bjAccent: #22c08a; --bjFelt: #0f4a3a; --bjFeltDeep: #06241c; --bjHi: #b58cff; --bjDark: #040816; --bjLamp: #a8f0d2;
   font: 500 14px/1.3 "Segoe UI Variable Text", "Segoe UI", system-ui; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable).on { display: block; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable).on.live .bjFelt, :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable).on .bjBar { pointer-events: auto; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjLamp { position: absolute; left: 50%; top: 46%; width: min(120vw, 190vh); height: min(80vw, 120vh); transform: translate(-50%, -50%); border-radius: 50%;
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable).on { display: block; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable).on.live .bjFelt, :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable).on .bjBar { pointer-events: auto; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjLamp { position: absolute; left: 50%; top: 46%; width: min(120vw, 190vh); height: min(80vw, 120vh); transform: translate(-50%, -50%); border-radius: 50%;
   background: radial-gradient(closest-side, color-mix(in srgb, var(--bjLamp) 26%, transparent), color-mix(in srgb, var(--bjLamp) 8%, transparent) 55%, transparent);
   mix-blend-mode: screen; transition: opacity .6s, filter .6s; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable).fWin .bjLamp { animation: bjWarm 2.4s ease-out; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable).fLose .bjLamp { animation: bjDim 2.4s ease-out; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable).fBj .bjLamp { animation: bjWarm 2.4s ease-out; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable).fBj .bjRail { animation: bjShimmer 2.4s ease-out; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable).fWin .bjLamp { animation: bjWarm 2.4s ease-out; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable).fLose .bjLamp { animation: bjDim 2.4s ease-out; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable).fBj .bjLamp { animation: bjWarm 2.4s ease-out; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable).fBj .bjRail { animation: bjShimmer 2.4s ease-out; }
 @keyframes bjWarm { 0% { filter: none; } 20% { filter: brightness(1.7) saturate(1.2); } 100% { filter: none; } }
 @keyframes bjDim { 0% { opacity: 1; } 25% { opacity: .45; } 100% { opacity: 1; } }
 @keyframes bjShimmer { 0%, 100% { filter: none; } 30% { filter: brightness(2) drop-shadow(0 0 18px var(--bjAccent)); } }
@@ -1535,13 +1993,14 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #bjTable .bjTray .t25 { --chip: color-mix(in srgb, var(--bjAccent) 85%, #000); }
 #bjTable .bjTray .t100 { --chip: color-mix(in srgb, var(--bjDark) 50%, #2a2a33); }
 #bjTable .bjTray .t500 { --chip: color-mix(in srgb, var(--bjHi) 75%, #000); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjSign { position: absolute; left: 59cqw; top: 2.2cqh; width: 13cqw; padding: .55cqw .7cqw; border-radius: .45cqw; text-align: center;
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjSign { position: absolute; left: 59cqw; top: 2.2cqh; width: 13cqw; padding: .55cqw .7cqw; border-radius: .45cqw; text-align: center;
   background: linear-gradient(160deg, rgba(255,255,255,.14), rgba(255,255,255,.04)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 40%, rgba(255,255,255,.2)), 0 .6cqh 1.4cqh rgba(0,0,0,.35); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjMode { font: 700 .85cqw/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .22em; text-transform: uppercase; color: color-mix(in srgb, var(--bjAccent) 60%, #fff); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjLimits { margin-top: .25cqw; font: 600 .78cqw/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui; letter-spacing: .08em; color: rgba(255,255,255,.7); font-variant-numeric: tabular-nums; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjStatus { position: absolute; left: 50%; top: 26.5cqh; transform: translateX(-50%); display: flex; align-items: center; gap: 1cqw; white-space: nowrap;
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjMode { font: 700 .85cqw/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .22em; text-transform: uppercase; color: color-mix(in srgb, var(--bjAccent) 60%, #fff); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjLimits { margin-top: .25cqw; font: 600 .78cqw/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui; letter-spacing: .08em; color: rgba(255,255,255,.7); font-variant-numeric: tabular-nums; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjTokHint { margin-top: .3cqw; font: 600 .7cqw/1.25 "Segoe UI Variable Text", "Segoe UI", system-ui; color: color-mix(in srgb, var(--bjAccent) 55%, #fff); }       /* the hands that win a scene token (main.js GM_TOKENS) */
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjStatus { position: absolute; left: 50%; top: 26.5cqh; transform: translateX(-50%); display: flex; align-items: center; gap: 1cqw; white-space: nowrap;
   font: 600 1.7cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; color: #fff; text-shadow: 0 1px 10px rgba(0,0,0,.5); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjCount { display: inline-grid; place-items: center; min-width: 2.6cqw; height: 2.6cqw; padding: 0 .6cqw; border-radius: 999px; font: 700 1.3cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui;
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjCount { display: inline-grid; place-items: center; min-width: 2.6cqw; height: 2.6cqw; padding: 0 .6cqw; border-radius: 999px; font: 700 1.3cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui;
   background: color-mix(in srgb, var(--bjAccent) 30%, rgba(0,0,0,.4)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--bjAccent) 70%, transparent); font-variant-numeric: tabular-nums; }
 
 /* the dealer and the shoe */
@@ -1552,28 +2011,28 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
   background: repeating-linear-gradient(0deg, color-mix(in srgb, var(--bjAccent) 55%, #222) 0 2px, color-mix(in srgb, var(--bjAccent) 25%, #111) 2px 4px); }
 
 /* cards (drawn here: plain corners and a big suit) */
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjCards { display: flex; min-height: 7.4cqw; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjCard { position: relative; width: 5.2cqw; height: 7.4cqw; border-radius: .55cqw; flex: none; background: linear-gradient(170deg, #fffdf8, #ece6da); color: #1d1b26;
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjCards { display: flex; min-height: 7.4cqw; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjCard { position: relative; width: 5.2cqw; height: 7.4cqw; border-radius: .55cqw; flex: none; background: linear-gradient(170deg, #fffdf8, #ece6da); color: #1d1b26;
   box-shadow: 0 .5cqh 1.4cqh rgba(0,0,0,.45), inset 0 0 0 1px rgba(0,0,0,.08); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjCard + .bjCard { margin-left: -3cqw; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjCard.red { color: #c3313f; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjCard span { position: absolute; display: flex; flex-direction: column; align-items: center; line-height: .95; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjCard .cTl { left: .45cqw; top: .45cqw; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjCard .cBr { right: .45cqw; bottom: .45cqw; transform: rotate(180deg); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjCard b { font: 700 1.35cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: -.04em; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjCard i { font-style: normal; font-size: 1.05cqw; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjCard .cMid { inset: 0; justify-content: center; font-size: 3cqw; opacity: .9; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjCard + .bjCard { margin-left: -3cqw; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjCard.red { color: #c3313f; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjCard span { position: absolute; display: flex; flex-direction: column; align-items: center; line-height: .95; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjCard .cTl { left: .45cqw; top: .45cqw; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjCard .cBr { right: .45cqw; bottom: .45cqw; transform: rotate(180deg); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjCard b { font: 700 1.35cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: -.04em; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjCard i { font-style: normal; font-size: 1.05cqw; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjCard .cMid { inset: 0; justify-content: center; font-size: 3cqw; opacity: .9; }
 /* the back: a white border, a fine accent line inside it, and Drift's mark on a deep ground */
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjCard.back { display: grid; place-items: center;
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjCard.back { display: grid; place-items: center;
   background: radial-gradient(ellipse at 50% 40%, color-mix(in srgb, var(--bjAccent) 22%, var(--bjDark)), color-mix(in srgb, var(--bjDark) 85%, #000));
   box-shadow: 0 .5cqh 1.4cqh rgba(0,0,0,.45), inset 0 0 0 .32cqw #f4efe6, inset 0 0 0 .45cqw color-mix(in srgb, var(--bjAccent) 65%, transparent); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjCard.back .bjMark { width: 78%; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjCard.deal { animation: bjDeal .38s cubic-bezier(.2,.8,.3,1) both; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjCard.back .bjMark { width: 78%; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjCard.deal { animation: bjDeal .38s cubic-bezier(.2,.8,.3,1) both; }
 @keyframes bjDeal { from { transform: translate(24cqw, -18cqh) rotate(-14deg); opacity: 0; } to { transform: none; opacity: 1; } }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjTotal { min-width: 2.4cqw; padding: .25cqw .7cqw; border-radius: 999px; text-align: center; font: 700 1.1cqw/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui;
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjTotal { min-width: 2.4cqw; padding: .25cqw .7cqw; border-radius: 999px; text-align: center; font: 700 1.1cqw/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui;
   background: rgba(0,0,0,.45); font-variant-numeric: tabular-nums; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjTotal:empty { display: none; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjTotal.bust { background: rgba(190,40,52,.75); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjTotal:empty { display: none; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjTotal.bust { background: rgba(190,40,52,.75); }
 
 /* the seats along the curve: a spot of the player's colour, their hands, their bet, their name and chips */
 #bjTable .bjSeat { position: absolute; width: 15cqw; transform: translate(-50%, -100%);       /* (left / top: where its name tag sits) */ display: flex; flex-direction: column; align-items: center; gap: .8cqh; --c: rgba(255,255,255,.4); }
@@ -1603,77 +2062,77 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #bjTable .bjChips i { position: absolute; left: 0; bottom: calc(var(--k) * .32cqw); width: 3cqw; height: 3cqw; }
 #bjTable .bjChips b { position: absolute; left: 3.6cqw; top: 50%; transform: translateY(-50%); font: 700 1.05cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; white-space: nowrap; text-shadow: 0 1px 6px rgba(0,0,0,.6); }
 #bjTable .bjIns { font-size: .85cqw; color: rgba(255,255,255,.7); margin-left: 4cqw; white-space: nowrap; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjTag { position: relative; display: flex; align-items: center; gap: .6cqw; padding: .35cqw .9cqw .35cqw .4cqw; border-radius: 999px; white-space: nowrap; max-width: 15cqw;
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjTag { position: relative; display: flex; align-items: center; gap: .6cqw; padding: .35cqw .9cqw .35cqw .4cqw; border-radius: 999px; white-space: nowrap; max-width: 15cqw;
   background: rgba(8,10,16,.55); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 45%, transparent); font-size: 1cqw; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjSeat.empty .bjTag { background: none; box-shadow: none; color: rgba(255,255,255,.35); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjTag .nm { overflow: hidden; text-overflow: ellipsis; font-weight: 700; color: color-mix(in srgb, var(--c) 70%, #fff); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjTag .ch { color: rgba(255,255,255,.7); font-variant-numeric: tabular-nums; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjSeat.empty .bjRing, :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjSeat.empty .ch { display: none; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjRing { width: 1.5cqw; height: 1.5cqw; border-radius: 50%; flex: none; background: var(--c); --f: 0; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjRing.on { background: conic-gradient(var(--c) calc(var(--f) * 360deg), rgba(255,255,255,.12) 0); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjRing.av { display: grid; place-items: center; width: 2.4cqw; height: 2.4cqw; padding: .18cqw; margin-left: -.15cqw; }       /* a hub member's picture, the ring round it */
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjRing.av .face { width: 100%; height: 100%; font-size: 1cqw; box-shadow: 0 0 0 .1cqw rgba(8,10,16,.8); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjSeat.me .bjTag { background: color-mix(in srgb, var(--c) 26%, rgba(8,10,16,.7)); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjSeat.empty .bjTag { background: none; box-shadow: none; color: rgba(255,255,255,.35); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjTag .nm { overflow: hidden; text-overflow: ellipsis; font-weight: 700; color: color-mix(in srgb, var(--c) 70%, #fff); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjTag .ch { color: rgba(255,255,255,.7); font-variant-numeric: tabular-nums; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjSeat.empty .bjRing, :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjSeat.empty .ch { display: none; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjRing { width: 1.5cqw; height: 1.5cqw; border-radius: 50%; flex: none; background: var(--c); --f: 0; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjRing.on { background: conic-gradient(var(--c) calc(var(--f) * 360deg), rgba(255,255,255,.12) 0); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjRing.av { display: grid; place-items: center; width: 2.4cqw; height: 2.4cqw; padding: .18cqw; margin-left: -.15cqw; }       /* a hub member's picture, the ring round it */
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjRing.av .face { width: 100%; height: 100%; font-size: 1cqw; box-shadow: 0 0 0 .1cqw rgba(8,10,16,.8); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjSeat.me .bjTag { background: color-mix(in srgb, var(--c) 26%, rgba(8,10,16,.7)); }
 
 /* chips, on the table and as buttons */
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .chip { border-radius: 50%; --chip: #e9e5db; --edge: #fff;
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .chip { border-radius: 50%; --chip: #e9e5db; --edge: #fff;
   background: radial-gradient(circle, var(--chip) 0 46%, transparent 47%), repeating-conic-gradient(var(--edge) 0 15deg, var(--chip) 15deg 45deg);
   box-shadow: 0 .2cqh .6cqh rgba(0,0,0,.5), inset 0 0 0 .18cqw rgba(0,0,0,.18); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .chip.c10 { --chip: #ece8de; --edge: color-mix(in srgb, var(--bjAccent) 70%, #222); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .chip.c25 { --chip: color-mix(in srgb, var(--bjAccent) 85%, #000); --edge: #f4f1ea; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .chip.c100 { --chip: color-mix(in srgb, var(--bjDark) 60%, #1b1b22); --edge: color-mix(in srgb, var(--bjAccent) 80%, #fff); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .chip.c500 { --chip: color-mix(in srgb, var(--bjHi) 75%, #000); --edge: #f6e7b0; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .chip.c10 { --chip: #ece8de; --edge: color-mix(in srgb, var(--bjAccent) 70%, #222); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .chip.c25 { --chip: color-mix(in srgb, var(--bjAccent) 85%, #000); --edge: #f4f1ea; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .chip.c100 { --chip: color-mix(in srgb, var(--bjDark) 60%, #1b1b22); --edge: color-mix(in srgb, var(--bjAccent) 80%, #fff); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .chip.c500 { --chip: color-mix(in srgb, var(--bjHi) 75%, #000); --edge: #f6e7b0; }
 
 /* your controls, under the table */
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBar { position: absolute; left: 50%; top: calc(9vh + min(44vw, 75vh)); transform: translateX(-50%);       /* under the table, clear of Drift's own bar */ display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 999px;
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBar { position: absolute; left: 50%; top: calc(9vh + min(44vw, 75vh)); transform: translateX(-50%);       /* under the table, clear of Drift's own bar */ display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 999px;
   background: rgba(8,10,16,.62); backdrop-filter: blur(16px); box-shadow: 0 10px 34px rgba(0,0,0,.45), inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 28%, rgba(255,255,255,.06)); white-space: nowrap; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBar:empty { display: none; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjLine { padding: 0 8px; font-weight: 600; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBar .bjCount { min-width: 30px; height: 30px; font-size: 15px; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBar .chip { width: 48px; height: 48px; border: 0; padding: 0; cursor: pointer; font: 800 13px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; color: #16161c; transition: transform .12s, filter .12s; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBar .chip.c25, :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBar .chip.c100, :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBar .chip.c500 { color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBar .chip:hover:not(:disabled) { transform: translateY(-3px); filter: brightness(1.12); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBar .chip:disabled { opacity: .3; cursor: default; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjAmt { min-width: 110px; text-align: center; font: 700 17px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; font-variant-numeric: tabular-nums; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBar:empty { display: none; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjLine { padding: 0 8px; font-weight: 600; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBar .bjCount { min-width: 30px; height: 30px; font-size: 15px; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBar .chip { width: 48px; height: 48px; border: 0; padding: 0; cursor: pointer; font: 800 13px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; color: #16161c; transition: transform .12s, filter .12s; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBar .chip.c25, :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBar .chip.c100, :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBar .chip.c500 { color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBar .chip:hover:not(:disabled) { transform: translateY(-3px); filter: brightness(1.12); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBar .chip:disabled { opacity: .3; cursor: default; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjAmt { min-width: 110px; text-align: center; font: 700 17px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; font-variant-numeric: tabular-nums; }
 /* a balance with what it's in beside it: a little chip (the table's white one) or a gold coin for scene tokens */
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjAmt:is(.ico-chip, .ico-tok) { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjAmt.bjTok { min-width: 0; padding-right: 4px; }       /* (your scene tokens, after your chips: as wide as it needs) */
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjAmt:is(.ico-chip, .ico-tok)::before { content: ""; flex: none; width: 20px; height: 20px; border-radius: 50%; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjAmt.ico-chip::before { --chip: #ece8de; --edge: color-mix(in srgb, var(--bjAccent) 70%, #222);
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjAmt:is(.ico-chip, .ico-tok) { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjAmt.bjTok { min-width: 0; padding-right: 4px; }       /* (your scene tokens, after your chips: as wide as it needs) */
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjAmt:is(.ico-chip, .ico-tok)::before { content: ""; flex: none; width: 20px; height: 20px; border-radius: 50%; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjAmt.ico-chip::before { --chip: #ece8de; --edge: color-mix(in srgb, var(--bjAccent) 70%, #222);
   background: radial-gradient(circle, var(--chip) 0 44%, var(--edge) 45% 50%, transparent 51%), repeating-conic-gradient(var(--edge) 0 15deg, var(--chip) 15deg 45deg);
   box-shadow: 0 1px 3px rgba(0,0,0,.5), inset 0 0 0 1px rgba(0,0,0,.2); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjAmt.ico-tok::before {
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjAmt.ico-tok::before {
   background: radial-gradient(circle at 50% 50%, transparent 0 52%, rgba(120,70,0,.55) 54% 58%, transparent 60%), radial-gradient(circle at 35% 30%, #fff6c8 0 8%, #f7cf4a 30%, #d99a14 72%, #a8690a 100%);
   box-shadow: 0 1px 3px rgba(0,0,0,.5), inset 0 0 0 1px rgba(110,60,0,.6); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBtn { height: 40px; padding: 0 20px; border: 0; border-radius: 999px; cursor: pointer; font: 700 14px/1 "Segoe UI Variable Text", "Segoe UI", system-ui; color: #fff;
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBtn { height: 40px; padding: 0 20px; border: 0; border-radius: 999px; cursor: pointer; font: 700 14px/1 "Segoe UI Variable Text", "Segoe UI", system-ui; color: #fff;
   background: rgba(255,255,255,.1); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); transition: background .12s, transform .12s; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBtn:hover:not(:disabled) { background: rgba(255,255,255,.18); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBtn.primary { background: color-mix(in srgb, var(--bjAccent) 80%, #000); box-shadow: 0 0 18px color-mix(in srgb, var(--bjAccent) 40%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 80%, #fff); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBtn.primary:hover:not(:disabled) { background: var(--bjAccent); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBtn.ghost { background: none; box-shadow: none; color: rgba(255,255,255,.7); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBtn:disabled { opacity: .35; cursor: default; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBtn:focus-visible, :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBar .chip:focus-visible { outline: 2px solid var(--bjAccent); outline-offset: 2px; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjNote { position: absolute; left: 50%; top: 1.6vh; transform: translate(-50%, 6px); padding: 7px 16px; border-radius: 999px; background: rgba(20,10,14,.75);
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBtn:hover:not(:disabled) { background: rgba(255,255,255,.18); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBtn.primary { background: color-mix(in srgb, var(--bjAccent) 80%, #000); box-shadow: 0 0 18px color-mix(in srgb, var(--bjAccent) 40%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 80%, #fff); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBtn.primary:hover:not(:disabled) { background: var(--bjAccent); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBtn.ghost { background: none; box-shadow: none; color: rgba(255,255,255,.7); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBtn:disabled { opacity: .35; cursor: default; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBtn:focus-visible, :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBar .chip:focus-visible { outline: 2px solid var(--bjAccent); outline-offset: 2px; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjNote { position: absolute; left: 50%; top: 1.6vh; transform: translate(-50%, 6px); padding: 7px 16px; border-radius: 999px; background: rgba(20,10,14,.75);
   box-shadow: inset 0 0 0 1px rgba(255,120,130,.35); opacity: 0; transition: opacity .25s, transform .25s; pointer-events: none; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjNote.on { opacity: 1; transform: translate(-50%, 0); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjNote.on { opacity: 1; transform: translate(-50%, 0); }
 #bjPtrs { position: fixed; inset: 0; pointer-events: none; z-index: 9998; overflow: hidden; }       /* (with the other pointer layers: see #ptrs) */
 /* the hub's biggest pots: under the table at its left edge, level with the bar */
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBoard { position: absolute; left: max(16px, calc(50% - min(44vw, 75vh))); top: calc(9vh + min(44vw, 75vh)); width: 260px; display: none;
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBoard { position: absolute; left: max(16px, calc(50% - min(44vw, 75vh))); top: calc(9vh + min(44vw, 75vh)); width: 260px; display: none;
   padding: 10px 12px 8px; border-radius: 14px; background: rgba(8,10,16,.62); backdrop-filter: blur(16px);
   box-shadow: 0 10px 34px rgba(0,0,0,.45), inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 28%, rgba(255,255,255,.06)); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBoard.on { display: block; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBHead { margin-bottom: 6px; font: 700 10.5px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .22em; text-transform: uppercase; color: color-mix(in srgb, var(--bjAccent) 60%, #fff); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBNone { font-size: 12px; color: rgba(255,255,255,.6); padding: 2px 0 4px; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBRow { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 6px; margin: 0 -6px; border-radius: 8px; font-size: 13px; transition: background 1s; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBRow .rk { width: 12px; text-align: right; font-weight: 700; color: rgba(255,255,255,.5); font-variant-numeric: tabular-nums; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBRow:first-of-type .rk { color: color-mix(in srgb, var(--bjHi) 70%, #fff); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBRow .face { width: 20px; height: 20px; font-size: 10px; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBRow .nf { width: 20px; height: 20px; flex: none; border-radius: 50%; background: rgba(255,255,255,.12); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBRow .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBRow.me .nm { font-weight: 700; color: color-mix(in srgb, var(--bjAccent) 55%, #fff); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBRow .bjB { font: 800 9px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; font-style: normal; padding: 3px 5px; border-radius: 5px; letter-spacing: .06em; background: linear-gradient(90deg, var(--bjAccent), var(--bjHi)); color: #fff; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBRow .amt { font-weight: 700; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--bjAccent) 45%, #fff); }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable) .bjBRow.fresh { background: color-mix(in srgb, var(--bjAccent) 26%, transparent); }       /* a record just set */
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBoard.on { display: block; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBHead { margin-bottom: 6px; font: 700 10.5px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .22em; text-transform: uppercase; color: color-mix(in srgb, var(--bjAccent) 60%, #fff); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBNone { font-size: 12px; color: rgba(255,255,255,.6); padding: 2px 0 4px; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBRow { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 6px; margin: 0 -6px; border-radius: 8px; font-size: 13px; transition: background 1s; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBRow .rk { width: 12px; text-align: right; font-weight: 700; color: rgba(255,255,255,.5); font-variant-numeric: tabular-nums; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBRow:first-of-type .rk { color: color-mix(in srgb, var(--bjHi) 70%, #fff); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBRow .face { width: 20px; height: 20px; font-size: 10px; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBRow .nf { width: 20px; height: 20px; flex: none; border-radius: 50%; background: rgba(255,255,255,.12); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBRow .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBRow.me .nm { font-weight: 700; color: color-mix(in srgb, var(--bjAccent) 55%, #fff); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBRow .bjB { font: 800 9px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; font-style: normal; padding: 3px 5px; border-radius: 5px; letter-spacing: .06em; background: linear-gradient(90deg, var(--bjAccent), var(--bjHi)); color: #fff; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBRow .amt { font-weight: 700; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--bjAccent) 45%, #fff); }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBRow.fresh { background: color-mix(in srgb, var(--bjAccent) 26%, transparent); }       /* a record just set */
 
 /* ---------- the Games room's other tables: Roulette and Texas Hold'em (renderer/roulette.js, renderer/poker.js) ----------
    The same room as the Blackjack table's (its lamp, cards, chips, bar, board and colours above, shared), and the same place on
@@ -1976,7 +2435,6 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #slTable .slBez.l { left: 0; top: 1.6cqh; bottom: 1.6cqh; width: 1.6cqh; background: linear-gradient(90deg, #f6f8fc, #8e95a5 50%, #c9d0dc); }
 #slTable .slBez.r { right: 0; top: 1.6cqh; bottom: 1.6cqh; width: 1.6cqh; background: linear-gradient(90deg, #c9d0dc, #8e95a5 50%, #6a7080); }
 #slTable .slWindow { position: relative; height: 100%; transform: translateZ(-2.6vh); display: flex; gap: 1cqh; padding: 1cqh 3.2cqh; border-radius: 1.8cqh; box-sizing: border-box; background: #050308; box-shadow: inset 0 1.4cqh 3cqh rgba(0,0,0,.9); }
-#slTable .slFace .slPic { filter: hue-rotate(var(--slHue, 0deg)); }       /* (the pictures, drawn ahead in Aurora's colours, turned to the palette that's on: app.js --slHue. On the pictures, not the reel, so the glow keeps its colour) */
 /* the winning card, as its drum stops: lit up in its rarity's colour (a bright edge, a halo, brighter), breathing, a shine across it */
 #slTable .slFace.win { background: var(--rc, #ffd84a); box-shadow: 0 0 0 .4cqh var(--rc, #ffd84a), 0 0 1.6cqh var(--rc, #ffd84a), inset 0 0 1.2cqh color-mix(in srgb, var(--rc, #ffd84a) 70%, #fff); }       /* (asked for: the winning card a fill the colour of its glow, in place of its picture) */
 #slTable .slFace.win::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; will-change: opacity; opacity: 0; box-shadow: 0 0 0 .5cqh var(--rc, #ffd84a), 0 0 3cqh var(--rc, #ffd84a), inset 0 0 2cqh #fff; animation: slWinGlow .9s ease-in-out infinite alternate; }
@@ -1992,7 +2450,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
   background: #f4ecd8; box-shadow: 0 0 0 .2cqh rgba(0,0,0,.4); backface-visibility: hidden; }
 #slTable .slFace .slPic { flex: 1; border-radius: .6cqh; }
 #slTable .slFace span { display: none; }       /* (on the reels only the picture: names come on the cards) */
-#slTable .slPic { background: #14121c center/cover; }
+#slTable .slPic { position: relative; overflow: hidden; background: #14121c center/cover; }
 #slTable .slPic.none { background: radial-gradient(circle at 40% 35%, color-mix(in srgb, var(--bjAccent) 60%, #fff), var(--bjDark)); }
 #slTable .slLine { position: absolute; left: 2.4cqh; right: 2.4cqh; top: 50%; height: 11.4cqh; margin-top: -5.7cqh; border-radius: 1.2cqh; pointer-events: none;
   box-shadow: inset 0 0 0 .35cqh rgba(255,216,74,.75), 0 0 1.6cqh rgba(255,216,74,.35); transition: box-shadow .2s; }
@@ -2070,6 +2528,16 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #slTable .slSlam.on { animation: slSlam 1.5s cubic-bezier(.2,1.4,.4,1) forwards; }
 @keyframes slSlam { 0% { opacity: 0; transform: translateX(-50%) scale(3.4) rotate(-10deg); } 14% { opacity: 1; transform: translateX(-50%) scale(1) rotate(-6deg); } 70% { opacity: 1; transform: translateX(-50%) scale(1.06) rotate(-6deg); } 100% { opacity: 0; transform: translateX(-50%) scale(1.3) rotate(-6deg); } }
 #slTable .bjBar, #slTable .bjNote { z-index: 6; }
+/* "Your casino": where your scene tokens came from (main.js state.stats), top left, out of the machine's way */
+#slTable .slStats { position: absolute; left: 16px; top: 64px; width: 240px; z-index: 5; padding: 10px 12px 8px; border-radius: 14px; background: rgba(8,10,16,.62); backdrop-filter: blur(16px);
+  box-shadow: 0 10px 34px rgba(0,0,0,.45), inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 28%, rgba(255,255,255,.06)); color: #fff; }
+#slTable .slStatsHead { margin-bottom: 6px; font: 700 10.5px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .22em; text-transform: uppercase; color: color-mix(in srgb, var(--bjAccent) 60%, #fff); }
+#slTable .slStatsNone { font-size: 12px; color: rgba(255,255,255,.6); padding: 2px 0 4px; }
+#slTable .slStatsRow { display: flex; align-items: center; gap: 8px; height: 24px; font-size: 13px; }
+#slTable .slStatsRow span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#slTable .slStatsT { color: rgba(255,255,255,.55); font-size: 12px; font-variant-numeric: tabular-nums; }
+#slTable .slStatsRow b { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--bjAccent) 50%, #fff); }
+#slTable.summoning .slStats, #slTable:has(.slStage.on) .slStats { display: none; }
 #slTable .slFx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #slTable .slFlash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .8s ease-out; }       /* (the white the zoom goes into, and lifts off the scene) */
 #slTable .slStage.white .slFlash { opacity: 1; transition: opacity .5s ease-in; }
@@ -2262,7 +2730,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #skTable .skSep.v { width: 1px; height: 4.6cqh; margin: 0 .3cqw; }
 /* the tools */
 #skTable .skTools { position: absolute; left: .55cqw; top: 1.4cqh; bottom: 1.4cqh; width: 4.4cqw; display: flex; flex-direction: column; align-items: center; gap: .9cqh; }
-#skTable .skTool { width: 3.7cqw; height: 3.7cqw; display: grid; place-items: center; border: 0; border-radius: .7cqw; cursor: pointer; color: rgba(255,255,255,.85); background: rgba(255,255,255,.05); transition: background .12s, color .12s; }
+#skTable .skTool { width: 3.7cqw; height: 3.7cqw; display: grid; place-items: center; border: 0; border-radius: .7cqw; cursor: pointer; color: rgba(255,255,255,.85); background: rgba(255,255,255,.05); transition: background var(--t-quick), color var(--t-quick); }
 #skTable .skTool svg { width: 58%; height: 58%; }
 #skTable .skTool:hover:not(:disabled) { background: rgba(255,255,255,.12); }
 #skTable .skTool.on { color: #fff; background: color-mix(in srgb, var(--bjAccent) 70%, #000); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 80%, #fff); }
@@ -2319,7 +2787,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 /* a number between − and +: one rounded pill, like the table's buttons, the accent round it while you type */
 #skTable .skStep { flex: none; display: flex; align-items: center; height: 2.6cqw; padding: .25cqw; border-radius: 999px; background: rgba(255,255,255,.07); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); transition: box-shadow .12s; }
 #skTable .skStep:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 80%, #fff), 0 0 1.2cqw color-mix(in srgb, var(--bjAccent) 30%, transparent); }
-#skTable .skStepB { width: 2.1cqw; height: 2.1cqw; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; cursor: pointer; color: rgba(255,255,255,.85); background: rgba(255,255,255,.06); transition: background .12s, color .12s; touch-action: none; }
+#skTable .skStepB { width: 2.1cqw; height: 2.1cqw; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; cursor: pointer; color: rgba(255,255,255,.85); background: rgba(255,255,255,.06); transition: background var(--t-quick), color var(--t-quick); touch-action: none; }
 #skTable .skStepB svg { width: 55%; height: 55%; }
 #skTable .skStepB:hover { color: #fff; background: rgba(255,255,255,.16); }
 #skTable .skStepB:active { background: color-mix(in srgb, var(--bjAccent) 70%, #000); }
@@ -2328,7 +2796,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 /* an on/off switch, like Drift's settings (.chk), in the table's light */
 #skTable .skSwitch { cursor: pointer; position: relative; }
 #skTable .skSwitch .skCheck { position: absolute; opacity: 0; width: 0; height: 0; margin: 0; pointer-events: none; }
-#skTable .skSwitch i { position: relative; flex: none; width: 2.6cqw; height: 1.5cqw; border-radius: 999px; background: rgba(255,255,255,.16); transition: background .2s; }
+#skTable .skSwitch i { position: relative; flex: none; width: 2.6cqw; height: 1.5cqw; border-radius: 999px; background: rgba(255,255,255,.16); transition: background var(--t-quick); }
 #skTable .skSwitch i::after { content: ""; position: absolute; top: .18cqw; left: .18cqw; width: 1.14cqw; height: 1.14cqw; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); transition: transform .2s; }
 #skTable .skSwitch .skCheck:checked + i { background: color-mix(in srgb, var(--bjAccent) 80%, #000); box-shadow: 0 0 1cqw color-mix(in srgb, var(--bjAccent) 35%, transparent); }
 #skTable .skSwitch .skCheck:checked + i::after { transform: translateX(1.1cqw); }
@@ -2529,4 +2997,32 @@ body.windowed.surfing webview.web, body.windowed.surfing video#webStream, body.w
 body.windowed.surfing #surfEdge { display: none; }
 body.windowed.surfing #callBar { top: calc(var(--wbChrome) + 12px); }
 /* full screen's monitor controls: one window has none of them (Settings shows "Show Drift" alone in their place) */
-body.windowed #monitors, body.windowed .monNote, body.windowed #modeRow, body.windowed .optRow:has(#surfFit), body.windowed #modeHint, body.windowed #sbMirror { display: none !important; }
+body.windowed #monitors, body.windowed .monNote, body.windowed #modeRow, body.windowed #modeHint, body.windowed #sbMirror { display: none !important; }
+/* right-click menus in Drift's own windows (menu.js): the panel's glass, small, as the OS's own menus sit. Under your own drawn pointer (#selfPtrBox) */
+#driftMenuCover { position: fixed; inset: 0; z-index: 9999; }
+#driftMenu { position: fixed; left: 0; top: 0; z-index: 9999; min-width: 200px; max-width: min(360px, 90vw); overflow: auto; box-sizing: border-box; padding: 5px;
+  background: rgba(14,16,23,.94); backdrop-filter: blur(24px) saturate(150%); border: 1px solid rgba(255,255,255,.1); border-radius: 10px;
+  box-shadow: 0 14px 40px rgba(0,0,0,.5), 0 2px 8px rgba(0,0,0,.3); font: 13px/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui; color: var(--ink); user-select: none; cursor: default; }
+#driftMenu .dmItem { display: flex; align-items: center; gap: 24px; padding: 7px 12px; border-radius: 6px; white-space: nowrap; }
+#driftMenu .dmItem span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#driftMenu .dmItem kbd { font: inherit; font-size: 12px; color: var(--dim); opacity: .8; }
+#driftMenu .dmItem:not(.off):hover, #driftMenu .dmItem.on { background: color-mix(in srgb, var(--accent) 30%, rgba(255,255,255,.04)); color: #fff; }
+#driftMenu .dmItem.danger { color: #ff8a8a; }
+#driftMenu .dmItem.danger:not(.off):hover, #driftMenu .dmItem.danger.on { background: rgba(255,90,90,.22); color: #ffd4d4; }
+#driftMenu .dmItem.off { color: rgba(255,255,255,.32); }
+#driftMenu .dmItem.off kbd { opacity: .4; }
+#driftMenu .dmSep { height: 1px; margin: 5px 8px; background: var(--line); }
+
+/* ---------- Menus and popups ----------
+   All come in the same way (popIn, at the top), from the side they open on, and none is taller than --pop-max-h without
+   scrolling. They go at once when closed, as the OS's own menus do. */
+#driftMenu, #mixer.open, #chPick:not([hidden]), #surfBar .sbSuggest:not([hidden]), #surfBar .sbDlPop:not([hidden]), #sbFind:not([hidden]),
+#confirm.on .box { animation: popIn var(--t-pop) var(--ease); }
+#driftMenu { transform-origin: var(--pop-at, top left); --pop-y: -4px; max-height: var(--pop-max-h); }       /* (menu.js turns both when it opens above or left of the pointer) */
+#mixer { transform-origin: bottom right; max-height: var(--pop-max-h); overflow-y: auto; }       /* above the speaker */
+#chPick { transform-origin: bottom right; height: min(380px, calc(100% - 60px)); }       /* above the compose box's button, and never taller than the chat it's in */
+#surfBar .sbSuggest { transform-origin: top left; --pop-y: -4px; max-height: var(--pop-max-h); overflow-y: auto; }       /* drop down from the bar */
+#surfBar .sbDlPop { transform-origin: top right; --pop-y: -4px; }
+#sbFind { --pop-y: -4px; transform-origin: top right; }
+#confirm.on { animation: fadeIn var(--t-pop) ease-out; }
+#confirm .box { --pop-y: 8px; }

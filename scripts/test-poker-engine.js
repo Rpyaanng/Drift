@@ -160,7 +160,7 @@ ok('full house: trips first', beats('3s 3d 3h 2c 2s', '2h 2d Ah Ac Kd 2c'.split(
   for (let i = 0; i < 10 && t.phase !== 'showdown'; i++) t.wait(2000);
   ok('busted', t.s('a').chips === 0);
   t.wait(7000);
-  ok('out of chips for a while', t.s('a').outMs === 20000 && t.phase === 'waiting', [t.s('a'), t.phase]);
+  ok('out of chips for a while', t.s('a').outMs === 8000 && t.phase === 'waiting', [t.s('a'), t.phase]);
   t.wait(20000); t.wait(3000);
   ok('back in with 500, and dealt', t.s('a').chips + t.s('a').bet === 500 && t.phase === 'preflop', [t.s('a').chips, t.phase]);
 }

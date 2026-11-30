@@ -20,7 +20,7 @@ from view changes, records in `game_records`.
   `window.driftPachinko`), `#paTable`, and the `#paTable` styles in style.css (sharing the tables' `:is(...)` rules).
 - `'pachinko'` in main.js `SCENES`, `GAMES`, `GAME_RULES`, `GAME_SOLO`; hub.js `GAME_RULES`; every `where` list; renderer
   `SCENES` (shaders.js, with the Blackjack room as its backdrop), `GM`, `WB_GAMES`, `appUI.toTable`, chat.js's names and icons.
-  Never in the rotation. Its tile picture is `renderer/games/pachinko.jpg` (scripts/game-pics.js).
+  Never in the rotation. Its tile picture is `renderer/games/pachinko.<palette>.jpg`, one for each built-in palette (scripts/game-pics.js).
 
 ## 2. The machine (`renderer/pachinko-board.js`)
 
@@ -63,7 +63,12 @@ from view changes, records in `game_records`.
 - **The reels** (shared: a spin belongs to whoever's ball hit, everyone watches) are decided when they start, by `rand`,
   and each is in the view only once it stops. A fever is always a reach first; 1 in 9 spins is a reach that misses by one.
   Seven symbols of our own (cat, moon, wave, star, note, bell, seven).
-- **Fever:** 1 in 130 spins. The gate opens for 6 rounds of 15 s or 10 balls, for **everyone**: whoever gets balls in it
+- **1.14.0 (docs/plans/token-grind.md §1.3):** fevers 1 in 110 spins (was 130), the gate paying 460 (was 500) to keep the
+  edge. Measured alone (`node scripts/pachinko-measure.js 600 <power>`, ten simulated hours): power 60, 98% back, a fever
+  every 17 min, a token every 6 min; power 40, 81%, a fever every 22 min, a token every 16 min. (Tried first: 1 in 90 with
+  the gate at 420, and 5 balls a round alone: a token every 4 to 5 minutes, too many.) The old odds, measured the same
+  way, gave about one every 7 minutes at power 60: fevers come more often now, and each is worth a little less.
+- **Fever:** 1 in 130 spins (before 1.14.0). The gate opens for 6 rounds of 15 s or 10 balls, for **everyone**: whoever gets balls in it
   is paid. Sevens or the cat is big: the next 20 spins hit 1 in 25. `onSettle` reports each person's fever winnings: the
   hub's board is **biggest fevers**.
 - **The odds were measured, then set:** 4 to 6% of balls find the start pocket at most powers (about the same wherever you

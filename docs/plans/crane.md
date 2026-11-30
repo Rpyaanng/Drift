@@ -21,7 +21,7 @@ changes, records in `game_records`, and the casino's one wallet (wallet.js).
 - `'crane'` in main.js `SCENES`, `GAMES`, `GAME_RULES`, `GAME_SOLO`, `GAME_FAST`, `GAME_INK_KEEP`, `GM_SOUNDS`; hub.js
   `GAME_RULES`; the `where` lists (hub.js, chat.js); renderer `SCENES` (shaders.js, the Blackjack room as its backdrop),
   `GM`, `WB_GAMES`, `appUI.toTable`, chat.js's names and icons. Never in the rotation. Its tile picture is
-  `renderer/games/crane.jpg` (scripts/game-pics.js).
+  `renderer/games/crane.<palette>.jpg`, one for each built-in palette (scripts/game-pics.js).
 
 ## 2. The box (`renderer/crane-board.js`)
 
@@ -102,7 +102,12 @@ radian). `rev` is a hash of the layout. The cabinet on screen is
   (6), or the claw's prize pushing into it; and everything wakes when the claw takes, drops or lets go of something, or a
   prize comes in (whatever rested on it has to fall). Asleep prizes skip the physics, so it runs at about 0.4 ms of CPU a
   second of play, half what it did before. Measured: after a try the pile is still within 3 to 5 s nearly every time.
-- **Pays:** a try 1,000; a plush 1,000 (what a try costs: a win is your try back), a big plush 2,000, the box 3,000.
+- **1.14.0 (docs/plans/token-grind.md §1.1): no longer a money machine.** A try 500 (it fits what you're back in with
+  after crapping out), a plush 500, a big plush 1,000, the box 1,000 and its token; `boxWithin` 6, `cornerGrip` 0.35.
+  Measured (600 tries each, the skilled bot ±40 ms): going for the box, 35% back (the box 17% of tries, about 1 in 6);
+  at a tipped box's corner, 50% (25%); naive at the box, 34% (16.5%); picking off the top, skilled 84%, naive 56%. So
+  camping on the box costs chips (about 1,500 a token for the bot, more for a person), and picking plushes feels as it did.
+- **Pays (before 1.14.0):** a try 1,000; a plush 1,000 (what a try costs: a win is your try back), a big plush 2,000, the box 3,000.
   (Asked for, with wallets starting at 500: everything a fifth of what it was, a try 5,000, a plush 5,000, a big one
   10,000, the box 15,000, so the odds and the payback are unchanged. Before that the box was 20,000, then 25,000: the
   measured payback figures below are from those), and with the box a scene token, alone or at a hub (docs/plans/scene-slots.md: main.js `GM_TOKENS`). A try's `kinds` lists what it won: 0 a plush, 1 the box, 2 a big plush. Every prize won is replaced by a new

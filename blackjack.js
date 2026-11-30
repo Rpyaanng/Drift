@@ -8,7 +8,7 @@
 // dealt so far and the dealer's hole card as null until it's turned over.
 const RANKS = 'A23456789TJQK', SUITS = 'shdc';
 const RULES = { decks: 6, cut: 0.75, start: 1000, back: 500, min: 10, max: 10000, seats: 6 };       // (start: a new player's chips; back: out of chips, what you're back in with; min and max: a bet's limits)
-const TIMES = { bet: 10000, insure: 8000, turn: 20000, dealer: 700, done: 5000, out: 20000 };       // ms: betting once someone has bet, insurance, a turn, each dealer card, looking at the result, crapped out
+const TIMES = { bet: 10000, insure: 8000, turn: 20000, dealer: 700, done: 5000, out: 8000 };       // ms: betting once someone has bet, insurance, a turn, each dealer card, looking at the result, crapped out
 
 const value = (c) => { const r = c[0]; return r === 'A' ? 1 : 'TJQK'.includes(r) ? 10 : +r; };
 function total(cards) {       // { n, soft }: the best total, and whether an ace is counted as 11 in it

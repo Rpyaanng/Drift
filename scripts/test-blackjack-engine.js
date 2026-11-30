@@ -138,7 +138,7 @@ ok('two aces', total(['As', 'Ad']).n === 12);
   const t = hand(['Ts', 'Td', '6h', '7c'], 10, { chips: 10 }); t.act('a', 'stand'); finish(t);
   ok('lost the last chips', t.me().chips === 0);
   t.wait(5001);
-  ok('crapped out', t.me().outMs > 19000 && t.phase === 'betting', t.me());
+  ok('crapped out', t.me().outMs > 7000 && t.phase === 'betting', t.me());
   ok('no bet while out', t.bet('a', 10).error);
   t.leave('a'); t.sit('a', 'Ann');
   ok('standing up does not skip it', t.me().outMs > 0 && t.me().chips === 0, t.me());

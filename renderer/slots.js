@@ -5,9 +5,9 @@
    the reels slam to a stop (an SSR: a beat of dark and silence first), a burst and a pillar of light, the cards come down face
    down and flip, stars dinging in, a rarity stamp, a slam across the screen and a fanfare; then the showcase: the dark lifts
    off the best scene won, drawn live behind the machine (preview), under a banner with its name. A click (or Space) skips.
-     const t = window.driftSlots(holder, send, { thumb, thumbs, go, names, preview })   t.view({ tokens, locked, unlocked, total })   t.result(m)   t.colors(look)
-   send({ op: 'spin', n }) asks for n scenes; send({ op: 'sfx', name }) plays one of its sounds. thumb(id) is a scene's picture
-   (the picker's tile, as a CSS url()), go(id) switches to a scene, names maps the scenes' ids to their names, preview(id)
+     const t = window.driftSlots(holder, send, { paint, go, names, preview })   t.view({ tokens, locked, unlocked, total })   t.result(m)   t.colors(look)
+   send({ op: 'spin', n }) asks for n scenes; send({ op: 'sfx', name }) plays one of its sounds. paint(pic, id) puts a scene's
+   picture in a card's .slPic (the picker's own: a canvas in it) and says whether it could yet, go(id) switches to a scene, names maps the scenes' ids to their names, preview(id)
    draws a scene behind the machine for now ('' stops).
    Rarity is only for show (the pick is even among the scenes still locked): a few showpieces are SSR, the next few SR.
    The light is cheap on purpose: one canvas at the screen's own size (not twice it), particles stamped from a few glow
@@ -39,7 +39,23 @@
     const sideL = el('div', 'slFace3 slSideL'), sideR = el('div', 'slFace3 slSideR'), back3 = el('div', 'slFace3 slBack');       // (no top: the camera never sees it)
     const lever = el('div', 'slLever'); lever.append(el('i', 'slLeverArm'), el('b', 'slLeverKnob'));
     shake.append(back3, sideL, sideR, cab, lever); rig.append(shake);
-    holder.append(lamp, rig, bar, noteEl, stage);
+    // "Your casino" (main.js state.stats, kept on this PC only): where your tokens came from and how long you've played each game
+    const statsEl = el('div', 'slStats');
+    holder.append(lamp, rig, statsEl, bar, noteEl, stage);
+    const GAME_NAMES = { blackjack: 'Blackjack', roulette: 'Roulette', poker: 'Hold\'em', sketch: 'Sketch & Guess', pachinko: 'Pachinko', crane: 'Crane', pusher: 'Coin Pusher', stacker: 'Stacker', scratch: 'Scratch Cards', derby: 'Cat Derby', mines: 'Mines' };
+    let statsKey = '';
+    function stats(q) {
+      const k = JSON.stringify(q || {});
+      if (k === statsKey) return;
+      statsKey = k;
+      const mins = (q && q.minutes) || {}, toks = (q && q.tokens) || {};
+      const games = Object.keys(GAME_NAMES).filter((g) => mins[g] || toks[g]).sort((a, b) => (toks[b] || 0) - (toks[a] || 0) || (mins[b] || 0) - (mins[a] || 0));
+      const hm = (m) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`);
+      const kids = [el('div', 'slStatsHead', 'Your casino')];
+      if (!games.length) kids.push(el('div', 'slStatsNone', 'Play in the Games room and your scene tokens show up here.'));
+      for (const g of games) { const row = el('div', 'slStatsRow'); row.append(el('span', '', GAME_NAMES[g]), el('span', 'slStatsT', hm(mins[g] || 0)), el('b', '', `${toks[g] || 0} ◆`)); kids.push(row); }
+      statsEl.replaceChildren(...kids);
+    }
     // The cabinet's face, top to bottom, like a casino's: the crown (an arch of chasing bulbs, the neon sign, a scrolling LED
     // jackpot ticker); the reel window in its chrome frame (three drums, the middle row framed and pointed at by the payline's
     // arrows, glass over it all); the LED readouts (tokens, the last win, scenes); the paytable; the button deck (the coin slot
@@ -83,17 +99,17 @@
     function note(text) { noteEl.textContent = text; noteEl.classList.add('on'); clearTimeout(note.t); note.t = setTimeout(() => noteEl.classList.remove('on'), 4600); }
 
     function card(id) {       // a card: the scene's picture (the picker's own, drawn live) and its name (on the reels, only the picture shows)
-      const c = el('div', 'slCard'), pic = el('div', 'slPic'), bg = opts.thumb ? opts.thumb(id) : '';
-      if (bg) pic.style.backgroundImage = bg; else pic.classList.add('none');
+      const c = el('div', 'slCard'), pic = el('div', 'slPic');
       c.append(pic, el('span', '', names[id] || id));
       c.dataset.id = id;
+      if (!(opts.paint && opts.paint(pic, id))) pic.classList.add('none');
       return c;
     }
     function gcard(id, i) {       // a summon card: face down (Drift's mark in its rarity's light); on its front the scene, its stars, its rarity, NEW
       const r = rarity(id), t = TIER[r], g = el('div', `slG r${r}`), inner = el('div', 'slGIn'), back = el('div', 'slGBack'), front = el('div', 'slGFront');
       back.innerHTML = window.driftMark || '';
-      const pic = el('div', 'slPic'), bg = opts.thumb ? opts.thumb(id) : '';
-      if (bg) pic.style.backgroundImage = bg; else pic.classList.add('none');
+      const pic = el('div', 'slPic');
+      if (!(opts.paint && opts.paint(pic, id))) pic.classList.add('none');
       const stars = el('div', 'slStars'); for (let k = 0; k < t.stars; k++) { const s = el('i', '', '★'); s.style.animationDelay = `${k * 180}ms`; stars.append(s); }
       front.append(pic, stars, el('span', 'slName', names[id] || id), el('b', 'slTag', t.tag), el('i', 'slNew', 'NEW'));
       front.dataset.id = id;
@@ -118,8 +134,8 @@
     // to the scene won changed (its picture, its glow); then one layout for all three, and all three set turning.
     function setCard(f, id, win) {
       f.dataset.id = id; f.classList.toggle('win', !!win);
-      const pic = f.firstChild, bg = opts.thumb ? opts.thumb(id) : '';
-      if (pic && pic.style.backgroundImage !== bg) pic.style.backgroundImage = bg;
+      const pic = f.firstChild;
+      if (pic) pic.classList.toggle('none', !(opts.paint && opts.paint(pic, id)));       // (one small copy: a canvas, not a new picture to load)
     }
     function spinAll(lead, col, stops) {
       reels.forEach((x) => {
@@ -214,7 +230,7 @@
       const btn = (text, cls, fn, off) => { const b = el('button', 'bjBtn ' + cls, text); b.disabled = !!off; b.addEventListener('click', fn); return b; };
       if (spinning) kids.push(el('span', 'bjLine', 'Summoning… (click to skip)'));
       else if (!v.locked.length) kids.push(el('span', 'bjLine', 'Every scene is unlocked. Nothing left to summon.'));
-      else if (!v.tokens) kids.push(el('span', 'bjLine', 'No scene tokens. Win one at the crane machine, Pachinko or Sketch & Guess.'));
+      else if (!v.tokens) kids.push(el('span', 'bjLine', 'No scene tokens. Every game in the Games room can win you one.'));
       else kids.push(btn('Pull', 'primary slPull', () => pull()));
       kids.push(el('span', 'bjAmt ico-tok', `${v.tokens} token${v.tokens === 1 ? '' : 's'}`));
       bar.replaceChildren(...kids);
@@ -231,7 +247,7 @@
     function pull() {
       if (spinning || !v.tokens || !v.locked.length) return;
       reset(); spinning = true; shown = []; holder.classList.add('busy');
-      sfx('slCoin'); sfx('slLever'); sfx('slPower'); slot.classList.add('in');       // (slPower: the power-up recording, asked for) setTimeout(() => slot.classList.remove('in'), 600);
+      sfx('slCoin'); sfx('slLever'); sfx('slPower'); slot.classList.add('in'); setTimeout(() => slot.classList.remove('in'), 600);
       lever.classList.remove('pull'); void lever.offsetWidth; lever.classList.add('pull');       // (the lever yanked down)
       send({ op: 'spin', n: 1 });
       later(() => { if (spinning && !finish) { spinning = false; holder.classList.remove('busy'); controls(); note('The machine didn\'t answer. Try again.'); } }, 5000);
@@ -329,8 +345,9 @@
       const k = [v.tokens, v.locked.length, v.total].join(',');
       if (k !== key) { key = k; info0(); }
       controls();
-      if (opts.thumb) {       // (the scenes' pictures are drawn a few at a time and can come after the cards were made: put them in as they do)
-        for (const pic of holder.querySelectorAll('.slPic.none')) { const bg = opts.thumb(pic.parentNode.dataset.id); if (bg) { pic.style.backgroundImage = bg; pic.classList.remove('none'); } }
+      stats(v.stats);
+      if (opts.paint) {       // (the scenes' pictures load a moment after the cards are first made: put them in once they're there)
+        for (const pic of holder.querySelectorAll('.slPic.none')) if (opts.paint(pic, pic.parentNode.dataset.id)) pic.classList.remove('none');
       }
     }
     function colors(look) { for (const [k, val] of Object.entries((look && look.vars) || {})) holder.style.setProperty(k, val); }

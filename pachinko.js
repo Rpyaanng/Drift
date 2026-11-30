@@ -14,11 +14,11 @@ const B = require('./renderer/pachinko-board.js');
 
 const RULES = {
   start: 1000, back: 500, seats: 8, every: 600, inFlight: 14,       // (start: a new player's chips; back: out of chips, what you're back in with)       // ms between balls while you hold the handle; most of your balls in the air at once
-  cost: 25, startPay: 100, tulipPay: 110, gatePay: 500,       // chips: a ball, and what each pocket pays
-  feverOdds: 1 / 130, hotOdds: 1 / 25, hotSpins: 20, reachOdds: 1 / 9,       // a spin's chance of a fever (in a hot spell after a big one), of a reach that misses
-  rounds: 6, roundBalls: [6, 10, 12, 15], queue: 8,       // a fever's rounds; the balls that close a round, by how many are at the machine as it opens (1, 2, 3, 4 or more: asked for, easier per head the more there are, to bring friends); spins waiting
+  cost: 25, startPay: 100, tulipPay: 110, gatePay: 460,       // chips: a ball, and what each pocket pays (the gate 500 until 1.14.0: less now fevers come more often)
+  feverOdds: 1 / 110, hotOdds: 1 / 25, hotSpins: 20, reachOdds: 1 / 9,       // a spin's chance of a fever (in a hot spell after a big one), of a reach that misses (fevers 1 in 130 until 1.14.0: docs/plans/token-grind.md §1.3; 1 in 90 was tried, a token every 4 to 5 minutes)
+  rounds: 6, roundBalls: [6, 10, 12, 15], queue: 8,       // (alone 5 was tried in 1.14.0: a token every 4 to 5 minutes, too many) a fever's rounds; the balls that close a round, by how many are at the machine as it opens (1, 2, 3, 4 or more: asked for, easier per head the more there are, to bring friends); spins waiting
 };
-const TIMES = { stop: [1400, 2200, 3200], reach: 6800, show: 1200, feverIn: 2500, round: 15000, between: 1600, out: 20000 };
+const TIMES = { stop: [1400, 2200, 3200], reach: 6800, show: 1200, feverIn: 2500, round: 15000, between: 1600, out: 8000 };
 // The reels' symbols. 0 the cat and 6 the seven are the big ones.
 const SYMBOLS = ['cat', 'moon', 'wave', 'star', 'note', 'bell', 'seven'];
 const BIG = new Set([0, 6]);

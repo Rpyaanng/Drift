@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:">
+<title>Surf</title>
+<!-- Surf's own pages, as a browser has them: drift://downloads, drift://history, drift://bookmarks and drift://settings. One page,
+     showing whichever it was opened as (location.host). Served by web.js; its data comes from drift://<page>/api/… (surf-pages.js).
+     It wears Drift's own Settings look (style.css: .setNav, .setHead, .optCard, .optRow, .chk, .btn, select), so going from Drift's
+     Settings to Surf's feels like one app: change one, change the other. -->
+<style>
+  :root { color-scheme: dark; --accent: #22c08a; --hi: #b58cff; --bg: #0b0d13; --ink: rgba(255,255,255,.92); --dim: rgba(255,255,255,.55); --faint: rgba(255,255,255,.36);
+    --line: rgba(255,255,255,.09); --line-hi: rgba(255,255,255,.16); --card: rgba(255,255,255,.035); --bad: #ff8a80; --t-quick: .15s; }
+  @media (prefers-reduced-motion: reduce) { :root { --t-quick: 0s; } }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; min-height: 100%; color: var(--ink); font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  body { display: grid; grid-template-columns: 236px minmax(0, 1fr); background: var(--bg) radial-gradient(1200px 520px at 70% -260px, color-mix(in srgb, var(--accent) 9%, transparent), transparent) no-repeat fixed; }
+  body::-webkit-scrollbar { width: 8px; } body::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 4px; }
+  button, input, select { font: inherit; color: inherit; }
+  a { color: inherit; text-decoration: none; }
+  svg { flex: none; }
+  :focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 2px; }
+
+  /* ---- the side: Surf's pages, as Drift's Settings categories (.setNav) ---- */
+  aside { position: sticky; top: 0; height: 100vh; padding: 22px 16px 18px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 0 10px 18px; font: 600 15px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui; }
+  .brand i { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: linear-gradient(135deg, var(--accent), var(--hi)); color: #071016; }
+  .brand i svg { width: 16px; height: 16px; }
+  .brand small { display: block; margin-top: 2px; font: 400 11.5px/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui; color: var(--faint); }
+  .find { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255,255,255,.05); color: var(--dim); }
+  .find:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, transparent); color: var(--ink); }
+  .find svg { width: 15px; height: 15px; }
+  .find input { flex: 1; min-width: 0; margin: 0; padding: 8px 0; border: 0; outline: 0; background: none; color: var(--ink); font-size: 13px; }
+  .find input::placeholder { color: var(--dim); }
+  .find input::-webkit-search-cancel-button { filter: grayscale(1) brightness(1.6); cursor: pointer; }
+  nav { display: flex; flex-direction: column; gap: 2px; }
+  nav a { display: flex; align-items: center; gap: 11px; padding: 8px 10px; border-radius: 9px; color: var(--dim); font-weight: 500; transition: background var(--t-quick), color var(--t-quick); }
+  nav a:hover { background: rgba(255,255,255,.06); color: var(--ink); }
+  nav a.on { background: rgba(255,255,255,.09); color: var(--ink); box-shadow: inset 3px 0 0 var(--accent); }
+  nav a svg { width: 17px; height: 17px; opacity: .8; }
+  nav a.on svg { color: var(--accent); opacity: 1; }
+  nav a kbd { margin-left: auto; font: 11px/1 inherit; color: var(--faint); }
+  aside .foot { margin-top: auto; padding: 12px 10px 0; font-size: 11.5px; color: var(--faint); }
+
+  /* ---- the main column: a heading as Drift's (.setHead), then cards ---- */
+  main { min-width: 0; padding: 26px 40px 80px; }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  header { display: flex; align-items: flex-start; gap: 16px; margin: 2px 0 18px; }
+  header .ttl { flex: 1; min-width: 0; }
+  header h1 { margin: 0; font: 600 20px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui; }
+  header p { margin: 6px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--dim); }
+  .hbtns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  h3 { margin: 0 0 12px; font: 600 11px/1 "Segoe UI Variable Text", "Segoe UI", system-ui; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+
+  .btn { display: inline-flex; align-items: center; gap: 7px; padding: 7px 14px; border-radius: 9px; border: 0; background: rgba(255,255,255,.1); color: var(--ink); font-size: 12.5px; line-height: 1.3;
+    cursor: pointer; white-space: nowrap; transition: background var(--t-quick), color var(--t-quick), border-color var(--t-quick); }
+  .btn:hover { background: rgba(255,255,255,.18); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn svg { width: 15px; height: 15px; }
+  .btn.ghost { background: transparent; box-shadow: inset 0 0 0 1px var(--line); color: var(--dim); }
+  .btn.ghost:hover { color: var(--ink); box-shadow: inset 0 0 0 1px rgba(255,255,255,.3); }
+  .btn.primary { background: var(--accent); color: #0b0d13; font-weight: 600; }
+  .btn.primary:hover { background: color-mix(in srgb, var(--accent), white 18%); }
+  .btn.danger { background: rgba(255,90,90,.34); }
+  .btn.danger:hover { background: rgba(255,90,90,.52); }
+  .ibtn { width: 30px; height: 30px; flex: none; border-radius: 8px; border: 0; background: none; cursor: pointer; display: grid; place-items: center; color: var(--dim); transition: background var(--t-quick), color var(--t-quick); }
+  .ibtn:hover { background: rgba(255,255,255,.1); color: var(--ink); }
+  .ibtn svg { width: 16px; height: 16px; }
+  .link { color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; font-size: 12.5px; }
+  .link:hover { text-decoration: underline; }
+  select { flex: none; width: min(240px, 50%); margin: 0; appearance: none; color: var(--ink); border: 1px solid var(--line); border-radius: 9px; padding: 7px 30px 7px 11px; cursor: pointer; outline: none;
+    background: rgba(255,255,255,.07) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23fff' stroke-opacity='.6' stroke-width='1.4'/%3E%3C/svg%3E") no-repeat right 12px center; }
+  select:focus-visible { border-color: var(--accent); outline: 0; }
+  select option { background: #151821; color: #fff; }
+  .field { min-width: 0; padding: 7px 11px; border-radius: 9px; border: 1px solid var(--line); background: rgba(255,255,255,.07); color: var(--ink); outline: 0; }
+  .field:focus { border-color: var(--accent); }
+  .field::placeholder { color: var(--dim); }
+
+  /* cards and rows: Drift's .optCard / .optRow / .optText */
+  .optCard { padding: 18px 22px 8px; margin-bottom: 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); }
+  .optCard.danger { border-color: rgba(255,110,70,.22); }
+  .optRow { display: flex; align-items: center; gap: 20px; padding: 14px 0; border-top: 1px solid var(--line); }
+  .optCard > h3 + .optRow, .optRow.top { border-top: 0; padding-top: 0; }
+  .optText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .optText b { font-weight: 600; font-size: 13px; color: var(--ink); }
+  .optText em { font-style: normal; font-size: 11.5px; line-height: 1.45; color: var(--dim); overflow-wrap: anywhere; }
+  .optText em:empty { display: none; }
+  .keyGrid .val { color: var(--ink); font-weight: 400; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+  .optRow .btns { display: flex; gap: 8px; flex: none; }
+  .optRow .btns select { width: 150px; }
+  /* the switch: Drift's .chk, the whole row clicks it */
+  .chk { cursor: pointer; position: relative; }
+  .chk input { position: absolute; opacity: 0; width: 0; height: 0; margin: 0; pointer-events: none; }
+  .chk input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .chk i { width: 30px; height: 17px; border-radius: 9px; background: rgba(255,255,255,.16); position: relative; transition: background var(--t-quick); flex: none; }
+  .chk i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff; transition: transform var(--t-quick); }
+  .chk input:checked + i { background: var(--accent); }
+  .chk input:checked + i::after { transform: translateX(13px); }
+  .keyGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; padding: 0 0 14px; font-size: 12px; color: var(--dim); }
+  .keyGrid span { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  kbd { flex: none; padding: 2px 7px; border-radius: 6px; border: 1px solid rgba(255,255,255,.14); border-bottom-width: 2px; background: rgba(255,255,255,.07); color: var(--ink); font: 600 11px/1.4 "Segoe UI", system-ui; white-space: nowrap; }
+  nav a kbd { padding: 0; border: 0; background: none; font-weight: 400; }
+  .out { display: none !important; }
+  .none { color: var(--dim); font-size: 12.5px; margin: 0 0 12px; }
+
+  .day { margin: 22px 0 10px; font: 600 11px/1 "Segoe UI Variable Text", "Segoe UI", system-ui; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+  .day:first-child { margin-top: 4px; }
+  .list { padding: 4px 6px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); }
+  .empty { text-align: center; padding: 70px 20px; color: var(--dim); font-size: 12.5px; }
+  .empty svg { width: 48px; height: 48px; color: var(--line-hi); display: block; margin: 0 auto 14px; }
+  .empty b { display: block; color: var(--ink); font-size: 14px; margin-bottom: 4px; font-weight: 600; }
+
+  /* ---- downloads ---- */
+  .dl { display: flex; gap: 16px; padding: 14px 16px; margin-bottom: 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); }
+  .dl .ico { width: 38px; height: 46px; border-radius: 6px; flex: none; position: relative; background: linear-gradient(160deg, #2a3142, #1c2130); display: grid; place-items: end center; padding-bottom: 6px;
+    font: 700 9.5px/1 inherit; letter-spacing: .03em; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-hi); }
+  .dl .ico::before { content: ''; position: absolute; right: 0; top: 0; width: 11px; height: 11px; background: linear-gradient(225deg, var(--bg) 50%, #3a4258 50%); border-radius: 0 6px 0 3px; }
+  .dl .ico i { position: absolute; left: 7px; right: 7px; top: 11px; height: 3px; border-radius: 2px; background: var(--h, var(--accent)); box-shadow: 0 6px 0 rgba(255,255,255,.12), 0 12px 0 rgba(255,255,255,.08); }
+  .dl .mid { flex: 1; min-width: 0; }
+  .dl .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+  .dl.done .name { cursor: pointer; } .dl.done .name:hover { color: var(--accent); }
+  .dl.off .name { color: var(--faint); text-decoration: line-through; cursor: default; }
+  .dl .src { color: var(--faint); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dl .src a:hover { color: var(--dim); text-decoration: underline; }
+  .dl .st { margin-top: 5px; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .dl .st.bad { color: var(--bad); }
+  .bar { height: 4px; border-radius: 2px; background: rgba(255,255,255,.1); margin-top: 8px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 2px; transition: width .4s; }
+  .bar.paused i { background: var(--faint); }
+  .bar.unknown i { width: 30% !important; animation: slide 1.2s ease-in-out infinite; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+  .dl .acts { margin-top: 8px; display: flex; gap: 16px; flex-wrap: wrap; }
+  .dl .side { display: flex; align-items: flex-start; gap: 2px; }
+
+  /* ---- history and bookmarks ---- */
+  .row { display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 6px 0 10px; border-radius: 8px; transition: background var(--t-quick); }
+  .row + .row, .edit + .row, .row + .edit { box-shadow: 0 -1px 0 var(--line); }
+  .row:hover { background: rgba(255,255,255,.05); }
+  .row .time { width: 62px; flex: none; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .row input[type=checkbox] { flex: none; width: 15px; height: 15px; accent-color: var(--accent); margin: 0; cursor: pointer; }
+  .fav { width: 18px; height: 18px; flex: none; border-radius: 5px; display: grid; place-items: center; font: 700 10.5px/1 inherit; color: #fff; background: hsl(var(--h, 200) 45% 38%); overflow: hidden; }
+  .fav img { width: 100%; height: 100%; object-fit: contain; }
+  .row .t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .t:hover { color: var(--accent); }
+  .row .h { flex: 1 1 0; min-width: 60px; color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .ibtn { opacity: 0; } .row:hover .ibtn, .row .ibtn:focus-visible { opacity: 1; }
+  .selbar { position: sticky; top: 12px; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 16px; margin-bottom: 12px; border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); background: color-mix(in srgb, var(--accent) 16%, #12151d); box-shadow: 0 10px 30px -10px rgba(0,0,0,.6); }
+  .selbar b { margin-right: auto; font-weight: 600; }
+  .more { display: flex; margin: 16px auto 0; }
+  .edit { display: grid; grid-template-columns: 1fr 1.6fr auto auto; gap: 8px; padding: 8px 6px 8px 10px; }
+
+  /* ---- the toast: Drift's, a glass pill at the top ---- */
+  #toast { position: fixed; z-index: 9; left: 50%; top: 4vh; transform: translateX(-50%); padding: 9px 18px; border-radius: 999px; background: rgba(20,23,32,.86); backdrop-filter: blur(20px);
+    border: 1px solid var(--line); box-shadow: 0 12px 30px rgba(0,0,0,.4); font-size: 13px; white-space: nowrap; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.on { opacity: 1; }
+
+  @media (max-width: 760px) {
+    body { grid-template-columns: 1fr; }
+    aside { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px; padding: 12px 16px; border-right: 0; border-bottom: 1px solid var(--line); }
+    .brand { padding: 0 10px 0 0; } .brand small, aside .foot, nav a kbd { display: none; }
+    .find { order: 3; flex: 1 0 100%; margin: 8px 0 0; }
+    nav { flex-direction: row; flex-wrap: wrap; gap: 4px; } nav a { padding: 6px 10px; } nav a.on { box-shadow: inset 0 -2px 0 var(--accent); }
+    main { padding: 20px 16px 60px; }
+    header { flex-wrap: wrap; }
+    .optCard { padding: 16px 16px 6px; }
+    .optRow { flex-wrap: wrap; gap: 10px 16px; } .optRow .optText { flex-basis: 100%; } .optRow select { width: 100%; }
+    .chk.optRow { flex-wrap: nowrap; } .chk.optRow .optText { flex-basis: auto; }
+    .keyGrid { grid-template-columns: 1fr; }
+    .row .time { width: 48px; } .edit { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) { .bar.unknown i { animation-duration: 3s; } }
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 14c3-4 6-4 9 0s6 4 9 0M3 9c3-4 6-4 9 0s6 4 9 0"/></svg></i><span>Surf<small>Drift's browser</small></span></div>
+  <label class="find" id="findBox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.4-4.4"/></svg><input id="q" type="search" autocomplete="off" spellcheck="false"></label>
+  <nav>
+    <a href="drift://downloads/" data-p="downloads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/></svg>Downloads<kbd>Ctrl+J</kbd></a>
+    <a href="drift://history/" data-p="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v4.5H8M12 7.5V12l3 2"/></svg>History<kbd>Ctrl+H</kbd></a>
+    <a href="drift://bookmarks/" data-p="bookmarks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>Bookmarks<kbd>Ctrl+Shift+O</kbd></a>
+    <a href="drift://settings/" data-p="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg>Settings</a>
+  </nav>
+  <div class="foot" id="foot"></div>
+</aside>
+<main>
+  <div class="wrap">
+    <header><div class="ttl"><h1 id="h1"></h1><p id="sub"></p></div><div class="hbtns" id="hbtns"></div></header>
+    <div id="view"></div>
+  </div>
+</main>
+<div id="toast" role="status"></div>
+<script>
+(() => {
+  const TOKEN = '__DRIFT_PAGE_TOKEN__';
+  const PAGE = ['downloads', 'history', 'bookmarks', 'settings'].includes(location.host) ? location.host : 'settings';
+  const $ = (s, r = document) => r.querySelector(s);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const call = async (p, body, method) => {
+    const r = await fetch('/api/' + p, { method: method || (body ? 'POST' : 'GET'), headers: { 'x-drift-page': TOKEN, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || (j && j.error)) throw new Error((j && j.error) || 'HTTP ' + r.status);
+    return j;
+  };
+  let toastT = 0;
+  const toast = (t) => { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 2600); };
+  const ICO = {
+    open: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>',
+    x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5"/></svg>',
+    edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/></svg>',
+    link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
+    plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  };
+  const EMPTY = {
+    downloads: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/></svg>',
+    history: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v4.5H8M12 7.5V12l3 2"/></svg>',
+    bookmarks: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>',
+  };
+  const empty = (kind, title, note) => `<div class="empty">${EMPTY[kind]}<b>${esc(title)}</b>${esc(note || '')}</div>`;
+  const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+  const hue = (s) => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.codePointAt(0)) % 360; return h; };
+  const fav = (u, t, icon) => icon ? `<span class="fav"><img src="${esc(icon)}" alt=""></span>` : `<span class="fav" style="--h:${hue(host(u) || t)}">${esc(([...(host(u) || t || '?')][0] || '?').toUpperCase())}</span>`;
+  const bytes = (n) => { n = +n || 0; if (n < 1024) return n + ' B'; const u = ['KB', 'MB', 'GB', 'TB']; let i = -1; do { n /= 1024; i++; } while (n >= 1024 && i < 3); return (n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2)) + ' ' + u[i]; };
+  const dur = (s) => { s = Math.max(1, Math.round(s)); if (s < 60) return s + ' s'; if (s < 3600) return Math.round(s / 60) + ' min'; const h = Math.floor(s / 3600); return h + ' h ' + Math.round((s % 3600) / 60) + ' min'; };
+  const dayName = (t) => {
+    const d = new Date(t), today = new Date(); today.setHours(0, 0, 0, 0);
+    const k = new Date(d); k.setHours(0, 0, 0, 0);
+    const diff = Math.round((today - k) / 86400000), long = d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: k.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+    return diff === 0 ? 'Today · ' + long : diff === 1 ? 'Yesterday · ' + long : long;
+  };
+  const dayKey = (t) => new Date(t).toDateString();
+  const clock = (t) => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
+  // ---- the frame: the side's links, the heading, the search box (Find a setting, on drift://settings) ----
+  const TITLES = { downloads: 'Downloads', history: 'History', bookmarks: 'Bookmarks', settings: 'Settings' };
+  const SUBS = { downloads: 'Files you\'ve downloaded in Surf.', history: 'Pages you\'ve visited in Surf, kept on this PC only.',
+    bookmarks: 'Pages you\'ve saved. Ctrl+D, or the star in the address bar, bookmarks the one you\'re on.', settings: 'How Surf looks, searches, downloads, and what it keeps.' };
+  document.title = TITLES[PAGE];
+  $('#h1').textContent = TITLES[PAGE];
+  $('#sub').textContent = SUBS[PAGE];
+  for (const a of document.querySelectorAll('nav a')) a.classList.toggle('on', a.dataset.p === PAGE);
+  const q = $('#q');
+  q.placeholder = PAGE === 'settings' ? 'Find a setting' : 'Search ' + TITLES[PAGE].toLowerCase();
+  q.setAttribute('aria-label', q.placeholder);
+  addEventListener('keydown', (e) => { if (e.key === '/' && document.activeElement === document.body) { e.preventDefault(); q.focus(); } });
+  const view = $('#view'), hbtns = $('#hbtns');
+
+  call('state').then((s) => {
+    if (s.accent && /^#[0-9a-f]{6}$/i.test(s.accent.a || '')) document.documentElement.style.setProperty('--accent', s.accent.a);
+    if (s.accent && /^#[0-9a-f]{6}$/i.test(s.accent.b || '')) document.documentElement.style.setProperty('--hi', s.accent.b);
+    $('#foot').textContent = 'Drift ' + s.about.drift + ' · Chromium ' + String(s.about.chrome).split('.')[0];
+    if (PAGE === 'settings') settings(s);
+  }).catch(() => {});
+
+  // ============ drift://downloads ============
+  function downloads() {
+    hbtns.innerHTML = `<button class="btn" id="dlFolder">${ICO.open}Open folder</button><button class="btn ghost" id="dlClear">Clear all</button>`;
+    $('#dlFolder').onclick = () => call('download', { id: 0, op: 'folder' }).catch((e) => toast(e.message));
+    $('#dlClear').onclick = () => call('download', { id: 0, op: 'clear' }).then(load, (e) => toast(e.message));
+    let list = [], timer = 0;
+    const state = (d) => {
+      if (d.state === 'completed') return d.gone ? ['Deleted', 'bad'] : [bytes(d.total), ''];
+      if (d.state === 'cancelled') return ['Cancelled', 'bad'];
+      if (d.state === 'interrupted') return ['Failed', 'bad'];
+      const of = d.total ? `${bytes(d.got)} of ${bytes(d.total)}` : bytes(d.got);
+      if (d.state === 'paused') return [`Paused · ${of}`, ''];
+      const left = d.total && d.speed > 0 ? ` · ${dur((d.total - d.got) / d.speed)} left` : '';
+      return [`${bytes(d.speed)}/s · ${of}${left}`, ''];
+    };
+    function draw() {
+      const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const shown = list.filter((d) => !words.length || words.every((w) => (d.name + ' ' + d.url).toLowerCase().includes(w)));
+      if (!list.length) { view.innerHTML = empty('downloads', 'Files you download appear here', 'Downloads from Surf go to your Downloads folder (Settings changes where).'); return; }
+      if (!shown.length) { view.innerHTML = empty('downloads', 'No downloads match', ''); return; }
+      let last = '', html = '';
+      for (const d of shown) {
+        const k = dayKey(d.at);
+        if (k !== last) { last = k; html += `<div class="day">${esc(dayName(d.at))}</div>`; }
+        const [st, bad] = state(d), going = d.state === 'progressing' || d.state === 'paused', ext = (d.name.match(/\.([a-z0-9]{1,5})$/i) || [])[1] || 'FILE';
+        const pct = d.total ? Math.min(100, (d.got / d.total) * 100) : 0;
+        const acts = [];
+        if (d.state === 'completed' && !d.gone) acts.push(`<button class="link" data-op="show">Show in folder</button>`);
+        if (d.state === 'progressing') acts.push(`<button class="link" data-op="pause">Pause</button>`);
+        if (d.state === 'paused') acts.push(`<button class="link" data-op="resume">Resume</button>`);
+        if (going) acts.push(`<button class="link" data-op="cancel">Cancel</button>`);
+        if (d.state === 'cancelled' || d.state === 'interrupted' || d.gone) acts.push(`<button class="link" data-op="retry">Download again</button>`);
+        html += `<div class="dl${d.state === 'completed' && !d.gone ? ' done' : ''}${d.state === 'cancelled' || d.state === 'interrupted' || d.gone ? ' off' : ''}" data-id="${d.id}">
+          <div class="ico" style="--h:hsl(${hue(ext.toLowerCase())} 60% 58%)"><i></i>${esc(ext.toUpperCase().slice(0, 4))}</div>
+          <div class="mid"><span class="name" ${d.state === 'completed' && !d.gone ? 'data-op="open" title="Open"' : ''}>${esc(d.name)}</span>
+            <div class="src"><a href="${esc(d.url)}" title="${esc(d.url)}">${esc(d.site || d.url)}</a></div>
+            <div class="st${bad ? ' bad' : ''}">${esc(st)}</div>
+            ${going ? `<div class="bar${d.state === 'paused' ? ' paused' : ''}${d.total ? '' : ' unknown'}"><i style="width:${pct}%"></i></div>` : ''}
+            ${acts.length ? `<div class="acts">${acts.join('')}</div>` : ''}</div>
+          <div class="side"><button class="ibtn" data-op="copy" title="Copy download link">${ICO.link}</button><button class="ibtn" data-op="remove" title="Remove from list">${ICO.x}</button></div></div>`;
+      }
+      view.innerHTML = html;
+    }
+    async function load() {
+      clearTimeout(timer);
+      try { list = await call('downloads'); draw(); } catch (e) { view.innerHTML = empty('downloads', 'Downloads couldn\'t be read', e.message); }
+      timer = setTimeout(load, list.some((d) => d.state === 'progressing') ? 1000 : 4000);
+    }
+    view.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-op]'), row = e.target.closest('[data-id]');
+      if (!b || !row) return;
+      const op = b.dataset.op;
+      call('download', { id: +row.dataset.id, op }).then(() => { if (op === 'copy') toast('Link copied'); load(); }, (err) => { toast(err.message); load(); });
+    });
+    q.addEventListener('input', draw);
+    load();
+  }
+
+  // ============ drift://history ============
+  function history() {
+    hbtns.innerHTML = `<a class="btn ghost" href="drift://settings/#clear">Clear browsing data</a>`;
+    let items = [], done = false, sel = new Set(), searching = 0;
+    function draw() {
+      if (!items.length) { view.innerHTML = q.value.trim() ? empty('history', 'No pages match', '') : empty('history', 'Pages you visit appear here', 'Surf keeps the history on this PC only.'); return; }
+      let last = '', html = '', open = false;
+      if (sel.size) html += `<div class="selbar"><b>${sel.size} selected</b><button class="btn ghost" data-act="none">Cancel</button><button class="btn danger" data-act="del">Delete</button></div>`;
+      for (const e of items) {
+        const k = dayKey(e.at);
+        if (k !== last) { if (open) html += '</div>'; last = k; html += `<div class="day">${esc(dayName(e.at))}</div><div class="list">`; open = true; }
+        html += `<div class="row" data-id="${e.id}"><input type="checkbox" aria-label="Select" ${sel.has(e.id) ? 'checked' : ''}><span class="time">${esc(clock(e.at))}</span>${fav(e.u, e.t)}
+          <a class="t" href="${esc(e.u)}" title="${esc(e.u)}">${esc(e.t || e.u)}</a><span class="h">${esc(host(e.u))}</span>
+          <button class="ibtn" data-act="one" title="Remove from history">${ICO.x}</button></div>`;
+      }
+      if (open) html += '</div>';
+      if (!done) html += `<button class="btn more" data-act="more">Show more</button>`;
+      view.innerHTML = html;
+    }
+    async function load(more) {
+      const mine = ++searching, before = more && items.length ? items[items.length - 1].at : 0;
+      const got = await call(`history?n=150&q=${encodeURIComponent(q.value.trim())}${before ? '&before=' + before : ''}`).catch(() => []);
+      if (mine !== searching) return;
+      items = more ? items.concat(got) : got; done = got.length < 150;
+      draw();
+    }
+    view.addEventListener('change', (e) => {
+      const row = e.target.closest('.row');
+      if (!row || e.target.type !== 'checkbox') return;
+      const id = +row.dataset.id; if (e.target.checked) sel.add(id); else sel.delete(id);
+      draw();
+    });
+    view.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-act]');
+      if (!b) return;
+      const a = b.dataset.act;
+      if (a === 'more') return load(true);
+      if (a === 'none') { sel.clear(); return draw(); }
+      const ids = a === 'del' ? [...sel] : [+b.closest('.row').dataset.id];
+      await call('history-delete', { ids }).catch((err) => toast(err.message));
+      items = items.filter((x) => !ids.includes(x.id)); for (const id of ids) sel.delete(id);
+      draw();
+    });
+    let t = 0;
+    q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => load(false), 180); });
+    load(false);
+  }
+
+  // ============ drift://bookmarks ============
+  function bookmarks() {
+    hbtns.innerHTML = `<button class="btn primary" id="bmAdd">${ICO.plus}Add bookmark</button>`;
+    let list = [], editing = 0;
+    const editRow = (b) => `<form class="edit" data-id="${b ? b.id : 'new'}"><input class="field" name="t" placeholder="Name" value="${esc(b ? b.t : '')}" aria-label="Name">
+      <input class="field" name="u" placeholder="https://" value="${esc(b ? b.u : '')}" aria-label="Address" required><button class="btn primary">Save</button><button class="btn ghost" type="button" data-act="cancel">Cancel</button></form>`;
+    function draw() {
+      const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const shown = list.filter((b) => !words.length || words.every((w) => (b.t + ' ' + b.u).toLowerCase().includes(w)));
+      let html = '';
+      if (editing === 'new') html += editRow(null);
+      for (const b of shown) html += editing === b.id ? editRow(b) : `<div class="row" data-id="${b.id}">${fav(b.u, b.t, b.icon)}<a class="t" href="${esc(b.u)}" title="${esc(b.u)}">${esc(b.t || b.u)}</a><span class="h">${esc(host(b.u))}</span>
+        <button class="ibtn" data-act="edit" title="Edit">${ICO.edit}</button><button class="ibtn" data-act="del" title="Delete">${ICO.trash}</button></div>`;
+      view.innerHTML = html ? `<div class="list">${html}</div>`
+        : list.length ? empty('bookmarks', 'No bookmarks match', '') : empty('bookmarks', 'No bookmarks yet', 'Press the star in the address bar, or Ctrl+D, to bookmark a page.');
+      const f = view.querySelector('form input'); if (f) f.focus();
+    }
+    const load = () => call('bookmarks').then((l) => { list = l; draw(); }, (e) => toast(e.message));
+    $('#bmAdd').onclick = () => { editing = 'new'; draw(); };
+    view.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-act]');
+      if (!b) return;
+      const a = b.dataset.act, id = +(b.closest('[data-id]') || {}).dataset?.id;
+      if (a === 'cancel') { editing = 0; return draw(); }
+      if (a === 'edit') { editing = id; return draw(); }
+      if (a === 'del') { await call('bookmark', { id, remove: true }).catch((err) => toast(err.message)); toast('Bookmark deleted'); load(); }
+    });
+    view.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target, t = f.t.value.trim();
+      let u = f.u.value.trim();
+      if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
+      try {
+        if (f.dataset.id === 'new') await call('bookmark', { u, t }); else await call('bookmark', { id: +f.dataset.id, u, t });
+        editing = 0; load();
+      } catch (err) { toast(err.message); }
+    });
+    q.addEventListener('input', draw);
+    load();
+  }
+
+  // ============ drift://settings ============
+  // Built from the same parts as Drift's Settings: a card per group (h3), a row per setting (.optRow: a name, a line under it, the
+  // control on the right), switches that the whole row clicks (.chk). data-k: more words Find a setting matches.
+  const row = (k, title, note, ctl) => `<div class="optRow" data-k="${k}"><div class="optText"><b>${title}</b><em>${note || ''}</em></div>${ctl}</div>`;
+  const swRow = (k, id, on, title, note) => `<label class="chk optRow" data-k="${k}"><span class="optText"><b>${title}</b><em>${note || ''}</em></span><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><i></i></label>`;
+  const pick = (id, label, opts, v) => `<select id="${id}" aria-label="${label}">${opts.map(([o, t]) => `<option value="${esc(o)}" ${String(o) === String(v) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+  // Look and monitors: Drift's own settings for Surf (main.js state, through surf-pages.js prefs), here rather than in Drift's Settings
+  function look(p) {
+    if (!p) return '';
+    const themes = [['glass', 'Glass'], ['tint', 'Tinted (your accent colour)'], ['graphite', 'Graphite'], ['day', 'Daylight'], ['aurora', 'Aurora'], ['min', 'Minimal']];
+    const fits = [['own', 'Fit the Surf monitor'], ['exact', 'Exactly the Surf monitor'], ['widest', 'Widest monitor'], ['sharpest', 'Sharpest monitor'],
+      ...p.displays.map((d) => [d.key, `Match monitor ${d.index + 1} (${d.width} × ${d.height})`])];
+    const fit = fits.some(([o]) => o === p.surfFit) ? p.surfFit : 'own';       // (a monitor that's been unplugged: shown as the default)
+    return `<div class="optCard"><h3>Look and monitors</h3>
+        ${row('theme bar tabs address glass graphite daylight aurora minimal', 'Bar style', 'The look of Surf\'s tabs and address bar.', pick('surfTheme', 'Bar style', themes, p.surfTheme))}
+        ${p.windowed || p.displays.length < 2 ? '' : row('mirror span screens display', 'Mirrored page size', 'When a page shows on your other monitors too.', pick('surfFit', 'Mirrored page size', fits, fit))}
+        ${swRow('gpu graphics card hardware acceleration sharp smooth', 'surfGpu', p.surfGpu, 'Draw pages on the graphics card', 'Experimental. Mirrored pages stay sharp and smooth. Open pages reload when you change it.')}
+      </div>`;
+  }
+  function settings(s) {
+    const st = s.settings;
+    const ranges = [[3600000, 'Last hour'], [86400000, 'Last 24 hours'], [604800000, 'Last 7 days'], [2419200000, 'Last 4 weeks'], [0, 'All time']];
+    const keys = [['New tab', 'Ctrl+T'], ['Close tab', 'Ctrl+W'], ['Reopen closed tab', 'Ctrl+Shift+T'], ['Next / previous tab', 'Ctrl+Tab'], ['Address bar', 'Ctrl+L'], ['Find in page', 'Ctrl+F'],
+      ['Bookmark this page', 'Ctrl+D'], ['Bookmarks', 'Ctrl+Shift+O'], ['History', 'Ctrl+H'], ['Downloads', 'Ctrl+J'], ['Reload', 'Ctrl+R'], ['Zoom in / out / reset', 'Ctrl+ + / − / 0'],
+      ['Back / forward', 'Alt+← / →'], ['Clear browsing data', 'Ctrl+Shift+Del']];
+    const about = [['Drift', s.about.drift], ['Chromium', s.about.chrome], ['Electron', s.about.electron], ['V8', s.about.v8]];
+    view.innerHTML = `<p class="none" id="setNone" hidden>No settings match. Try another word.</p>
+      <div class="optCard"><h3>Search</h3>
+        ${row('engine google bing duckduckgo address bar', 'Search engine', 'Used in the address bar, the start page\'s search box, and "Search for…" when you right-click selected text.',
+          `<select id="search" aria-label="Search engine">${s.engines.map((e) => `<option value="${e.id}" ${e.id === st.search ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>`)}
+      </div>
+      ${look(s.prefs)}
+      <div class="optCard"><h3>Downloads</h3>
+        ${row('folder location save where', 'Location', `<span id="dlDir">${esc(st.dlDir)}</span>`, '<span class="btns"><button class="btn ghost" id="dlReset">Reset</button><button class="btn" id="dlPick">Change</button></span>')}
+        ${swRow('folder location save where prompt', 'dlAsk', st.dlAsk, 'Ask where to save each file', 'Before each download starts.')}
+        ${swRow('popup list bar', 'dlPop', st.dlPop, 'Show downloads when they start', 'The Surf bar comes down with its downloads list open.')}
+      </div>
+      <div class="optCard"><h3>Privacy and adverts</h3>
+        ${swRow('ads adblock ublock origin trackers block', 'adblock', s.adblock, 'Block adverts', 'uBlock Origin, running inside Surf. It blocks trackers too, and covers your hub\'s Surf stream when you host one.')}
+        ${swRow('history pages visited keep', 'history', st.history, 'Keep a history of pages visited', `${s.counts.history} pages kept, on this PC only. Turning this off keeps what's there; clear it below.`)}
+        ${row('sign-ins cookies permissions camera microphone location notifications', 'Sign-ins and permissions', 'Surf keeps its sign-ins apart from your normal browser. Pages can\'t use your camera, microphone, location or notifications.', '')}
+      </div>
+      <div class="optCard danger" id="clear"><h3>Clear browsing data</h3>
+        ${swRow('history clear delete', 'cHistory', true, 'Browsing history', 'The pages in drift://history.')}
+        ${swRow('downloads list clear', 'cDownloads', false, 'Download list', 'The files themselves stay where they are.')}
+        ${swRow('cookies site data sign-ins sign out clear forget', 'cCookies', false, 'Cookies and site data', 'Signs you out of most sites. Always all time.')}
+        ${swRow('cache images files clear', 'cCache', true, 'Cached images and files', 'Pages may load slower next time. Always all time.')}
+        ${row('clear delete time range', 'Clear what\'s switched on', 'From the time picked.', `<span class="btns">${pick('cRange', 'Time range', ranges, 0)}<button class="btn danger" id="cGo">Clear data</button></span>`)}
+      </div>
+      <div class="optCard" data-k="keyboard keys hotkeys"><h3>Keyboard shortcuts</h3>
+        <div class="keyGrid">${keys.map(([a, k]) => `<span>${a}<kbd>${k}</kbd></span>`).join('')}</div>
+      </div>
+      <div class="optCard" data-k="version"><h3>About Surf</h3>
+        <div class="keyGrid">${about.map(([a, v]) => `<span>${a}<b class="val">${esc(v)}</b></span>`).join('')}</div>
+      </div>`;
+    const put = (p) => call('settings', p, 'PUT').then(() => toast('Saved'), (e) => toast(e.message));
+    $('#search').onchange = (e) => put({ search: e.target.value });
+    for (const id of ['dlAsk', 'dlPop', 'history', 'adblock']) $('#' + id).onchange = (e) => put({ [id]: e.target.checked });
+    for (const id of ['surfTheme', 'surfFit']) { const el = $('#' + id); if (el) el.onchange = (e) => put({ [id]: e.target.value }); }
+    if ($('#surfGpu')) $('#surfGpu').onchange = (e) => put({ surfGpu: e.target.checked });       // (the browser goes up again the other way: this page reloads)
+    $('#dlPick').onclick = () => call('folder', {}).then((r) => { $('#dlDir').textContent = r.dlDir; }, (e) => toast(e.message));
+    $('#dlReset').onclick = () => call('settings', { dlDir: '' }, 'PUT').then(() => call('state')).then((r) => { $('#dlDir').textContent = r.settings.dlDir; toast('Downloads go to your Downloads folder'); });
+    $('#cGo').onclick = async () => {
+      const range = +$('#cRange').value, b = { history: $('#cHistory').checked, downloads: $('#cDownloads').checked, cookies: $('#cCookies').checked, cache: $('#cCache').checked, since: range ? Date.now() - range : 0 };
+      if (!b.history && !b.downloads && !b.cookies && !b.cache) { toast('Switch on something to clear'); return; }
+      $('#cGo').disabled = true;
+      try { await call('clear', b); toast('Cleared'); } catch (e) { toast(e.message); }
+      $('#cGo').disabled = false;
+    };
+    // Find a setting: as Drift's, rows that don't match step out, and a card with none left goes too (its own title counts)
+    const find = () => {
+      const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      let any = false;
+      for (const card of view.querySelectorAll('.optCard')) {
+        const head = (card.querySelector('h3').textContent + ' ' + (card.dataset.k || '')).toLowerCase();
+        let n = 0;
+        for (const r of card.querySelectorAll('.optRow, .keyGrid > span')) {
+          const text = head + ' ' + (r.textContent + ' ' + (r.dataset.k || '')).toLowerCase();
+          const hit = words.every((w) => text.includes(w));
+          r.classList.toggle('out', !hit); if (hit) n++;
+        }
+        card.classList.toggle('out', !n); if (n) any = true;
+        const rows = [...card.querySelectorAll('.optRow')], first = rows.find((r) => !r.classList.contains('out'));
+        for (const r of rows) r.classList.toggle('top', r === first);       // (the first row left keeps the card's top edge clean)
+      }
+      $('#setNone').hidden = any;
+    };
+    q.addEventListener('input', find);
+    if (q.value) find();
+    if (location.hash === '#clear') setTimeout(() => $('#clear').scrollIntoView({ block: 'center' }), 50);
+  }
+
+  if (PAGE === 'downloads') downloads();
+  else if (PAGE === 'history') history();
+  else if (PAGE === 'bookmarks') bookmarks();
+})();
+</script>
+</body>
+</html>

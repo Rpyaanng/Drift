@@ -13,7 +13,7 @@
 // Cards are two-letter strings, rank then suit ('As', 'Td'). Nobody's cards are in anyone else's view until the showdown.
 const RANKS = '23456789TJQKA', SUITS = 'shdc';
 const RULES = { start: 1000, back: 500, small: 5, big: 10, seats: 6 };       // (start: a new player's chips; back: out of chips, what you're back in with)
-const TIMES = { turn: 20000, think: [900, 2400], street: 1100, show: 6500, fold: 2600, out: 20000, start: 2000 };       // ms: a turn, a computer player thinking, each card run out with everyone all in, the showdown, a hand won by folds, crapped out, a hand starting
+const TIMES = { turn: 20000, think: [900, 2400], street: 1100, show: 6500, fold: 2600, out: 8000, start: 2000 };       // ms: a turn, a computer player thinking, each card run out with everyone all in, the showdown, a hand won by folds, crapped out, a hand starting
 const HANDS = ['High card', 'Pair', 'Two pair', 'Three of a kind', 'Straight', 'Flush', 'Full house', 'Four of a kind', 'Straight flush'];
 const BOTS = ['Ada', 'Basil', 'Clover', 'Dot', 'Ember', 'Fig', 'Juniper', 'Moss', 'Pip', 'Wren'];
 const STREETS = ['preflop', 'flop', 'turn', 'river'];

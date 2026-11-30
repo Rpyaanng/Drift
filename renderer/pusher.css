@@ -1,0 +1,77 @@
+/* ---------- the coin pusher (renderer/pusher.js, docs/plans/token-grind.md §2.1) ----------
+   The same room as the other tables (the lamp, the bar, the board and the palette's --bj… colours come from style.css's shared
+   table rules, with #cpTable in their lists): only the cabinet and what's beside it are here. An arcade cabinet like the
+   crane's, lit by the palette: the marquee, the glass with the canvas in it (pusher-board.js seen from a little above), the
+   base with the tray the chips pour into. The cabinet is 820 × 1000, 78vh tall (as the crane's) (82cqh wide); the glass is square inside it,
+   76cqh, 3cqh in from each side. On its left the sign, the prize box's state, the pays and the last coins that paid; on its
+   right who's at the machine. Everything that moves is short (≤ 200 ms) except the token's moment. */
+#cpTable.on.live .cpCab, #cpTable.on .bjBar { pointer-events: auto; }
+#cpTable .cpCab { position: absolute; left: 50%; top: 4vh; height: 78vh; aspect-ratio: 820 / 1000; transform: translateX(-50%); container-type: size;
+  border-radius: 4cqh 4cqh 2cqh 2cqh;
+  background: linear-gradient(170deg, color-mix(in srgb, var(--bjDark) 70%, #3a3346), color-mix(in srgb, var(--bjDark) 85%, #000));
+  box-shadow: 0 3cqh 8cqh rgba(0,0,0,.6), inset 0 0 0 .5cqh color-mix(in srgb, var(--bjAccent) 35%, #1a1622); }
+#cpTable .cpCab::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: .5;       /* stripes down the sides, in the accent */
+  background: repeating-linear-gradient(115deg, color-mix(in srgb, var(--bjAccent) 22%, transparent) 0 1.4cqh, transparent 1.4cqh 2.8cqh); }
+#cpTable .cpTrim { position: absolute; inset: .7cqh; border-radius: inherit; pointer-events: none;
+  box-shadow: 0 0 0 .3cqh color-mix(in srgb, var(--bjAccent) 85%, #fff), 0 0 3cqh color-mix(in srgb, var(--bjAccent) 45%, transparent); }
+#cpTable.fWin .cpTrim { animation: paChase .5s steps(2) 5; }
+#cpTable.shake .cpCab { animation: paShake .6s cubic-bezier(.36,.07,.19,.97), paHue 2.4s linear 1; }
+#cpTable .cpMarquee { position: absolute; left: 3cqh; right: 3cqh; top: 1.6cqh; height: 8.4cqh; border-radius: 2.2cqh 2.2cqh .8cqh .8cqh; pointer-events: none;
+  display: flex; align-items: center; justify-content: center; gap: 1.2cqh; overflow: hidden;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bjAccent) 70%, #fff), color-mix(in srgb, var(--bjAccent) 80%, #000) 70%, color-mix(in srgb, var(--bjAccent) 45%, #000));
+  box-shadow: inset 0 0 0 .3cqh color-mix(in srgb, var(--bjHi) 70%, #fff), inset 0 -.8cqh 1.6cqh rgba(0,0,0,.35);
+  font: 900 3.6cqh/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .28em; color: #fff8e6; white-space: nowrap;
+  text-shadow: 0 0 .5cqh var(--bjHi), 0 0 1.4cqh var(--bjAccent), 0 .3cqh 0 color-mix(in srgb, var(--bjAccent) 40%, #000); }       /* (neon on a striped awning) */
+#cpTable .cpMarquee::before { content: ''; position: absolute; inset: 0; opacity: .22; background: repeating-linear-gradient(90deg, #fff3d6 0 2.4cqh, transparent 2.4cqh 4.8cqh); }
+#cpTable .cpMarquee svg { position: relative; height: 4.2cqh; width: auto; }
+#cpTable .cpMarquee span { position: relative; }
+#cpTable.fWin .cpMarquee span { animation: paFlicker .5s steps(2) 5; }
+#cpTable .cpGlass { position: absolute; left: 50%; top: 11.2cqh; height: 76cqh; aspect-ratio: 1; transform: translateX(-50%); border-radius: 1.2cqh; overflow: hidden;
+  box-shadow: inset 0 0 3cqh rgba(0,0,0,.6), 0 0 0 .4cqh #c9d0dc, 0 0 0 .7cqh color-mix(in srgb, var(--bjDark) 60%, #000); }
+#cpTable.dropping .cpGlass { box-shadow: inset 0 0 3cqh rgba(0,0,0,.6), 0 0 0 .4cqh var(--bjHi), 0 0 0 .7cqh color-mix(in srgb, var(--bjDark) 60%, #000); }
+#cpTable .cpCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#cpTable .cpBase { position: absolute; left: 3cqh; right: 3cqh; top: 88.6cqh; bottom: 1.6cqh; border-radius: .8cqh .8cqh 1.6cqh 1.6cqh; pointer-events: none;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bjDark) 50%, #2a2436), color-mix(in srgb, var(--bjDark) 80%, #000)); box-shadow: inset 0 .3cqh 0 rgba(255,255,255,.12); }
+#cpTable .cpTray { position: absolute; left: 50%; width: 40cqh; top: 18%; bottom: 14%; transform: translateX(-50%); border-radius: .8cqh .8cqh 2cqh 2cqh; display: grid; place-items: center;
+  background: linear-gradient(180deg, #0a0812, #1c1826); box-shadow: inset 0 0 0 .25cqh #c9d0dc, inset 0 .9cqh 1.2cqh rgba(0,0,0,.6);
+  font: 900 1.5cqh/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .3em; color: color-mix(in srgb, var(--bjHi) 60%, #fff); }
+#cpTable.fWin .cpTray { box-shadow: inset 0 0 0 .25cqh var(--bjHi), 0 0 2.4cqh var(--bjHi); }
+@media (prefers-reduced-motion: reduce) { #cpTable :is(.cpCab, .cpTrim, .cpMarquee span, .cpDrop, .cpTokBig, .cpTokBig .cpCoin) { animation: none !important; } }
+
+/* the scene token: big, over the glass (the game's big moment, so it's allowed to stay a while) */
+#cpTable .cpTokBig { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: none; flex-direction: column; align-items: center; gap: 1.2cqh; pointer-events: none;
+  padding: 3cqh 4cqh; border-radius: 3cqh; background: rgba(20,12,0,.78); box-shadow: 0 0 0 .25cqh #f7cf4a, 0 0 8cqh rgba(247,207,74,.55); text-align: center; white-space: nowrap; }
+#cpTable .cpTokBig.on { display: flex; animation: cpTok 2.8s ease-out both; }
+#cpTable .cpTokBig .cpCoin { width: 12cqh; height: 12cqh; animation: cpCoinSpin .6s ease-out both; }
+#cpTable .cpTokBig b { font: 900 6cqh/1 "Segoe UI Variable Display", "Segoe UI", system-ui; color: #ffe9a8; text-shadow: 0 0 3cqh rgba(247,207,74,.8); }
+#cpTable .cpTokBig span { font: 600 2.2cqh/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255,240,200,.8); }
+@keyframes cpTok { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.6); } 7% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 82% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes cpCoinSpin { from { transform: rotateY(540deg) scale(.5); } }
+#cpTable .cpCoin { flex: none; display: inline-block; width: 18px; height: 18px; border-radius: 50%;       /* a scene token (as on the bar) */
+  background: radial-gradient(circle at 50% 50%, transparent 0 52%, rgba(120,70,0,.55) 54% 58%, transparent 60%), radial-gradient(circle at 35% 30%, #fff6c8 0 8%, #f7cf4a 30%, #d99a14 72%, #a8690a 100%);
+  box-shadow: 0 1px 3px rgba(0,0,0,.5), inset 0 0 0 1px rgba(110,60,0,.6); }
+
+/* beside the cabinet: the sign, the prize box, the pays and the last coins that paid; who's at the machine */
+#cpTable .cpSide, #cpTable .cpPlayers { position: absolute; top: 8vh; width: 270px; display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
+#cpTable .cpSide { right: calc(50% + 32vh + 28px); }
+#cpTable .cpPlayers { left: calc(50% + 32vh + 28px); width: 250px; padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.5); backdrop-filter: blur(16px); gap: 6px; }
+#cpTable .cpSide .bjSign { position: static; width: auto; }
+#cpTable .cpPays, #cpTable .cpHist, #cpTable .cpTokState { padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.62); backdrop-filter: blur(16px); font-size: 13px; }
+#cpTable .cpHist { display: none; }
+#cpTable .cpHist.on { display: block; }
+#cpTable .cpTokState { display: flex; align-items: center; gap: 10px; font-weight: 600; color: rgba(255,233,168,.8); box-shadow: inset 0 0 0 1px rgba(247,207,74,.25); }
+#cpTable .cpTokState.on { color: #ffe9a8; background: rgba(90,60,0,.55); box-shadow: inset 0 0 0 1px #f7cf4a, 0 0 18px rgba(247,207,74,.35); }
+#cpTable .cpTokState.on .cpCoin { animation: paPulseText .5s ease-in-out infinite alternate; box-shadow: 0 0 10px #f7cf4a, inset 0 0 0 1px rgba(110,60,0,.6); }
+#cpTable .cpHead { margin-bottom: 4px; font: 700 10.5px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .22em; text-transform: uppercase; color: color-mix(in srgb, var(--bjAccent) 60%, #fff); }
+#cpTable .cpRow { display: flex; justify-content: space-between; gap: 10px; min-height: 22px; align-items: center; }
+#cpTable .cpRow span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cpTable .cpRow b { color: color-mix(in srgb, var(--bjHi) 60%, #fff); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#cpTable .cpHist .cpRow { color: rgba(255,255,255,.65); }
+#cpTable .cpHist .cpRow.mine { color: #fff; }
+#cpTable .cpSmall { margin-top: 6px; font-size: 11.5px; line-height: 1.4; color: rgba(255,255,255,.6); }
+#cpTable .cpTag { max-width: none; }
+#cpTable .cpTag:is(.gone, .out) { opacity: .55; }
+
+/* the bar: the one button that matters, dimmed for the moment till the next coin's ready */
+#cpTable .cpDrop { height: 48px; padding: 0 40px; font-size: 17px; touch-action: none; animation: paPulseText .5s ease-in-out infinite alternate; }
+#cpTable .cpDrop.wait { filter: saturate(.5) brightness(.8); animation: none; }

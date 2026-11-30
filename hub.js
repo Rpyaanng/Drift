@@ -34,11 +34,12 @@ const crypto = require('crypto');
 const { wire, ipBytes, ipText, localAddrs } = require('./p2p');
 const createTurn = require('./turn');
 const { createTable } = require('./blackjack');
-const GAME_RULES = { roulette: require('./roulette').createTable, poker: require('./poker').createTable, sketch: require('./sketch').createTable, pachinko: require('./pachinko').createTable, crane: require('./crane').createTable };       // the Games room's other tables (hub `games`)
+const GAME_RULES = { roulette: require('./roulette').createTable, poker: require('./poker').createTable, sketch: require('./sketch').createTable, pachinko: require('./pachinko').createTable, crane: require('./crane').createTable,
+  pusher: require('./pusher').createTable, stacker: require('./stacker').createTable, scratch: require('./scratch').createTable, derby: require('./derby').createTable, mines: require('./mines').createTable };       // the Games room's other tables (hub `games`)
 const { createWallet } = require('./wallet');
 
 const VERSION = 1;
-const LIMITS = { line: 256 * 1024, text: 4000, name: 24, channel: 32, channels: 50, page: 100, actions: 10, perSecs: 10, connections: 64, avatar: 14000, voice: 16, talkers: 8, signals: 200, broadcasts: 4, viewers: 7, bcTitle: 80, bcThumb: 200000, surfWatchers: 7,
+const LIMITS = { line: 256 * 1024, text: 4000, name: 24, banner: 160000, tagline: 80, channel: 32, channels: 50, page: 100, actions: 10, perSecs: 10, connections: 64, avatar: 14000, voice: 16, talkers: 8, signals: 200, broadcasts: 4, viewers: 7, bcTitle: 80, bcThumb: 200000, surfWatchers: 7,
   file: 4 * 1024 * 1024, fileChunk: 160 * 1024, files: 300 * 1024 * 1024, reactions: 20,       // file: the biggest picture or GIF (bytes), sent fileChunk at a time; files: all of a hub's together
   // Files sent straight between members' PCs (docs/plans/files.md): offered in a message, never kept here. offerMax: the
   // biggest a file may say it is; relayMax: the biggest that may go through the hub's relay (bigger ones connect directly);
@@ -145,6 +146,25 @@ function cleanEmoji(e) {
   return [...new Intl.Segmenter().segment(e)].length === 1 ? e : '';
 }
 const avatarId = (d) => (d ? crypto.createHash('sha256').update(d).digest().subarray(0, 9).toString('base64url') : '');
+// The hub's look, which the host picks: a banner across the top of the Hub tab (a wide picture made small by the host's
+// Drift, checked like a profile picture), a tagline under its name, a style for the whole tab and a colour ('' for each
+// member's own). Members' Drift draw it; nothing in it is ever HTML.
+const LOOK_STYLES = ['calm', 'neon', 'cozy', 'arcade', 'minimal'];
+function cleanBanner(d) {
+  d = String(d || '');
+  if (d.length > LIMITS.banner) return null;
+  const m = /^data:image\/(webp|jpeg|png);base64,([A-Za-z0-9+/]+={0,2})$/.exec(d);
+  if (!m) return null;
+  const b = Buffer.from(m[2], 'base64');
+  const ok = m[1] === 'jpeg' ? b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff : m[1] === 'png' ? b.subarray(0, 8).equals(PNG)
+    : b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP';
+  return ok ? d : null;
+}
+const cleanLook = (l) => {
+  l = l && typeof l === 'object' ? l : {};
+  return { style: LOOK_STYLES.includes(l.style) ? l.style : 'calm', accent: /^#[0-9a-f]{6}$/i.test(String(l.accent || '')) ? String(l.accent).toLowerCase() : '',
+    tagline: cleanText(l.tagline).replace(/\s+/g, ' ').slice(0, LIMITS.tagline) };
+};
 // A file's name as offered: no folders, nothing Windows can't keep in a name, and not too long (the receiving Drift cleans it again).
 function cleanFileName(n) {
   let s = String(n || '').normalize('NFC').replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, '_').replace(/\s+/g, ' ').trim().replace(/^[. ]+|[. ]+$/g, '');
@@ -203,6 +223,10 @@ module.exports = function createHub(opts) {
   const owner = Buffer.from(opts.owner), ownerId = memberId(owner);
   let hubName = cleanName(opts.name) || (meta('name') && Buffer.from(meta('name')).toString()) || 'Drift hub';
   setMeta.run('name', hubName);
+  let look = cleanLook(null), banner = '';
+  try { look = cleanLook(JSON.parse(Buffer.from(meta('look')).toString())); } catch { /* never set */ }
+  if (meta('banner')) banner = cleanBanner(Buffer.from(meta('banner')).toString()) || '';
+  const lookOut = () => ({ ...look, banner: avatarId(banner) });       // (banner: the picture's id; members fetch it with banner-get)
   // Messages last one session of the host's Drift: wiped when it closes (clearMessages) and, in case it didn't close
   // cleanly, when it first hosts again (opts.fresh). Channels, members and invites stay.
   function clearMessages() {
@@ -280,6 +304,7 @@ module.exports = function createHub(opts) {
   const online = new Map();       // member id -> Set of sessions (a member may be on two PCs)
   const mics = new Map();         // member id -> does their PC have a microphone (only while online)
   const wheres = new Map();       // member id -> the screen their Drift shows ('scenes' | 'media' | 'surf' | 'broadcast' | 'blackjack' | 'roulette' | 'poker'), for the hub bar's jump to it (only while online)
+  const flairs = new Map();       // member id -> { accent, status }: their colour and a line about them, for the hub bar's card (only while online)
   const lives = new Map();        // member id -> what they're sharing right now: { from, code, title, watching, since, reach, place }. Never stored.
   const liveList = () => [...lives.values()].map(({ place: _p, ...l }) => l);
   // ---- reach: can everyone online get to a share? ----
@@ -424,14 +449,18 @@ module.exports = function createHub(opts) {
   }
   const gameBoard = (g) => { const now = Date.now(); return S.gameBoard.all(g).map((r) => ({ id: r.member, name: nameOf(r.member), win: r.value, ago: Math.max(0, now - r.at) })); };
   // A drawing game's sheet (sketch.js: ink, inkRev, inkLen) goes out apart from the views, as it grows: each session gets what
-  // it hasn't had yet (game-ink { rev, from, list }), all of it when the sheet is new or the session is
+  // it hasn't had yet (game-ink { rev, from, list }), all of it when the sheet is new or the session is. `from` is the number
+  // of the list's first piece: Pachinko's and the crane's frames keep only the last few, so ink(0) starts well past 0, and
+  // a list sent as from 0 left a screen that came late out of step with every later one (main.js gmInkTake dropped them).
   function gameInk(x) {
     if (typeof x.t.ink !== 'function') return;
     const rev = x.t.inkRev, len = x.t.inkLen;
     for (const s of x.at.values()) {
-      const had = (s.gInk = s.gInk || {})[x.g];
-      if (!had || had.rev !== rev) { s.wire.send({ t: 'game-ink', g: x.g, rev, from: 0, list: x.t.ink(0) }); s.gInk[x.g] = { rev, n: len }; }
-      else if (had.n < len) { s.wire.send({ t: 'game-ink', g: x.g, rev, from: had.n, list: x.t.ink(had.n) }); had.n = len; }
+      const had = (s.gInk = s.gInk || {})[x.g], fresh = !had || had.rev !== rev;
+      if (!fresh && had.n >= len) continue;
+      const list = x.t.ink(fresh ? 0 : had.n), from = fresh ? len - list.length : Math.max(had.n, len - list.length);
+      s.wire.send({ t: 'game-ink', g: x.g, rev, from, list });
+      s.gInk[x.g] = { rev, n: len };
     }
   }
   function gameNews(x, force) {
@@ -527,7 +556,7 @@ module.exports = function createHub(opts) {
     everyone({ t: 'media-vote', vote: voteOut() });
   }
   // key: the member's raw Ed25519 public key, so members can check each other's call signatures (and that it hashes to the id)
-  const memberList = () => S.members.all().map((m) => ({ id: m.id, key: Buffer.from(m.key).toString('base64url'), name: m.name, host: m.id === ownerId, online: online.has(m.id), av: m.av || '', mic: online.has(m.id) && mics.has(m.id) ? mics.get(m.id) : null, at: online.has(m.id) ? wheres.get(m.id) || '' : '' }));
+  const memberList = () => S.members.all().map((m) => ({ id: m.id, key: Buffer.from(m.key).toString('base64url'), name: m.name, host: m.id === ownerId, online: online.has(m.id), av: m.av || '', mic: online.has(m.id) && mics.has(m.id) ? mics.get(m.id) : null, at: online.has(m.id) ? wheres.get(m.id) || '' : '', flair: online.has(m.id) && flairs.has(m.id) ? flairs.get(m.id) : null }));
   const membersNews = (but) => { const list = memberList(); for (const s of sessions) if (s.id && s !== but) s.wire.send({ t: 'members', list: bent.list(s, list), apart: apartFrom(s) }); };
   const channelList = () => S.channels.all().map((c) => ({ id: c.id, name: c.name }));
 
@@ -548,7 +577,7 @@ module.exports = function createHub(opts) {
       if (opts.log) opts.log(`hub: ${s.id || 'someone not signed in'} disconnected`);
       if (s.id && online.has(s.id)) {
         const set = online.get(s.id); set.delete(s);
-        if (!set.size) { online.delete(s.id); mics.delete(s.id); wheres.delete(s.id); membersNews(); if (lives.delete(s.id)) everyone({ t: 'lives', list: liveList() }); recount(); }
+        if (!set.size) { online.delete(s.id); mics.delete(s.id); wheres.delete(s.id); flairs.delete(s.id); membersNews(); if (lives.delete(s.id)) everyone({ t: 'lives', list: liveList() }); recount(); }
       }
       if (s.id && surfWatch.get(s.id) === s) { surfWatch.delete(s.id); relayCheck(s.id); relayCheck(ownerId); surfNews(); }
       if (s.id && voice.get(s.id) && voice.get(s.id).s === s) leaveRoom(s.id);
@@ -587,7 +616,7 @@ module.exports = function createHub(opts) {
       s.id = id;
       if (!online.has(id)) online.set(id, new Set());
       online.get(id).add(s);
-      reply(s, m, { me: id, host: id === ownerId, hub: hubName, addrs: opts.addrs ? opts.addrs() : [], members: bent.list(s, memberList()), apart: apartFrom(s), channels: channelList(), lives: liveList(), voice: voiceList(), room: roomId, bcs: bcList(), surf: surfOut() });       // addrs: so members can still find the hub when its addresses change
+      reply(s, m, { me: id, host: id === ownerId, hub: hubName, look: lookOut(), addrs: opts.addrs ? opts.addrs() : [], members: bent.list(s, memberList()), apart: apartFrom(s), channels: channelList(), lives: liveList(), voice: voiceList(), room: roomId, bcs: bcList(), surf: surfOut() });       // addrs: so members can still find the hub when its addresses change
       membersNews(s);
       for (const b of bcs.values()) if (b.thumb) s.wire.send({ t: 'bc-thumb', id: b.id, from: b.from, ...b.thumb });       // each broadcast's latest still, for their grid
       return;
@@ -798,12 +827,35 @@ module.exports = function createHub(opts) {
         return;
       }
       case 'where': {       // which screen this member's Drift shows: the hub bar jumps there when someone clicks them
-        const at = ['scenes', 'media', 'surf', 'broadcast', 'blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'slots'].includes(m.at) ? m.at : '';
+        const at = ['scenes', 'media', 'surf', 'broadcast', 'blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'slots'].includes(m.at) ? m.at : '';
         if ((wheres.get(s.id) || '') === at) return;
         wheres.set(s.id, at);
         membersNews();
         return;
       }
+      case 'flair': {       // this member's colour (their accent) and a short line about them, shown on their card in friends' hub bars
+        const accent = /^#[0-9a-f]{6}$/i.test(String(m.accent || '')) ? String(m.accent).toLowerCase() : '';
+        const status = String(m.status || '').replace(/[\x00-\x1f\x7f<>]/g, '').trim().slice(0, 60);
+        const was = flairs.get(s.id) || { accent: '', status: '' };
+        if (was.accent === accent && was.status === status) return;
+        if (slow(s, 'other')) return;
+        if (accent || status) flairs.set(s.id, { accent, status }); else flairs.delete(s.id);
+        membersNews();
+        return;
+      }
+      case 'look': {       // the host changes how the hub looks: its name, banner ('' takes it away), tagline, style and colour; whatever is given
+        if (!isHost) return reply(s, m, { error: 'Only the host can change how the hub looks.' });
+        if (slow(s, 'other')) return reply(s, m, { error: 'Slow down a little.' });
+        const name = m.name !== undefined ? cleanName(m.name) : hubName;
+        if (!name) return reply(s, m, { error: 'Give the hub a name.' });
+        const b = m.banner !== undefined ? (m.banner ? cleanBanner(m.banner) : '') : banner;
+        if (b === null) return reply(s, m, { error: 'That banner can\'t be used. Banners are WebP, JPEG or PNG pictures under 150 KB.' });
+        hubName = name; banner = b; look = cleanLook({ ...look, ...(m.look && typeof m.look === 'object' ? m.look : {}) });
+        setMeta.run('name', hubName); setMeta.run('banner', banner); setMeta.run('look', JSON.stringify(look));
+        everyone({ t: 'look', hub: hubName, look: lookOut() });
+        return reply(s, m, { look: lookOut() });
+      }
+      case 'banner-get': return reply(s, m, { data: banner });
       case 'withdraw-invites': {
         if (!isHost) return reply(s, m, { error: 'Only the host can do that.' });
         S.dropInvites.run();
@@ -1206,4 +1258,4 @@ module.exports = function createHub(opts) {
     }),
   };
 };
-Object.assign(module.exports, { encodeInvite, decodeInvite, pinOfPeer, memberId, rawKey, loginText, cleanText, cleanAvatar, avatarId, sniffImage, cleanEmoji, placeOf, cleanFileName, VERSION, LIMITS });
+Object.assign(module.exports, { encodeInvite, decodeInvite, pinOfPeer, memberId, rawKey, loginText, cleanText, cleanAvatar, avatarId, cleanBanner, cleanLook, LOOK_STYLES, sniffImage, cleanEmoji, placeOf, cleanFileName, VERSION, LIMITS });

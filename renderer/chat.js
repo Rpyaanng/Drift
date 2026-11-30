@@ -34,7 +34,9 @@
     screen: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
     sparkle: '<path d="M10 3.5l1.6 4.6 4.6 1.6-4.6 1.6L10 15.9l-1.6-4.6L3.8 9.7l4.6-1.6z"/><path d="M17.5 13.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
     cards: '<rect x="3.5" y="6" width="10" height="14" rx="1.6" transform="rotate(-12 8.5 13)"/><rect x="10" y="4" width="10" height="14" rx="1.6" transform="rotate(10 15 11)"/>',
-    pencil: '<path d="M4 20l1-5L16 4l4 4L9 19z"/><path d="M13.5 6.5l4 4"/>',  };
+    pencil: '<path d="M4 20l1-5L16 4l4 4L9 19z"/><path d="M13.5 6.5l4 4"/>',
+    users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/>',
+  };
   function icon(name) {
     const el = h('span.ico');
     el.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -58,7 +60,7 @@
     const s = x && (x.suspect || []).find((y) => y.id === id);       // someone the hub sent a bad key for: still named, so the warning makes sense
     return s ? s.name : id === info.me.id ? (info.me.name || 'You') : 'Someone who left';
   };
-  const looking = () => $('#panel').classList.contains('open') && $('section[data-tab="hub"]').classList.contains('active') && !$('#chat').classList.contains('opts') && !$('#chat').classList.contains('help');
+  const looking = () => $('#panel').classList.contains('open') && $('section[data-tab="hub"]').classList.contains('active') && !$('#chat').classList.contains('opts') && !$('#chat').classList.contains('help') && !$('#chat').classList.contains('look');
   let p2p = { role: 'off' }, joined = '';       // watch together as main.js reports it; joined: the code of the share we joined from a card
 
   // ---- faces: a member's picture, or their initial on a colour of their own until it arrives ----
@@ -170,14 +172,16 @@
         box.append(h('h3.sub', {}, `People · ${people.length} here`));
         for (const p of people) {
           const isMe = p.id === info.me.id, blocked = info.blocked.includes(p.id);
-          box.append(h('div.chWho' + (p.online ? '.on' : ''), {},
+          const who = h('div.chWho' + (p.online ? '.on' : ''), {},
             h('span.faceWrap', { 'data-speak': p.id }, face(x, p.id, '.small'), h('span.dot')),
             h('span.nm' + (isMe ? '' : '.link'), { title: isMe ? undefined : 'Their profile and safety number', onclick: isMe ? undefined : () => { profile = profile === p.id ? '' : p.id; drawSide(); } }, p.name + (isMe ? ' (you)' : '')),
             p.verified ? h('span.ver', { title: 'You compared safety numbers with them' }, '✓') : null, p.host ? h('em', {}, 'host') : null,
             p.online && p.mic === false ? h('span.nomic', { title: 'No microphone: they can only type, so their messages go over the video' }, 'no mic') : null,
             ...voiceBits(x, p),
             !isMe ? h('button.mini', { title: blocked ? 'Show their messages again' : 'Hide their messages from you. They aren\'t told.', onclick: () => call('block', p.id, !blocked).then(() => reload()) }, blocked ? 'Unblock' : 'Block') : null,
-            !isMe && x.host && !p.host ? h('button.mini.danger', { title: 'Remove them from this hub for good', onclick: () => removePerson(x, p) }, 'Remove') : null));
+            !isMe && x.host && !p.host ? h('button.mini.danger', { title: 'Remove them from this hub for good', onclick: () => removePerson(x, p) }, 'Remove') : null);
+          who.driftMenu = () => personMenu(x, p.id);
+          box.append(who);
           if (profile === p.id && !isMe) box.append(drawProfile(x, p));
         }
         box.append(h('button.chChan.add', { title: 'Copies a code friends paste into their Drift. It works for 7 days.', onclick: () => invite(x) }, '+ Copy an invite'));
@@ -195,6 +199,7 @@
     const item = (label, title, fn, danger) => h('button.chMenuItem' + (danger ? '.danger' : ''), { title, onclick: () => { menuHub = ''; drawSide(); fn(); } }, label);
     const pinnedHere = voiceSet.pin === x.id, on = x.status === 'connected';
     return [
+      on && x.host ? item('Banner and look…', 'Pick a banner, a tagline, a style and a colour for this hub. Everyone here sees them.', () => lookOpen(true)) : null,
       on && x.host ? item('Withdraw invites', 'Every invite code made so far stops working. People already here stay.', () => withdraw(x)) : null,
       on && activeHubId() === x.id ? item(pinnedHere ? 'Let voice follow the open hub' : 'Keep voice in this hub', pinnedHere ? 'Voice follows whichever hub is open here again' : 'Stay in this hub\'s voice room when you open another hub', () => api.patch({ voice: { pin: pinnedHere ? '' : x.id } })) : null,
       on ? item('Disconnect', 'Go offline from this hub without leaving it. Double-click the hub to come back.', () => call('disconnect', x.id)) : null,
@@ -205,6 +210,146 @@
   const hubMenu = (x) => h('div.chMenu', {}, ...hubMenuItems(x));
   document.addEventListener('click', (e) => { if (menuHub && !e.target.closest('.chMenu, .chMenuBtn')) { menuHub = ''; drawSide(); } });
   document.addEventListener('keydown', (e) => { if (menuHub && e.key === 'Escape') { menuHub = ''; drawSide(); } });
+
+  // ---- the hub's look, which its host picks (hub.js cleanLook): a banner over the chat, a style for the whole tab and a colour ----
+  // The banner is a picture the hub checked and main.js keeps (fetched once per id); only a data: URL of one of three raster types
+  // ever goes into the page's CSS.
+  const LOOKS = [
+    { id: 'calm', name: 'Calm', note: 'Drift as it is: soft glass and quiet type.' },
+    { id: 'neon', name: 'Neon', note: 'Dark, with glowing edges and big capitals.' },
+    { id: 'cozy', name: 'Cozy', note: 'Rounded and warm, with a storybook serif.' },
+    { id: 'arcade', name: 'Arcade', note: 'Square corners, chunky borders, monospace.' },
+    { id: 'minimal', name: 'Minimal', note: 'Flat and thin: lines, no fills.' },
+  ];
+  const LOOK_COLORS = ['#22c08a', '#3fa7ff', '#8b7bff', '#ff5fa2', '#ff7a45', '#f2c94c', '#2ee6d6', '#e8e8f0'];
+  const bannerData = new Map();       // banner id -> data: URL ('' while it's being fetched)
+  const BANNER_OK = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/;
+  const lookOf = (x) => (x && x.look) || { style: 'calm', accent: '', tagline: '', banner: '' };
+  function bannerUrl(x, done) {
+    const id = lookOf(x).banner;
+    if (!id) return '';
+    if (bannerData.get(id)) return bannerData.get(id);
+    if (!bannerData.has(id)) {
+      bannerData.set(id, '');
+      call('banner', x.id).then((r) => { if (r.data && BANNER_OK.test(r.data)) { bannerData.set(id, r.data); done(); } else bannerData.delete(id); });
+    }
+    return '';
+  }
+  function paintBanner(el, nameEl, tagEl, x, l, name) {
+    const url = bannerUrl(x, () => { drawBanner(); drawLook(); });
+    el.style.backgroundImage = url ? `url("${url}")` : '';
+    el.classList.toggle('pic', !!url);
+    el.dataset.look = l.style;
+    if (l.accent) el.style.setProperty('--accent', l.accent); else el.style.removeProperty('--accent');
+    nameEl.textContent = name;
+    tagEl.textContent = l.tagline;
+  }
+  function drawBanner() {
+    const x = hubNow(), l = lookOf(x), el = $('#chBanner');
+    // the style and colour are the open hub's, for its side and its chat (Options and Help stay yours)
+    $('#chat').dataset.look = x ? l.style : 'calm';
+    for (const e of [$('#chSide'), $('#chMain'), $('#hubLook')]) { if (x && l.accent) e.style.setProperty('--accent', l.accent); else e.style.removeProperty('--accent'); }
+    el.hidden = !x || !(l.banner || l.tagline);
+    if (!el.hidden) paintBanner(el, $('#chBnName'), $('#chBnTag'), x, l, x.name || 'Hub');
+  }
+
+  // The host's editor (⋯ → Banner and look…), in the chat's place like Options. Each change goes to the hub at once; the
+  // hub sends it back to everyone, this tab included, so what's drawn is always what the hub has.
+  const lookHub = () => { const x = hubNow(); return x && x.host && x.status === 'connected' ? x : null; };
+  function lookOpen(on) {
+    $('#chat').classList.toggle('look', on);
+    if (on) { $('#chat').classList.remove('opts', 'help'); $('#lkName').value = (hubNow() || {}).name || ''; $('#lkTag').value = lookOf(hubNow()).tagline; drawLook(); $('#hubLook').scrollTop = 0; } else markRead();
+  }
+  async function lookSet(o) {
+    const x = lookHub();
+    if (!x) { lookOpen(false); return; }
+    const r = await call('setLook', x.id, o);
+    if (r.error) { toast(r.error); return null; }
+    return r;
+  }
+  function drawLook() {
+    if (!$('#chat').classList.contains('look')) return;
+    const x = lookHub();
+    if (!x) { lookOpen(false); return; }
+    const l = lookOf(x);
+    paintBanner($('#lkPreview'), $('#lkPvName'), $('#lkPvTag'), x, l, document.activeElement === $('#lkName') ? $('#lkName').value || x.name : x.name);
+    if (document.activeElement === $('#lkTag')) $('#lkPvTag').textContent = $('#lkTag').value;
+    $('#lkDrop').style.display = l.banner ? '' : 'none';
+    drawPresets(x, l);
+    $('#lkStyles').replaceChildren(...LOOKS.map((s) => h('button.lkStyle' + (s.id === l.style ? '.on' : ''), { 'data-look': s.id, 'aria-pressed': String(s.id === l.style), onclick: () => lookSet({ look: { style: s.id } }) },
+      h('span.lkSwatch', { 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('b', {}, s.name), h('span', {}, s.note))));
+    const sw = (c, label) => h('button.lkColor' + ((l.accent || '') === c ? '.on' : '') + (c ? '' : '.own'), { title: label, 'aria-label': label, 'aria-pressed': String((l.accent || '') === c), style: c ? `--c: ${c}` : undefined, onclick: () => lookSet({ look: { accent: c } }) });
+    const custom = h('input', { type: 'color', value: l.accent && !LOOK_COLORS.includes(l.accent) ? l.accent : '#22c08a', title: 'Any colour', 'aria-label': 'Any colour' });
+    custom.addEventListener('change', () => lookSet({ look: { accent: custom.value } }));
+    $('#lkColors').replaceChildren(sw('', 'Each person\'s own'), ...LOOK_COLORS.map((c) => sw(c, c)), h('label.lkColor.any' + (l.accent && !LOOK_COLORS.includes(l.accent) ? '.on' : ''), { title: 'Any colour', style: l.accent && !LOOK_COLORS.includes(l.accent) ? `--c: ${l.accent}` : undefined }, custom));
+  }
+  $('#lkDone').addEventListener('click', () => lookOpen(false));
+  $('#lkPick').addEventListener('click', () => $('#lkFile').click());
+  $('#lkDrop').addEventListener('click', () => lookSet({ banner: '' }));
+  // name and tagline: sent when you stop typing (or press Enter); the preview follows each key
+  let lkTimer = null;
+  const lkSend = () => { clearTimeout(lkTimer); lkTimer = null; const x = lookHub(); if (!x) return; const o = { look: { tagline: $('#lkTag').value } }; if ($('#lkName').value.trim()) o.name = $('#lkName').value; lookSet(o); };
+  for (const id of ['#lkName', '#lkTag']) {
+    $(id).addEventListener('input', () => { drawLook(); clearTimeout(lkTimer); lkTimer = setTimeout(lkSend, 700); });
+    $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') lkSend(); });
+    $(id).addEventListener('blur', () => { if (lkTimer) lkSend(); });
+  }
+  // The banner is made here, like a profile picture: cut to a 4:1 strip from the middle, drawn small and saved again as WebP
+  // ('' if even the smallest is too big). Drift's own banners go the same way, so a hub only ever gets a WebP.
+  function bannerStrip(src, iw, ih) {
+    const sw = Math.min(iw, ih * 4), sh = sw / 4, cv = document.createElement('canvas'), g = cv.getContext('2d');
+    for (const [w, q] of [[1200, 0.82], [1200, 0.7], [960, 0.7], [960, 0.55], [720, 0.55], [640, 0.45]]) {
+      cv.width = w; cv.height = w / 4;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(src, (iw - sw) / 2, (ih - sh) / 2, sw, sh, 0, 0, cv.width, cv.height);
+      const data = cv.toDataURL('image/webp', q);
+      if (data.length <= 150000) return data;
+    }
+    return '';
+  }
+  $('#lkFile').addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    let bmp = null;
+    try { bmp = await createImageBitmap(f); } catch { toast('That picture couldn\'t be opened. Try a PNG or JPEG.'); return; }
+    const data = bannerStrip(bmp, bmp.width, bmp.height);
+    bmp.close();
+    if (!data) { toast('That picture is too detailed to use as a banner. Try a simpler one.'); return; }
+    if (await lookSet({ banner: data })) presetSet(lookHub(), '', '');       // (your own picture: none of Drift's is marked)
+  });
+  // Drift's own banners (renderer/banners, drawn by scripts/make-banners.js). Which one a hub has is remembered on this PC
+  // (the hub only keeps the picture), by the picture's id, so it's marked for as long as that picture is the banner.
+  const PRESETS = Array.isArray(window.DRIFT_BANNERS) ? window.DRIFT_BANNERS : [];
+  let presetOf = {};
+  try { presetOf = JSON.parse(localStorage.getItem('hubBannerPresets') || '{}') || {}; } catch { /* first time, or storage is off */ }
+  function presetSet(x, id, bid) {
+    if (!x) return;
+    if (id) presetOf[x.id] = { id, bid }; else delete presetOf[x.id];
+    try { localStorage.setItem('hubBannerPresets', JSON.stringify(presetOf)); } catch { /* fine */ }
+  }
+  async function presetPick(p, btn) {
+    const x = lookHub();
+    if (!x || btn.classList.contains('busy')) return;
+    btn.classList.add('busy');
+    try {
+      const art = await call('bannerArt', p.id);
+      if (!art.svg) { toast('That banner couldn\'t be opened.'); return; }
+      const img = new Image();
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(art.svg);
+      await img.decode();
+      const data = bannerStrip(img, img.naturalWidth || 1200, img.naturalHeight || 300);
+      if (!data) { toast('That banner couldn\'t be made.'); return; }
+      const r = await lookSet({ banner: data });
+      if (r) { presetSet(x, p.id, r.look && r.look.banner); drawLook(); }
+    } catch { toast('That banner couldn\'t be opened.'); } finally { btn.classList.remove('busy'); }
+  }
+  $('#lkPresets').replaceChildren(...PRESETS.map((p) => h('button.lkPreset', { 'data-preset': p.id, title: p.name, 'aria-label': p.name, 'aria-pressed': 'false', onclick: (e) => presetPick(p, e.currentTarget) },
+    h('img', { src: `banners/${p.id}.svg`, alt: '', loading: 'lazy', draggable: 'false' }), h('span', {}, p.name))));
+  function drawPresets(x, l) {
+    const mine = x && presetOf[x.id] && l.banner && presetOf[x.id].bid === l.banner ? presetOf[x.id].id : '';
+    for (const b of $('#lkPresets').children) { const on = b.dataset.preset === mine; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+  }
 
   // ---- the middle: one channel's messages ----
   function drawHead() {
@@ -236,7 +381,7 @@
         const to = got.msgs.find((y) => y.id === m.reply);
         row.append(h('div.chRe', {}, '↪ ', to ? h('b', {}, nameOf(x, to.from)) : 'a deleted message', to ? ' ' + (to.text || picWord(to)).slice(0, 80) : ''));
       }
-      if (head) row.append(face(x, m.from, '.msgFace'), h('div.chBy', {}, h('b', {}, nameOf(x, m.from)), h('time', { title: new Date(m.at).toLocaleString() }, when(m.at))));
+      if (head) row.append(Object.assign(face(x, m.from, '.msgFace'), { driftMenu: () => personMenu(x, m.from) }), h('div.chBy', {}, Object.assign(h('b', {}, nameOf(x, m.from)), { driftMenu: () => personMenu(x, m.from) }), h('time', { title: new Date(m.at).toLocaleString() }, when(m.at))));
       if (m.text || m.edited) row.append(h('div.chText', {}, render(m.text), m.edited ? h('span.chEd', { title: 'Edited ' + new Date(m.edited).toLocaleString() }, ' (edited)') : null));
       if (m.file) row.append(pic(x, m.file));
       else if (m.offer) row.append(fileCard(x, m));
@@ -247,8 +392,21 @@
       tools.append(h('button.mini', { title: 'React with any emoji', onclick: (ev) => openPick('emoji', m, ev.currentTarget) }, 'React'));
       tools.append(h('button.mini', { onclick: () => setMode('reply', m) }, 'Reply'));
       if (mine) tools.append(h('button.mini', { onclick: () => setMode('edit', m) }, 'Edit'));
-      if (mine || x.host) tools.append(h('button.mini.danger', { onclick: async () => { if (await ask({ title: 'Delete this message?', note: 'It\'s deleted for everyone in the hub.', yes: 'Delete' })) call('delete', x.id, m.id).then((r) => r.error && toast(r.error)); } }, 'Delete'));
+      const del = async () => { if (await ask({ title: 'Delete this message?', note: 'It\'s deleted for everyone in the hub.', yes: 'Delete' })) call('delete', x.id, m.id).then((r) => r.error && toast(r.error)); };
+      if (mine || x.host) tools.append(h('button.mini.danger', { onclick: del }, 'Delete'));
       row.append(tools);
+      // its right-click menu (menu.js): what the buttons over it do, and Copy
+      row.driftMenu = () => [
+        { label: 'Reply', act: () => setMode('reply', m) },
+        mine ? { label: 'Edit', act: () => setMode('edit', m) } : null,
+        { sep: true },
+        ...['👍', '❤️', '😂'].map((e) => ({ label: `React ${e}`, act: () => toggleReact(x, m, e) })),
+        { label: 'React with any emoji…', act: () => openPick('emoji', m, row) },
+        { sep: true },
+        m.text ? { label: 'Copy text', act: () => api.cmd({ type: 'clip', text: m.text }) } : null,
+        mine || x.host ? { sep: true } : null,
+        mine || x.host ? { label: 'Delete message', danger: true, act: del } : null,
+      ];
       list.append(row);
       prev = m;
     }
@@ -609,7 +767,7 @@
     joined = l.code;
     api.cmd({ type: 'share-join', code: l.code });
   }
-  function drawAll(stick) { drawSide(); drawLives(); drawHead(); drawList(stick); drawTyping(); drawMode(); drawCall(); }
+  function drawAll(stick) { drawSide(); drawBanner(); drawLook(); drawLives(); drawHead(); drawList(stick); drawTyping(); drawMode(); drawCall(); }
 
   // ---- voice: the hub's voice room, and how far each connection can be trusted ----
   let profile = '';                 // the member whose profile is open in People
@@ -664,7 +822,7 @@
   // Join voice / Disconnect: in or out of the hub's voice room. Out of it you're still online in the hub and its chat.
   function joinButton(cls, x) {
     const out = !!voiceSet.deaf;
-    return h(`button.${cls}.vcJoin${out ? '.join' : '.hang'}`, { title: out ? `Join ${x.name || 'the hub'}'s voice: hear everyone in it. Your microphone stays muted until you unmute it.` : 'Leave voice: hear nobody and close your microphone. You stay in the hub and its chat.',
+    return h(`button.${cls}.vcJoin${out ? '.join' : '.hang'}`, { title: out ? `Join ${x.name || 'the hub'}'s voice: hear everyone in it and talk. Press Mute to close your microphone.` : 'Leave voice: hear nobody and close your microphone. You stay in the hub and its chat.',
       onclick: () => api.patch({ voice: { deaf: !out } }) }, icon(out ? 'join' : 'hangup'), out ? 'Join voice' : 'Leave voice');
   }
   // Mute / Unmute: your microphone, while you're in voice.
@@ -700,8 +858,8 @@
   // ---- who's online in a hub, for the hub bar: in voice or not, what they share, and what they're looking at ----
   // share: their broadcast, or their watch-together. sees: someone's broadcast or watch-together they're watching, else the
   // screen their Drift shows (hub.js 'where': Scenes, Media, Surf, which in a hub is its shared browser, or Share).
-  const SCREEN_NAMES = { scenes: 'Scenes', media: 'Media', surf: 'Surf', broadcast: 'Share', blackjack: 'the Blackjack table', roulette: 'the Roulette table', poker: 'the Hold\'em table', sketch: 'Sketch & Guess', pachinko: 'the Pachinko machine', crane: 'the crane machine', slots: 'Scene Slots' };
-  const AT_TABLE = new Set(['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane']);       // the Games room's tables ("At", and a click sits you down there)
+  const SCREEN_NAMES = { scenes: 'Scenes', media: 'Media', surf: 'Surf', broadcast: 'Share', blackjack: 'the Blackjack table', roulette: 'the Roulette table', poker: 'the Hold\'em table', sketch: 'Sketch & Guess', pachinko: 'the Pachinko machine', crane: 'the crane machine', pusher: 'the coin pusher', stacker: 'Stacker', scratch: 'Scratch Cards', derby: 'Cat Derby', mines: 'Mines', slots: 'Scene Slots' };
+  const AT_TABLE = new Set(['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines']);       // the Games room's tables ("At", and a click sits you down there)
   function presence(x) {
     const bcs = x.bcs || [], lives = x.lives || [];
     return x.members.filter((m) => m.online).map((m) => {
@@ -710,7 +868,10 @@
       const share = myBc ? { kind: 'bc', b: myBc } : myLv ? { kind: 'live', l: myLv } : null;
       const inBc = bcs.find((b) => b.from !== id && b.viewers.includes(id)), inLv = lives.find((l) => l.from !== id && l.watching.includes(m.name));
       const sees = inBc ? { kind: 'bc', b: inBc } : inLv ? { kind: 'live', l: inLv } : SCREEN_NAMES[m.at] ? { kind: 'tab', at: m.at } : null;
-      return { id, isMe, who, voice, muted: !!voice && !(voice.talk && voice.mic), lock: voice && !isMe ? lockOf(x, id) : null, share, sees };
+      const fl = isMe ? { accent: info.me.accent || '', status: info.me.status || '' } : m.flair || {};
+      return { id, isMe, who, name: isMe ? (info.me.name || m.name) : m.name, host: !!m.host, noMic: m.mic === false, verified: !!m.verified,
+        accent: /^#[0-9a-f]{6}$/i.test(fl.accent || '') ? fl.accent : '', status: String(fl.status || '').slice(0, 60),
+        voice, muted: !!voice && !(voice.talk && voice.mic), lock: voice && !isMe ? lockOf(x, id) : null, share, sees };
     });
   }
   function presenceText(x, p) {
@@ -722,19 +883,215 @@
     return bits.join('\n');
   }
   // One face in the hub bar: a headset badge while they're in voice (a red slashed mic, and a red ring, while they're muted),
-  // and an outer ring, with a screen badge, while they're sharing. A click takes you to what they share, or what they see.
+  // and an outer ring, with a screen badge, while they're sharing. Pointing at it opens their card (cbCard), a click keeps the
+  // card open (with a button to go to what they share or see), and a right-click opens their menu (personMenu). No title: the card says it all.
   function personFace(x, p) {
     const tag = p.share ? (p.share.kind === 'bc' ? '.bc' : '.lv') : '';
-    return h('button.cbFace' + (p.voice ? '.inCall' : '.away') + (p.muted ? '.muted' : '') + (p.share ? '.sharing' + tag : '') + (p.isMe ? '.me' : ''),
-      { 'data-speak': p.id, 'data-member': p.id, title: presenceText(x, p), 'aria-label': presenceText(x, p).replace(/\n/g, '. '), onclick: () => jumpTo(x, p) },
+    const el = h('button.cbFace' + (p.voice ? '.inCall' : '.away') + (p.muted ? '.muted' : '') + (p.share ? '.sharing' + tag : '') + (p.isMe ? '.me' : '') + (pinned === p.id ? '.pinned' : ''),
+      { 'data-speak': p.id, 'data-member': p.id, 'aria-label': presenceText(x, p).replace(/\n/g, '. '), 'aria-expanded': pinned === p.id ? 'true' : 'false', style: p.accent ? `--pc: ${p.accent}` : undefined, onclick: () => pinCard(p.id) },
       face(x, p.id, '.small'),
       p.lock && p.lock.kind === 'bad' ? h('i', {}, '!') : null,
       p.share ? h('b.cbShare', {}, icon(p.share.kind === 'bc' ? 'screen' : 'film')) : null,
       p.voice ? h('b.cbCall', {}, icon('join')) : null,
       p.muted ? h('b.cbMuted', {}, icon('micOff')) : p.sees && SEES_ICON(p.sees) ? h('b.cbWhere', {}, icon(SEES_ICON(p.sees))) : null);
+    el.driftMenu = () => personMenu(x, p.id);
+    return el;
+  }
+
+  // ---- a person's card: pointing at a face in the hub bar opens it beside the bar. A strip in their colour (their accent, or the
+  // colour of their initial), their picture, name and their line about themselves, then what they're up to in words. ----
+  const hueOf = (id) => [...String(id)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 360, 7);       // (face()'s colour for an initial)
+  const seesText = (x, p) => (p.sees.kind === 'bc' ? `Watching ${p.sees.b.from === info.me.id ? 'your' : nameOf(x, p.sees.b.from) + '\'s'} broadcast`
+    : p.sees.kind === 'live' ? `Watching with ${p.sees.l.from === info.me.id ? 'you' : nameOf(x, p.sees.l.from)}` : `${AT_TABLE.has(p.sees.at) ? 'At' : 'On'} ${SCREEN_NAMES[p.sees.at]}`);
+  const goText = (x, p) => {       // what a click on them does, in words (null: nothing)
+    if (p.isMe) return null;
+    const t = p.share || p.sees;
+    if (!t) return null;
+    if (t.kind === 'bc') return t.b.from === info.me.id ? null : `Watch ${t.b.from === p.id ? 'their' : nameOf(x, t.b.from) + '\'s'} broadcast`;
+    if (t.kind === 'live') return t.l.from === info.me.id ? null : `Watch together with ${t.l.from === p.id ? 'them' : nameOf(x, t.l.from)}`;
+    if (AT_TABLE.has(t.at)) return `Sit with them at ${SCREEN_NAMES[t.at]}`;
+    if (t.at === 'slots') return 'Open Scene Slots';
+    return `Go to ${SCREEN_NAMES[t.at]}${t.at === 'surf' ? ' (the hub\'s browser)' : ''}`;
+  };
+  const goIcon = (p) => { const t = p.share || p.sees; return (t && SEES_ICON(t)) || 'play'; };       // (the icon on a pinned card's action button)
+  const headKey = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pinCard('head'); } };       // (the badge is a span acting as a button)
+  let cardFor = '';       // the member whose card is up
+  // pinned: a card a click keeps open ('head': the hub's own, or a member id) until clicked again, Escape, or a click elsewhere.
+  // While one is pinned, pointing at other faces doesn't swap it; a pinned person's card takes the pointer, with buttons.
+  let pinned = '';
+  function pinCard(id) {
+    pinned = pinned === id ? '' : id;
+    cardFor = id === 'head' ? '' : id;
+    $('#callBar').classList.toggle('flyPin', pinned === 'head');
+    for (const f of document.querySelectorAll('#callBar .cbFace')) { const on = f.dataset.member === pinned; f.classList.toggle('pinned', on); f.setAttribute('aria-expanded', on ? 'true' : 'false'); }
+    const head = document.querySelector('#callBar .cbHead'); if (head) head.setAttribute('aria-expanded', pinned === 'head' ? 'true' : 'false');
+    drawCard(); placeBubbles();
+  }
+  const unpin = () => { if (!pinned) return; pinCard(pinned); cardFor = ''; drawCard(); placeBubbles(); };       // (closed, not left up as if pointed at)
+  addEventListener('pointerdown', (e) => { if (pinned && !e.target.closest('#callBar .cbFace, #callBar .cbHead, #cbCard, #driftMenu, #driftMenuCover')) unpin(); }, true);
+  addEventListener('keydown', (e) => { if (pinned && e.key === 'Escape' && !(window.driftMenu && driftMenu.isOpen())) unpin(); });
+  function cardEl() {
+    let el = document.getElementById('cbCard');
+    if (!el) { el = h('div', { id: 'cbCard', role: 'tooltip' }); document.body.append(el); }
+    return el;
+  }
+  function drawCard() {
+    const el = cardEl(), x = info.hubs.find((y) => y.id === activeHubId() && y.status === 'connected');
+    const p = cardFor && x && presence(x).find((q) => q.id === cardFor), anchor = p && document.querySelector(`#callBar .cbFace[data-member="${CSS.escape(cardFor)}"]`);
+    if (!p || !anchor) { el.classList.remove('on', 'pinned'); if (pinned && pinned !== 'head') pinned = ''; cardFor = ''; return; }
+    const isPinned = pinned === p.id;
+    el.classList.toggle('pinned', isPinned);
+    el.setAttribute('role', isPinned ? 'dialog' : 'tooltip');
+    el.style.setProperty('--pc', p.accent || `hsl(${hueOf(p.id)} 55% 52%)`);
+    const row = (ic, text, cls = '') => h('div.ccRow' + cls, {}, icon(ic), h('span', {}, text));
+    const go = goText(x, p);
+    el.replaceChildren(
+      h('div.ccStrip'),
+      h('div.ccTop', {}, face(x, p.id, '.ccFace'),
+        h('div.ccWho', {}, h('b', {}, p.name || p.who), h('span.ccTags', {}, p.isMe ? h('em', {}, 'you') : null, p.host ? h('em', {}, 'host') : null, p.verified ? h('em.ok', {}, '✓ verified') : null))),
+      p.status ? h('p.ccStatus', {}, p.status) : p.isMe ? h('p.ccStatus.none', {}, 'Add a line about you in Hub → Options') : null,
+      h('div.ccRows', {},
+        p.voice ? row(p.muted ? 'micOff' : 'join', p.muted ? 'In voice, muted' : 'In voice', p.muted ? '.red' : '.green') : row('join', 'Not in voice', '.dim'),
+        p.share ? row(p.share.kind === 'bc' ? 'screen' : 'film', p.share.kind === 'bc' ? `Live: ${p.share.b.title || 'a broadcast'}` : `Sharing to watch together${p.share.l.title ? ': ' + p.share.l.title : ''}`, p.share.kind === 'bc' ? '.live' : '.green') : null,
+        p.sees && !p.share ? row(SEES_ICON(p.sees) || 'globe', seesText(x, p)) : null,
+        p.noMic ? row('micOff', 'No microphone: they type instead', '.dim') : null,
+        p.lock && p.lock.kind !== 'wait' ? row('lock', p.lock.kind === 'ok' ? 'Voice end-to-end encrypted' : p.lock.text, p.lock.kind === 'ok' ? '.green' : '.red') : null),
+      isPinned
+        ? h('div.ccFoot.ccActs', {},       // kept open: what a click used to do, as a button, and the right-click menu as More
+          go ? h('button.ccBtn.go', { onclick: () => { unpin(); jumpTo(x, p); } }, icon(goIcon(p)), go) : null,
+          h('button.ccBtn', { onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); driftMenu.open(r.left, r.bottom + 6, personMenu(x, p.id)); } }, 'More…'))
+        : h('div.ccFoot', {}, h('span', {}, h('b', {}, 'Click'), ' to keep this open'), h('span', {}, h('b', {}, 'Right-click'), ' for more')));
+    const r = anchor.getBoundingClientRect(), bar = $('#callBar').getBoundingClientRect();
+    el.style.left = Math.round(bar.right + 10) + 'px';
+    el.style.top = Math.round(Math.max(8, Math.min(innerHeight - el.offsetHeight - 8, r.top + r.height / 2 - 34))) + 'px';
+    el.classList.add('on');
+  }
+  // (the faces are drawn again whenever anything changes, so the card follows the pointer rather than any one element)
+  $('#callBar').addEventListener('pointerover', (e) => {
+    if (pinned) return;
+    const f = e.target.closest('.cbFace');
+    const id = f ? f.dataset.member : '';
+    if (id === cardFor) return;
+    cardFor = id; drawCard(); placeBubbles();
+  });
+  $('#callBar').addEventListener('pointerleave', () => { if (cardFor && !pinned) { cardFor = ''; drawCard(); placeBubbles(); } });
+  // the keyboard too: tabbing to a face opens their card, tabbing away closes it
+  // (only keyboard focus: a click focuses the face too, and mustn't close the card the pointer opened)
+  let cardByKey = false;
+  $('#callBar').addEventListener('focusin', (e) => {
+    if (pinned || !e.target.matches(':focus-visible')) return;
+    const f = e.target.closest('.cbFace'), id = f ? f.dataset.member : '';
+    cardByKey = !!id;
+    if (id !== cardFor) { cardFor = id; drawCard(); placeBubbles(); }
+  });
+  $('#callBar').addEventListener('focusout', (e) => {
+    if (pinned || !cardByKey || (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('#callBar .cbFace'))) return;
+    cardByKey = false;
+    if (cardFor) { cardFor = ''; drawCard(); placeBubbles(); }
+  });
+
+  // ---- speech bubbles: when someone starts sharing or sits down at a game, a bubble says so beside their face for a few seconds.
+  // A click on it goes there, as a click on their face does. They live outside the bar, so they show while it's faded. ----
+  const BUBBLE_MS = 7000;
+  const bubbles = new Map();       // member id -> { text, kind, until, el }
+  let seen = null, seenHub = '';   // last drawCall's member id -> what they were doing, to spot what's new
+  function bubbleLayer() {
+    let el = document.getElementById('cbBubbles');
+    if (!el) { el = h('div', { id: 'cbBubbles' }); document.body.append(el); }
+    return el;
+  }
+  const doingKey = (p) => (p.share ? (p.share.kind === 'bc' ? 'bc:' + p.share.b.id : 'lv:' + p.share.l.code) : '') + '|' + (p.sees && p.sees.kind === 'tab' && (AT_TABLE.has(p.sees.at) || p.sees.at === 'slots') ? p.sees.at : '');
+  function spotNews(x, people) {
+    const now = new Map(people.map((p) => [p.id, doingKey(p)]));
+    if (seenHub !== x.id || !seen) { seen = now; seenHub = x.id; return; }       // (a hub just opened: what's going on already isn't news)
+    for (const p of people) {
+      if (p.isMe) continue;
+      const [share, game] = now.get(p.id).split('|'), [wasShare, wasGame] = (seen.get(p.id) || '|').split('|');
+      let text = '', kind = '';
+      if (share && share !== wasShare) {
+        kind = p.share.kind;
+        text = p.share.kind === 'bc' ? `went live${p.share.b.title ? ': ' + p.share.b.title : ''}` : `is sharing${p.share.l.title ? ' ' + p.share.l.title : ' something'} to watch together`;
+      } else if (game && game !== wasGame) {
+        kind = 'game';
+        text = game === 'slots' ? 'is spinning Scene Slots' : game === 'sketch' ? 'started Sketch & Guess' : `sat down at ${SCREEN_NAMES[game]}`;
+      }
+      if (text) bubble(x, p, text, kind);
+    }
+    seen = now;
+  }
+  function bubble(x, p, text, kind) {
+    const old = bubbles.get(p.id);
+    if (old) old.el.remove();
+    const go = goText(x, p);
+    const el = h('button.cbBubble.' + kind, { style: p.accent ? `--pc: ${p.accent}` : undefined, title: go || '', onclick: () => { dropBubble(p.id); jumpTo(x, p); } },
+      h('b', {}, p.name || p.who), ' ' + text, go ? h('span.cbBubGo', {}, kind === 'game' ? 'Join' : 'Watch') : null);
+    el.driftMenu = () => personMenu(x, p.id);
+    const b = { el, until: Date.now() + BUBBLE_MS };
+    el.addEventListener('pointerenter', () => { b.hold = true; });
+    el.addEventListener('pointerleave', () => { b.hold = false; b.until = Math.max(b.until, Date.now() + 2000); });
+    bubbles.set(p.id, b);
+    bubbleLayer().append(el);
+    placeBubbles();
+    tickBubbles();
+  }
+  function dropBubble(id) {
+    const b = bubbles.get(id);
+    if (!b) return;
+    bubbles.delete(id);
+    b.el.classList.add('out');
+    setTimeout(() => b.el.remove(), 160);
+  }
+  let bubbleTimer = 0;
+  function tickBubbles() {
+    clearTimeout(bubbleTimer);
+    if (!bubbles.size) return;
+    const t = Date.now();
+    for (const [id, b] of bubbles) if (!b.hold && t >= b.until) dropBubble(id);
+    if (bubbles.size) bubbleTimer = setTimeout(tickBubbles, 500);
+  }
+  // beside their face; someone not shown (a big hub's "+N") gets theirs beside the "+N". Hidden while their card is up.
+  function placeBubbles() {
+    const bar = $('#callBar');
+    for (const [id, b] of bubbles) {
+      const f = bar.classList.contains('on') && (bar.querySelector(`.cbFace[data-member="${CSS.escape(id)}"]`) || bar.querySelector('.cbMore'));
+      if (!f) { dropBubble(id); continue; }
+      const r = f.getBoundingClientRect(), br = bar.getBoundingClientRect();
+      b.el.style.left = Math.round(Math.max(br.right, 0) + 10) + 'px';
+      b.el.style.top = Math.round(r.top + r.height / 2) + 'px';
+      b.el.classList.toggle('hid', id === cardFor);
+    }
+  }
+
+  // ---- a person's right-click menu (menu.js), wherever their face or name is: the hub bar, People, the chat ----
+  function personMenu(x, id) {
+    if (!x) return [];
+    const p = x.status === 'connected' ? presence(x).find((q) => q.id === id) : null;
+    const m = x.members.find((y) => y.id === id) || { id, name: nameOf(x, id) };
+    const isMe = id === info.me.id, blocked = info.blocked.includes(id), name = m.name || nameOf(x, id), ui = window.appUI;
+    const toHub = () => { if (sel.hub !== x.id) pick(x.id, (x.channels[0] || {}).id || 0); if (ui && ui.openTab) ui.openTab('hub'); else if (ui) ui.setTab('hub'); };
+    if (isMe) return [
+      { label: 'Change your name or picture…', act: () => { toHub(); opts(true); } },
+      { label: info.me.status ? 'Change your line…' : 'Add a line about you…', act: () => { toHub(); opts(true); setTimeout(() => $('#meStatus').focus(), 50); } },
+      { sep: true },
+      { label: 'Copy your name', act: () => api.cmd({ type: 'clip', text: name }) },
+    ];
+    const go = p && goText(x, p), v = vEntry(x, id), vol = (voiceSet.volumes || {})[id] ?? 1, canVol = inRoomHere(x) && v && v.listen;
+    return [
+      go ? { label: go, act: () => jumpTo(x, p) } : null,
+      { label: 'Profile and safety number', act: () => { toHub(); profile = id; drawSide(); } },
+      { label: `Mention ${name} in the chat`, act: () => { toHub(); const t = $('#chInput'); if (!t) return; t.value = (t.value && !/\s$/.test(t.value) ? t.value + ' ' : t.value) + '@' + name + ' '; t.focus(); t.dispatchEvent(new Event('input')); } },
+      { sep: true },
+      canVol ? { label: vol === 0 ? 'Unmute for me' : 'Mute for me', act: () => api.patch({ voice: { volumes: { [id]: vol === 0 ? 1 : 0 } } }) } : null,
+      canVol && vol !== 0 ? { label: vol < 1 ? 'Full volume for me' : 'Half volume for me', act: () => api.patch({ voice: { volumes: { [id]: vol < 1 ? 1 : 0.5 } } }) } : null,
+      canVol ? { sep: true } : null,
+      { label: 'Copy name', act: () => api.cmd({ type: 'clip', text: name }) },
+      { sep: true },
+      { label: blocked ? 'Unblock' : 'Block (hide their messages)', act: () => call('block', id, !blocked).then(() => reload()) },
+      x.host && !m.host && x.status === 'connected' ? { label: `Remove ${name} from ${x.name}…`, danger: true, act: () => removePerson(x, { id, name }) } : null,
+    ];
   }
   // the little icon in the corner the mute badge takes (muted wins): the tab they're on, or what they're watching
-  const TAB_ICONS = { scenes: 'sparkle', media: 'film', surf: 'globe', broadcast: 'screen', blackjack: 'cards', roulette: 'cards', poker: 'cards', sketch: 'pencil', pachinko: 'cards', crane: 'cards', slots: 'cards' };
+  const TAB_ICONS = { scenes: 'sparkle', media: 'film', surf: 'globe', broadcast: 'screen', blackjack: 'cards', roulette: 'cards', poker: 'cards', sketch: 'pencil', pachinko: 'cards', crane: 'cards', pusher: 'cards', stacker: 'cards', scratch: 'cards', derby: 'cards', mines: 'cards', slots: 'cards' };
   const SEES_ICON = (s) => (s.kind === 'bc' ? 'screen' : s.kind === 'live' ? 'film' : TAB_ICONS[s.at]);
   async function jumpTo(x, p) {
     if (p.isMe) return;
@@ -758,7 +1115,7 @@
   function drawCall() {
     const bar = $('#callBar'), c = info.call, live = info.live, x = info.hubs.find((y) => y.id === activeHubId() && y.status === 'connected');
     const inRoom = !!(x && x.room && x.room.in), watching = p2p.role === 'host' || p2p.role === 'guest';
-    if (!inRoom && !watching) { bar.classList.remove('on', 'hot'); bar.replaceChildren(); document.documentElement.style.setProperty('--cbw', '0px'); return; }
+    if (!inRoom && !watching) { pinned = ''; bar.classList.remove('on', 'hot', 'flyPin'); bar.replaceChildren(); document.documentElement.style.setProperty('--cbw', '0px'); seen = null; cardFor = ''; drawCard(); placeBubbles(); return; }
     // A rail down the left edge (style.css #callBar): the hub's monogram, who's in voice, then the buttons (icons; each one's
     // title says what it does), then what's being shared. Hovering it opens a card beside it that says it all in words.
     let head;
@@ -776,18 +1133,24 @@
       // everyone online in the hub, in voice or not: sharing first, then those in voice, then the rest (blocked people left out)
       const people = presence(x).filter((p) => !info.blocked.includes(p.id)), rank = (p) => (p.share ? 0 : p.voice ? 1 : 2);
       people.sort((a, b) => rank(a) - rank(b) || (a.id === info.me.id) - (b.id === info.me.id));
+      spotNews(x, people);       // (someone started sharing or sat down at a game: a speech bubble beside them)
       const many = people.length > 6, shown = many ? people.slice(0, 5) : people;       // (a big hub: five faces and "+N")
-      head = h('span.cbHead', { title: n.text || x.name || 'Hub' }, [...(x.name || 'Hub').trim()][0].toUpperCase());
-      fly.push(h('b.cbName', {}, n.ok ? h('span.lock.ok', {}, '🔒') : null, x.name || 'Hub'),
-        h('span.cbLine', {}, `${people.length} online · ${inVoice.length ? `${inVoice.length} in voice${n.ok ? ' · encrypted' : ''}` : 'nobody in voice'}`),
-        mic ? h('span.cbLine.cbMic', {}, mic) : null);
+      const letter = [...(x.name || 'Hub').trim()][0].toUpperCase(), hostP = x.members.find((m) => m.host);
+      head = h('span.cbHead', { tabindex: '0', role: 'button', 'aria-label': `${x.name || 'Hub'}: about this hub`, 'aria-expanded': pinned === 'head' ? 'true' : 'false', onclick: () => pinCard('head'), onkeydown: headKey }, letter);       // (no title: pointing at it, or tabbing to it, opens the card beside the rail)
+      // the card: the hub's monogram and name, whose it is, then a row each (with an icon) for who's here, voice, encryption, the mic
+      fly.push(h('div.cfTop', {}, h('span.cfMono', {}, letter),
+          h('div.cfWho', {}, h('b.cbName', {}, x.name || 'Hub'), h('span.cfSub', {}, x.mine ? 'Your hub' : `Hosted by ${hostP ? hostP.name : 'a friend'}`))),
+        h('span.cbLine', {}, icon('users'), `${people.length} online`),
+        h('span.cbLine', {}, icon('join'), inVoice.length ? `${inVoice.length} in voice` : 'Nobody in voice'),
+        inVoice.length && n.text ? h('span.cbLine.cfNote' + (n.ok ? '.ok' : ''), {}, icon('lock'), h('span', {}, n.text.replace(/^🔒\s*/u, ''))) : null,
+        mic ? h('span.cbLine.cbMic', {}, icon('mic'), mic) : null);
       if (people.length) acts.push(h('span.cbFaces', {}, shown.map((p) => personFace(x, p)),
         many ? h('span.cbMore', { title: people.slice(5).map((p) => p.who).join('\n') }, '+' + (people.length - 5)) : null), h('span.cbSep'));
       acts.push(joinButton('cbBtn', x),
         voiceSet.deaf ? null : talkButton('cbBtn'),
         cursorBtn,
         h('button.cbBtn.leave', { title: `Go offline from ${x.name}: stop hearing it and stop showing as online. Double-click the hub to come back.`, onclick: () => call('disconnect', x.id) }, icon('door'), 'Leave hub'));
-    } else head = h('span.cbHead.cbHeadIco', { title: 'Watching together' }, icon('film'));
+    } else head = h('span.cbHead.cbHeadIco', { tabindex: '0', role: 'button', 'aria-label': 'Watching together', 'aria-expanded': pinned === 'head' ? 'true' : 'false', onclick: () => pinCard('head'), onkeydown: headKey }, icon('film'));
     if (inRoom) {       // broadcasts (docs/plans/broadcast.md §5, §12): yours always shows, with Stop one click away
       const mine = info.bc && info.bc.mine && info.bc.mine.hub === x.id ? info.bc.mine : null, others = (x.bcs || []).filter((b) => b.from !== info.me.id);
       if (mine) {
@@ -814,11 +1177,18 @@
       tail.push(h('button.cbBtn.leave' + (host ? '.cbRec' : ''), { title: host ? `Stop sharing with everyone (${what})` : 'Stop watching together', 'data-n': host && n ? String(n) : undefined, onclick: () => api.cmd({ type: 'share-stop' }) },
         icon(host ? 'stop' : 'door'), host ? 'Stop sharing' : 'Leave'));       // (data-n: how many are watching, a badge on it)
     }
+    // (drawn again often: whoever had keyboard focus on a face or the badge keeps it, so their card stays up)
+    const had = bar.contains(document.activeElement) && document.activeElement.matches(':focus-visible') ? document.activeElement : null;
+    const hadKey = had ? (had.classList.contains('cbHead') ? 'head' : had.dataset.member || '') : '';
     bar.replaceChildren(...[head, h('div.cbFly', {}, ...fly.filter(Boolean)), ...acts, tail.length ? h('span.cbSep') : null, ...tail].filter(Boolean));       // (a null here would show as the word "null")
+    if (hadKey) { const again = hadKey === 'head' ? bar.querySelector('.cbHead') : bar.querySelector(`.cbFace[data-member="${CSS.escape(hadKey)}"]`); if (again) again.focus({ focusVisible: true }); }
     bar.classList.add('on');
     document.documentElement.style.setProperty('--cbw', bar.offsetWidth + 'px');       // Surf's bar leaves room for it beside them (style.css)
-    if (!bar.cbwWatch) (bar.cbwWatch = new ResizeObserver(() => { if (bar.classList.contains('on')) document.documentElement.style.setProperty('--cbw', bar.offsetWidth + 'px'); })).observe(bar);       // (and again whenever it changes size)
+    if (!bar.cbwWatch) (bar.cbwWatch = new ResizeObserver(() => { if (bar.classList.contains('on')) document.documentElement.style.setProperty('--cbw', bar.offsetWidth + 'px'); placeBubbles(); })).observe(bar);       // (and again whenever it changes size)
     bar.classList.toggle('hot', inRoom && (!!voiceSet.talk || !!(info.bc && info.bc.mine)));       // never faded while your mic is open or you're live
+    if (!inRoom) seen = null;
+    if (cardFor) drawCard();       // (the faces were drawn again: the card follows, with what's new)
+    placeBubbles();
     speaking();
   }
   const KEY_NAMES = { backquote: '`', rctrl: 'Right Ctrl', mouse4: 'the mouse\'s back button', mouse5: 'the mouse\'s forward button' };
@@ -937,27 +1307,50 @@
   let sfxSet = { on: true, volume: 0.7 };
   const SFX_TRY = [['connect', 'Online'], ['disconnect', 'Offline'], ['lost', 'Dropped'], ['join', 'Join voice'], ['leave', 'Leave voice'],
     ['peerJoin', 'Friend joins'], ['peerLeave', 'Friend leaves'], ['mute', 'Mute'], ['unmute', 'Unmute'], ['liveOn', 'Go live'], ['liveOff', 'Stop live'],
-    ['viewerJoin', 'Viewer joins'], ['viewerLeave', 'Viewer leaves'], ['bcStart', 'Friend goes live'], ['shareOn', 'Watch together'], ['shareOff', 'Stop watching'], ['message', 'Message'],
+    ['viewerJoin', 'Viewer joins'], ['viewerLeave', 'Viewer leaves'], ['bcStart', 'Friend goes live'], ['shareOn', 'Watch together'], ['shareOff', 'Stop watching'], ['message', 'Message']];
+  // the games' (their switch, sfx.table, and these are in Scenes → Sound, where the games are picked; the level is shared)
+  const SFX_TRY_GAME = [
     ['bjDeal', 'Deal'], ['bjShuffle', 'Shuffle'], ['bjChip', 'Chips'], ['bjTurn', 'Your turn'], ['bjWin', 'Win'], ['bjBlackjack', 'Blackjack'], ['bjPush', 'Push'], ['bjLose', 'Lose'], ['bjBust', 'Bust'], ['bjOut', 'Out of chips'], ['bjBack', 'Back in'],
     ['rlSpin', 'Wheel spins'], ['rlDrop', 'Ball drops'], ['rlWin', 'Wheel win'], ['rlBig', 'Big wheel win'], ['pkShuffle', 'New hand'], ['pkCheck', 'Check'], ['pkFold', 'Fold'],
     ['pkRaise', 'Raise'], ['pkAllIn', 'All in'], ['pkRiver', 'The river'], ['pkPot', 'Someone\'s pot'], ['pkBig', 'Big pot'],
     ['skStart', 'Game starts'], ['skRound', 'New round'], ['skTurn', 'Your turn to draw'], ['skPick', 'Word picked'], ['skRight', 'You guessed it'], ['skOther', 'Someone guessed'], ['skClose', 'So close'], ['skHint', 'Hint'],
     ['skTick', 'Clock ticks'], ['skEnd', 'Time\'s up'], ['skAll', 'Everyone got it'], ['skWin', 'You win'], ['skApplause', 'Applause'], ['skLose', 'Last place'],
     ['paLaunch', 'Ball away'], ['paPin', 'Pins'], ['paBounce', 'Trampoline'],['paStart', 'Start pocket'], ['paTulip', 'Tulip'], ['paSpin', 'Reels spin'], ['paReach', 'Reach'], ['paMiss', 'So close'],
-    ['paFever', 'Fever'], ['paGate', 'Gate opens'], ['paCatch', 'In the gate'], ['paPay', 'Fever pays']];
-  $('#sfxTry').replaceChildren(...SFX_TRY.map(([name, label]) => h('button.mini', { title: 'Play this sound', onclick: () => api.cmd({ type: 'sfx', name, preview: true }) }, '▶ ' + label)));
+    ['paFever', 'Fever'], ['paGate', 'Gate opens'], ['paCatch', 'In the gate'], ['paPay', 'Fever pays'],
+    ['crCoin', 'Crane coin'], ['crDrop', 'Claw drops'], ['crGrab', 'Claw grabs'], ['crSlip', 'Slips'], ['crWin', 'Prize'], ['crGrand', 'Grand prize'], ['crMiss', 'Nothing'],
+    ['scBuy', 'New card'], ['scReveal', 'Scratch'], ['scPair', 'Two alike'], ['scWin', 'Card wins'], ['scBig', 'Big win'], ['scToken', 'Token card'], ['scLose', 'No win'], ['scOther', 'Someone wins'],
+    ['stStart', 'New go'], ['stDrop', 'Row lands'], ['stCut', 'Row cut'], ['stMiss', 'Miss'], ['stLine', 'Prize line'], ['stOn', 'Play on'], ['stCash', 'Cash out'], ['stTop', 'The top'],
+    ['dyOff', 'They\'re off'], ['dyStretch', 'Home stretch'], ['dyLine', 'The line'], ['dyPhoto', 'Photo finish'], ['dyDead', 'Dead heat'], ['dyRun', 'Race music'], ['dyWin', 'Your bet wins'], ['dyLose', 'Your bet loses'], ['dyToken', 'Forecast token'],
+    ['cpDrop', 'Coin in'], ['cpPay', 'Chips over'], ['cpGold', 'Gold chip'], ['cpTokenIn', 'Prize box in'], ['cpToken', 'Prize box won'], ['cpTokenOther', 'Someone\'s token'],
+    ['mnStart', 'New grid'], ['mnGem', 'Gem'], ['mnGemHi', 'Gem, high'], ['mnBoom', 'Mine'], ['mnCash', 'Cash out'], ['mnBig', 'Big cash-out'], ['mnToken', 'Token reached'],
+    ['slToken', 'Scene token'], ['slLever', 'Lever'], ['slReels', 'Reels'], ['slReelStop', 'Reel stops'], ['slR', 'R win'], ['slSR', 'SR win'], ['slSSR', 'SSR win']];
+  const tryBtns = (list) => list.map(([name, label]) => h('button.mini', { title: 'Play this sound', onclick: () => api.cmd({ type: 'sfx', name, preview: true }) }, '▶ ' + label));
+  $('#sfxTry').replaceChildren(...tryBtns(SFX_TRY));
+  // the games' samples, one game at a time (by the names' first two letters), picked from a row of chips like the scene categories
+  const SFX_GAMES = [['bj', 'Blackjack'], ['rl', 'Roulette'], ['pk', 'Hold\'em'], ['sk', 'Sketch & Guess'], ['pa', 'Pachinko'], ['cr', 'Crane'], ['cp', 'Coin Pusher'], ['st', 'Stacker'], ['sc', 'Scratch Cards'], ['dy', 'Cat Derby'], ['mn', 'Mines'], ['sl', 'Scene Slots']];
+  const sfxGame = (g) => {
+    for (const b of $('#sfxGames').children) { const on = b.dataset.g === g; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); }
+    $('#sfxTryGame').replaceChildren(...tryBtns(SFX_TRY_GAME.filter(([n]) => n.startsWith(g))));
+  };
+  $('#sfxGames').replaceChildren(...SFX_GAMES.map(([g, label]) => h('button', { role: 'tab', 'data-g': g, onclick: () => sfxGame(g) }, label)));
+  sfxGame('bj');
   function drawSfxOpts() {
-    const r = $('#sfxVol');
     $('#sfxOn').checked = sfxSet.on !== false;
     $('#sfxTable').checked = sfxSet.table !== false;
-    if (document.activeElement !== r) r.value = sfxSet.volume;
-    r.style.setProperty('--fill', sfxSet.volume * 100 + '%');
-    $('#o-sfxVol').textContent = Math.round(sfxSet.volume * 100) + '%';
+    for (const [id, out] of [['#sfxVol', '#o-sfxVol'], ['#sfxVolGame', '#o-sfxVolGame']]) {
+      const r = $(id);
+      if (document.activeElement !== r) r.value = sfxSet.volume;
+      r.style.setProperty('--fill', sfxSet.volume * 100 + '%');
+      $(out).textContent = Math.round(sfxSet.volume * 100) + '%';
+    }
   }
   $('#sfxOn').addEventListener('change', (e) => api.patch({ sfx: { on: e.target.checked } }));
   $('#sfxTable').addEventListener('change', (e) => api.patch({ sfx: { table: e.target.checked } }));
-  $('#sfxVol').addEventListener('input', (e) => api.patch({ sfx: { volume: +e.target.value } }));
-  $('#sfxVol').addEventListener('change', () => api.cmd({ type: 'sfx', name: 'join', preview: true }));       // let go: hear how loud that is
+  // let go of a slider: hear how loud that is (a hub sound for the hub's slider, a chip for the games')
+  for (const [id, hear] of [['#sfxVol', 'join'], ['#sfxVolGame', 'bjChip']]) {
+    $(id).addEventListener('input', (e) => api.patch({ sfx: { volume: +e.target.value } }));
+    $(id).addEventListener('change', () => api.cmd({ type: 'sfx', name: hear, preview: true }));
+  }
 
   // ---- loading and keeping up ----
   async function load(hub, ch) {
@@ -1004,7 +1397,7 @@
     const x = hubNow();
     if (x && !x.channels.some((c) => c.id === sel.ch)) sel.ch = (x.channels[0] || {}).id || 0;
     liveKey = JSON.stringify(info.live && { mic: info.live.mic, peers: info.live.peers });
-    keep(); tellHub(); drawSide(); drawLives(); drawHead(); drawTyping(); drawMe(); drawCall(); drawVote();
+    keep(); tellHub(); drawSide(); drawBanner(); drawLook(); drawLives(); drawHead(); drawTyping(); drawMe(); drawCall(); drawVote();
     if (x && sel.ch && !cache.has(keyOf(x.id, sel.ch)) && x.status === 'connected') load(x.id, sel.ch);
     else drawList();
   }
@@ -1180,7 +1573,7 @@
 
   // ---- options (name, control, quality...) take the chat's place while open ----
   // Help (forwarding ports for friends elsewhere) takes it the same way, filled in with this PC's own address and ports
-  const opts = (on) => { $('#chat').classList.toggle('opts', on); if (on) $('#chat').classList.remove('help'); if (!on) markRead(); };
+  const opts = (on) => { $('#chat').classList.toggle('opts', on); if (on) $('#chat').classList.remove('help', 'look'); if (!on) markRead(); };
   $('#shOptsBtn').addEventListener('click', () => opts(!$('#chat').classList.contains('opts')));
   $('#shOptsDone').addEventListener('click', () => opts(false));
   let shareSet = {};
@@ -1196,7 +1589,7 @@
     $('.hlRouter').textContent = v.router; $('.hlShare').textContent = v.share; $('.hlHub').textContent = v.hub; $('.hlVoice').textContent = v.voice;
     document.querySelectorAll('.hlCopy').forEach((b) => { b.hidden = !v.ip; });
   };
-  const help = (on) => { $('#chat').classList.toggle('help', on); if (on) { $('#chat').classList.remove('opts'); drawHelp(); $('#shHelp').scrollTop = 0; } else markRead(); };
+  const help = (on) => { $('#chat').classList.toggle('help', on); if (on) { $('#chat').classList.remove('opts', 'look'); drawHelp(); $('#shHelp').scrollTop = 0; } else markRead(); };
   $('#shHelpBtn').addEventListener('click', () => help(!$('#chat').classList.contains('help')));
   $('#shHelpDone').addEventListener('click', () => help(false));
   document.querySelectorAll('.hlCopy').forEach((b) => b.addEventListener('click', () => {
@@ -1230,7 +1623,17 @@
   function drawMe() {
     $('#meFace').replaceChildren(face(null, info.me.id, '.big'));
     $('#meFaceDrop').style.display = info.me.av ? '' : 'none';
+    if (document.activeElement !== $('#meStatus')) $('#meStatus').value = info.me.status || '';
+    if (!info.me.accent && !accentAsked) {       // (the panel says its accent when it changes; one said before chat was up is said again here)
+      accentAsked = true;
+      const a = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+      if (/^#[0-9a-f]{6}$/i.test(a)) call('flair', { accent: a });
+    }
   }
+  let accentAsked = false;
+  // your line on your card in friends' hub bars
+  $('#meStatus').addEventListener('change', (e) => call('flair', { status: e.target.value }).then((r) => { if (r.error) toast(r.error); else e.target.value = r.status || ''; }));
+  $('#meStatus').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
   $('#meFacePick').addEventListener('click', () => $('#meFaceFile').click());
   $('#meFaceDrop').addEventListener('click', () => call('setAvatar', '').then((r) => r.error && toast(r.error)));
   // The picture is made here: cut to a square, drawn small and saved again as WebP. That drops everything else the file

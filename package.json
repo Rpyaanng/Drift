@@ -1,11 +1,11 @@
 {
   "name": "drift",
   "productName": "Drift",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "description": "Relaxing multi-monitor ambient visuals and soundscapes",
   "main": "main.js",
   "author": "Ryan",
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "scripts": {
     "start": "electron .",
     "dev-build": "node scripts/dev-build.js",

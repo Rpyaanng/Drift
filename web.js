@@ -15,7 +15,7 @@
 // keeps running whether or not any window of this PC shows it, and is captured from the page itself to stream to the hub's
 // members. Everyone in the hub can drive it, so its profile refuses what would happen on this PC instead of theirs: pop-up
 // windows, file pickers, page dialogs, permissions, this PC's own network (surf-lan.js), and downloads the host hasn't agreed to.
-const { app, session, ipcMain, webContents, BrowserWindow, sharedTexture, screen, nativeImage } = require('electron');
+const { app, session, ipcMain, webContents, BrowserWindow, sharedTexture, screen, nativeImage, clipboard, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -23,11 +23,17 @@ const createOutside = require('./outside');
 const ublock = require('./surf-ublock');
 const createLanGuard = require('./surf-lan');
 const createHome = require('./surf-home');       // the start page's data: its settings, quotes, weather, news and stats
+const createPages = require('./surf-pages');       // drift://downloads, history, bookmarks and settings, and what they keep
 const surfKey = require('./renderer/surf-keys');       // the browser's keyboard shortcuts (Ctrl+T, Ctrl+W, Ctrl+Tab…)
+const { route, watch } = require('./surf-route');       // input for an offscreen page, to the frame under the pointer
 
 const isWeb = (u) => /^https?:\/\//i.test(String(u || ''));
 const isHome = (u) => /^drift:\/\/home\//i.test(String(u || ''));
 const isPage = (u) => isWeb(u) || isHome(u);       // what a tab may show: web pages, and Drift's own start page
+// ...and, in the PC's own browser, Surf's own pages (surf-pages.js). A web page can't go to one by itself (navOk).
+const INTERNAL = new RegExp(`^drift://(${createPages.PAGES.join('|')})/`, 'i');
+const isInternal = (u) => INTERNAL.test(String(u || ''));
+const internalName = (u) => { const m = INTERNAL.exec(String(u || '')); return m ? m[1].toLowerCase() : ''; };
 const unit = (n) => Math.max(0, Math.min(1, +n || 0));
 const BUTTONS = ['left', 'middle', 'right'];
 const HELD = ['leftButtonDown', 'rightButtonDown', 'middleButtonDown'];       // the bits of a mouse event's `buttons`
@@ -39,6 +45,7 @@ const KEYS = { ' ': 'Space', ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'U
 const HOME = 'drift://home/', MAX_TABS = 12;
 const ZOOMS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];       // Chrome's zoom steps
 const HOME_FILE = path.join(__dirname, 'renderer', 'surf-home.html');
+const PAGES_FILE = path.join(__dirname, 'renderer', 'surf-pages.html');
 // Run in a page brought back from last time: pauses anything already playing, and anything that starts by itself before someone
 // clicks or presses a key in the page (YouTube starts its video a moment after the page is in).
 const HOLD = `(() => {
@@ -77,6 +84,7 @@ function learnIdent(wc, then) {
 const browsers = new Map();       // session -> { scriptlets(e, url), gain(), note(wc, what) }
 ipcMain.on('surf-scriptlets', (e, u) => { const b = browsers.get(e.sender.session); if (b) b.scriptlets(e, u); else e.returnValue = ''; });
 ipcMain.on('surf-gain', (e) => { const b = browsers.get(e.sender.session); e.returnValue = b ? b.gain() : 1; });
+ipcMain.on('surf-menu-pick', (e, token, id) => { const b = browsers.get(e.sender.session); if (b && b.menuPick) b.menuPick(e.sender, String(token || ''), String(id || '')); });       // (surf-menu.js)
 ipcMain.on('surf-hub-note', (e, what) => { const b = browsers.get(e.sender.session); if (b && b.note) b.note(e.sender, String(what || '').slice(0, 20)); });       // (surf-hub-guard.js)
 ipcMain.on('surf-video', (e, m) => { const b = browsers.get(e.sender.session); if (b && b.video && m && typeof m === 'object') b.video(e.sender, { playing: m.playing === true, more: typeof m.more === 'boolean' ? m.more : undefined }); });       // (surf-frames.js)
 let uaSet = false;
@@ -109,6 +117,7 @@ let uaSet = false;
 //                  input()); '' when it's this PC's own
 //   chatOk(who)    can `who` (a member, or this PC's own id) write in the hub's chat? Then Enter the page isn't taking opens it
 //   chat(who, from) open `who`'s chat box: `from` is the Drift window the key was pressed in, for this PC's own (see "Enter")
+//   clip(who, text) member `who` picked Copy in the right-click menu: the text goes to their clipboard (see "the right-click menu")
 // opts: { partition, headless, size: { w, h } (a headless browser's pages, in pixels) }
 module.exports = function createWeb(hooks, opts = {}) {
   const PART = opts.partition || 'persist:web', headless = !!opts.headless;
@@ -132,6 +141,16 @@ module.exports = function createWeb(hooks, opts = {}) {
   const cur = () => tabs.find((t) => t.id === active) || null;
   const live = (t) => !!t && !!t.wc && !t.wc.isDestroyed();
   const alive = () => live(cur());
+  // Surf's own pages (drift://downloads…): the PC's own browser only. A web page can't go to one, or open one, by itself, as in
+  // Chrome (chrome://settings): only the bar, the shortcuts and the pages themselves lead there.
+  const okPage = (u) => isPage(u) || (!headless && isInternal(u));
+  const navOk = (page, u) => okPage(u) && (!isInternal(u) || /^drift:/i.test(page.getURL() || ''));
+  const pages = headless ? null : createPages(PART, {
+    downloads: () => dlList(), dlAct: (id, op, since) => dlAct(id, op, since),
+    adblock: () => hooks.blockAds(), setAdblock: (v) => { if (hooks.setAdblock) hooks.setAdblock(v); },
+    prefs: () => (hooks.prefs ? hooks.prefs() : null), setPrefs: (p) => { if (hooks.setPrefs) hooks.setPrefs(p); },
+    pickFolder, clearSite, accent: hooks.accent, changed: () => hooks.changed(),
+  });
   // The hub's browser is everyone's: its start page shows the host's specs and browsing only as hooks.showcase() allows, and only
   // the host may change it, which they're taken to be doing when the last click or key in its pages was theirs (`lastHand`).
   let lastHand = false;
@@ -171,11 +190,12 @@ module.exports = function createWeb(hooks, opts = {}) {
     // video: a page of one of this browser's tabs says a video in it plays (surf-frames.js). The PC's own Surf only: the hub's draws
     // for its stream, which reaches this PC's monitors as a video of Drift's own.
     const video = headless ? null : (wc, m) => { if (hooks.video && tabs.some((t) => live(t) && t.wc === wc)) hooks.video(m); };
-    browsers.set(ses, { scriptlets, gain, note: headless ? (_wc, what) => { if (hooks.note) hooks.note(what); } : null, video });
+    browsers.set(ses, { scriptlets, gain, note: headless ? (_wc, what) => { if (hooks.note) hooks.note(what); } : null, video, menuPick });
     ses.registerPreloadScript({ type: 'frame', id: 'drift-scriptlets', filePath: path.join(__dirname, 'surf-scriptlets.js') });
     // In every page and frame: password boxes can't be turned into plain text, so nobody watching can read a password (see surf-guard.js)
     ses.registerPreloadScript({ type: 'frame', id: 'drift-password-guard', filePath: path.join(__dirname, 'surf-guard.js') });
     ses.registerPreloadScript({ type: 'frame', id: 'drift-select', filePath: path.join(__dirname, 'surf-select.js') });       // (does nothing outside offscreen pages)
+    ses.registerPreloadScript({ type: 'frame', id: 'drift-menu', filePath: path.join(__dirname, 'surf-menu.js') });       // the right-click menu (see "the right-click menu")
     // The volume mixer's Surf level, in every page and frame (see surf-volume.js): asked for as each one starts, and sent on when it changes
     ses.registerPreloadScript({ type: 'frame', id: 'drift-volume', filePath: path.join(__dirname, 'surf-volume.js') });
     // A video playing in a page, and its frames coming late (see surf-frames.js): Drift's other screens then go easier on the GPU
@@ -186,15 +206,23 @@ module.exports = function createWeb(hooks, opts = {}) {
       ses.registerPreloadScript({ type: 'frame', id: 'drift-hub-guard', filePath: path.join(__dirname, 'surf-hub-guard.js') });
       lanReady();
     }
-    ses.on('will-download', (_e, item, wc) => { if (headless) holdDownload(item, wc); else download(item); });
+    ses.on('will-download', (_e, item, wc) => { if (headless) holdDownload(item, wc); else download(item, wc); });
     // The start page, and its search box: drift://home/go?q=… goes on to the address (or the Google search) it stands for,
     // replacing itself so Back returns to the start page.
     ses.protocol.handle('drift', async (req) => {
       const u = new URL(req.url);
+      if (pages && pages.PAGES.includes(u.host)) {       // Surf's own pages: never inside another page (a web page framing one couldn't read it, but it could trick a click on it)
+        if (u.pathname.startsWith('/api/')) return pages.api(req, u);
+        try {
+          const r = await pages.page(PAGES_FILE);
+          r.headers.set('X-Frame-Options', 'DENY');
+          return r;
+        } catch { return new Response('', { status: 404 }); }
+      }
       if (u.host !== 'home') return new Response('', { status: 404 });
       if (u.pathname.startsWith('/api/')) return home.api(req);
       if (u.pathname === '/go') {
-        const to = address(u.searchParams.get('q')) || HOME;
+        const q = address(u.searchParams.get('q')), to = q && !isInternal(q) ? q : HOME;       // (the start page's search box doesn't lead to Surf's own pages)
         return new Response(`<!DOCTYPE html><meta charset="utf-8"><script>location.replace(${JSON.stringify(to).replace(/</g, '\\u003c')})</script>`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
       }
       try { return await home.page(HOME_FILE); } catch { return new Response('', { status: 404 }); }
@@ -209,15 +237,146 @@ module.exports = function createWeb(hooks, opts = {}) {
     for (let n = 1; fs.existsSync(file) && n < 1000; n++) file = path.join(dir, `${stem} (${n})${ext}`);       // never over a file already there
     return file;
   };
-  const downloadsDir = () => { try { return app.getPath('downloads'); } catch { return app.getPath('home'); } };
-  function download(item) {
-    const file = freeName(downloadsDir(), path.basename(item.getFilename() || 'download'));
+  const downloadsDir = () => (pages ? pages.downloadsDir() : (() => { try { return app.getPath('downloads'); } catch { return app.getPath('home'); } })());
+  // Each download is kept in a list, as a browser's are: the Surf bar's downloads button shows the latest with their progress, and
+  // drift://downloads all of them. They go to the folder picked in drift://settings (the Downloads folder unless another was
+  // picked), or, with "Ask where to save each file" on, wherever the Save As box says: it opens over Drift's window, as its child,
+  // so it can't come up behind it.
+  // The list is kept between runs (the files' records, not the files: those stay where they are, whatever is done to the list).
+  const DL_KEEP = 100;
+  const dls = [];       // newest first: { id, name, file, url, site, total, got, state, at, end, speed, gone, item }
+  let dlNext = 1, dlLoaded = false, dlSaveTimer = null, dlTick = null, dlDone = 0, dlPop = 0;
+  const dlFile = () => path.join(app.getPath('userData'), `surf-downloads-${PART.replace(/[^a-z0-9_-]+/gi, '_')}.json`);
+  function dlLoad() {
+    if (dlLoaded || headless) return;
+    dlLoaded = true;
+    try {
+      const list = JSON.parse(fs.readFileSync(dlFile(), 'utf8'));
+      for (const d of Array.isArray(list) ? list.slice(0, DL_KEEP) : []) {
+        if (!d || typeof d !== 'object' || !d.file) continue;
+        const st = d.state === 'completed' || d.state === 'cancelled' ? d.state : 'interrupted';       // (one still going when Drift closed didn't finish)
+        dls.push({ id: dlNext++, name: String(d.name || path.basename(d.file)), file: String(d.file), url: String(d.url || ''), site: String(d.site || ''),
+          total: +d.total || 0, got: st === 'completed' ? +d.total || +d.got || 0 : +d.got || 0, state: st, at: +d.at || 0, end: +d.end || 0, speed: 0, item: null });
+      }
+    } catch { /* none yet */ }
+  }
+  function dlSave() {
+    clearTimeout(dlSaveTimer);
+    dlSaveTimer = setTimeout(() => {
+      const list = dls.map(({ name, file, url, site: s, total, got, state, at, end }) => ({ name, file, url, site: s, total, got, state, at, end }));
+      fs.promises.writeFile(dlFile(), JSON.stringify(list)).catch(() => {});
+    }, 1000);
+  }
+  const dlActive = (d) => d.state === 'progressing' || d.state === 'paused';
+  // While anything is downloading, the bar is told how it's going once a second (not on every 'updated', which comes far more often)
+  function dlTicking() {
+    if (dlTick || !dls.some(dlActive)) return;
+    dlTick = setInterval(() => { hooks.changed(); if (!dls.some(dlActive)) { clearInterval(dlTick); dlTick = null; } }, 1000);
+  }
+  function download(item, wc) {
+    dlLoad();
+    const name = path.basename(item.getFilename() || 'download').replace(/[\x00-\x1f<>:"/\\|?*]/g, '_').slice(0, 180) || 'download';
+    let file;
+    if (pages && pages.settings().dlAsk) {
+      const host = holderNow(), w = (wc && !wc.isDestroyed() && BrowserWindow.fromWebContents(wc)) || (host && !host.isDestroyed() && BrowserWindow.fromWebContents(host)) || null;
+      const parent = w && w.isVisible() ? w : (host && !host.isDestroyed() ? BrowserWindow.fromWebContents(host) : null);
+      const opts = { title: 'Save as', defaultPath: path.join(downloadsDir(), name) };
+      const ext = path.extname(name).slice(1);
+      if (ext) opts.filters = [{ name: ext.toUpperCase() + ' file', extensions: [ext] }, { name: 'All files', extensions: ['*'] }];
+      const r = parent ? dialog.showSaveDialogSync(parent, opts) : dialog.showSaveDialogSync(opts);
+      if (!r) { item.cancel(); return; }
+      file = r;
+    } else file = freeName(downloadsDir(), name);
     item.setSavePath(file);
-    hooks.say(`Downloading ${path.basename(file)} to your Downloads folder…`);
-    item.once('done', (_d, state) => {
-      if (state === 'completed') hooks.say(`Downloaded ${path.basename(file)} to your Downloads folder.`);
-      else if (state === 'interrupted') hooks.say(`The download of ${path.basename(file)} failed.`);
+    const d = { id: dlNext++, name: path.basename(file), file, url: item.getURL(), site: site(item.getURL()), total: Math.max(0, item.getTotalBytes() || 0), got: 0,
+      state: 'progressing', at: Date.now(), end: 0, speed: 0, gone: false, item };
+    dls.unshift(d);
+    for (let i = dls.length - 1; dls.length > DL_KEEP && i >= 0; i--) if (!dlActive(dls[i])) dls.splice(i, 1);
+    if (!pages || pages.settings().dlPop) dlPop++;       // the bar comes down with its downloads open (see info().dl.pop)
+    else hooks.say(`Downloading ${d.name}…`);
+    item.on('updated', (_e, st) => {
+      d.got = item.getReceivedBytes(); d.total = Math.max(0, item.getTotalBytes() || 0);
+      d.speed = typeof item.getCurrentBytesPerSecond === 'function' ? item.getCurrentBytesPerSecond() : 0;
+      d.state = item.isPaused() ? 'paused' : st === 'interrupted' ? 'paused' : 'progressing';       // (interrupted but resumable: it can be resumed, as paused)
     });
+    item.once('done', (_e, st) => {
+      d.item = null; d.end = Date.now(); d.speed = 0;
+      d.state = st === 'completed' ? 'completed' : st === 'cancelled' ? 'cancelled' : 'interrupted';
+      if (st === 'completed') { d.got = d.total = Math.max(d.total, item.getReceivedBytes()); dlDone++; hooks.say(`Downloaded ${d.name}`); }
+      else if (st === 'interrupted') hooks.say(`The download of ${d.name} failed.`);
+      dlSave(); hooks.changed();
+    });
+    dlSave(); dlTicking(); hooks.changed();
+  }
+  const dlView = (d) => ({ id: d.id, name: d.name, site: d.site, total: d.total, got: d.got, state: d.state, at: d.at, speed: Math.round(d.speed || 0), gone: !!d.gone });
+  // drift://downloads: all of them, with whether each finished file is still there
+  function dlList() {
+    dlLoad();
+    return dls.map((d) => ({ ...dlView(d), url: d.url, file: d.file, gone: d.state === 'completed' && (d.gone = !fs.existsSync(d.file)) }));
+  }
+  // Something done with a download, from the bar or drift://downloads: open, show (in its folder), pause, resume, cancel, retry,
+  // remove (from the list), copy (its address), clear (every finished one; `since`: only those started since then), seen (the
+  // bar's list was opened: its "done" dot goes)
+  function dlAct(id, op, since) {
+    dlLoad();
+    if (op === 'seen') { if (dlDone) { dlDone = 0; hooks.changed(); } return { ok: true }; }
+    if (op === 'clear') {
+      for (let i = dls.length - 1; i >= 0; i--) if (!dlActive(dls[i]) && (!since || dls[i].at >= since)) dls.splice(i, 1);
+      dlDone = 0; dlSave(); hooks.changed(); return { ok: true };
+    }
+    if (op === 'folder') { shell.openPath(downloadsDir()).catch(() => {}); return { ok: true }; }
+    const d = dls.find((x) => x.id === id);
+    if (!d) return { error: 'That download isn\'t in the list any more.' };
+    const it = d.item;
+    switch (op) {
+      case 'pause': if (it && !it.isPaused()) { it.pause(); d.state = 'paused'; } break;
+      case 'resume': if (it && it.canResume()) { it.resume(); d.state = 'progressing'; } else if (!it) return dlAct(id, 'retry'); break;
+      case 'cancel': if (it) it.cancel(); break;
+      case 'retry': {
+        if (!isWeb(d.url)) return { error: 'That download can\'t be started again.' };
+        if (it) it.cancel();
+        dls.splice(dls.indexOf(d), 1);
+        sess().downloadURL(d.url);
+        break;
+      }
+      case 'remove': if (it) it.cancel(); dls.splice(dls.indexOf(d), 1); break;
+      case 'copy': if (d.url) clipboard.writeText(d.url); break;
+      case 'open': case 'show': {
+        if (d.state !== 'completed') return { error: 'It hasn\'t finished downloading.' };
+        if (!fs.existsSync(d.file)) { d.gone = true; hooks.changed(); return { error: `${d.name} has been moved or deleted.` }; }
+        if (op === 'show') shell.showItemInFolder(d.file);
+        else shell.openPath(d.file).then((err) => { if (err) hooks.say(`${d.name} couldn't be opened: ${err}`); });
+        break;
+      }
+      default: return { error: 'unknown' };
+    }
+    dlSave(); hooks.changed();
+    return { ok: true };
+  }
+  // The bar's summary: the latest few, how many are going, how far along they are together, and the finished ones not yet looked at
+  function dlSummary() {
+    if (headless) return null;
+    dlLoad();
+    if (!dls.length) return null;
+    const going = dls.filter(dlActive), sized = going.filter((d) => d.total > 0);
+    const got = sized.reduce((a, d) => a + d.got, 0), total = sized.reduce((a, d) => a + d.total, 0);
+    return { list: dls.slice(0, 6).map(dlView), going: going.length, pct: total ? got / total : going.length ? -1 : 1, done: dlDone, pop: dlPop, more: dls.length > 6 };
+  }
+  // drift://settings → Downloads → Change: a folder picker over Drift
+  async function pickFolder(start) {
+    const host = holderNow(), parent = host && !host.isDestroyed() ? BrowserWindow.fromWebContents(host) : null;
+    const opts = { title: 'Where downloads go', defaultPath: start, properties: ['openDirectory', 'createDirectory'] };
+    const r = await (parent ? dialog.showOpenDialog(parent, opts) : dialog.showOpenDialog(opts));
+    return !r.canceled && r.filePaths && r.filePaths[0] ? r.filePaths[0] : '';
+  }
+  // drift://settings → Clear browsing data: sites' cookies and storage (sign-ins), and the cache
+  async function clearSite(what) {
+    const s = sess();
+    const jobs = [];
+    if (what.cookies) jobs.push(s.clearStorageData(), s.clearAuthCache());
+    if (what.cache) jobs.push(s.clearCache(), s.clearHostResolverCache());
+    await Promise.all(jobs);
+    if (what.cookies) await s.cookies.flushStore().catch(() => {});
   }
   // The hub's browser (docs/plans/streams.md §6): someone else chose this file, and it would land on this PC. It goes into a
   // holding folder, never the Downloads folder, until the host says Save; then, once complete, it moves into Downloads.
@@ -285,7 +444,7 @@ module.exports = function createWeb(hooks, opts = {}) {
       const id = page.id;
       fresh.set(id, { page, hostWc }); page.once('destroyed', () => fresh.delete(id));
       page.setWindowOpenHandler(() => ({ action: 'deny' }));
-      page.on('will-navigate', (e, u) => { if (!isPage(u)) e.preventDefault(); });
+      page.on('will-navigate', (e, u) => { if (!navOk(page, u)) e.preventDefault(); });
     });
   }
   // A tab's icon, for its place in the bar: fetched through the page's own session (its proxy and network guard apply) and made a
@@ -331,8 +490,13 @@ module.exports = function createWeb(hooks, opts = {}) {
     watchInput(page);
     page.setWindowOpenHandler((d) => opened(d, page, hostWc, mine));
     page.on('did-create-window', (w) => popup(w, page, hostWc, mine));
-    const ready = () => { if (!mine() || t.ready || !isPage(page.getURL())) return; t.ready = true; if (t.id === active) restream(); };       // its first real page is in
-    const moved = () => { if (!mine()) return; const u = page.getURL(); if (isPage(u)) { if (u !== t.url) home.visit(u); t.url = u; } ready(); hooks.changed(); };
+    const ready = () => { if (!mine() || t.ready || !okPage(page.getURL())) return; t.ready = true; if (t.id === active) restream(); };       // its first real page is in
+    const moved = () => {
+      if (!mine()) return;
+      const u = page.getURL();
+      if (okPage(u)) { if (u !== t.url) { home.visit(u); if (pages) pages.visit(u, page.getTitle()); } t.url = u; }       // (the history: drift://history)
+      ready(); hooks.changed();
+    };
     page.on('did-navigate', moved);
     page.on('did-start-loading', () => { if (mine() && !t.loading) { t.loading = true; hooks.changed(); } });       // the tab's spinner and the bar's stop button
     page.on('did-stop-loading', () => { if (!mine()) return; const was = t.loading; t.loading = false; if (!t.ready) ready(); if (was || !t.ready) hooks.changed(); });
@@ -342,20 +506,25 @@ module.exports = function createWeb(hooks, opts = {}) {
     });
     page.on('page-favicon-updated', (_e, urls) => { if (mine()) favicon(t, page, urls); });
     page.on('did-navigate-in-page', (_e, _u, main) => { if (main) moved(); });
-    page.on('page-title-updated', (_e, title) => { if (!mine()) return; t.title = String(title || '').slice(0, 200); hooks.changed(); });
+    page.on('page-title-updated', (_e, title) => { if (!mine()) return; t.title = String(title || '').slice(0, 200); if (pages) pages.titled(t.url, t.title); hooks.changed(); });
+    page.on('found-in-page', (_e, r) => { if (mine() && t.id === active && finding && finding.wc === page && r && r.finalUpdate) { finding.n = r.activeMatchOrdinal || 0; finding.of = r.matches || 0; hooks.changed(); } });       // (Ctrl+F: find())
+    page.on('did-start-navigation', (e, _u, inPage, main) => { if ((e && e.isMainFrame !== undefined ? e.isMainFrame && !e.isSameDocument : main && !inPage) && finding && finding.wc === page) findStop(); });
     page.on('enter-html-full-screen', () => { if (mine()) t.full = true; });
     page.on('leave-html-full-screen', () => { if (mine()) t.full = false; if (hostWc) hooks.unfull(hostWc); });
     page.on('audio-state-changed', () => { if (mine()) hooks.changed(); });       // the visuals listen to the PC's sound while a page plays some (see info().audible)
     page.on('zoom-changed', (_e, dir) => { if (mine() && t.id === active) zoom(dir === 'in' ? 1 : -1); });       // Ctrl + the mouse wheel
+    page.on('context-menu', (_e, p) => { if (mine()) menuOpen(page, p); });       // a right-click the page left alone (see "the right-click menu")
+    page.on('did-start-navigation', (e, _u, inPage, main) => { if ((e && e.isMainFrame !== undefined ? e.isMainFrame && !e.isSameDocument : main && !inPage)) menus.delete(page); });
     // The browser's shortcuts. They have to be caught here: a key the page leaves alone goes on to the Drift window around it,
     // whose menu shortcuts would reload Drift itself (Ctrl+R), close it (Ctrl+W) or zoom Drift instead of the page.
     page.on('before-input-event', (e, k) => {
       if (k.type !== 'keyDown') return;
-      if (k.key === 'Escape' && !t.full && !k.alt && !k.control) { e.preventDefault(); if (hooks.escape) hooks.escape(); return; }       // Esc leaves the page's full screen first, then asks for Drift's controls
+      if (k.key === 'Escape' && menus.has(page)) { e.preventDefault(); menuClose(page); return; }       // Esc closes the right-click menu first
+      if (k.key === 'Escape' && !t.full && !k.alt && !k.control && !picking(page)) { e.preventDefault(); if (hooks.escape) hooks.escape(); return; }       // Esc leaves the page's full screen first, then asks for Drift's controls
       const s = mine() && surfKey(k.key, MODS.filter((n) => k[n]));
       if (!s) return;
       e.preventDefault();
-      if (s.do === 'url') toBar(hostWc); else act(s);
+      if (s.do === 'url') toBar(hostWc); else if (s.do === 'find') { if (!headless && hostWc && !hostWc.isDestroyed()) hostWc.send('cmd', { type: 'web-find' }); } else act(s);       // (Ctrl+F: the find box, in the window the page is in)
     });
     page.on('destroyed', () => {       // its tab was closed, or the monitors changed under it
       if (!mine()) return;
@@ -394,7 +563,7 @@ module.exports = function createWeb(hooks, opts = {}) {
     watchInput(wc);
     wc.setWindowOpenHandler((d) => opened(d, wc, hostWc, () => mine() && !wc.isDestroyed()));
     wc.on('did-create-window', (c) => popup(c, page, hostWc, mine));
-    wc.on('will-navigate', (e, u) => { if (!isPage(u)) e.preventDefault(); });
+    wc.on('will-navigate', (e, u) => { if (!isPage(u) || isInternal(u)) e.preventDefault(); });
     const gone = () => { if (!w.isDestroyed()) w.close(); };
     page.once('destroyed', gone);
     w.once('closed', () => { if (!page.isDestroyed()) page.removeListener('destroyed', gone); });
@@ -409,6 +578,7 @@ module.exports = function createWeb(hooks, opts = {}) {
     const to = !dir ? 1 : dir > 0 ? ZOOMS.find((z) => z > f + 0.01) || ZOOMS[ZOOMS.length - 1] : [...ZOOMS].reverse().find((z) => z < f - 0.01) || ZOOMS[0];
     wc.setZoomFactor(to);
     hooks.say(`Zoom ${Math.round(to * 100)}%`);
+    hooks.changed();       // (the address bar shows the zoom while it isn't 100%)
   }
   // A tab's page starts blank and then loads what it's for (see host()): that blank start isn't somewhere Back goes
   const canBack = (h) => { if (!h.canGoBack()) return false; const e = h.getEntryAtIndex(h.getActiveIndex() - 1); return !(e && /^about:blank\b/i.test(e.url)); };
@@ -502,6 +672,25 @@ module.exports = function createWeb(hooks, opts = {}) {
     if (!!hooks.blockAds() === blocking || !ses) return;
     block().then(() => { for (const t of tabs) if (live(t) && isWeb(t.url)) t.wc.reload(); });       // (the start page has no adverts)
   }
+  // uBlock Origin's element picker, in the tab in front: the page dims, and what is clicked (an advert, or a box a site lays
+  // over its video so it can't be clicked) is hidden on that site from then on, as a filter of uBO's own ("My filters").
+  // Electron's tab ids are the pages' webContents ids. The host's only: friends can't add filters (main.js doesn't pass it on).
+  // (while it is up, Esc is the picker's, to leave it, not Drift's)
+  const picking = (wc) => { try { return wc.mainFrame.framesInSubtree.some((f) => /^chrome-extension:\/\/[^/]+\/web_accessible_resources\/epicker-ui\.html/.test(f.url)); } catch { return false; } };
+  async function pick() {
+    const t = cur();
+    if (out || !alive() || !isWeb(t.url)) return { error: 'Open a web page first, then pick what to block on it.' };
+    if (!blocking) return { error: 'Turn on Block adverts in Surf\'s settings (⋮ menu) to block things on pages.' };
+    try {
+      const { bg } = await loadUbo();
+      await bg.executeJavaScript(`(() => { const µb = self.µBlock; µb.epickerArgs.mouse = false; µb.elementPickerExec(${t.wc.id}, 0); })()`);
+      if (live(t)) t.wc.focus();       // (the picker takes clicks and Esc from the page)
+      return { ok: true };
+    } catch (e) {
+      console.error('element picker:', e && e.message);
+      return { error: 'The element picker couldn\'t start on this page.' };
+    }
+  }
   // Lets go of the pages (the browser moved, or closed). The tabs remember where they were, and load again when they are next shown.
   function unplace() {
     endOut(true); parked = false;
@@ -569,31 +758,70 @@ module.exports = function createWeb(hooks, opts = {}) {
     painting(); hooks.changed();
   }
   // ---- kept between runs: the open tabs, the one in front and the monitor ----
-  const saved = (any) => ((any || headless ? tabs.length : on && !parked && tabs.length) ? { urls: tabs.map((t) => t.url || t.pending || HOME).filter(isPage), active: Math.max(0, tabs.indexOf(cur())), key } : null);
+  const saved = (any) => ((any || headless ? tabs.length : on && !parked && tabs.length) ? { urls: tabs.map((t) => t.url || t.pending || HOME).filter(okPage), active: Math.max(0, tabs.indexOf(cur())), key } : null);
   function restore(s) {
-    const urls = (Array.isArray(s.urls) ? s.urls : []).map(String).filter(isPage).slice(0, MAX_TABS);
+    const urls = (Array.isArray(s.urls) ? s.urls : []).map(String).filter(okPage).slice(0, MAX_TABS);
     if (!urls.length || tabs.length) return;
     for (const u of urls) tabs.push({ id: nextId++, wc: null, url: '', title: '', pending: u, full: false, ready: false, seq: 0, hold: isWeb(u) });
     active = (tabs[Math.min(Math.max(0, s.active | 0), tabs.length - 1)]).id;
     up(String(s.key || ''));
   }
-  function select(id) { if (id === active || !tabs.some((t) => t.id === id)) return; active = id; restream(); painting(); hooks.changed(); }
+  function select(id) { if (id === active || !tabs.some((t) => t.id === id)) return; findStop(true); active = id; restream(); painting(); hooks.changed(); }
   function closeTab(id) {
     const i = tabs.findIndex((t) => t.id === id);
     if (i < 0) return;
     if (tabs.length === 1) { if (!headless) { close(); return; } newTab(HOME); }       // the last tab takes the browser with it (the hub's goes back to its start page: it's everyone's)
     const t = tabs.splice(i, 1)[0]; drop(t);
     const u = t.url || t.pending;
-    if (isPage(u)) { closed.push(u); if (closed.length > 20) closed.shift(); }
+    if (okPage(u)) { closed.push(u); if (closed.length > 20) closed.shift(); }
     if (id === active) { active = tabs[Math.min(i, tabs.length - 1)].id; restream(); painting(); }
     hooks.changed();
   }
-  // What was typed, as an address: an address as it is, anything else as a Google search.
+  // What was typed, as an address: an address as it is, anything else as a search, with the engine picked in drift://settings
+  // (the hub's browser: Google). Surf's own pages can be typed too, as drift://settings (or chrome://settings, from habit).
+  const searchFor = (q) => (pages ? pages.searchUrl(q) : 'https://www.google.com/search?q=' + encodeURIComponent(String(q || '').trim().slice(0, 2000)));
   function address(text) {
     let t = String(text || '').trim().slice(0, 2000);
     if (!t) return HOME;
-    if (!/^[a-z][a-z0-9+.-]*:/i.test(t)) t = /^[^\s/]+\.[^\s/.]{2,}(\/\S*)?$/.test(t) || /^localhost(:\d+)?(\/\S*)?$/i.test(t) ? 'https://' + t : 'https://www.google.com/search?q=' + encodeURIComponent(t);
+    const own = /^(?:drift|chrome|edge|about):\/*([a-z]+)\/?$/i.exec(t);
+    if (own && !headless) { const n = own[1].toLowerCase(); if (n === 'home' || n === 'newtab' || n === 'blank') return HOME; if (pages.PAGES.includes(n)) return `drift://${n}/`; }
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(t)) t = /^[^\s/]+\.[^\s/.]{2,}(\/\S*)?$/.test(t) || /^localhost(:\d+)?(\/\S*)?$/i.test(t) ? 'https://' + t : searchFor(t);
     try { const u = new URL(t); return isWeb(u.href) ? u.href : ''; } catch { return ''; }
+  }
+  // One of Surf's own pages: the tab already showing it comes to the front, or a new one opens on it
+  function openPage(name, k) {
+    if (headless || !pages.PAGES.includes(name)) return { error: 'That\'s only in your own Surf, not the hub\'s.' };
+    const u = `drift://${name}/`, had = tabs.find((x) => internalName(x.url || x.pending) === name);
+    if (had) select(had.id); else newTab(u);
+    up(k);
+    return { ok: true };
+  }
+  // ---- Ctrl+F: finding text in the page in front (the find box is the window's, renderer/app.js) ----
+  let finding = null;       // { wc, q, n, of }: n is the match picked, of how many
+  function find(m) {
+    if (headless) return { error: 'Find isn\'t on the hub\'s Surf stream.' };
+    if (m.stop) { findStop(); return { ok: true }; }
+    if (!alive()) return { ok: true };
+    const wc = cur().wc, q = String(m.text || '').slice(0, 300);
+    if (!q) { findStop(true); finding = { wc, q: '', n: 0, of: 0 }; hooks.changed(); return { ok: true }; }
+    const again = !!finding && finding.wc === wc && finding.q === q;
+    if (!again) finding = { wc, q, n: 0, of: 0 };
+    wc.findInPage(q, { forward: m.dir !== 'prev', findNext: !again, matchCase: false });
+    return { ok: true };
+  }
+  function findStop(quiet) {
+    if (!finding) return;
+    const wc = finding.wc; finding = null;
+    if (wc && !wc.isDestroyed()) wc.stopFindInPage('keepSelection');
+    if (!quiet) hooks.changed();
+  }
+  // Ctrl+D, or the star in the address bar: the page in front bookmarked, or its bookmark taken away
+  function bookmark() {
+    const t = cur();
+    if (headless || !t || !isWeb(t.url)) return { error: 'Only web pages can be bookmarked.' };
+    const on = pages.toggleMark(t.url, t.title, t.icon);
+    hooks.say(on ? 'Bookmarked. See them all in drift://bookmarks' : 'Bookmark removed');
+    return { ok: true };
   }
   // Something done with the browser's own controls or shortcuts, here or (m.do only) by a friend: go, new, tab, close, back, fwd,
   // reload, home, and (from the shortcuts) reopen, hard (reload, past the cache), step (`n` tabs along), nth (the `n`th tab) and zoom.
@@ -617,15 +845,20 @@ module.exports = function createWeb(hooks, opts = {}) {
     else if (m.do === 'step') { const i = tabs.indexOf(cur()), n = Math.sign(+m.n || 0); if (n && i >= 0) select(tabs[(i + n + tabs.length) % tabs.length].id); }
     else if (m.do === 'nth') { const n = +m.n | 0, x = n === 9 ? tabs[tabs.length - 1] : tabs[n - 1]; if (x) select(x.id); }
     else if (m.do === 'zoom') zoom(Math.sign(+m.n || 0));
+    else if (m.do === 'history' || m.do === 'downloads' || m.do === 'bookmarks' || m.do === 'settings') return openPage(m.do, k);
+    else if (m.do === 'bookmark') return bookmark();
+    else if (m.do === 'find') return find(m);
+    else if (m.do === 'dl') return dlAct(+m.id || 0, String(m.op || ''));
     return { ok: true };
   }
 
   // ---- sharing ----
-  const label = (t) => t.title || (isHome(t.url || t.pending) ? 'New tab' : site(t.url || t.pending)) || 'New tab';
+  const PAGE_TITLES = { downloads: 'Downloads', history: 'History', bookmarks: 'Bookmarks', settings: 'Settings' };
+  const label = (t) => t.title || (isHome(t.url || t.pending) ? 'New tab' : PAGE_TITLES[internalName(t.url || t.pending)] || site(t.url || t.pending)) || 'New tab';
   // each tab in the bar: its name, its site's icon, whether it's loading or playing sound, and whether it's the start page
   const tabView = (x) => {
     const u = x.url || x.pending || '', r = { id: x.id, title: label(x) };
-    if (isHome(u)) r.home = true; else if (x.icon) r.icon = x.icon;
+    if (isHome(u)) r.home = true; else if (isInternal(u)) r.page = internalName(u); else if (x.icon) r.icon = x.icon;
     if (x.loading && live(x)) r.loading = true;
     if (live(x) && x.wc.isCurrentlyAudible()) r.audible = true;
     return r;
@@ -666,26 +899,29 @@ module.exports = function createWeb(hooks, opts = {}) {
     const [w, h] = wc.drift ? win.getContentSize() : pageDips();       // the page's own size, which may be bigger than its monitor (see pageSize)
     const x = Math.round(unit(e.x) * w), y = Math.round(unit(e.y) * h);
     const modifiers = (Array.isArray(e.m) ? e.m : []).filter((m) => MODS.includes(m));
+    const send = (ev) => (wc.drift ? route(wc, ev) : wc.sendInputEvent(ev));       // offscreen: to the frame under the point (surf-route.js)
     try {
-      if (took && e.k !== 'move') wc.sendInputEvent({ type: 'mouseMove', x, y, modifiers });       // the hover changed hands with a click or a scroll: it comes over first, so the page is under them as it lands
+      if (took && e.k !== 'move') send({ type: 'mouseMove', x, y, modifiers });       // the hover changed hands with a click or a scroll: it comes over first, so the page is under them as it lands
       if (took) cursorOut();
-      if (e.k === 'move') wc.sendInputEvent({ type: 'mouseMove', x, y, modifiers: [...modifiers, ...HELD.filter((_n, i) => e.bt & (1 << i))] });       // held buttons make it a drag
+      if (e.k === 'move') send({ type: 'mouseMove', x, y, modifiers: [...modifiers, ...HELD.filter((_n, i) => e.bt & (1 << i))] });       // held buttons make it a drag
       else if (e.k === 'down' || e.k === 'up') {
         if (e.b === 3 || e.b === 4) { if (e.k === 'down') nav(e.b === 3 ? -1 : 1); return; }       // the mouse's side buttons
         if (!BUTTONS[e.b]) return;
-        wc.sendInputEvent({ type: e.k === 'down' ? 'mouseDown' : 'mouseUp', x, y, button: BUTTONS[e.b], clickCount: Math.max(1, Math.min(3, e.n | 0)), modifiers });
+        if (e.b === 2) menuBy = { who: who ? String(who) : '', local: !!local, at: Date.now() };       // whose right-click the page's menu will be for
+        send({ type: e.k === 'down' ? 'mouseDown' : 'mouseUp', x, y, button: BUTTONS[e.b], clickCount: Math.max(1, Math.min(3, e.n | 0)), modifiers });
       } else if (e.k === 'wheel') {
         const lim = (n) => Math.max(-3000, Math.min(3000, Math.round(+n || 0)));
-        wc.sendInputEvent({ type: 'mouseWheel', x, y, deltaX: -lim(e.dx), deltaY: -lim(e.dy), canScroll: true, modifiers });
+        send({ type: 'mouseWheel', x, y, deltaX: -lim(e.dx), deltaY: -lim(e.dy), canScroll: true, modifiers });
       } else if (e.k === 'key') {
         const k = String(e.key || ''), ch = [...k].length === 1, code = KEYS[k] || (ch || /^F([1-9]|1[0-2])$/.test(k) ? k : '');
         const cmd = modifiers.includes('control') || modifiers.includes('meta');
         const s = surfKey(k, modifiers);       // the browser's shortcuts, for friends too (they can use the bar's buttons anyway)
         if (s) { if (e.d && s.do !== 'url') act(s); return; }       // (Ctrl+L is for the bar of the screen it was pressed on: the window sees to that)
+        if (k === 'Escape' && menus.has(wc)) { if (e.d) menuClose(wc); return; }       // Esc closes the right-click menu, whoever's it is
         if (!code || k === 'Escape' || (!local && cmd && /^v$/i.test(k))) return;       // Esc is for Drift's controls; a friend pasting would hand over this PC's clipboard
         if (k === 'Enter' && !modifiers.length && hooks.chatOk && hooks.chatOk(who ? String(who) : '')) { enter(wc, !!e.d, who ? String(who) : '', from); return; }
-        wc.sendInputEvent({ type: e.d ? 'keyDown' : 'keyUp', keyCode: code, modifiers });
-        if (e.d && !cmd && !modifiers.includes('alt') && (ch || k === 'Enter')) wc.sendInputEvent({ type: 'char', keyCode: k === 'Enter' ? '\r' : k, modifiers });       // what the key types
+        send({ type: e.d ? 'keyDown' : 'keyUp', keyCode: code, modifiers });       // (in order after the clicks still on their way)
+        if (e.d && !cmd && !modifiers.includes('alt') && (ch || k === 'Enter')) send({ type: 'char', keyCode: k === 'Enter' ? '\r' : k, modifiers });       // what the key types
       }
     } catch { /* not something the page can be sent */ }
   }
@@ -714,7 +950,8 @@ module.exports = function createWeb(hooks, opts = {}) {
   // picture having lost the keyboard, is forgotten too: a press long after the last one is a new one.)
   const enters = new Map();       // who ('' this PC) -> { wc, to, up, at }
   function enter(wc, down, who, from) {
-    const send = (d) => { if (wc.isDestroyed()) return; try { wc.sendInputEvent({ type: d ? 'keyDown' : 'keyUp', keyCode: 'Enter' }); if (d) wc.sendInputEvent({ type: 'char', keyCode: '\r' }); } catch { /* gone */ } };
+    const put = (ev) => (wc.drift ? route(wc, ev) : wc.sendInputEvent(ev));       // (offscreen: to the frame last clicked in, surf-route.js)
+    const send = (d) => { if (wc.isDestroyed()) return; try { put({ type: d ? 'keyDown' : 'keyUp', keyCode: 'Enter' }); if (d) put({ type: 'char', keyCode: '\r' }); } catch { /* gone */ } };
     const was = enters.get(who), now = Date.now();
     if (!down) {
       if (!was) return;
@@ -753,6 +990,106 @@ module.exports = function createWeb(hooks, opts = {}) {
     return true;
   }
 
+  // ---- the right-click menu ----
+  // What a browser's right-click menu has, for what was clicked: a link, a picture, a video, a text box, selected text, or the page
+  // itself. surf-menu.js draws it inside the page (so it's in the picture friends see, and their pointers can use it) and says what
+  // was picked. A page with a menu of its own (a game, a document editor) keeps it: the event only comes when the page leaves the
+  // click alone.
+  // It's for whoever right-clicked (`menuBy`, from input(); a click straight on a <webview> is this PC's). Copying for a friend goes
+  // to their clipboard, not this PC's (hooks.clip, when there is one; without it they get no Copy), and a friend can't paste this
+  // PC's clipboard, as with Ctrl+V.
+  let menuBy = null;       // { who, local, at }: the last right-click played back into a page
+  const menus = new Map();       // page -> { token, p, by, ids }: the menu open in it
+  const shorten = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+  function menuOpen(page, p) {
+    if (!p || page.isDestroyed()) return;
+    const by = menuBy && Date.now() - menuBy.at < 1500 ? menuBy : { who: '', local: true };
+    menuBy = null;
+    const friend = !by.local, clipOk = !friend || (!!by.who && !!hooks.clip);
+    const items = [], add = (id, label, key, off) => items.push({ id, label, key: key || '', off: !!off });
+    const sep = () => { if (items.length && !items[items.length - 1].sep) items.push({ sep: true }); };
+    const link = isWeb(p.linkURL) ? p.linkURL : '', src = isWeb(p.srcURL) ? p.srcURL : '', ef = p.editFlags || {};
+    const sel = String(p.selectionText || '').trim(), media = p.mediaType === 'video' || p.mediaType === 'audio' ? p.mediaType : '';
+    const sugg = p.isEditable && p.misspelledWord && Array.isArray(p.dictionarySuggestions) ? p.dictionarySuggestions.slice(0, 4) : [];
+    sugg.forEach((w, i) => items.push({ id: 'sp' + i, label: w, bold: true }));
+    if (p.isEditable && p.misspelledWord && !sugg.length) add('', 'No spelling suggestions', '', true);
+    sep();
+    if (link) { add('link-tab', 'Open link in new tab'); if (clipOk) add('link-copy', 'Copy link address'); sep(); }
+    if (p.mediaType === 'image' && src) {
+      add('img-tab', 'Open image in new tab'); add('img-save', 'Save image');
+      if (!friend) add('img-copy', 'Copy image');
+      if (clipOk) add('img-url', 'Copy image address');
+      sep();
+    } else if (media && src) { add('media-tab', `Open ${media} in new tab`); if (clipOk) add('media-url', `Copy ${media} address`); sep(); }
+    if (p.isEditable) {
+      add('undo', 'Undo', 'Ctrl+Z', !ef.canUndo); add('redo', 'Redo', 'Ctrl+Y', !ef.canRedo); sep();
+      if (clipOk) { add('cut', 'Cut', 'Ctrl+X', !ef.canCut || (friend && !sel)); add('copy', 'Copy', 'Ctrl+C', !ef.canCopy || (friend && !sel)); }
+      if (!friend) add('paste', 'Paste', 'Ctrl+V', !ef.canPaste);
+      add('delete', 'Delete', 'Del', !ef.canDelete); sep();
+      add('all', 'Select all', 'Ctrl+A', ef.canSelectAll === false);
+    } else if (sel) {
+      if (clipOk) add('copy', 'Copy', 'Ctrl+C');
+      add('search', `Search ${pages ? pages.engine().name : 'Google'} for “${shorten(sel, 32)}”`);
+    }
+    if (!link && !src && !p.isEditable && !sel) {
+      const h = page.navigationHistory;
+      add('back', 'Back', 'Alt+←', !canBack(h)); add('fwd', 'Forward', 'Alt+→', !h.canGoForward()); add('reload', 'Reload', 'Ctrl+R'); sep();
+      if (clipOk && isWeb(page.getURL())) add('page-copy', 'Copy page address');
+      add('all', 'Select all', 'Ctrl+A');
+    }
+    while (items.length && items[items.length - 1].sep) items.pop();
+    if (!items.length) return;
+    const token = crypto.randomBytes(8).toString('hex');
+    menus.set(page, { token, p, by, items, ids: new Set(items.filter((x) => x.id).map((x) => x.id)) });
+    const z = page.getZoomFactor() || 1, accent = hooks.accent ? (hooks.accent() || {}).a : '';
+    try { page.mainFrame.send('surf-menu', { token, x: Math.round(p.x / z), y: Math.round(p.y / z), items, accent }); } catch { menus.delete(page); }
+  }
+  function menuClose(page) {
+    if (!menus.delete(page) || page.isDestroyed()) return;
+    try { page.mainFrame.send('surf-menu', null); } catch { /* going */ }
+  }
+  function menuPick(page, token, id) {
+    const m = menus.get(page);
+    if (!m || m.token !== token) return;
+    menus.delete(page);
+    if (!id || !m.ids.has(id) || page.isDestroyed()) return;       // (closed with nothing picked)
+    const { p, by } = m, friend = !by.local;
+    const clip = (s) => {
+      s = String(s || '').slice(0, 20000);
+      if (!s) return;
+      if (!friend) clipboard.writeText(s);
+      else if (by.who && hooks.clip) hooks.clip(by.who, s);
+    };
+    if (headless) { touched.set(page, Date.now()); lastHand = !friend; if (by.who) touchedBy.set(page, { who: by.who, at: Date.now() }); }       // (as a click of theirs: a download it starts is theirs)
+    const open = (u) => { if (isWeb(u)) newTab(u, true); };
+    // Editing commands go to the page's focused frame, and a page drawn offscreen is never focused by the PC (its window is never
+    // shown): it's given the focus first, or Undo, Cut, Paste and the rest do nothing. (Copy takes the selection as the menu saw it.)
+    if (/^(undo|redo|cut|paste|delete|all)$/.test(id) && page.drift && !page.isFocused()) page.focus();
+    try {
+      if (/^sp\d$/.test(id)) { const w = (p.dictionarySuggestions || [])[+id.slice(2)]; if (w) page.replaceMisspelling(String(w)); return; }
+      switch (id) {
+        case 'link-tab': open(p.linkURL); break;
+        case 'link-copy': clip(p.linkURL); break;
+        case 'img-tab': case 'media-tab': open(p.srcURL); break;
+        case 'img-save': if (isWeb(p.srcURL)) page.downloadURL(p.srcURL); break;
+        case 'img-copy': page.copyImageAt(p.x, p.y); break;
+        case 'img-url': case 'media-url': clip(p.srcURL); break;
+        case 'undo': page.undo(); break;
+        case 'redo': page.redo(); break;
+        case 'cut': clip(p.selectionText); page.delete(); break;
+        case 'copy': clip(p.selectionText); break;
+        case 'paste': if (!friend) page.paste(); break;
+        case 'delete': page.delete(); break;
+        case 'all': page.selectAll(); break;
+        case 'search': newTab(searchFor(String(p.selectionText || '').trim().slice(0, 500))); break;
+        case 'back': if (canBack(page.navigationHistory)) page.navigationHistory.goBack(); break;
+        case 'fwd': if (page.navigationHistory.canGoForward()) page.navigationHistory.goForward(); break;
+        case 'reload': page.reload(); break;
+        case 'page-copy': clip(page.getURL()); break;
+      }
+    } catch { /* the page went while it was open */ }
+  }
+
   // Forgets everything sites have kept in Surf: sign-ins, cookies, site storage, the cache and the tabs' history. The browser closes
   // first, so no open page writes any of it back.
   async function forget() {
@@ -761,6 +1098,7 @@ module.exports = function createWeb(hooks, opts = {}) {
     await Promise.all([s.clearStorageData(), s.clearCache(), s.clearAuthCache(), s.clearHostResolverCache()]);
     await s.cookies.flushStore().catch(() => {});
     home.forget();       // and what was browsed (the start page's own layout stays)
+    if (pages) { pages.forget(); dlAct(0, 'clear'); }       // ...the history, and the downloads list (the files themselves stay; the bookmarks and settings too)
   }
 
   // ---- the page in the PC's own browser ----
@@ -824,7 +1162,14 @@ module.exports = function createWeb(hooks, opts = {}) {
 
   // (parked: the monitor whose window keeps the hidden pages)
   const info = () => (headless ? { open: on && local, has: tabs.length > 0, key: on && local ? hooks.screen(key) : '', parked: '', gen, gpu: on, page: { ...SIZE }, ext: '', hub: true,
-    audible: on && tabs.some((t) => live(t) && t.wc.isCurrentlyAudible()), ...view() } : { open: on && !parked, has: tabs.length > 0, key: on && !parked ? hooks.screen(key) : '', parked: on && parked ? hooks.screen(key) : '', gen, gpu: on && gpu, page: on ? hooks.pageSize(hooks.screen(key)) : null, ext: outside.name(), audible: on && tabs.some((t) => live(t) && t.wc.isCurrentlyAudible()), ...view() });
+    audible: on && tabs.some((t) => live(t) && t.wc.isCurrentlyAudible()), ...view() } : { open: on && !parked, has: tabs.length > 0, key: on && !parked ? hooks.screen(key) : '', parked: on && parked ? hooks.screen(key) : '', gen, gpu: on && gpu, page: on ? hooks.pageSize(hooks.screen(key)) : null, ext: outside.name(), audible: on && tabs.some((t) => live(t) && t.wc.isCurrentlyAudible()), ...view(), ...ownView() });
+  // What only the PC's own bar shows (never sent to friends: not in view()): whether the page is bookmarked, its zoom, the
+  // downloads, Ctrl+F's matches and the search engine's name (the address box's hint)
+  function ownView() {
+    const t = cur(), z = alive() && !out ? Math.round(cur().wc.getZoomFactor() * 100) : 100;
+    return { star: !!t && isWeb(t.url) && pages.marked(t.url), canStar: !!t && isWeb(t.url) && !out, zoom: z, dl: dlSummary(),
+      find: finding && finding.wc === (t && t.wc) ? { q: finding.q, n: finding.n, of: finding.of } : null, engine: pages.engine().name };
+  }
   // The hub's pages are silent on this PC unless the host is in the hub (muted() says): the capture has their sound either way
   function audioChanged() { if (headless) for (const t of tabs) if (live(t)) t.wc.setAudioMuted(!!process.env.DRIFT_MUTE || (!!hooks.muted && !!hooks.muted())); }
   // The page's size in its own units (CSS pixels): drawn at pageSize's pixels, at the scale of the Surf monitor
@@ -861,8 +1206,9 @@ module.exports = function createWeb(hooks, opts = {}) {
     fit(); win.webContents.once('did-finish-load', fit);
     const page = win.webContents;
     page.drift = true;
+    watch(page);       // its frames from other sites, for input to reach them (surf-route.js)
     page.setFrameRate(headless ? 30 : Math.max(30, Math.min(240, Math.round(d.displayFrequency) || 60)));
-    page.on('will-navigate', (e, u) => { if (!isPage(u)) e.preventDefault(); });
+    page.on('will-navigate', (e, u) => { if (!navOk(page, u)) e.preventDefault(); });
     page.on('paint', (e) => { const tex = e.texture; if (tex) paint(t, page, tex); });
     page.on('cursor-changed', (_e, type) => { if (t.wc === page && t.id === active) cursor(type); });
     bind(t, page, hw ? hw.webContents : null);
@@ -922,6 +1268,7 @@ module.exports = function createWeb(hooks, opts = {}) {
     if (hooks.cursor) hooks.cursor(hover.who && !hover.here ? hover.who : '', lastCursor || 'default');
   }
 
-  return { home, host, attached, act, show, hide, close, nav, shared, frame, source, input, info, blockChanged, forget, outside: goOutside, saved, restore, viewer, gpuChanged, resized, gainChanged,
-    start, captureFrame, audioChanged, pageWc: () => (on && !out && alive() ? cur().wc : null) /* the tab in front: main.js contentTick pictures it */, hover: () => hover.who, running: () => on, stop: () => { close(); if (lan) lan.close(); } };
+  return { home, suggest: (text) => (pages ? pages.suggest(text) : []), searchFor, host, attached, act, pick, show, hide, close, nav, shared, frame, source, input, info, blockChanged, forget, outside: goOutside, saved, restore, viewer, gpuChanged, resized, gainChanged,
+    menuNow: () => { const m = alive() && menus.get(cur().wc); return m ? m.items : null; } /* the right-click menu open in the tab in front (tests) */,
+    start, captureFrame, audioChanged, pageWc:() => (on && !out && alive() ? cur().wc : null) /* the tab in front: main.js contentTick pictures it */, hover: () => hover.who, running: () => on, stop: () => { close(); if (lan) lan.close(); } };
 };

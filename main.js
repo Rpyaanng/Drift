@@ -12,8 +12,9 @@ const createXcoder = require('./xcode');
 const createP2P = require('./p2p');
 const createChat = require('./chat');
 const { createTable: createBjTable } = require('./blackjack');
-const GAME_RULES = { roulette: require('./roulette').createTable, poker: require('./poker').createTable, sketch: require('./sketch').createTable, pachinko: require('./pachinko').createTable, crane: require('./crane').createTable };       // the Games room's other tables (gmMove)
-const GAME_SOLO = { roulette: true, poker: true, sketch: false, pachinko: true, crane: true };
+const GAME_RULES = { roulette: require('./roulette').createTable, poker: require('./poker').createTable, sketch: require('./sketch').createTable, pachinko: require('./pachinko').createTable, crane: require('./crane').createTable,
+  pusher: require('./pusher').createTable, stacker: require('./stacker').createTable, scratch: require('./scratch').createTable, derby: require('./derby').createTable, mines: require('./mines').createTable };       // the Games room's other tables (gmMove)
+const GAME_SOLO = { roulette: true, poker: true, sketch: false, pachinko: true, crane: true, pusher: true, stacker: true, scratch: true, derby: true, mines: true };
 const { createWallet } = require('./wallet');
 const SKETCH = require('./sketch');
 const SKETCH_SOLO = process.env.DRIFT_SKETCH_SOLO || '';       // dev: Sketch & Guess alone. =1: you always draw ("Practice" sits in); =guess: "Practice" draws and tells you the word, "Buddy" guesses too (sketchBots)       // can it be played alone (dealt here)? Sketch & Guess needs people: only at a hub
@@ -68,7 +69,16 @@ const DEFAULTS = {
   quality: 0.75,
   fps: 60,
   clock: false,
+  // the clock's look (Settings → Show clock → Customise): hours 'auto' (Windows' own), '12' or '24'; the date under it; seconds;
+  // place: 'top', 'bottom', 'tl', 'tr' or 'br' (a corner: bottom left is the algorithm captions'); size 's', 'm' or 'l'
+  clockOpts: { hours: 'auto', date: true, secs: false, place: 'top', size: 'm' },
   breathing: false,
+  // the breathing guide (Settings → Breathing guide → Customise): rhythm, one of BREATH or 'custom' (custom: seconds in, hold,
+  // out, rest); mins: a session that ends by itself after that long (0: till it's turned off); tones: a soft synth tone at each
+  // step (sfx.js br*, played once, in the audio window); words: Breathe in / Hold / …; size 's', 'm' or 'l'
+  breathOpts: { rhythm: 'relax', custom: [4, 2, 6, 2], mins: 0, tones: false, words: true, size: 'm' },
+  breathAt: 0,             // when this session's first breath began (main.js's: every monitor's ring follows it, so they move together)
+  keys: {},                // shortcuts changed from their defaults (Settings → Keyboard shortcuts): { action: [key] }, the actions in app.js KEY_ACTS
   cat: false,              // cats sit in the chat overlay, each hopping to a different screen every few minutes
   catsUnlocked: false,     // typing "meow" in Settings: Summon the cat becomes Summon the cats, and the number can be set
   catCount: 3,             // how many, once unlocked (one before)
@@ -81,7 +91,7 @@ const DEFAULTS = {
   // the volume mixer (the toolbar's speaker): master scales all of Drift's own sound (ambient, media, Surf, voices); surf is the
   // browser's pages; the mutes are its icons. Its Ambient level (generated music and nature sounds) is music.volume, its Media
   // level (videos, and music from the Media tab) video.volume.
-  mixer: { master: 1, mute: false, surf: 1, surfMute: false, ambientMute: false, mediaMute: false },
+  mixer: { master: 1, mute: false, surf: 1, surfMute: false, ambientMute: false, mediaMute: false, sfxMute: false },       // sfxMute: the Sounds row (the games' and the hub's, sfx.volume)
   ambientYields: true,     // the generated music pauses while a video or a Surf page plays sound (Settings), and carries on underneath when off
   autoUpdate: false,       // download a new release by itself and install it when Drift closes (new releases are looked for either way)
   sleepAt: 0,
@@ -113,11 +123,14 @@ const DEFAULTS = {
   // the casino's chips played alone (wallet.js): one wallet for Blackjack, Roulette, Hold'em and Pachinko, and when you're back in
   // after crapping out. (Before 1.12 each table kept its own: blackjack, roulette, poker. The biggest of them became the wallet.)
   // The same chips at every hub too (hub.js walletTake): a hub plays these and sends the count back (walletFromHub).
-  wallet: { chips: 500, outUntil: 0 },
+  wallet: { chips: 1000, outUntil: 0 },       // (a new wallet 500 until 1.14.0: now the tables' own start)
   // scene tokens (won with the crane's grand prize or a Pachinko fever round filled) and the scenes they've unlocked at Scene
   // Slots (docs/plans/scene-slots.md). Only main changes them: a screen's patch can't (ipcMain 'patch'). A new wallet comes
   // with one, to try Scene Slots.
   tokens: 1, unlocked: [],
+  // what you've played, kept on this PC only and never sent anywhere (docs/plans/token-grind.md §1.6): minutes at each game,
+  // and the scene tokens each has given (statCount), shown at Scene Slots, to tune the games from real play
+  stats: { minutes: {}, tokens: {} },
   // Sketch & Guess (sketch.js cleanSettings): seconds to draw, rounds a game, letters shown as time runs out, and your own words (null = Drift's). They're
   // used at a hub you host, and alone in practice (DRIFT_SKETCH_SOLO); at someone else's hub, theirs are
   sketch: { draw: 80, rounds: 3, hints: true, words: null },
@@ -169,6 +182,10 @@ function loadSettings() {
     state.voice = cleanVoice({ ...DEFAULTS.voice, ...(s.voice || {}) });
     state.broadcast = cleanBroadcast({ ...DEFAULTS.broadcast, ...(s.broadcast || {}) });
     state.sfx = cleanSfx({ ...DEFAULTS.sfx, ...(s.sfx && typeof s.sfx === 'object' ? s.sfx : {}) });
+    state.clockOpts = cleanClock({ ...DEFAULTS.clockOpts, ...(s.clockOpts && typeof s.clockOpts === 'object' ? s.clockOpts : {}) });
+    state.breathOpts = cleanBreath({ ...DEFAULTS.breathOpts, ...(s.breathOpts && typeof s.breathOpts === 'object' ? s.breathOpts : {}) });
+    state.breathAt = 0;       // (a new session from the first breath: applySideEffects)
+    state.keys = cleanKeys(s.keys);
     state.gif = cleanGif(s.gif);
     state.concerts = cleanGif(s.concerts);       // (the same: a key of letters and numbers)
     state.hubSurf = cleanHubSurf({ ...DEFAULTS.hubSurf, ...(s.hubSurf && typeof s.hubSurf === 'object' ? s.hubSurf : {}) });
@@ -203,6 +220,7 @@ function loadSettings() {
     for (const k of Object.keys(state.perDisplay || {})) if (!known(state.perDisplay[k])) delete state.perDisplay[k];
     state.cycleSkip = Array.isArray(state.cycleSkip) ? state.cycleSkip.filter((id) => SCENES.includes(id) && !GAMES.includes(id)) : [];
     state.tokens = Number.isFinite(+state.tokens) ? Math.max(0, Math.min(999, Math.floor(+state.tokens))) : 0;
+    state.stats = cleanStats(state.stats);
     state.unlocked = Array.isArray(state.unlocked) ? [...new Set(state.unlocked.filter((id) => SCENES.includes(id) && !GAMES.includes(id) && !FREE_SCENES.includes(id)))] : [];
     if (!sceneOpen(state.scene)) state.scene = 'aurora';       // (left on a scene that's locked now)
     for (const k of Object.keys(state.perDisplay || {})) if (!sceneOpen(state.perDisplay[k])) delete state.perDisplay[k];
@@ -225,10 +243,15 @@ function loadSettings() {
     if (typeof s.notesSeen !== 'string' || !/^(\d+\.\d+\.\d+)?$/.test(s.notesSeen)) state.notesSeen = '1.8.7';
   } catch { state.notesSeen = app.getVersion(); }       // first run: nothing to tell a new install about
 }
+function cleanStats(q) {
+  q = q && typeof q === 'object' ? q : {};
+  const counts = (o) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k, n]) => /^[a-z]{2,12}$/.test(k) && Number.isFinite(+n) && +n > 0).map(([k, n]) => [k, Math.min(1e7, Math.floor(+n))]));
+  return { minutes: counts(q.minutes), tokens: counts(q.tokens) };
+}
 function cleanBj(q) {
   q = q && typeof q === 'object' ? q : {};
   const chips = Math.floor(+q.chips), out = +q.outUntil;
-  return { chips: Number.isFinite(chips) && chips >= 0 && chips <= 1e9 ? chips : 500, outUntil: Number.isFinite(out) && out > Date.now() && out < Date.now() + 60000 ? out : 0 };
+  return { chips: Number.isFinite(chips) && chips >= 0 && chips <= 1e9 ? chips : 1000, outUntil: Number.isFinite(out) && out > Date.now() && out < Date.now() + 60000 ? out : 0 };
 }
 const QUALITY = { original: { h: 0, kbps: 0 }, 1080: { h: 1080, kbps: 6000 }, 720: { h: 720, kbps: 3000 }, 480: { h: 480, kbps: 1200 } };
 function cleanShare(q) {
@@ -248,7 +271,18 @@ const voiceDevices = () => ({ mic: state.voice.mic, out: state.voice.out, ns: st
 const cleanSfx = (q) => ({ on: q.on !== false, table: q.table !== false, volume: unitVol(q.volume, 0.7) });       // table: the game tables' sounds, switched apart from the hub's
 const cleanGif = (q) => ({ key: String((q && q.key) || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 64) });
 const unitVol = (v, d) => (isFinite(v) && v !== null && v !== '' ? Math.max(0, Math.min(1, +v)) : d);
-const cleanMixer = (q) => ({ master: unitVol(q.master, 1), mute: !!q.mute, surf: unitVol(q.surf, 1), surfMute: !!q.surfMute, ambientMute: !!q.ambientMute, mediaMute: !!q.mediaMute });
+const oneOf = (v, list, d) => (list.includes(v) ? v : d);
+const cleanClock = (q) => ({ hours: oneOf(q.hours, ['auto', '12', '24'], 'auto'), date: q.date !== false, secs: !!q.secs,
+  place: oneOf(q.place, ['top', 'bottom', 'tl', 'tr', 'br'], 'top'), size: oneOf(q.size, ['s', 'm', 'l'], 'm') });
+// the breathing guide's rhythms, in seconds: in, hold, out, rest (the same table is in app.js, which draws them)
+const BREATH = { relax: [4, 2, 6, 2], box: [4, 4, 4, 4], '478': [4, 7, 8, 0], even: [5, 0, 5, 0] };
+const cleanBreath = (q) => ({ rhythm: oneOf(q.rhythm, [...Object.keys(BREATH), 'custom'], 'relax'),
+  custom: Array.isArray(q.custom) && q.custom.length === 4 ? q.custom.map((n, i) => Math.max(i % 2 ? 0 : 1, Math.min(12, Math.round(+n) || 0))) : [4, 2, 6, 2],       // (in and out at least a second)
+  mins: oneOf(+q.mins, [0, 3, 5, 10, 15, 20, 30], 0), tones: !!q.tones, words: q.words !== false, size: oneOf(q.size, ['s', 'm', 'l'], 'm') });
+const breathPhases = (s = state) => (s.breathOpts.rhythm === 'custom' ? s.breathOpts.custom : BREATH[s.breathOpts.rhythm] || BREATH.relax);
+const cleanKeys = (q) => Object.fromEntries(Object.entries(q && typeof q === 'object' ? q : {}).filter(([id, v]) => /^[a-zA-Z0-9]{1,16}$/.test(id) && Array.isArray(v)).slice(0, 40)
+  .map(([id, v]) => [id, v.map(String).filter((k) => k.length >= 1 && k.length <= 12).slice(0, 3)]));
+const cleanMixer = (q) => ({ master: unitVol(q.master, 1), mute: !!q.mute, surf: unitVol(q.surf, 1), surfMute: !!q.surfMute, ambientMute: !!q.ambientMute, mediaMute: !!q.mediaMute, sfxMute: !!q.sfxMute });
 // What the mixer makes of Drift's own sound (master) and of the Surf pages' (surf)
 const mixGain = () => { const x = state.mixer, m = x.mute ? 0 : x.master; return { master: m, surf: x.surfMute ? 0 : m * x.surf }; };
 const cleanHubSurf = (q) => ({ hub: /^[A-Za-z0-9_-]{20,64}$/.test(String(q.hub || '')) ? String(q.hub) : '', urls: (Array.isArray(q.urls) ? q.urls : []).map(String).filter((u) => /^(https?:\/\/|drift:\/\/home\/)/i.test(u)).slice(0, 12),
@@ -1165,13 +1199,20 @@ function spotifyLead() {
 // (video-strain in app.js), and the other screens' scenes then draw fewer frames a second (never fewer pixels) until it is smooth again.
 // A video in a Surf page counts too (surf-frames.js says so every 2 s while one plays, and when its frames come late): then
 // surfVideo is the Surf monitor (the cats nap meanwhile: app.js tickOverlays).
-const STRAIN = [1, 0.8, 0.66, 0.5];
-let strain = 0, strainAt = 0, surfVidAt = 0, surfVidOff = null;
+// While a video plays, the other screens start at VIDEO_SCENE_FPS at most rather than waiting for late frames: at 60 fps two screens
+// of scenes held a 1080p video on a third back on an RTX 4070 SUPER that was only about 15% busy, and 30 fixed it. When frames do
+// come late, the scenes step down from there. A step back up that brings the lateness straight back isn't tried again for a minute
+// (it used to try every 10 s, so the stutter kept coming back).
+const STRAIN = [1, 0.8, 0.66, 0.5], VIDEO_SCENE_FPS = 30;
+let strain = 0, strainAt = 0, strainUpAt = 0, strainHold = 0, surfVidAt = 0, surfVidOff = null;
 function strainStep(more) {       // the video's frames are coming late (more), or have been on time for a while
-  if (Date.now() - strainAt < 1800) return;
+  const now = Date.now();
+  if (now - strainAt < 1800) return;
+  if (more && now - strainUpAt < 20000) strainHold = now + 60000;       // the last step up was too much: stay down a while
+  if (!more && now < strainHold) return;
   const was = strain;
   strain = Math.max(0, Math.min(STRAIN.length - 1, strain + (more ? 1 : -1)));
-  if (strain !== was) { strainAt = Date.now(); pushState(); }
+  if (strain !== was) { strainAt = now; if (!more) strainUpAt = now; pushState(); }
 }
 function surfVideo() { const w = web.info(); return w.open && Date.now() - surfVidAt < 5000 ? w.key : ''; }
 function surfVideoSeen(m) {
@@ -1183,8 +1224,10 @@ function surfVideoSeen(m) {
 }
 function sceneFps() {
   const sv = surfVideo();
-  const busy = strain && ((cur() && !vpaused() && visWins.some((v) => showsVideo(v.key)) && visWins.some((v) => !showsVideo(v.key))) || (!!sv && visWins.some((v) => v.key !== sv)));
-  return busy ? Math.max(24, Math.round(state.fps * STRAIN[strain])) : state.fps;
+  const shared = (cur() && !vpaused() && visWins.some((v) => showsVideo(v.key)) && visWins.some((v) => !showsVideo(v.key))) || (!!sv && visWins.some((v) => v.key !== sv));
+  if (!shared) return state.fps;
+  const top = Math.min(state.fps, VIDEO_SCENE_FPS);
+  return Math.max(15, Math.round(top * STRAIN[strain]));
 }
 function publicState() {
   const c = cur(), lead = visWins.find((v) => showsVideo(v.key));
@@ -1398,6 +1441,10 @@ function guestCmd(m) {
 // their mouse, keyboard and Surf bar sent back. Your own browser is put away meanwhile (surfKept) and comes back, with its
 // tabs, once you disconnect.
 const SURF = ['go', 'home', 'new', 'tab', 'close', 'back', 'fwd', 'reload', 'stop', 'hard', 'reopen', 'step', 'nth', 'zoom'];       // (the last five: keyboard shortcuts)
+// ...and what only this PC's own Surf has (web.js): its own pages (drift://history…), bookmarks, Ctrl+F, the downloads and the
+// address bar's suggestions. Never passed on to a hub's Surf stream.
+const SURF_OWN = ['history', 'downloads', 'bookmarks', 'settings', 'bookmark', 'find', 'dl', 'suggest'];
+const clipText = async () => { try { return String((await clipboard.readText()) || ''); } catch { return ''; } };       // the clipboard's text (Electron 45's readText answers with a promise)
 let appAccent = { a: '#22c08a', b: '#b58cff' };       // Drift's accent and its second colour, as the windows last said ('accent'): the start page's by default
 const screenFor = (key) => (visWins.some((x) => x.key === key) ? key : (visWins.find((x) => (allDisplays().find((d) => d.key === x.key) || {}).primary) || visWins[0] || { key: 'd0' }).key);
 const scaleOf = (x) => screen.getDisplayMatching(x.win.getBounds()).scaleFactor || 1;       // a Drift window's monitor's scale
@@ -1412,6 +1459,11 @@ const web = createWeb({
     if (x && FAKE <= 1 && !process.env.DRIFT_HIDDEN && !state.windowed && !x.win.isFullScreen()) x.win.setFullScreen(true);
   }, 150),
   blockAds: () => state.share.adblock,
+  setAdblock: (on) => patch({ share: { adblock: !!on } }),       // (drift://settings' switch: the same as Settings' own)
+  // drift://settings → Look and monitors: Drift's own settings for Surf live there, not in Drift's Settings
+  prefs: () => ({ surfTheme: state.surfTheme, surfGpu: !!state.surfGpu, surfFit: state.surfFit, windowed: !!state.windowed,
+    displays: allDisplays().map((d) => ({ key: d.key, index: d.index, width: d.bounds.width, height: d.bounds.height })) }),
+  setPrefs: (p) => patch(p),       // (patch checks each: surfTheme, surfGpu, surfFit)
   ublockDir: () => path.join(app.getPath('userData'), 'ublock'),
   say,
   bounds: (key) => { const x = visWins.find((y) => y.key === screenFor(key)); return x && !x.win.isDestroyed() ? x.win.getBounds() : screen.getPrimaryDisplay().bounds; },
@@ -1528,6 +1580,7 @@ function hubBrowser() {
       owner: () => web.home,
       accent: () => appAccent,       // (the host's: it's their start page everyone in the hub sees)
       cursor: ssCursor,
+      clip: (who, text) => { if (who !== chat.myId()) toSs({ t: 'send', to: who, m: { t: 'clip', text: String(text).slice(0, 20000) } }); },       // a member's Copy in the page's right-click menu: to their clipboard (onSsDc)
       // Enter that the page didn't take (web.js "Enter"): the chat box of whoever pressed it, the host's here, a member's on their PC
       chatOk: (who) => { const h = chat && chat.info().hubs.find((x) => x.id === hubWebId); return !!(h && h.channels.length) && (who !== chat.myId() || h.status === 'connected'); },
       chat: (who, from) => {
@@ -1733,12 +1786,15 @@ function onSsDc(m) {       // from the host, over the data channel (the screen w
     const c = String(m.c || '');
     if (/^[a-z-]{1,24}$/.test(c)) { ssCurSeen.add(c); toScreen({ type: 'web-cursor', c }); }
   } else if (m.t === 'note') say(String(m.text || '').slice(0, 200));
-  else if (m.t === 'chat') {       // our Enter wasn't for the page (web.js "Enter"): the chat box, over the stream
+  else if (m.t === 'clip') {       // we picked Copy in the page's right-click menu (web.js menuPick): only just after a click of ours, so a host can't fill our clipboard by itself
+    if (typeof m.text === 'string' && m.text && Date.now() - ssClickAt < 5000) { ssClickAt = 0; clipboard.writeText(m.text.slice(0, 20000)); say('Copied'); }
+  } else if (m.t === 'chat') {       // our Enter wasn't for the page (web.js "Enter"): the chat box, over the stream
     const x = visWins.find((y) => y.key === screenFor(surfKey));
     if (x && !x.win.isDestroyed()) x.win.webContents.send('cmd', { type: 'chat-quick' });
   }
 }
 const ssCurSeen = new Set();       // (the pointers the host has sent: tests read it)
+let ssClickAt = 0;       // when we last clicked on another hub's Surf stream (a Copy from its host is taken only just after one)
 function surfView() {
   const m = surfMode(), h = surfHub();
   const hubBits = h ? { hub: true, hubId: h.id, hubName: h.name || 'Hub', mine: m === 'hub' } : {};
@@ -1835,6 +1891,7 @@ function bjShow(v, mode) {
   bjLast = v ? { v, mode, hub, at: Date.now() } : null;
   bjSend({ v, mode, hub });
   if (was && v) { const s = bjSounds(was, v); if (s.length) { sfxPlay(s); if (SHOT_DIR) bjHeard.push(...s); } }
+  if (was && v) { const n = bjTokens(was, v); if (n > 0) tokenWon('blackjack', n); }
 }
 const bjHeard = [];       // (tests: every sound the table asked for)
 // The table's sounds (renderer/sfx.js), from what changed between two views of it: cards coming out, bets going down, your
@@ -1966,13 +2023,13 @@ function bjFromHub(hub, m) {
 // The screens get { type: 'game', g, v, mode, hub }, { ptrs }, { ink: { rev, from, list } } and { note }.
 const GAME_FAST = process.env.DRIFT_BJ_FAST ? { roulette: { bet: 8000, spin: 1200, done: 1500, out: 3000 }, poker: { turn: 6000, think: [150, 300], street: 250, show: 1500, fold: 800, out: 3000, start: 300 },
   sketch: { start: 500, choose: 4000, draw: 25000, reveal: 1500, over: 2000 }, pachinko: { stop: [400, 700, 1000], reach: 1800, show: 400, feverIn: 600, round: 3000, between: 400, out: 3000 },
-  crane: { move: 6000, idle: 8000 } } : undefined;       // tests: rounds in seconds
-const GAME_INK_KEEP = { pachinko: 45, crane: 45 };       // (a drawing is kept whole; the balls' (and the claw's) frames only for a second and a half)
+  crane: { move: 6000, idle: 8000 }, pusher: { reload: 300, tokenWait: 500 } } : undefined;       // tests: rounds in seconds
+const GAME_INK_KEEP = { pachinko: 45, crane: 45, pusher: 45 };       // (a drawing is kept whole; the balls' (and the claw's) frames only for a second and a half)
 const gm = Object.fromEntries(Object.keys(GAME_RULES).map((g) => [g, { local: null, timer: null, sent: -1, at: '', last: null, standing: false, screens: new Set(), ink: { rev: -1, list: [], n: 0 } }]));       // at: '' (not at the table), 'local', 'alone' (a game that needs a hub, without one), or the hub's id
 // The ink (a drawing, or the balls) as it comes: `from` is the number of its first piece, n how many there have been
 function gmInkTake(g, rev, from, list) {
   const x = gm[g];
-  if (rev !== x.ink.rev || from === 0) x.ink = { rev, list: list.slice(), n: from + list.length };
+  if (rev !== x.ink.rev || from === 0 || (GAME_INK_KEEP[g] && from > x.ink.n)) x.ink = { rev, list: list.slice(), n: from + list.length };       // (frames, Pachinko's or the crane's, that skip ahead: only the newest matter)
   else if (from <= x.ink.n) { const fresh = list.slice(x.ink.n - from); x.ink.list.push(...fresh); x.ink.n += fresh.length; if (!fresh.length) return false; }
   else return false;       // (out of step: the next new sheet puts it right)
   const keep = GAME_INK_KEEP[g];
@@ -1999,15 +2056,33 @@ function gmShow(g, v, mode) {
   x.last = v ? { v, mode, hub, at: Date.now() } : null;
   gmSend(g, { v, mode, hub });
   if (was && v) { const s = (GM_SOUNDS[g] || (() => []))(was, v); if (s.length) { sfxPlay(s); if (SHOT_DIR) gmHeard.push(...s); } }
-  if (was && v) { const n = (GM_TOKENS[g] || (() => 0))(was, v, mode); if (n > 0) tokenWon(g, n); }
+  if (was && v) { const n = (GM_TOKENS[g] || (() => 0))(was, v, mode); if (n > 0) tokenWon(g, n, (GM_HOLD[g] || (() => 0))(was, v)); }
+  gmLoops(g, v);
 }
 // Scene tokens (docs/plans/scene-slots.md), from what changed between two views of a table, the same views alone and at a hub
 // (so a token won at a friend's hub is yours, kept here): one for each grand prize the crane machine's claw wins on a try of
 // yours (counted by try, so one rolling in after the try's over still counts, and once), and one for each Pachinko fever
 // round filled (all its balls in the gate before time's up) while you've a seat at the machine: everyone there gets one; and
 // one for winning a game of Sketch & Guess at a hub (the top score, ties all win, more than nothing; never against the
-// practice bots).
+// practice bots). And from 1.14.0 (docs/plans/token-grind.md §1.2), the card tables' best moments: Blackjack a natural of
+// an ace and a jack of one suit, or 21 from five cards or more that wins (bjTokens); Roulette a straight-up number hit with
+// the most allowed on it; Hold'em a showdown won with four of a kind or better, or with a full house against two or more
+// others. The new games each count their own (their views' `tokens`, only ever going up: docs/plans/new-games-contract.md).
+const tableTokens = (a, b) => Math.max(0, (+b.tokens || 0) - (+a.tokens || 0));
 const GM_TOKENS = {
+  roulette(a, b) {
+    const me = Array.isArray(b.seats) && b.you >= 0 ? b.seats[b.you] : null;
+    if (!me || a.phase === 'done' || b.phase !== 'done' || !Number.isInteger(b.number)) return 0;
+    return (me.bets || []).some(([k, amt]) => k === String(b.number) && amt >= (b.spot || 1000)) ? 1 : 0;
+  },
+  poker(a, b) {
+    if (a.phase === 'showdown' || b.phase !== 'showdown' || !Array.isArray(b.seats)) return 0;
+    const me = b.you >= 0 ? b.seats[b.you] : null;
+    if (!me || !(me.net > 0) || !me.best) return 0;
+    const shown = b.seats.filter((s) => s && s.best).length;
+    return /^(Four of a kind|Straight flush|Royal flush)$/.test(me.best) || (me.best === 'Full house' && shown >= 3) ? 1 : 0;
+  },
+  pusher: tableTokens, stacker: tableTokens, scratch: tableTokens, derby: tableTokens, mines: tableTokens,
   sketch(a, b, mode) {
     if (mode !== 'hub' || a.phase === 'over' || b.phase !== 'over' || !Array.isArray(b.standings) || !Array.isArray(b.players)) return 0;
     const me = b.players[b.you], st = b.standings.filter((s) => s && !/-bot$/.test(String(s.id)));
@@ -2027,9 +2102,43 @@ const GM_TOKENS = {
     return m && !m.left && Number.isFinite(a.filled) && Number.isFinite(b.filled) ? Math.max(0, b.filled - a.filled) : 0;
   },
 };
-function tokenWon(g, n) {
+// The stats (state.stats): a token from a game, and a minute at each game that a screen showed this past minute
+function statCount(kind, g, n = 1) {
+  const o = state.stats[kind] || (state.stats[kind] = {});
+  if (!/^[a-z]{2,12}$/.test(g)) return;
+  o[g] = Math.min(1e7, (o[g] || 0) + n);
+}
+setInterval(() => {
+  let any = false;
+  if (bjScreens.size) { statCount('minutes', 'blackjack'); any = true; }
+  for (const [g, x] of Object.entries(gm)) if (x.screens.size && x.at && x.at !== 'alone') { statCount('minutes', g); any = true; }
+  if (any) saveSoon();
+}, 60000);
+// Blackjack's (on its own plumbing: bjShow): each of your hands settled since the last view, a suited ace and jack that's a
+// blackjack, or a winning 21 of five cards or more
+function bjTokens(a, b) {
+  const me = Array.isArray(b.seats) && b.you >= 0 ? b.seats[b.you] : null, was = Array.isArray(a.seats) && a.you >= 0 ? a.seats[a.you] : null;
+  if (!me || !Array.isArray(me.hands)) return 0;
+  let n = 0;
+  me.hands.forEach((h, i) => {
+    const o = was && a.round === b.round && Array.isArray(was.hands) ? was.hands[i] : null;
+    if (!h || !h.result || (o && o.result)) return;
+    const c = h.cards || [];
+    const suitedAJ = h.result === 'blackjack' && c.length === 2 && c[0][1] === c[1][1] && [c[0][0], c[1][0]].sort().join('') === 'AJ';
+    const five = h.result === 'win' && c.length >= 5 && h.n === 21;
+    if (suitedAJ || five) n++;
+  });
+  return n;
+}
+function tokenWon(g, n, hold = 0) {       // (hold: ms to keep the news back, while the table is still showing how it came out)
   state.tokens = Math.min(999, state.tokens + n);
+  statCount('tokens', g, n);
   saveNow(); pushState();
+  if (hold > 0) { setTimeout(() => tokenTell(g, n), hold); return; }
+  tokenTell(g, n);
+}
+function tokenTell(g, n) {
+  if (g === 'blackjack') { bjNote(n > 1 ? `You won ${n} scene tokens! Spend them at Scene Slots.` : 'A perfect hand: you won a scene token! Spend it at Scene Slots.'); sfxPlay(['slToken']); if (SHOT_DIR) gmHeard.push('slToken'); return; }
   gmNote(g, n > 1 ? `You won ${n} scene tokens! Spend them at Scene Slots.` : 'You won a scene token! Spend it at Scene Slots to unlock a scene.');
   sfxPlay(['slToken']);
   if (SHOT_DIR) gmHeard.push('slToken');
@@ -2041,7 +2150,7 @@ function slotsSpin(sender, n) {
   const reply = (m) => { if (sender && !sender.isDestroyed()) sender.send('cmd', { type: 'slots', ...m }); };
   const left = lockedScenes();
   if (!left.length) return reply({ error: 'Every scene is unlocked already' });
-  if (state.tokens < 1) return reply({ error: 'You need a scene token: win the crane\'s grand prize, fill a Pachinko fever round, or win a game of Sketch & Guess' });
+  if (state.tokens < 1) return reply({ error: 'You need a scene token: every game in the Games room can win you one' });
   n = 1;       // (one pull, one scene: pulls of ten were taken out, asked for)
   const pool = [...left], won = [];
   for (let i = 0; i < n; i++) won.push(pool.splice(crypto.randomInt(pool.length), 1)[0]);
@@ -2051,7 +2160,97 @@ function slotsSpin(sender, n) {
 }
 // Each table's sounds, from what changed between two views of it (the Blackjack table's cards and chips, and a few of their
 // own: the ball going round and dropping, a win on the wheel, a check's knock, a fold). Two at most, the one that matters first.
+// Cat Derby's photo-finish close-up (renderer/derby.js CU: 1.4 s in slow motion, then the photo held 1.3 s): how your race came
+// out (its sounds, a token's note) waits for it, so nothing gives the photo away.
+const DY_CLOSEUP = 2700;
+const GM_HOLD = { derby: (a, b) => (a.phase === 'racing' && b.phase === 'done' && b.photo ? DY_CLOSEUP : 0) };
+// Loops (renderer/sfx.js LOOPS): music under a moment that lasts, from the view as it is now, not from a change: { name: { lvl, in } }.
+// in: seconds from now till it starts (the race's music waits for the gates to open on the screen: RACE.gate + lag in).
+const GM_LOOPS = {
+  derby(v) {
+    if (v.phase !== 'racing' || !v.track) return {};
+    return { dyRun: { lvl: v.stretch ? 2 : 1, in: Math.max(0, ((+v.gate || 0) + (+v.lag || 0) - (+v.msIn || 0)) / 1000) } };
+  },
+};
+const gmLoopWant = {};       // game -> the loops its view wants
+let gmLoopSent = '';
+function gmLoops(g, v) {
+  gmLoopWant[g] = v ? (GM_LOOPS[g] || (() => ({})))(v) : {};
+  sfxLoops(Object.assign({}, ...Object.values(gmLoopWant)));
+}
+function sfxLoops(want) {       // the whole set of loops that should be playing now, to the audio window when it changes
+  const on = state.sfx.table !== false && !state.mixer.sfxMute;
+  const vol = on ? mixGain().master * state.sfx.volume * state.sfx.volume : 0;
+  const loops = vol > 0 ? want : {};
+  const key = JSON.stringify([Object.entries(loops).map(([n, o]) => [n, o.lvl]), Math.round(vol * 100)]);
+  if (key === gmLoopSent || !audioWin || audioWin.isDestroyed()) return;
+  gmLoopSent = key;
+  audioWin.webContents.send('cmd', { type: 'sfxLoop', loops, vol });
+  if (SHOT_DIR) sfxSent.push(...Object.keys(loops).map((n) => 'loop:' + n));
+}
 const GM_SOUNDS = {
+  pusher(a, b) {       // the machine everyone shares: your coin going in, what it pushed over (a gold chip: bigger), the prize box coming in, lost, or won (yours, or someone's)
+    const out = [], ta = a.token || {}, tb = b.token || {}, ma = a.you >= 0 && a.seats ? a.seats[a.you] : null, mb = b.you >= 0 && b.seats ? b.seats[b.you] : null;
+    if ((tb.won || 0) > (ta.won || 0)) out.push((+b.tokens || 0) > (+a.tokens || 0) ? 'cpToken' : 'cpTokenOther');
+    if ((tb.lost || 0) > (ta.lost || 0)) out.push('cpTokenLost');
+    if ((tb.placed || 0) > (ta.placed || 0)) out.push('cpTokenIn');
+    if (ma && mb && ma.id === mb.id) { const w = mb.won - ma.won; if (w >= ((b.pays || {}).gold || 500)) out.push('cpGold'); else if (w > 0) out.push('cpPay'); if (mb.dropped > ma.dropped) out.push('cpDrop'); }
+    return out.slice(0, 2);
+  },
+  derby(a, b) {       // the race everyone's watching: they're off, the home stretch, the line (a photo finish), and how your bets came out
+    const out = [], me = Array.isArray(b.seats) && b.you >= 0 ? b.seats[b.you] : null;
+    if ((+b.tokens || 0) > (+a.tokens || 0)) out.push('dyToken');
+    if (a.phase === 'betting' && b.phase === 'racing') out.push('dyOff');
+    if (b.phase === 'racing' && !a.stretch && b.stretch) out.push('dyStretch');
+    if (a.phase === 'racing' && b.phase === 'done') {
+      if (me && me.played && !out.includes('dyToken')) { if (me.net > 0) out.push('dyWin'); else if (me.net < 0) out.push('dyLose'); }
+      if (b.photo) {       // the close-up first (its own held breath and shutter), and how it came out once the screen says
+        const later = out.splice(0);
+        if (later.length) setTimeout(() => { sfxPlay(later); if (SHOT_DIR) gmHeard.push(...later); }, DY_CLOSEUP);
+        return [b.dead ? 'dyDead' : 'dyPhoto'];
+      }
+      out.unshift('dyLine');
+    }
+    return out.slice(0, 2);
+  },
+  stacker(a, b) {       // your own tower: a go starting, each row landing (a clean one, or with a piece cut off), a miss, the line, playing on, cashing out, the top
+    const g = (v) => (v && Array.isArray(v.seats) && v.you >= 0 && v.seats[v.you] ? v.seats[v.you].go : null), x = g(a), y = g(b);
+    if (!y) return [];
+    if (!x || x.n !== y.n) return ['stStart'];
+    if (x.state !== 'over' && y.state === 'over') return [y.end === 'top' ? 'stTop' : y.end === 'cash' ? 'stCash' : y.end === 'miss' ? 'stMiss' : 'stCash'].filter(() => y.end !== 'quit');
+    if (x.state === 'play' && y.state === 'choose') return ['stLine'];
+    if (x.state === 'choose' && y.state === 'play') return ['stOn'];
+    if ((y.stack || []).length > (x.stack || []).length) return [y.cut && (!x.cut || x.cut.seq !== y.cut.seq) ? 'stCut' : 'stDrop'];
+    return [];
+  },
+  scratch(a, b) {       // your own card: bought, each panel (a pair showing: a little lift), how it came out; someone else's win, softly
+    const out = [], c = (v) => (v && Array.isArray(v.seats) && v.you >= 0 && v.seats[v.you] ? v.seats[v.you].card : null), x = c(a), y = c(b);
+    if (y) {
+      const same = x && x.n === y.n;
+      if (!same && y.left === 9) out.push('scBuy');
+      else if (same && !x.done && y.done) out.push(y.token ? 'scToken' : y.prize >= 2500 ? 'scBig' : y.prize > 0 ? 'scWin' : 'scLose');
+      else if (same && !y.done && y.left < x.left) {
+        const n = {}; for (const s of y.cells) if (s) n[s] = (n[s] || 0) + 1;
+        const m = {}; for (const s of x.cells) if (s) m[s] = (m[s] || 0) + 1;
+        out.push(Object.keys(n).some((s) => n[s] >= 2 && !(m[s] >= 2)) ? 'scPair' : 'scReveal');
+      }
+    }
+    const f0 = (a.feed || [])[0], f1 = (b.feed || [])[0], mine = b.you >= 0 && b.seats[b.you] ? b.seats[b.you].id : '';
+    if (f1 && f1.id !== mine && (!f0 || f0.id !== f1.id || f0.sym !== f1.sym || f1.ago + 1000 < f0.ago)) out.push('scOther');       // (a new first row: someone else's, or theirs again, newer)
+    return out.slice(0, 2);
+  },
+  mines(a, b) {       // your own grid: a new one, each gem (brighter once it's worth five times the stake), a mine, cashing out (bigger past ten times), and the token's rung reached
+    const out = [], g = (v) => (v && Array.isArray(v.seats) && v.you >= 0 && v.seats[v.you] ? v.seats[v.you].game : null), x = g(a), y = g(b);
+    if ((+b.tokens || 0) > (+a.tokens || 0)) out.push('mnToken');
+    if (y) {
+      const same = x && x.n === y.n;
+      if (!same && y.state === 'play') out.push('mnStart');
+      if (same && x.state === 'play' && y.state === 'boom') out.push('mnBoom');
+      else if (same && x.state === 'play' && (y.state === 'cashed' || y.state === 'clear')) out.push(y.mult >= 10 ? 'mnBig' : 'mnCash');
+      else if (same && y.state === 'play' && y.picked.length > x.picked.length) out.push(y.mult >= 5 ? 'mnGemHi' : 'mnGem');
+    }
+    return out.slice(0, 2);
+  },
   roulette(a, b) {
     const out = [], me = b.you >= 0 ? b.seats[b.you] : null, was = a.you >= 0 ? a.seats[a.you] : null;
     if (b.phase === 'spinning' && a.phase !== 'spinning') out.push('rlSpin');
@@ -2435,16 +2634,48 @@ const SFX_NAMES = new Set(['join', 'leave', 'peerJoin', 'peerLeave', 'mute', 'un
   'skStart', 'skRound', 'skPick', 'skTurn', 'skRight', 'skOther', 'skClose', 'skHint', 'skTick', 'skTick1', 'skEnd', 'skAll', 'skWin', 'skApplause', 'skLose',       // (Sketch & Guess's)
   'paLaunch', 'paPin', 'paBounce', 'paStart', 'paTulip', 'paCatch', 'paSpin', 'paReach', 'paMiss', 'paFever', 'paGate', 'paPay',       // (Pachinko's: GM_SOUNDS, paBallSounds)
   'crCoin', 'crDrop', 'crGrab', 'crSlip', 'crWin', 'crGrand', 'crMiss',       // (the crane machine's: GM_SOUNDS)
-  'slToken', 'slCoin', 'slLever', 'slReels', 'slTense', 'slReelStop', 'slThud', 'slR', 'slSR', 'slSSR', 'slWhoosh', 'slShine', 'slPower']);       // (Scene Slots' summon, and a token won: tokenWon)
+  'mnStart', 'mnGem', 'mnGemHi', 'mnBoom', 'mnCash', 'mnBig', 'mnToken',       // (Mines': GM_SOUNDS; the other 1.14.0 games' with theirs)
+  'scBuy', 'scReveal', 'scPair', 'scWin', 'scBig', 'scToken', 'scLose', 'scOther',       // (Scratch Cards')
+  'stStart', 'stDrop', 'stCut', 'stMiss', 'stLine', 'stOn', 'stCash', 'stTop',       // (Stacker's)
+  'dyOff', 'dyStretch', 'dyLine', 'dyPhoto', 'dyDead', 'dyWin', 'dyLose', 'dyToken', 'dyRun',       // (Cat Derby's; its race music dyRun is a loop, GM_LOOPS: as a name, only tried in Settings)
+  'cpDrop', 'cpPay', 'cpGold', 'cpTokenIn', 'cpTokenLost', 'cpToken', 'cpTokenOther',       // (the coin pusher's)
+  'slToken', 'slCoin', 'slLever', 'slReels', 'slTense', 'slReelStop', 'slThud', 'slR', 'slSR', 'slSSR', 'slWhoosh', 'slShine', 'slPower',
+  'brIn', 'brHold', 'brOut', 'brRest']);       // (the breathing guide's: breathSchedule)       // (Scene Slots' summon, and a token won: tokenWon)
 let sfxWas = null, sfxJoinedAt = 0;
 function sfxPlay(names, preview = false) {
-  // the game tables' sounds have their own switch (Sounds → Game table sounds): hub sounds off needn't hush the cards
-  const on = names.every((n) => /^(bj|rl|pk|sk|pa|cr|sl)[A-Z]/.test(String(n))) ? state.sfx.table !== false : state.sfx.on;
+  // the game tables' sounds have their own switch (Scenes → Sound → Game sounds): hub sounds off needn't hush the cards
+  // the breathing guide's tones belong to it (its own switch, breathSchedule) and sit with the ambient music, at its volume
+  const breath = names.every((n) => /^br[A-Z]/.test(String(n)));
+  const on = breath || (names.every((n) => /^(bj|rl|pk|sk|pa|cr|sl|cp|st|sc|dy|mn)[A-Z]/.test(String(n))) ? state.sfx.table !== false : state.sfx.on);
   if ((!on && !preview) || !audioWin || audioWin.isDestroyed()) return;
-  const vol = mixGain().master * state.sfx.volume * state.sfx.volume;       // (squared, like the mixer's sliders: the slider feels even)
+  const vol = breath ? (state.mixer.ambientMute ? 0 : mixGain().master * state.music.volume)
+    : state.mixer.sfxMute ? 0 : mixGain().master * state.sfx.volume * state.sfx.volume;       // (squared, like the mixer's sliders: the slider feels even)
   if (vol > 0) { audioWin.webContents.send('cmd', { type: 'sfx', names, vol }); if (SHOT_DIR) sfxSent.push(...names); }
 }
 const sfxSent = [];       // (tests: every sound that went to the audio window)
+// The breathing guide's clock: a timer to each step's start (in, hold, out, rest; a step of 0 seconds is skipped), for its tone,
+// and the end of a timed session, which always comes at the end of a whole breath.
+let breathTimer = null;
+const BREATH_TONES = ['brIn', 'brHold', 'brOut', 'brRest'];
+function breathSchedule() {
+  clearTimeout(breathTimer); breathTimer = null;
+  if (!state.breathing || !state.breathAt) return;
+  const ph = breathPhases(), T = ph.reduce((a, b) => a + b, 0) * 1000, starts = [];
+  for (let i = 0, at = 0; i < 4; at += ph[i] * 1000, i++) if (ph[i] > 0) starts.push([at, i]);
+  const mins = state.breathOpts.mins, end = mins ? state.breathAt + Math.ceil((mins * 60000) / T) * T : 0;
+  const step = (i) => {
+    if (i !== undefined) {
+      if (end && Date.now() >= end - 200) { patch({ breathing: false }); say('Breathing session done'); return; }
+      if (state.breathOpts.tones) sfxPlay([BREATH_TONES[i]]);
+    }
+    const now = Date.now(), base = state.breathAt + Math.floor((now - state.breathAt) / T) * T;
+    let nx = starts.map(([o, j]) => [base + o, j]).find(([at]) => at > now + 30);
+    if (!nx) nx = [base + T + starts[0][0], starts[0][1]];
+    breathTimer = setTimeout(() => step(nx[1]), Math.max(0, nx[0] - Date.now()));
+  };
+  if (state.breathOpts.tones && Date.now() - state.breathAt < 500) sfxPlay(['brIn']);       // (the first breath, just begun)
+  step();
+}
 function sfxSnap() {
   const I = chat.info(), me = chat.myId(), act = activeHub(), h = I.hubs.find((x) => x.id === act && x.status === 'connected');
   const inVoice = !!(h && !state.voice.deaf && h.room && h.room.in), mine = I.bc && I.bc.mine, p = p2p.info();
@@ -2848,14 +3079,20 @@ const CHAT_OPS = {
   dropChannel: (hub, ch) => chat.dropChannel(String(hub), +ch),
   invite: async (hub) => { const r = await chat.invite(String(hub)); if (r.code) clipboard.writeText(r.code); return r; },
   withdrawInvites: (hub) => chat.withdrawInvites(String(hub)),
+  // the hub's look, which its host picks (hub.js 'look'): name, banner (a data: URL, or '' to take it away), look { style, accent, tagline }
+  setLook: (hub, o) => { o = o && typeof o === 'object' ? o : {}; return chat.setLook(String(hub), { name: o.name !== undefined ? String(o.name).slice(0, 60) : undefined, banner: o.banner !== undefined ? String(o.banner || '').slice(0, 200000) : undefined, look: o.look && typeof o.look === 'object' ? o.look : undefined }); },
+  banner: (hub) => chat.banner(String(hub)),
+  // one of Drift's own banners (renderer/banners), as SVG text: the page draws it from a data: URL, which leaves its canvas readable
+  bannerArt: (id) => { id = String(id || ''); if (!/^[a-z]{1,24}$/.test(id)) return { error: 'No such banner.' }; try { return { svg: fs.readFileSync(path.join(__dirname, 'renderer', 'banners', id + '.svg'), 'utf8') }; } catch { return { error: 'No such banner.' }; } },
   removeMember: (hub, member) => chat.removeMember(String(hub), String(member || '')),
   mediaVote: (hub, id, yes) => chat.mediaVote(String(hub || ''), String(id || ''), !!yes),       // a vote to change what's on
   mediaCancel: (hub, id) => chat.mediaCancel(String(hub || ''), String(id || '')),
   block: (member, on) => chat.block(String(member || ''), !!on),
-  paste: () => clipboard.readText().slice(0, 400),
+  paste: async () => (await clipText()).slice(0, 400),
   setAvatar: (data) => chat.setAvatar(String(data || '').slice(0, 20000)),
   avatar: (hub, member, av) => chat.avatar(String(hub), String(member || ''), String(av || '')),
   mic: (on) => chat.setMic(!!on),
+  flair: (o) => { o = o && typeof o === 'object' ? o : {}; return chat.setFlair({ accent: o.accent !== undefined ? String(o.accent || '') : undefined, status: o.status !== undefined ? String(o.status || '').slice(0, 200) : undefined }); },       // your colour and a line about you, for friends' hub bars
   where: (at) => chat.setWhere(String(at || '')),       // the screen this window shows, for friends' hub bars (each window says so when it changes; the last one wins)
   // the hub open in the Hub tab: your active hub, unless one is pinned. A different active hub starts out of its voice room
   voiceHub: (hub) => { const was = activeHub(); voiceSel = String(hub || ''); if (activeHub() !== was) leaveVoice(); syncVoice(); return {}; },
@@ -3519,8 +3756,8 @@ ipcMain.handle('chat', async (_e, op, ...args) => {
 // ---- the voice room ---------------------------------------------------------------------------------
 // Online in a hub, with it as your active hub (the one open in the Hub tab, or the one you pinned), you can be in its voice
 // room (docs/plans/broadcast.md §1). You start out of it (deaf), at every start and whenever the active hub changes or you
-// come back online in it: Join voice puts you in, listening. The room lives in its own hidden window (renderer/voice.html), made
-// while you listen and closed when you stop. It never opens the microphone until you press Talk. chat.js signs what
+// come back online in it: Join voice puts you in, listening and talking (Mute closes the microphone). The room lives in its own
+// hidden window (renderer/voice.html), made while you listen and closed when you stop. It opens the microphone only while Talk is on. chat.js signs what
 // this PC sends and checks what arrives before the window sees it; this only carries messages between the two, keeps
 // the light in the tray, and watches the hold-to-talk key. voiceLive is what the panels draw: the room's hub, the
 // microphone, who is speaking, each connection.
@@ -3602,6 +3839,7 @@ function applyVoice(q) {
   const was = state.voice;
   const v = state.voice = cleanVoice({ ...was, ...q, volumes: { ...was.volumes, ...(q.volumes && typeof q.volumes === 'object' ? q.volumes : {}) } });
   if (v.deaf) v.talk = false;       // not listening: not talking either
+  else if (was.deaf && !('talk' in q)) v.talk = true;       // Join voice opens your microphone too (Mute closes it)
   if (v.talk !== was.talk) toVoice({ t: 'talk', on: v.talk });
   if (v.ptt !== was.ptt) toVoice({ t: 'ptt', on: v.ptt });
   if (JSON.stringify([v.mic, v.out, v.ns]) !== JSON.stringify([was.mic, was.out, was.ns])) toVoice({ t: 'devices', ...voiceDevices() });       // an open microphone reopens with them
@@ -3800,6 +4038,10 @@ function applySideEffects(prev) {
       }, Math.max(0, state.sleepAt - Date.now() - 9000));
     }
   }
+  // breathing guide: a session starts from a first breath in when it's turned on or its rhythm changes; its tones and its end are timed here
+  if (!state.breathing) state.breathAt = 0;
+  else if (!state.breathAt || (prev && (!prev.breathing || String(breathPhases(prev)) !== String(breathPhases())))) state.breathAt = Date.now();
+  if (!prev || prev.breathAt !== state.breathAt || prev.breathOpts.mins !== state.breathOpts.mins) breathSchedule();
   // monitors on/off
   if (prev && (prev.windowed !== state.windowed || (!state.windowed && JSON.stringify(prev.displaysOff) !== JSON.stringify(state.displaysOff)))) rebuildSoon();       // (and full screen on every monitor, or one window)
 }
@@ -3808,15 +4050,15 @@ const SCENES = ['aurora', 'nebula', 'silk', 'water', 'stars', 'lava', 'ridges', 
   'sierpinski', 'sorting', 'life', 'maze', 'julia', 'hilbert', 'voronoi',
   'polyhedra', 'globe', 'tunnel', 'cubes', 'lattice', 'menger',
   'quasi', 'hyperbolic', 'apollonian', 'phyllotaxis', 'rose', 'chladni',
-  'lake', 'pines', 'dunes', 'seaside', 'meadow', 'canyon', 'blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'slots'];
+  'lake', 'pines', 'dunes', 'seaside', 'meadow', 'canyon', 'rain', 'storm', 'snow', 'fog', 'blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'slots'];
 // The Games room's scenes (docs/plans/blackjack.md §1): picked from their tile only. Neither the automatic changes nor Next /
 // Previous land on one, and an automatic change never takes you away from one (you may be in the middle of a hand).
-const GAMES = ['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'slots'];
+const GAMES = ['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'slots'];
 // Locked scenes (docs/plans/scene-slots.md): of the scenes that aren't games, only the first in each of the picker's sections
 // is open to begin with. The rest are unlocked one at a time, at random, by spending a scene token at Scene Slots (slotsSpin);
 // a token comes with the crane machine's grand prize or a Pachinko fever round filled (tokenWon). Test runs open them all
 // (they visit scenes freely), unless one asks for the locks (DRIFT_LOCKS).
-const FREE_SCENES = ['aurora', 'lake', 'sierpinski', 'polyhedra', 'quasi'];
+const FREE_SCENES = ['aurora', 'lake', 'rain', 'sierpinski', 'polyhedra', 'quasi'];
 const LOCKS_OFF = !!SHOT_DIR && !process.env.DRIFT_LOCKS;
 const sceneOpen = (id) => id === 'video' || GAMES.includes(id) || FREE_SCENES.includes(id) || LOCKS_OFF || state.unlocked.includes(id);
 const lockedScenes = () => SCENES.filter((id) => !sceneOpen(id));
@@ -3913,6 +4155,10 @@ function patch(p) {
     else if (k === 'surfMirror') state.surfMirror = !!p[k];
     else if (k === 'windowed') state.windowed = !!p[k];
     else if (k === 'winBounds') { /* main.js keeps it (winWatch) */ }
+    else if (k === 'clockOpts') state.clockOpts = cleanClock({ ...state.clockOpts, ...(p[k] && typeof p[k] === 'object' ? p[k] : {}) });
+    else if (k === 'breathOpts') state.breathOpts = cleanBreath({ ...state.breathOpts, ...(p[k] && typeof p[k] === 'object' ? p[k] : {}) });
+    else if (k === 'breathAt') { /* main.js keeps it (applySideEffects) */ }
+    else if (k === 'keys') state.keys = cleanKeys(p[k]);       // (the whole set: app.js sends every changed one)
     else if (k === 'surfGpu') state.surfGpu = !!p[k];
     else if (k === 'surfTheme') { if (['glass', 'tint', 'graphite', 'day', 'aurora', 'min'].includes(p[k])) state.surfTheme = p[k]; }
     else if (k === 'surfFit') { if (['own', 'exact', 'widest', 'sharpest'].includes(p[k]) || /^d\d+$/.test(p[k])) state.surfFit = p[k]; }
@@ -4058,7 +4304,7 @@ ipcMain.handle('init', (e) => initFor(e.sender));
 const libKind = (k) => (k === 'audio' || k === 'media' ? k : 'video');
 ipcMain.handle('list-dir', (_e, dir, kind) => listDir(dir, libKind(kind)));
 ipcMain.handle('search-lib', (_e, kind, root, q) => searchLib(libKind(kind), root, q));
-ipcMain.on('patch', (_e, p) => { p = { ...(p || {}) }; delete p.tokens; delete p.unlocked; patch(p); });       // (scene tokens and what's unlocked are main's to change: tokenWon, slotsSpin)
+ipcMain.on('patch', (_e, p) => { p = { ...(p || {}) }; delete p.tokens; delete p.unlocked; delete p.stats; patch(p); });       // (scene tokens, what's unlocked and the stats are main's to change: tokenWon, slotsSpin, statCount)
 ipcMain.on('levels', (_e, l) => broadcast('levels', l, false));
 ipcMain.on('now', (_e, n) => { nowPlaying = n; broadcast('now', n, false); p2p.sync(); syncLive(); });       // friends listening see the title too
 ipcMain.handle('read-file', async (_e, p) => {
@@ -4200,10 +4446,19 @@ ipcMain.on('cmd', async (e, c) => {
       break;
     case 'surf': {       // the browser: the Surf tab and the bar along the top of a page
       const k = (visWins.find((x) => x.win.webContents === e.sender) || {}).key, d = c.do, mode = surfMode();
+      if (SURF_OWN.includes(d)) {       // this PC's own Surf only
+        if (mode !== 'own') { if (d !== 'suggest' && d !== 'find') say('That\'s in your own Surf, not on the hub\'s Surf stream.'); break; }
+        if (d === 'suggest') { e.sender.send('cmd', { type: 'web-suggest', q: String(c.text || '').slice(0, 300), list: web.suggest(String(c.text || '').slice(0, 300)) }); break; }
+        surfBack();
+        const r = web.act({ do: d, text: c.text, dir: c.dir, stop: !!c.stop, id: c.id, op: c.op }, web.info().open ? web.info().key : k);
+        if (r && r.error) say(r.error);
+        break;
+      }
       if (mode === 'hub') {       // the hub's Surf stream, on this PC
         if (d === 'hide' || d === 'quit') { surfShown = false; if (hubWeb) hubWeb.hide(); ptrClear(); }
         else if (d === 'show' || d === 'move' || d === 'new' && !(hubWeb && hubWeb.running())) hubShow(d === 'move' || !surfShown ? k : surfKey);       // (a first "new tab" just starts it, on its start page)
         else if (d === 'view') { if (k && hubWeb) hubWeb.viewer(e.sender, !!c.on); }       // this window starts or stops drawing it
+        else if (d === 'pick') { if (hubWeb) hubWeb.pick().then((r) => { if (r.error) say(r.error); }); }       // the element picker (web.js pick): the host's own, not in SURF
         else if (SURF.includes(d)) { if (!surfShown) hubShow(k); const r = hubWeb ? hubWeb.act(c) : {}; if (r.error) say(r.error); }
         pushState();
         break;
@@ -4227,6 +4482,7 @@ ipcMain.on('cmd', async (e, c) => {
       else if (d === 'show' || d === 'move') web.show(d === 'move' || !was ? k : '');       // show: bring it back where it was; move: onto the screen that asked
       else if (d === 'quit') web.close();
       else if (d === 'outside') web.outside();       // open the page in the PC's own browser
+      else if (d === 'pick') web.pick().then((r) => { if (r.error) say(r.error); });       // uBlock Origin's element picker, in the tab in front (web.js pick)
       else if (d === 'view') { if (k) web.viewer(e.sender, !!c.on); }       // this window starts or stops drawing the offscreen page
       else if (SURF.includes(d)) { const r = web.act(c, was ? web.info().key : k); if (r.error) say(r.error); }       // (the bar on a monitor mirroring the page steers it where it is)
       // Mirror: the browser put up (the Surf tab, or a link with no page open) shows on every monitor. Turning that off from the
@@ -4294,13 +4550,20 @@ ipcMain.on('cmd', async (e, c) => {
         if (c.e.k === 'down') say('Cursor sharing is off: turn it on in the hub bar to use the page');
         break;
       }
-      if (surfMode() === 'stream') ssOut({ t: 'in', e: c.e });       // over another hub's Surf stream: to its host
+      if (surfMode() === 'stream') { if (c.e.k === 'down') ssClickAt = Date.now(); ssOut({ t: 'in', e: c.e }); }       // over another hub's Surf stream: to its host
       else if (surfMode() === 'hub') { if (hubWeb && visWins.some((x) => x.win.webContents === e.sender)) hubWeb.input(c.e, true, chat.myId(), e.sender); }       // over the hub's own, on this PC
       else if (visWins.some((x) => x.win.webContents === e.sender && (x.key !== web.info().key ? state.surfMirror : web.info().gpu))) web.input(c.e, true);       // (the Surf monitor's own, when the page is drawn offscreen)
       break;
     case 'share-join': { mediaPrivate = ''; joinedCode = mediaTried = String(c.code || ''); const r = await p2p.join(c.code, shareName()); if (!r.ok) say(r.error); break; }
+    case 'edit': if (['undo', 'redo', 'cut', 'copy', 'paste', 'delete', 'selectAll'].includes(c.op)) e.sender[c.op](); break;       // a right-click menu's Cut, Copy, Paste… on the window's focused box (renderer/menu.js)
+    case 'clip': if (typeof c.text === 'string' && c.text) clipboard.writeText(c.text.slice(0, 20000)); break;       // a right-click menu's Copy link, Copy text, Copy path…
+    case 'show-file': {       // a right-click menu's Show in folder: only a file or folder of the library (Media's folders)
+      const p = typeof c.path === 'string' ? c.path : '';
+      if (p && (inLib('video', p) || inLib('audio', p))) shell.showItemInFolder(path.resolve(p));
+      break;
+    }
     case 'share-copy': if (p2p.info().code && !p2p.info().settling) { clipboard.writeText(p2p.info().code); say('Invite code copied — send it to your friend'); } break;
-    case 'share-paste': e.sender.send('cmd', { type: 'share-code', code: clipboard.readText().trim().slice(0, 300) }); break;
+    case 'share-paste': e.sender.send('cmd', { type: 'share-code', code: (await clipText()).trim().slice(0, 300) }); break;
     case 'xc-started': if (c.ms > 0) xcLead = Math.round(Math.max(1500, Math.min(7000, Math.max(c.ms * 1.25 + 300, xcLead * 0.8)))); break;      // how long a stream took to show its first picture
     case 'share-ready': if (remote) p2p.ready(!!c.ok, remote.file || ''); break;       // this PC has (or hasn't) loaded enough to play
     case 'hdr': {       // a window saying whether its screen is showing HDR right now
@@ -4672,7 +4935,7 @@ async function runShots() {
       patch({ mode: 'span', scene: 'aurora' }); await wait(4000); fresh();
       // the panel: Scenes
       await noSelf();
-      await panelOn('scenes');
+      await panelOn('scenes'); await pageRun(wc, () => window.driftScView('pick', 'abstract'));
       for (let t = 0; t < 60000; t += 2500) {       // (each tile's picture waits for its scene's shader to be built)
         await wait(2500); await keep('scenes');
         if (await pageRun(wc, () => [...document.querySelectorAll('.tile[data-id]')].every((e) => e.style.backgroundImage))) break;
@@ -4970,6 +5233,7 @@ async function runShots() {
     const wc = visWins[0].win.webContents;
     patch({ scene: 'polyhedra', palette: 'sunset' });
     wc.send('cmd', { type: 'show-panel', tab: 'scenes' }); await wait(1500);
+    await pageRun(wc, () => window.driftScView('look'));       // (the colours are in the Scenes tab's Colour & motion view)
     await pageJs(wc, "document.querySelector('.sw.cus').click()"); await wait(600);
     log.push('custom seeded: ' + state.palette + ' ' + JSON.stringify(state.customColors));
     await pageJs(wc, "(() => { const el = document.querySelector('#customRow input[data-i=\"2\"]'); el.value = '#ff2d95'; el.dispatchEvent(new Event('input', { bubbles: true })); })()"); await wait(600);
@@ -5376,7 +5640,7 @@ async function runShots() {
   }
   if (process.env.DRIFT_TESTVOICE) {     // a hub's voice room with three copies of Drift on one PC (DRIFT_USERDATA apart): =host, =guest or =third. DRIFT_TESTCODE = a file
     // for the invite, DRIFT_TESTVOICE_OUT = a folder where each writes what it saw (<role>.json). The host's Drift runs the hub, so DRIFT_HUB_TAMPER
-    // goes to the host. Opening the hub doesn't put you in voice: each presses Join voice in the hub bar, then Unmute (a test tone, not a microphone).
+    // goes to the host. Opening the hub doesn't put you in voice: each joins voice with the microphone closed, then presses Unmute in the hub bar (a test tone, not a microphone).
     const role = process.env.DRIFT_TESTVOICE, codeFile = process.env.DRIFT_TESTCODE, outDir = process.env.DRIFT_TESTVOICE_OUT;
     const name = { host: 'Hosty', guest: 'Guesty', third: 'Third' }[role] || role;
     const wc = visWins[0].win.webContents, js = (c) => pageJs(wc, c);
@@ -5400,10 +5664,12 @@ async function runShots() {
     vlog('everyone is in the hub ' + await until(() => everyone() >= 3, 60000));
     await wait(2000);
     res0.notInVoiceAtFirst = !chat.info().call && !voiceLive && state.voice.deaf;
-    const barFaces = () => pageRun(wc, () => [...document.querySelectorAll('#callBar .cbFace')].map((f) => ({ cls: f.className, title: f.title })));       // the hub bar's people (chat.js personFace)
+    const barFaces = () => pageRun(wc, () => [...document.querySelectorAll('#callBar .cbFace')].map((f) => ({ cls: f.className, title: f.getAttribute('aria-label') || '' })));       // the hub bar's people (chat.js personFace: what their card says, in words)
     res0.facesBefore = await barFaces();
     vlog('not in voice before Join voice ' + res0.notInVoiceAtFirst);
-    vlog('press Join voice ' + await barBtn('Join voice'));
+    // The Join voice button opens the microphone too; join with it closed instead (as after pressing Mute), so the
+    // listen-only checks below (nothing sent, no microphone opened before Unmute) still have a phase to look at.
+    vlog('join voice, microphone closed ' + (patch({ voice: { deaf: false, talk: false } }), !state.voice.deaf));
     vlog('in the voice room ' + await until(() => !!chat.info().call && !!voiceLive, 30000));
     // Settled: all three listening, and every connection either verified, refused, or given up on.
     const settled = () => {
@@ -5413,6 +5679,27 @@ async function runShots() {
     };
     vlog('settled, listening ' + await until(settled, 60000));
     await wait(1500);
+    // The hub bar's person card and speech bubbles (chat.js drawCard, bubble): Third puts up a line about themselves and sits down
+    // at Blackjack; the other two see a bubble beside Third's face, and Third's card (pointed at) has the line and the table.
+    if (role === 'third') {
+      chat.setFlair({ status: 'Up for a hand of cards' }); chat.setWhere('blackjack');
+      await wait(5000); chat.setWhere('scenes');
+    } else {
+      const thirdOf = () => (hubNow() || { members: [] }).members.find((m) => m.name === 'Third');
+      await until(() => { const t = thirdOf(); return !!t && t.at === 'blackjack' && !!t.flair && t.flair.status === 'Up for a hand of cards'; }, 10000);
+      await wait(600);
+      res0.bubble = await pageRun(wc, () => [...document.querySelectorAll('#cbBubbles .cbBubble')].map((b) => b.textContent));
+      res0.card = await pageRun(wc, (id) => {
+        const f = document.querySelector(`#callBar .cbFace[data-member="${id}"]`);
+        if (!f) return null;
+        f.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+        const c = document.getElementById('cbCard'), out = { on: !!c && c.classList.contains('on'), text: c ? c.innerText.replace(/\n+/g, ' | ') : '', menu: typeof f.driftMenu === 'function' ? f.driftMenu().filter((i) => i && i.label).map((i) => i.label) : [] };
+        document.getElementById('callBar').dispatchEvent(new PointerEvent('pointerleave'));
+        out.offAfter = !c.classList.contains('on');
+        return out;
+      }, (thirdOf() || {}).id || '');
+      vlog('bubble ' + JSON.stringify(res0.bubble) + ' card ' + JSON.stringify(res0.card));
+    }
     const before = await vtest();       // connected, but nobody has pressed Talk: no microphone was ever opened
     const res = { ...res0, role, name, me: chat.myId(), before, lightBefore: voiceLive && voiceLive.mic, trayBefore: !!micTray, barBefore: await js("document.querySelector('#callBar').innerText.replace(/\\n+/g, ' | ')") };
     vlog('press Unmute ' + await barBtn('Unmute'));
@@ -5893,6 +6180,7 @@ async function runShots() {
     // Blackjack, Roulette and Hold'em are dealt here and played with real moves; Sketch & Guess needs people, so its table is
     // played in this process with made-up players and a lighthouse drawn on it, and the screen is shown that table.
     const dir = process.env.DRIFT_GAMEPICS;
+    const push0 = log.push.bind(log); log.push = (...a) => { for (const x of a) console.log('[gamepics] ' + x); return push0(...a); };       // (each step as it goes, to scripts/game-pics.js)
     const until = async (f, ms = 30000) => { for (let t = 0; t < ms; t += 250) { if (await f()) return true; await wait(250); } return !!(await f()); };
     const still = () => Promise.all(visWins.map((v) => pageRun(v.win.webContents, () => {       // (hidden windows: no animations, no pointer)
       if (document.querySelector('#gpStill')) return;
@@ -5900,16 +6188,30 @@ async function runShots() {
       s.textContent = '*,*::before,*::after{animation:none!important;transition:none!important}.ptr.self{display:none!important}';
       document.head.append(s); document.querySelector('#panel').classList.remove('show', 'open');
     }).catch(() => {})));
+    // Each table in every built-in palette (<id>.<palette>.jpg): the tables take the palette through steps a picture can't be
+    // turned by afterwards (the felt worked out in HSL, oklab mixes, the boards' own canvases), so the picker shows the one
+    // for the palette that's on, Cycle fading between two (app.js paintGames). The game held still meanwhile.
+    const PALS = (() => {       // (renderer/shaders.js's PALETTES, in order: its names read off the page's source)
+      const src = fs.readFileSync(path.join(__dirname, 'renderer', 'shaders.js'), 'utf8'), block = src.slice(src.indexOf('window.PALETTES'), src.indexOf('};', src.indexOf('window.PALETTES')));
+      return [...block.matchAll(/^\s+(\w+):\s*\{\s*name:/gm)].map((m) => m[1]);
+    })();
+    log.push('gamepics palettes: ' + PALS.join(' '));
     const pic = async (id, keys) => {
-      await still(); await wait(1200);
+      await still();
+      if (id === 'blackjack') clearInterval(bjLocalTimer); else if (gm[id]) clearInterval(gm[id].timer);       // (the table held as it is, the same hand in every palette: its clock stopped. Each table's is only started with it)
       const v = visWins.find((x) => keys.has(x.key) && !x.win.isDestroyed()) || visWins[0];
-      await Promise.race([v.win.webContents.capturePage(), wait(5000)]); await wait(800);       // (a hidden window's first picture can be an old frame)
-      let img = await Promise.race([v.win.webContents.capturePage(), wait(5000)]);
-      if (!img || img.isEmpty()) { log.push(`gamepics: ${id}: no picture`); return; }
-      const { width: w, height: h } = img.getSize(), cw = Math.min(w, Math.round(h * 16 / 9)), ch = Math.round(cw * 9 / 16);       // (a 16:9 tile)
-      img = img.crop({ x: Math.round((w - cw) / 2), y: Math.round((h - ch) / 2), width: cw, height: ch }).resize({ width: 640, quality: 'best' });
-      fs.writeFileSync(path.join(dir, id + '.jpg'), img.toJPEG(84));
-      log.push(`gamepics: ${id}: ${w}x${h}`);
+      for (const p of PALS) {
+        patch({ palette: p }); await wait(1200);
+        await Promise.race([v.win.webContents.capturePage(), wait(5000)]); await wait(500);       // (a hidden window's first picture can be an old frame)
+        let img = await Promise.race([v.win.webContents.capturePage(), wait(5000)]);
+        if (!img || img.isEmpty()) { log.push(`gamepics: ${id} ${p}: no picture`); continue; }
+        const { width: w, height: h } = img.getSize(), cw = Math.min(w, Math.round(h * 16 / 9)), ch = Math.round(cw * 9 / 16);       // (a 16:9 tile)
+        img = img.crop({ x: Math.round((w - cw) / 2), y: Math.round((h - ch) / 2), width: cw, height: ch }).resize({ width: 640, quality: 'best' });
+        fs.writeFileSync(path.join(dir, `${id}.${p}.jpg`), img.toJPEG(84));
+        if (p === PALS[0]) log.push(`gamepics: ${id}: ${w}x${h}`);
+      }
+      try { fs.unlinkSync(path.join(dir, id + '.jpg')); } catch { /* none: the one-palette picture from before */ }
+      patch({ palette: PALS[0] }); await wait(600);
     };
     const G = (g) => (gm[g].last ? gm[g].last.v : null);
     const move = (g, m) => gmMove({ g, op: 'move', m });
@@ -6001,6 +6303,48 @@ async function runShots() {
         const w = visWins.find((x) => gm.crane.screens.has(x.key)), img = w && await Promise.race([w.win.webContents.capturePage(), wait(5000)]);
         if (img && !img.isEmpty()) fs.writeFileSync(path.join(dir, 'crane-full.png'), img.toPNG());
       }
+      // 1.14.0's games, each mid-play: coins on the pusher's shelf, a tower partway up, a card half scratched, a race under
+      // way, a grid with gems turned
+      const mine = (g) => { const v = G(g); return v && v.you >= 0 ? v.seats[v.you] : null; };
+      localWallet.set(BJ_ME, { chips: 50000, outUntil: 0 });
+      patch({ scene: 'pusher' });
+      log.push('gamepics pusher: ' + await until(() => gm.pusher.at === 'local' && !!mine('pusher'), 15000));
+      for (let k = 0; k < 8; k++) { move('pusher', { do: 'drop', amount: (k % 4) * 60 + 80 }); await wait(900); }
+      await wait(1200);
+      await pic('pusher', gm.pusher.screens);
+      patch({ scene: 'stacker' });
+      log.push('gamepics stacker: ' + await until(() => gm.stacker.at === 'local' && !!mine('stacker'), 15000));
+      move('stacker', { do: 'play' });
+      for (let k = 0; k < 7 && mine('stacker').go && mine('stacker').go.state === 'play'; k++) {
+        await until(() => { const r = mine('stacker').go.row; return !!r; }, 3000); await wait(500 + (k * 137) % 400);
+        const go = mine('stacker').go; move('stacker', { do: 'drop', key: String(go.row.n) });
+        await wait(400);
+      }
+      if (!mine('stacker').go || mine('stacker').go.state !== 'play') { move('stacker', { do: 'play' }); await wait(1200); }       // (missed early: a fresh go, still a tower on the screen)
+      await pic('stacker', gm.stacker.screens);
+      patch({ scene: 'scratch' });
+      log.push('gamepics scratch: ' + await until(() => gm.scratch.at === 'local' && !!mine('scratch'), 15000));
+      move('scratch', { do: 'buy' }); await wait(400);
+      for (const k of [0, 2, 4, 6, 7]) { move('scratch', { do: 'reveal', key: String(k) }); await wait(120); }
+      await wait(800);
+      await pic('scratch', gm.scratch.screens);
+      patch({ scene: 'derby' });
+      log.push('gamepics derby: ' + await until(() => gm.derby.at === 'local' && !!mine('derby'), 15000));
+      for (const [key, amount] of [['w0', 100], ['p2', 50], ['w3', 25]]) move('derby', { do: 'bet', key, amount });
+      move('derby', { do: 'race' });
+      log.push('gamepics derby running: ' + await until(() => { const v = G('derby'); return !!v && v.phase === 'racing' && v.msIn > 11000; }, 30000));
+      await pic('derby', gm.derby.screens);
+      patch({ scene: 'mines' });
+      log.push('gamepics mines: ' + await until(() => gm.mines.at === 'local' && !!mine('mines'), 15000));
+      for (let tries = 0; tries < 12; tries++) {       // (a grid with four gems turned and no mine yet: dealt again until one is)
+        move('mines', { do: 'start', amount: 100, key: '3' }); await wait(200);
+        for (const k of [6, 8, 12, 16]) { if (mine('mines').game.state !== 'play') break; move('mines', { do: 'pick', key: String(k) }); await wait(150); }
+        if (mine('mines').game.state === 'play' && mine('mines').game.picked.length === 4) break;
+        if (mine('mines').game.state === 'play') move('mines', { do: 'cash' });
+        await wait(300);
+      }
+      await wait(800);
+      await pic('mines', gm.mines.screens);
       // Scene Slots: a scene just won, the reels stopped on it and its card up (the screen's told what it won, as main.js's
       // slotsSpin would: here every scene is open, so there's nothing to win for real)
       patch({ scene: 'slots' });
@@ -6008,14 +6352,7 @@ async function runShots() {
       let slw = null;
       log.push('gamepics scene slots: ' + await until(async () => !!(slw = await slWin()), 10000));
       if (slw) {
-        await pageRun(slw.win.webContents, () => window.driftThumbs()).catch(() => {});
-        await until(() => pageRun(slw.win.webContents, () => [...document.querySelectorAll('#tiles .tile:not(.game)')].every((t) => !!t.style.backgroundImage)).catch(() => false), 30000);       // (the scenes' pictures drawn)
-        // kept as Scene Slots' reel pictures (renderer/scenes/<id>.jpg), drawn in Aurora's colours (a new settings folder's
-        // palette): app.js turns them round the colour wheel to whatever palette's on
-        const pics = await pageRun(slw.win.webContents, () => Object.fromEntries([...document.querySelectorAll('#tiles .tile:not(.game)')].map((t) => [t.dataset.id, (t.style.backgroundImage.match(/data:image\/jpeg;base64,([^")]+)/) || [])[1] || ''])));
-        const scenesDir = path.join(__dirname, 'renderer', 'scenes'); fs.mkdirSync(scenesDir, { recursive: true });
-        let kept = 0; for (const [id, b64] of Object.entries(pics || {})) if (b64 && /^[a-z]+$/.test(id)) { fs.writeFileSync(path.join(scenesDir, id + '.jpg'), Buffer.from(b64, 'base64')); kept++; }
-        log.push(`gamepics scene pictures kept: ${kept} (palette ${state.palette})`);
+        await until(() => pageRun(slw.win.webContents, () => !document.querySelector('#slTable .slPic.none')).catch(() => false), 10000);       // (the reels' pictures in: renderer/scene-pics.js)
         const shoot = async (name) => { const img = await Promise.race([slw.win.webContents.capturePage(), wait(5000)]); if (img && !img.isEmpty()) fs.writeFileSync(path.join(dir, name), img.toPNG()); };
         if (process.env.DRIFT_GAMEPICS_EXTRA) { await wait(1500); await shoot('slots-idle.png'); await wait(800); await shoot('slots-idle.png'); }       // (the machine at rest; twice: a hidden window's first picture can be old)
         slw.win.webContents.send('cmd', { type: 'slots', won: ['apollonian'], left: 20 });
@@ -6283,7 +6620,7 @@ async function runShots() {
     const saved = () => { try { return JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch { return {}; } };
     try {
       need('the locks are on in this test', !LOCKS_OFF);
-      tl(`a new wallet: 500 chips and a scene token (${state.wallet.chips}, ${state.tokens})`, state.wallet.chips === 500 && state.tokens === 1);
+      tl(`a new wallet: 1,000 chips and a scene token (${state.wallet.chips}, ${state.tokens})`, state.wallet.chips === 1000 && state.tokens === 1);
       state.tokens = 0;       // (the rest starts from none)
       const plain = SCENES.filter((id) => !GAMES.includes(id)), locked0 = lockedScenes();
       tl(`only the first in each section is open (${plain.length - locked0.length} of ${plain.length})`, locked0.length === plain.length - FREE_SCENES.length && FREE_SCENES.every(sceneOpen) && GAMES.every(sceneOpen));
@@ -6355,6 +6692,69 @@ async function runShots() {
       const had = state.unlocked.length;
       slotsSpin(sw, 10);
       tl('asked for ten, it unlocks one, for one token', state.unlocked.length === had + 1 && state.tokens === 9);
+      // 1.14.0 (docs/plans/token-grind.md): the card tables' token hands, from made-up views
+      const Rl = GM_TOKENS.roulette, rv = (phase, bets, number) => ({ phase, number, spot: 1000, you: 0, seats: [{ id: 'a', bets }] });
+      tl('roulette: a number hit with the most on it, a token', Rl(rv('spinning', [['17', 1000]], null), rv('done', [['17', 1000]], 17)) === 1);
+      tl('...with less on it, or another number, or red: none', Rl(rv('spinning', [['17', 500]], null), rv('done', [['17', 500]], 17)) === 0 && Rl(rv('spinning', [['18', 1000]], null), rv('done', [['18', 1000]], 17)) === 0 && Rl(rv('spinning', [['red', 1000]], null), rv('done', [['red', 1000]], 17)) === 0);
+      const Pk = GM_TOKENS.poker, pv = (phase, best, net, others) => ({ phase, you: 0, seats: [{ id: 'a', best, net }, ...others.map((b) => ({ id: 'x' + b, best: b, net: 0 }))] });
+      tl('hold\'em: four of a kind wins, a token', Pk(pv('river', '', 0, []), pv('showdown', 'Four of a kind', 300, ['Pair'])) === 1);
+      tl('...a full house against two, a token; against one, or lost, none', Pk(pv('river', '', 0, []), pv('showdown', 'Full house', 300, ['Pair', 'Flush'])) === 1
+        && Pk(pv('river', '', 0, []), pv('showdown', 'Full house', 300, ['Pair'])) === 0 && Pk(pv('river', '', 0, []), pv('showdown', 'Four of a kind', -300, ['Straight flush'])) === 0);
+      const bv = (round, hands) => ({ round, you: 0, seats: [{ id: 'a', hands }] }), h = (cards, result) => ({ cards, result, n: 21 });
+      tl('blackjack: a suited ace and jack, a token, once', bjTokens(bv(4, [h(['As', 'Js'], '')]), bv(4, [h(['As', 'Js'], 'blackjack')])) === 1 && bjTokens(bv(4, [h(['As', 'Js'], 'blackjack')]), bv(4, [h(['As', 'Js'], 'blackjack')])) === 0);
+      tl('...a winning five-card 21, a token; an ace and a jack of two suits, none', bjTokens(bv(4, [h(['2s', '3h', '4d', '5c', '7s'], '')]), bv(4, [h(['2s', '3h', '4d', '5c', '7s'], 'win')])) === 1 && bjTokens(bv(4, [h(['As', 'Jh'], '')]), bv(4, [h(['As', 'Jh'], 'blackjack')])) === 0);
+      tl('the new games: a rise in their own count, a token each', GM_TOKENS.mines({ tokens: 2 }, { tokens: 3 }) === 1 && GM_TOKENS.derby({ tokens: 3 }, { tokens: 3 }) === 0 && GM_TOKENS.scratch({}, { tokens: 1 }) === 1);
+      // the new tables, each up on the screen and played here alone, with the one wallet
+      state.wallet = { chips: 20000, outUntil: 0 }; localWallet.set(BJ_ME, state.wallet);
+      const V = (g) => (gm[g].last ? gm[g].last.v : null), me = (g) => { const v = V(g); return v && v.you >= 0 ? v.seats[v.you] : null; };
+      const mv = (g, m) => gmMove({ g, op: 'move', m });
+      const upOn = (id) => until(async () => {       // (on whichever screen shows it, as Scene Slots above)
+        for (const x of visWins) if (!x.win.isDestroyed() && await pageRun(x.win.webContents, (sel) => { const e = document.querySelector(sel); return !!e && e.classList.contains('on') && e.children.length > 0; }, id).catch(() => false)) return true;
+        return false;
+      }, 8000);
+      for (const [g, id] of [['mines', '#mnTable'], ['scratch', '#scTable'], ['stacker', '#stTable'], ['derby', '#dyTable'], ['pusher', '#cpTable']]) {
+        if (!GAME_RULES[g]) continue;       // (a game not built in this copy)
+        patch({ scene: g });
+        tl(`${g}: played here, seated with the wallet's chips`, await until(() => gm[g].at === 'local' && !!me(g) && me(g).chips === localWallet.peek(BJ_ME).chips, 8000), [gm[g].at, me(g) && me(g).chips, localWallet.peek(BJ_ME).chips]);
+        tl(`${g}: up on the screen`, await upOn(id));
+      }
+      if (GAME_RULES.mines) {
+        patch({ scene: 'mines' }); await until(() => !!me('mines'), 5000);
+        const c0 = me('mines').chips;
+        mv('mines', { do: 'start', amount: 100, key: '3' });
+        tl('mines: a grid of three mines started, 100 staked', await until(() => me('mines').game && me('mines').game.state === 'play' && me('mines').chips === c0 - 100, 3000));
+        for (let k = 0; k < 25 && me('mines').game.state === 'play'; k++) { mv('mines', { do: 'pick', key: String(k) }); await wait(30); }
+        tl('...picked through to a mine or a clear grid, the mines shown then', ['boom', 'clear'].includes(me('mines').game.state) && Array.isArray(me('mines').game.mines));
+      }
+      if (GAME_RULES.scratch) {
+        patch({ scene: 'scratch' }); await until(() => !!me('scratch'), 5000);
+        const c0 = me('scratch').chips;
+        mv('scratch', { do: 'buy' });
+        tl('scratch: a card bought for 250, its panels hidden', await until(() => me('scratch').card && me('scratch').card.left === 9 && me('scratch').card.cells.every((x) => x === null), 3000) && me('scratch').chips === c0 - 250);
+        mv('scratch', { do: 'all' });
+        tl('...scratched all at once, settled, what it paid in the wallet', await until(() => me('scratch').card.done, 3000) && localWallet.peek(BJ_ME).chips === c0 - 250 + (me('scratch').card.prize || 0));
+      }
+      if (GAME_RULES.stacker) {
+        patch({ scene: 'stacker' }); await until(() => !!me('stacker'), 5000);
+        const c0 = me('stacker').chips;
+        mv('stacker', { do: 'play' });
+        tl('stacker: a go for 500, a row moving', await until(() => me('stacker').go && me('stacker').go.state === 'play' && !!me('stacker').go.row, 3000) && me('stacker').chips === c0 - 500);
+      }
+      if (GAME_RULES.derby) {
+        patch({ scene: 'derby' }); await until(() => !!me('derby'), 5000);
+        mv('derby', { do: 'bet', key: 'w0', amount: 50 });
+        tl('derby: a win bet on the first cat', await until(() => me('derby').staked === 50, 3000));
+      }
+      if (GAME_RULES.pusher) {
+        patch({ scene: 'pusher' }); await until(() => !!me('pusher'), 5000);
+        const c0 = me('pusher').chips, d0 = me('pusher').dropped;
+        await wait(800);       // (the dropper ready)
+        mv('pusher', { do: 'drop', amount: 0 });
+        tl('coin pusher: a coin dropped, for its cost', await until(() => me('pusher').dropped === d0 + 1, 3000) && localWallet.peek(BJ_ME).chips <= c0 - V('pusher').cost + (me('pusher').won || 0));
+        tl('...the shelf comes to the screen as frames', gm.pusher.ink.list.length > 0);
+      }
+      const heard2 = (n) => sfxSent.includes(n) || gmHeard.includes(n);
+      tl('their sounds: a grid started, a card bought, a go started', (!GAME_RULES.mines || heard2('mnStart')) && (!GAME_RULES.scratch || heard2('scBuy')) && (!GAME_RULES.stacker || heard2('stStart')), gmHeard.filter((n) => /^(mn|sc|st|dy|cp)/.test(n)));
     } catch (e) {
       if (!/^stopped early/.test(e && e.message)) { tl('failed: ' + (e && e.stack || e), false); abort('crashed'); }
       if (aborted()) res.stopped = fs.readFileSync(abortFile, 'utf8');
@@ -6477,6 +6877,7 @@ async function runShots() {
           layout: { cab: [Math.round(cab.left), Math.round(cab.top), Math.round(cab.width), Math.round(cab.height)], barTop: Math.round(bar.top), w: innerWidth, h: innerHeight } };
       });
       const paHold = (on) => pageRun(tw('pachinko'), (down) => { const b = document.querySelector('#paTable .paHold'); if (!b) return false; b.dispatchEvent(new PointerEvent(down ? 'pointerdown' : 'pointerup', { bubbles: true, button: 0, pointerId: 1 })); return true; }, on);
+      localWallet.set(BJ_ME, { chips: Math.max(2000, localWallet.peek(BJ_ME).chips), outUntil: 0 });       // (not still out from the tables before: the wait after crapping out is 8 s now, and can land here)
       const before = localWallet.peek(BJ_ME).chips;
       scene('pachinko');
       const paUp = await until(() => gm.pachinko.at === 'local' && !!mine('pachinko'), 15000);
@@ -6517,17 +6918,17 @@ async function runShots() {
         return true;
       }, sel, how);
       const B_CRANE = require('./renderer/crane-board.js');
-      localWallet.set(BJ_ME, { chips: 600, outUntil: 0 });
+      localWallet.set(BJ_ME, { chips: 300, outUntil: 0 });
       scene('crane');
       need('the crane machine comes up, played here', await until(() => gm.crane.at === 'local' && !!mine('crane'), 15000));
       let cp = await crPage();
       tl('it shows: the box drawn, just you, at the claw', await until(async () => { cp = await crPage(); return cp.on && cp.mode === 'Just you' && cp.canvas > 300 && cp.names.join() === 'You'; }, 5000), cp);
-      tl('600 chips: no try, and it says why', await until(async () => { cp = await crPage(); return cp.play === false && /A try is 1,000 chips/.test(cp.bar); }, 3000), cp);
+      tl('300 chips: no try, and it says why', await until(async () => { cp = await crPage(); return cp.play === false && /A try is 500 chips/.test(cp.bar); }, 3000), cp);
       log.push('cr: layout ' + JSON.stringify(cp.layout));
       tl('the cabinet fits, the bar under it', cp.layout.cab[1] >= 0 && cp.layout.cab[1] + cp.layout.cab[3] <= cp.layout.barTop && cp.layout.cab[0] >= 0 && cp.layout.cab[0] + cp.layout.cab[2] <= cp.layout.w, cp.layout);
       localWallet.set(BJ_ME, { chips: 20000, outUntil: 0 });
       need('with 20,000 the button is there', await until(async () => (await crPage()).play === true, 3000));
-      need('Play: a try, 1,000 out of the wallet', await crPress('.crPlay', 'click') && await until(() => V('crane').step === 'move' && mine('crane').chips === 19000, 3000));
+      need('Play: a try, 500 out of the wallet', await crPress('.crPlay', 'click') && await until(() => V('crane').step === 'move' && mine('crane').chips === 19500, 3000));
       need('the Drop! button is up', await until(async () => (await crPage()).drops === 1, 2000));
       const crX0 = gm.crane.local._claw().cx;
       await wait(1200);
@@ -6547,7 +6948,7 @@ async function runShots() {
       await wait(300);
       const crLast = V('crane').last[0];
       log.push('cr: try ' + JSON.stringify(crLast));
-      tl(`its prizes paid (${crLast.won}), kept in the wallet and the settings`, mine('crane').chips === 19000 + crLast.won && state.wallet.chips === mine('crane').chips);
+      tl(`its prizes paid (${crLast.won}), kept in the wallet and the settings`, mine('crane').chips === 19500 + crLast.won && state.wallet.chips === mine('crane').chips);
       tl('its sounds: the coin, the claw going down and closing', ['crCoin', 'crDrop', 'crGrab'].every((n) => gmHeard.includes(n)), gmHeard.filter((n) => /^cr/.test(n)));
       // ---- Sketch & Guess, alone: there's no game without people, and it says so ----
       scene('sketch');
@@ -7304,22 +7705,65 @@ async function runShots() {
   }
   if (process.env.DRIFT_PANEL) {
     log.push('spotify: ' + JSON.stringify(publicState().spotify) + ' toolbar: ' + await pageJs(visWins[0].win.webContents, "document.querySelector('#ctxTag').textContent + ' | ' + document.querySelector('#play').dataset.now"));
-    for (const tab of ['scenes', 'media', 'settings']) { visWins[0].win.webContents.send('cmd', { type: 'show-panel', tab }); await wait(tab === 'scenes' || tab === 'media' ? 6000 : 1500); await snap('panel-' + tab);
+    for (const tab of ['scenes', 'media', 'settings']) { visWins[0].win.webContents.send('cmd', { type: 'show-panel', tab }); if (tab === 'scenes') await pageRun(visWins[0].win.webContents, () => window.driftScView('pick', 'abstract')); await wait(tab === 'scenes' || tab === 'media' ? 6000 : 1500); await snap('panel-' + tab);
       if (tab === 'settings') log.push('updates: ' + await pageJs(visWins[0].win.webContents, "JSON.stringify({ shown: getComputedStyle(document.querySelector('#updRow')).display, button: document.querySelector('#updBtn').textContent, note: document.querySelector('#updNote').textContent, auto: document.querySelector('#autoUpdate').checked })"));
-      if (tab === 'scenes') { await pageJs(visWins[0].win.webContents, "document.querySelector('#presets').scrollIntoView({ block: 'center' })"); await wait(1500); log.push('ambient: ' + await pageJs(visWins[0].win.webContents, "JSON.stringify({ top: document.querySelector('#content').scrollTop, presets: [...document.querySelectorAll('.preset')].map((b) => b.textContent + (b.classList.contains('active') ? '*' : '')) })")); await snap('panel-scenes-ambient'); } }
+      if (tab === 'scenes') { await pageRun(visWins[0].win.webContents, () => window.driftScView('sound')); await wait(1500); log.push('ambient: ' + await pageJs(visWins[0].win.webContents, "JSON.stringify({ top: document.querySelector('#content').scrollTop, presets: [...document.querySelectorAll('.preset')].map((b) => b.textContent + (b.classList.contains('active') ? '*' : '')) })")); await snap('panel-scenes-ambient'); } }
     await pageJs(visWins[0].win.webContents, "document.querySelector('.tabs button[data-tab=surf]').click()"); await wait(5000); await snap('panel-surf');       // Surf: the browser opens on Drift's start page
     log.push('surf: ' + JSON.stringify(web.info()));
-    {       // Settings' "Forget Surf's sign-ins and history": it asks, and once that's answered a cookie set in Surf is gone, and so is the browser
-      const ws = session.fromPartition('persist:web'), wc = visWins[0].win.webContents;
-      await ws.cookies.set({ url: 'https://example.com', name: 'drifttest', value: '1', expirationDate: Date.now() / 1000 + 3600 });
-      const before = (await ws.cookies.get({})).length;
-      await pageJs(wc, "document.querySelector('.tabs button[data-tab=settings]').click(); document.querySelector('#content').scrollTop = 1e5"); await wait(800);
-      await pageJs(wc, "document.querySelector('#forgetSurf').click()"); await wait(300);
-      const asked = await pageJs(wc, "document.querySelector('#confirm').classList.contains('on') ? document.querySelector('#confirmTitle').textContent : 'not asked'");
-      log.push('settings dom: ' + await pageJs(wc, "JSON.stringify({ active: document.querySelector('.tabs button.active').dataset.tab, open: document.querySelector('#panel').className, section: (document.querySelector('#content section.active') || {}).dataset, btnVisible: !!document.querySelector('#forgetSurf').offsetParent })"));
-      await snap('forget-ask');
-      await pageJs(wc, "document.querySelector('#confirmYes').click()"); await wait(1500);       // (Drift's own question box: ask() in app.js)
-      log.push(`forget: cookies ${before} -> ${(await ws.cookies.get({})).length}, asked="${asked}", browser open=${web.info().open} tabs=${web.info().tabs.length}`);
+    {       // Settings: "Find a setting" leaves only what matches, and "Surf's settings → Open" takes Surf to drift://settings
+      const wc = visWins[0].win.webContents;
+      await pageRun(wc, () => document.querySelector('.tabs button[data-tab=settings]').click()); await wait(800);
+      const found = async (q) => pageRun(wc, (q) => {
+        const box = document.querySelector('#setFind'); box.value = q; box.dispatchEvent(new Event('input'));
+        const shown = (el) => !el.closest('.findOut') && !el.closest('[hidden]');
+        return { q, cards: [...document.querySelectorAll('section[data-tab=settings] .optCard')].filter(shown).map((c) => c.querySelector('h3').textContent),
+          rows: [...document.querySelectorAll('section[data-tab=settings] .optRow')].filter(shown).map((r) => (r.querySelector('b') || r).textContent.trim()), none: !document.querySelector('#setNone').hidden,
+          panes: [...document.querySelectorAll('.setPane')].filter((p) => getComputedStyle(p).display !== 'none').map((p) => p.dataset.cat),
+          dim: [...document.querySelectorAll('.setNav button.none')].map((b) => b.dataset.cat) };
+      }, q);
+      for (const q of ['clock', 'ads', 'hdr', 'zzqx', '']) log.push('settings find: ' + JSON.stringify(await found(q)));
+      // Customise: a match among the clock's options opens them
+      const opened = await pageRun(wc, () => { const box = document.querySelector('#setFind'); box.value = 'seconds'; box.dispatchEvent(new Event('input'));
+        const m = document.querySelector('#clockMore'); const r = { open: getComputedStyle(m).display !== 'none', clockRow: getComputedStyle(m.previousElementSibling).display !== 'none' };
+        box.value = ''; box.dispatchEvent(new Event('input')); r.closed = getComputedStyle(m).display === 'none'; return r; });
+      log.push('settings customise find: ' + JSON.stringify(opened));
+      // the clock: 24 hours, seconds, top right, no date
+      patch({ clock: true, clockOpts: { hours: '24', secs: true, place: 'tr', date: false, size: 'l' } }); await wait(1200);
+      log.push('settings clock: ' + JSON.stringify(await pageRun(wc, () => { const c = document.querySelector('#clockFace');
+        return { cls: c.className, hm: c.querySelector('.hm').textContent, ap: c.querySelector('.ap').textContent, date: getComputedStyle(c.querySelector('.date')).display, bar: document.querySelector('#barClock').textContent }; })));
+      patch({ clock: false, clockOpts: { hours: 'auto', secs: false, place: 'top', date: true, size: 'm' } });
+      // the breathing guide: a Box session starts on a breath in, its tones go to the audio window once each step
+      const sent0 = sfxSent.length;
+      patch({ breathing: true, breathOpts: { rhythm: 'box', tones: true, mins: 3 } }); const at = state.breathAt; await wait(4600);
+      log.push(`settings breath: at=${at > 0} tones=${JSON.stringify(sfxSent.slice(sent0).filter((n) => /^br/.test(n)))} ` + JSON.stringify(await pageRun(wc, () => ({ cls: document.querySelector('#breath').className, word: document.querySelector('#breath span').textContent, note: document.querySelector('#brNote').textContent }))));
+      patch({ breathing: false, breathOpts: { rhythm: 'relax', tones: false, mins: 0 } });
+      log.push(`settings breath off: at=${state.breathAt} timer=${!!breathTimer}`);
+      // shortcuts: K for the clock, then P taken from Next colour, Backspace for none, and Reset
+      const press = (k) => pageRun(wc, (k) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })), k);
+      const rebind = async (id, k) => { await pageRun(wc, (id) => document.querySelector(`.keyBtn[data-act="${id}"]`).click(), id); await press(k); await wait(300); };
+      await rebind('clock', 'k'); const k1 = JSON.stringify(state.keys);
+      await press('k'); await wait(300); const on1 = state.clock; await press('c'); await wait(300); const on2 = state.clock;
+      await rebind('clock', 'P'); const k2 = JSON.stringify(state.keys);
+      await rebind('subs', 'Backspace'); const k3 = JSON.stringify(state.keys);
+      await rebind('play', 'Tab'); const k4 = JSON.stringify(state.keys);
+      const grid = await pageRun(wc, () => [...document.querySelectorAll('#keyGrid > span')].map((s) => s.textContent).join(' | '));
+      await pageRun(wc, () => document.querySelector('#keysReset').click()); await wait(300);
+      log.push(`settings keys: K=${k1} k toggles clock=${on1} c then=${on2} P=${k2} none=${k3} tab refused=${k4 === k3} reset=${JSON.stringify(state.keys)} grid: ${grid}`);
+      patch({ clock: false });
+      // Settings categories: one pane at a time, from the bar on the left; picking one while finding ends the search
+      const cats = async (cat, q) => pageRun(wc, (cat, q) => {
+        if (q) { const box = document.querySelector('#setFind'); box.value = q; box.dispatchEvent(new Event('input')); }
+        document.querySelector(`.setNav button[data-cat="${cat}"]`).click();
+        const nav = document.querySelector('.setNav').getBoundingClientRect(), panes = document.querySelector('.setPanes').getBoundingClientRect();
+        return { cat, q, find: document.querySelector('#setFind').value, on: document.querySelector('.setNav button.on').dataset.cat,
+          panes: [...document.querySelectorAll('.setPane')].filter((p) => getComputedStyle(p).display !== 'none').map((p) => p.dataset.cat),
+          nav: Math.round(nav.width), pane: Math.round(panes.width), gap: Math.round(panes.left - nav.right), height: Math.round(document.querySelector('.setWrap').getBoundingClientRect().height) };
+      }, cat, q);
+      for (const [c, q] of [['video'], ['keys'], ['surf', 'clock'], ['display']]) log.push('settings category: ' + JSON.stringify(await cats(c, q)));
+      await pageRun(wc, () => document.querySelector('#surfSettings').click()); await wait(3000);
+      const t = (web.info().tabs || []).find((x) => x.page === 'settings') || null;
+      log.push(`surf settings: tab=${t ? 'drift://settings' : 'none'} front=${web.info().url} active tab=${await pageRun(wc, () => document.querySelector('.tabs button.active').dataset.tab)} browser open=${web.info().open}`);
+      await snap('surf-settings');
     }
   }
   if (process.env.DRIFT_TESTBLOCK) {       // the advert blocker (uBlock Origin) in Surf, and the Sec-CH-UA headers beside it. With DRIFT_TESTGPU=1, drawn offscreen; =ytquit quits with YouTube still open
@@ -7362,6 +7806,375 @@ async function runShots() {
       if (process.env.DRIFT_TESTBLOCK === 'ytquit') { tl('quitting with the page open'); fs.writeFileSync(path.join(SHOT_DIR, 'log.txt'), log.join('\n')); quitting = true; app.quit(); return; }
       srv.close(); web.close(); await wait(800); patch({ surfGpu: false }); await wait(800);
     } catch (e) { tl('block test failed: ' + (e && e.stack || e)); web.close(); }
+  }
+  if (process.env.DRIFT_TESTEMBED) {       // Surf drawn offscreen: the mouse and keys reach embeds from other sites (a video player in an <iframe>), and an embed inside one (surf-route.js)
+    const tl = (x) => { log.push(x); console.log('[test] ' + x); };
+    const srvs = [];
+    try {
+      patch({ surfGpu: true }); await wait(300);
+      // the page (127.0.0.1) with a box of its own at the top left and, further in, an embed (localhost) with a text box, room
+      // to scroll, and an embed of its own (127.0.0.2: a third site). Each says what it got, to the page.
+      const serve = (host, body) => new Promise((ok) => { const s = http.createServer((_q, r) => { r.writeHead(200, { 'Content-Type': 'text/html' }); r.end(body()); }); srvs.push(s); s.listen(0, host, () => ok(s.address().port)); });
+      const tell = (to, what) => `${to}.postMessage(${what}, "*")`;
+      const nested = await serve('127.0.0.2', () => `<!DOCTYPE html><body style="margin:0;background:#531"><script>addEventListener("click", () => ${tell('top', '"nested:click"')})</script>`);
+      const embed = await serve('127.0.0.1', () => `<!DOCTYPE html><body style="margin:0;height:3000px;background:#123"><input id="t" style="position:absolute;left:0;top:0;width:300px;height:40px">
+        <iframe src="http://127.0.0.2:${nested}/" style="position:absolute;left:400px;top:100px;width:300px;height:200px;border:0"></iframe>
+        <script>addEventListener("click", () => ${tell('parent', '"embed:click"')}); t.addEventListener("input", () => ${tell('parent', '"embed:value=" + t.value')});
+        addEventListener("scroll", () => ${tell('parent', '"embed:scroll"')}, { once: true })</script>`);
+      // (the page is scrolled 1000px down to the embed first, as a forum thread is to a post's video: the frames are found by
+      // where they are on screen, not on the page)
+      const top = await serve('127.0.0.1', () => `<!DOCTYPE html><body style="margin:0;height:4000px"><div id="own" style="position:fixed;left:0;top:0;width:100px;height:100px;background:#333"></div>
+        <iframe src="http://localhost:${embed}/" style="position:absolute;left:300px;top:1200px;width:800px;height:450px;border:0"></iframe>
+        <script>self.seen = []; addEventListener("message", (e) => seen.push(e.data)); own.addEventListener("click", () => seen.push("top:click"))</script>`);
+      const ws = session.fromPartition('persist:web');
+      const page = () => webContents.getAllWebContents().find((x) => !x.isDestroyed() && x.session === ws && x.getType() !== 'backgroundPage' && x.getURL().includes(`127.0.0.1:${top}`));
+      web.act({ do: 'go', text: `http://127.0.0.1:${top}/` }, visWins[0].key);
+      let p = null;
+      for (let i = 0; i < 100 && !p; i++) { await wait(300); p = page(); }
+      await wait(2000);
+      const procs = p ? new Set(p.mainFrame.framesInSubtree.map((f) => f.osProcessId)).size : 0;
+      tl(`embed page: ${p ? 'up' : 'not found'}, drawn offscreen ${web.info().gpu}, processes for its frames ${procs} (3: each site its own)`);
+      if (p) {
+        const [iw, ih] = await pageRun(p, () => [innerWidth, innerHeight]);
+        await pageRun(p, () => scrollTo(0, 1000)); await wait(300);
+        const at = (x, y) => ({ x: x / iw, y: y / ih });       // as the Surf monitor's picture sends it (web.js input): where on the page, 0..1
+        const click = async (x, y) => { for (const k of ['move', 'down', 'up']) web.input({ k, b: 0, n: 1, ...at(x, y) }, true); await wait(500); };
+        await click(50, 50);                         // the page's own box
+        await click(300 + 150, 200 + 20);            // the embed's text box...
+        for (const key of ['h', 'i']) { web.input({ k: 'key', key, d: true }, true); web.input({ k: 'key', key, d: false }, true); }       // ...typed in
+        await wait(500);
+        await click(300 + 400 + 150, 200 + 100 + 100);       // the embed in the embed
+        web.input({ k: 'wheel', dx: 0, dy: 300, ...at(300 + 100, 200 + 300) }, true); await wait(800);       // the embed scrolled
+        const seen = await pageRun(p, () => self.seen);
+        tl('embed got: ' + JSON.stringify(seen));
+        for (const w of ['top:click', 'embed:click', 'embed:value=hi', 'nested:click', 'embed:scroll']) tl(`embed ${w}: ${seen.includes(w)}`);
+      }
+      web.close(); await wait(800);
+    } catch (e) { tl('embed test failed: ' + (e && e.stack || e)); web.close(); }
+    for (const s of srvs) s.close();
+  }
+  if (process.env.DRIFT_TESTMENU) {       // a Surf page's right-click menu (web.js "the right-click menu", surf-menu.js), drawn offscreen: what's in it for a text box and a link, whose it is, picking from it, Esc
+    const tl = (x) => { log.push(x); console.log('[test] ' + x); };
+    let srv = null;
+    const before = await clipText();       // (put back afterwards: the test copies)
+    try {
+      patch({ surfGpu: true }); await wait(300);
+      srv = http.createServer((_q, r) => {
+        r.writeHead(200, { 'Content-Type': 'text/html' });
+        r.end(`<!DOCTYPE html><title>menu</title><body style="margin:0;height:2000px"><input id="t" style="position:fixed;left:20px;top:20px;width:300px;height:40px">
+          <a id="l" href="/next" style="position:fixed;left:20px;top:100px;font-size:30px">a link</a>`);
+      });
+      await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+      const ws = session.fromPartition('persist:web'), port = srv.address().port;
+      const page = () => webContents.getAllWebContents().find((x) => !x.isDestroyed() && x.session === ws && x.getType() !== 'backgroundPage' && x.getURL().includes(`127.0.0.1:${port}`));
+      web.act({ do: 'go', text: `http://127.0.0.1:${port}/` }, visWins[0].key);
+      let p = null;
+      for (let i = 0; i < 100 && !p; i++) { await wait(300); p = page(); }
+      await wait(1500);
+      tl(`menu page: ${p ? 'up' : 'not found'}, drawn offscreen ${web.info().gpu}`);
+      if (p) {
+        const [iw, ih] = await pageRun(p, () => [innerWidth, innerHeight]);
+        const at = (x, y) => ({ x: x / iw, y: y / ih });
+        const click = async (x, y, b = 0, who) => { for (const k of ['move', 'down', 'up']) web.input({ k, b, n: 1, ...at(x, y) }, !who, who); await wait(500); };
+        const key = (k, m = []) => { web.input({ k: 'key', key: k, d: true, m }, true); web.input({ k: 'key', key: k, d: false, m }, true); };
+        const menu = async () => { for (let i = 0; i < 20; i++) { const m = web.menuNow(); if (m) return m; await wait(100); } return null; };
+        const drawn = () => pageRun(p, () => [...document.body.children].some((e) => e.style.zIndex === '2147483647'));
+        const pickItem = async (items, label) => {       // with the keyboard, as anyone's reaches the page: down to it, then Enter
+          const rows = items.filter((x) => !x.sep && !x.off), n = rows.findIndex((x) => x.label === label);
+          for (let i = 0; i <= n; i++) key('ArrowDown');
+          key('Enter'); await wait(600);
+        };
+        // a text box, typed in and all selected: Cut, Copy and Paste, and Copy puts it on the clipboard
+        await click(100, 40); for (const k of ['h', 'i']) key(k); key('a', ['control']); await wait(300);
+        clipboard.writeText('');
+        await click(100, 40, 2);
+        let m = await menu();
+        const on = (l) => !!m && m.some((x) => x.label === l && !x.off), has = (l) => !!m && m.some((x) => x.label === l);
+        tl('menu box items: ' + JSON.stringify(m && m.map((x) => (x.sep ? '-' : x.label + (x.off ? '(off)' : '')))));
+        tl(`menu box:copy: ${on('Copy') && on('Cut') && has('Paste')}`);
+        tl(`menu box:drawn: ${await drawn()}`);
+        if (m) await pickItem(m, 'Copy');
+        tl(`menu box:copied: ${(await clipText()) === 'hi' && !web.menuNow() && !(await drawn())}`);
+        // ...and Paste, at the end of what's there (the page is never focused offscreen: web.js menuPick focuses it first)
+        key('End'); await wait(200);
+        await click(100, 40, 2);
+        m = await menu();
+        if (m) await pickItem(m, 'Paste');
+        tl(`menu box:pasted: ${(await pageRun(p, () => document.querySelector('#t').value)) === 'hihi'}`);
+        // a link, right-clicked by a friend: theirs, so nothing of this PC's clipboard (no Copy link, no Paste); Esc closes it
+        await click(60, 115, 2, 'friend1');
+        m = await menu();
+        tl('menu link items: ' + JSON.stringify(m && m.map((x) => (x.sep ? '-' : x.label))));
+        tl(`menu link:friend: ${on('Open link in new tab') && !has('Copy link address') && !has('Paste')}`);
+        key('Escape'); await wait(400);
+        tl(`menu link:esc: ${!web.menuNow() && !(await drawn())}`);
+        // ...and picked: the link opens in a new tab behind this one
+        const tabs = web.info().tabs.length;
+        await click(60, 115, 2);
+        m = await menu();
+        if (m) await pickItem(m, 'Open link in new tab');
+        tl(`menu link:newtab: ${web.info().tabs.length === tabs + 1}`);
+      }
+      web.close(); await wait(800);
+    } catch (e) { tl('menu test failed: ' + (e && e.stack || e)); web.close(); }
+    if (srv) srv.close();
+    clipboard.writeText(before);
+  }
+  if (process.env.DRIFT_TESTPANEL) {       // the panel's page eased from one height to the next (panel-motion.js), and a menu growing out of the pointer's corner (menu.js)
+    const tl = (x) => { log.push(x); console.log('[test] panel ' + x); };
+    try {
+      // (a hidden window doesn't run animations on its own: each is stepped to its middle and then finished by hand)
+      const r = await pageRun(visWins[0].win.webContents, async () => {
+        const panel = document.querySelector('#panel'), clip = document.querySelector('#contentClip'), page = document.querySelector('#content');
+        const R = {};
+        const probe = (label) => {
+          const a = clip.getAnimations()[0];
+          if (!a) { R[label] = { none: true, clip: clip.offsetHeight, page: page.offsetHeight }; return; }
+          const kf = a.effect.getKeyframes(), ms = a.effect.getTiming().duration;
+          a.currentTime = ms / 2;
+          R[label] = { from: parseFloat(kf[0].height), to: parseFloat(kf[1].height), ms, mid: clip.getBoundingClientRect().height, shown: getComputedStyle(page).display };
+          a.finish();
+          R[label].after = clip.getBoundingClientRect().height; R[label].page = page.offsetHeight;
+        };
+        panel.classList.remove('open'); panel.classList.add('show'); await 0;
+        for (const a of clip.getAnimations()) a.finish();
+        window.appUI.setTab('settings'); panel.classList.add('open'); await 0;
+        const first = clip.getAnimations()[0], tile = document.querySelector('.tile');       // a tile lit mid-way doesn't start it over (that stuttered)
+        if (tile) { tile.classList.toggle('zzTest'); await 0; tile.classList.toggle('zzTest'); await 0; }
+        R.kept = !!first && clip.getAnimations()[0] === first;
+        probe('open'); await 0;       // (the finished one tidies up before the next change)
+        window.appUI.setTab('hub'); await 0; probe('tab'); await 0;
+        panel.classList.remove('open'); await 0; probe('close');
+        await new Promise((res) => setTimeout(res, 100));
+        R.shutAfter = 'shut' in clip.dataset; R.closedClip = clip.offsetHeight;
+        panel.classList.remove('show'); await 0; panel.classList.add('show', 'open'); await 0;       // coming into view already open: the fade only, no growing as well
+        R.appearEased = clip.getAnimations().length > 0; for (const a of clip.getAnimations()) a.finish();
+        panel.classList.remove('open'); await 0; for (const a of clip.getAnimations()) a.finish();
+        // how tall each page and view is, unbounded and as shown (for choosing the panel's --page-min-h and --page-max-h)
+        panel.classList.add('open'); await 0; for (const a of clip.getAnimations()) a.finish();
+        const sizes = {}, size = (k) => {
+          panel.classList.add('open');       // (picking Broadcast puts the page away)
+          const cs = page.style.cssText; page.style.minHeight = '0'; page.style.maxHeight = 'none';
+          const free = page.offsetHeight; page.style.cssText = cs; sizes[k] = [free, page.offsetHeight];
+        };
+        for (const v of ['pick', 'look', 'sound']) { window.appUI.setTab('scenes'); window.driftScView(v); size('scenes.' + v); }
+        for (const t of ['media', 'hub', 'broadcast']) { window.appUI.setTab(t); size(t); }
+        window.appUI.setTab('settings');
+        for (const b of document.querySelectorAll('.setNav button[data-cat]')) { b.click(); size('settings.' + b.dataset.cat); }
+        for (const a of clip.getAnimations()) a.finish();
+        panel.classList.remove('open'); await 0; for (const a of clip.getAnimations()) a.finish();
+        R.sizes = sizes; R.win = [innerWidth, innerHeight];
+        window.driftMenu.open(innerWidth - 10, innerHeight - 10, [{ label: 'One' }, { label: 'Two' }]);
+        const m = document.querySelector('#driftMenu');
+        R.menu = { anim: getComputedStyle(m).animationName, at: m.style.getPropertyValue('--pop-at'), y: m.style.getPropertyValue('--pop-y') };
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        return R;
+      });
+      tl('measured ' + JSON.stringify(r));
+      const mid = (p) => p && !p.none && p.mid > Math.min(p.from, p.to) + .1 && p.mid < Math.max(p.from, p.to) - .1;       // (half-way through, the curve is most of the way: --ease settles slowly)
+      tl(`check open:eases: ${!!(r.open && r.open.from === 0 && mid(r.open) && Math.abs(r.open.after - r.open.page) < 2)}`);
+      tl(`check open:pace: ${!!(r.open && r.open.ms >= 110 && r.open.ms <= 200 && r.close.ms <= 150)}`);
+      tl(`check tab:eases: ${!!(r.tab && (r.tab.none ? Math.abs(r.tab.clip - r.tab.page) < 2 : mid(r.tab) && Math.abs(r.tab.after - r.tab.page) < 2))}`);
+      tl(`check close:eases: ${!!(r.close && r.close.to === 0 && mid(r.close) && r.close.shown === 'block' && !r.shutAfter && r.closedClip === 0)}`);
+      tl(`check smooth:kept: ${r.kept === true}`);
+      tl(`check appear:fadeonly: ${r.appearEased === false}`);
+      tl(`check menu:corner: ${r.menu.anim === 'popIn' && r.menu.at === 'bottom right' && r.menu.y === '4px'}`);
+    } catch (e) { tl('test failed: ' + (e && e.stack || e)); }
+  }
+  if (process.env.DRIFT_TESTBROWSER) {       // Surf as a browser (web.js, surf-pages.js): history, bookmarks, a download into the list and the bar, Ctrl+F, Surf's own pages, and web pages kept out of them
+    const tl = (x) => { log.push(x); console.log('[test] browser ' + x); };
+    let srv = null;
+    const dlDir = path.join(app.getPath('userData'), 'test-downloads');
+    try {
+      fs.mkdirSync(dlDir, { recursive: true }); app.setPath('downloads', dlDir);       // (never into the real Downloads folder)
+      patch({ surfGpu: true, share: { adblock: false } }); await wait(300);       // (a fresh profile would download uBlock Origin first)
+      const blob = Buffer.alloc(3 * 1024 * 1024, 7);
+      srv = http.createServer((q, r) => {
+        if (q.url === '/file.bin') { r.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': blob.length, 'Content-Disposition': 'attachment; filename="drift-test.bin"' }); r.end(blob); return; }
+        r.writeHead(200, { 'Content-Type': 'text/html' });
+        r.end(q.url === '/two' ? '<!DOCTYPE html><title>Beta page</title><p>needle one, needle two, and a needle three</p>' : '<!DOCTYPE html><title>Alpha page</title><p>hello</p>');
+      });
+      await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+      const base = `http://127.0.0.1:${srv.address().port}`, ws = session.fromPartition('persist:web');
+      const front = () => { const w = web.info(); return webContents.getAllWebContents().find((x) => !x.isDestroyed() && x.session === ws && x.getType() !== 'backgroundPage' && x.getURL() === w.url); };
+      const until = async (f, ms = 15000) => { for (let t = 0; t < ms; t += 200) { if (await f()) return true; await wait(200); } return false; };
+      web.act({ do: 'go', text: base + '/' }, visWins[0].key);
+      if (!(await until(() => web.info().title === 'Alpha page'))) throw new Error('the first page never loaded: ' + JSON.stringify(web.info().url));
+      web.act({ do: 'go', text: base + '/two' });
+      await until(() => web.info().title === 'Beta page');
+      await wait(400);
+      tl(`history:suggest ${JSON.stringify(web.suggest('beta'))}`);
+      tl(`history:kept ${web.suggest('127.0.0.1').length >= 2}`);
+      // bookmarked with Ctrl+D's action, and the star lit
+      web.act({ do: 'bookmark' }); await wait(200);
+      tl(`bookmark:star ${web.info().star === true} suggest-mark ${web.suggest('beta').some((s) => s.mark)}`);
+      // Ctrl+F: three matches
+      web.act({ do: 'find', text: 'needle' });
+      await until(() => (web.info().find || {}).of > 0, 5000);
+      tl(`find:matches ${JSON.stringify(web.info().find)}`);
+      web.act({ do: 'find', text: 'needle', dir: 'next' }); await wait(500);
+      tl(`find:next ${(web.info().find || {}).n === 2}`);
+      web.act({ do: 'find', stop: true }); await wait(200);
+      tl(`find:stopped ${web.info().find === null}`);
+      // a web page can't take itself to Surf's own pages
+      const p2 = front();
+      if (p2) { await pageRun(p2, () => { location.href = 'drift://settings/'; }); await wait(1200); }
+      tl(`guard:web-to-settings blocked ${/^http:/.test(web.info().url)}`);
+      // a download: into the list, the bar's summary, the file in the folder
+      const pop = (web.info().dl || {}).pop || 0;
+      web.act({ do: 'go', text: base + '/file.bin' });
+      const done = await until(() => ((web.info().dl || { list: [] }).list[0] || {}).state === 'completed', 20000);
+      const d = (web.info().dl || { list: [] }).list[0] || {};
+      let size = -1; try { size = fs.statSync(path.join(dlDir, 'drift-test.bin')).size; } catch { /* not there */ }
+      tl(`download:done ${done} name=${d.name} size-ok ${size === blob.length} popped ${(web.info().dl || {}).pop > pop} unseen ${(web.info().dl || {}).done > 0}`);
+      web.act({ do: 'dl', id: d.id, op: 'seen' });
+      tl(`download:seen ${(web.info().dl || {}).done === 0}`);
+      // Surf's own pages, typed and from the shortcuts, with what they show
+      const pageText = async (name) => {
+        await until(() => web.info().url === `drift://${name}/` && !!front());
+        await wait(1500);
+        const pg = front();
+        return pg ? pageRun(pg, () => document.querySelector('main').innerText.replace(/\s+/g, ' ')) : '';
+      };
+      web.act({ do: 'downloads' });
+      tl(`page:downloads ${(await pageText('downloads')).includes('drift-test.bin')}`);
+      web.act({ do: 'history' });
+      const ht = await pageText('history');
+      tl(`page:history ${ht.includes('Beta page') && ht.includes('Alpha page')}`);
+      web.act({ do: 'go', text: 'drift://bookmarks' });
+      tl(`page:bookmarks typed ${(await pageText('bookmarks')).includes('Beta page')}`);
+      web.act({ do: 'settings' });
+      const st = await pageText('settings');
+      tl(`page:settings ${st.includes('Search engine') && st.includes('Clear browsing data')}`);
+      const sp = front();
+      if (sp) {
+        await pageRun(sp, () => { const s = document.querySelector('#search'); s.value = 'duckduckgo'; s.dispatchEvent(new Event('change')); });
+        await wait(800);
+      }
+      tl(`settings:engine ${web.searchFor('cats').startsWith('https://duckduckgo.com/')} engine=${web.info().engine}`);
+      // Look and monitors: Drift's own settings for Surf, kept in Drift's state (Drift's Settings no longer has them)
+      const was = state.surfTheme;
+      if (sp) { await pageRun(sp, () => { const s = document.querySelector('#surfTheme'); s.value = 'day'; s.dispatchEvent(new Event('change')); }); await wait(800); }
+      tl(`settings:look ${st.includes('Look and monitors') && state.surfTheme === 'day'} theme=${state.surfTheme}`);
+      patch({ surfTheme: was });
+      const tabsNow = web.info().tabs.length;
+      web.act({ do: 'downloads' }); await wait(500);       // (its tab is still open: it comes to the front, no new one)
+      tl(`page:reused ${web.info().tabs.length === tabsNow && web.info().url === 'drift://downloads/'}`);
+      // the bar in the window: the downloads button and the star (on a web page)
+      web.act({ do: 'go', text: base + '/two' });
+      await until(() => web.info().title === 'Beta page');
+      await wait(800);
+      const bar = await pageRun(visWins[0].win.webContents, () => ({ dl: !document.querySelector('#sbDl').hidden, star: !document.querySelector('#sbStar').hidden && document.querySelector('#sbStar').classList.contains('lit'),
+        tabs: [...document.querySelectorAll('#sbTabs .sbTab')].map((t) => t.title) }));
+      tl(`bar ${JSON.stringify(bar)}`);
+      web.close(); await wait(800);
+    } catch (e) { tl('failed: ' + (e && e.stack || e)); web.close(); }
+    if (srv) srv.close();
+  }
+  if (process.env.DRIFT_TESTPICK) {       // uBlock Origin's element picker in Surf (web.js pick): a box laid over a "video" is picked, a filter made, and the box is gone, and stays gone after a reload
+    const tl = (x) => { log.push(x); console.log('[test] ' + x); };
+    try {
+      patch({ surfGpu: !!process.env.DRIFT_TESTGPU, share: { adblock: true } }); await wait(300);       // (DRIFT_TESTGPU=1: drawn offscreen)
+      const run = Date.now().toString(36);       // the page's names, new each run: the profile keeps the filters made in earlier ones
+      const srv = http.createServer((_q, r) => {
+        r.writeHead(200, { 'Content-Type': 'text/html' });
+        r.end(`<!DOCTYPE html><title>pick</title><div id="vid${run}" style="position:relative;width:640px;height:360px;background:#000"><div class="cj${run}" style="position:absolute;inset:0;z-index:9"></div></div>`);
+      });
+      await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+      const ws = session.fromPartition('persist:web');
+      const page = () => webContents.getAllWebContents().find((x) => !x.isDestroyed() && x.session === ws && x.getType() !== 'backgroundPage' && x.getURL().includes('127.0.0.1'));
+      const shown = (p) => pageRun(p, (sel) => { const e = document.querySelector(sel); return !!e && e.offsetHeight > 0; }, `.cj${run}`);
+      web.act({ do: 'go', text: `http://127.0.0.1:${srv.address().port}/pick` }, visWins[0].key);
+      let p = null;
+      for (let i = 0; i < 100 && !p; i++) { await wait(300); p = page(); }       // (the first time, uBO is downloaded first)
+      await wait(1500);
+      tl('pick page: ' + (p ? 'up, box shown ' + await shown(p) : 'not found'));
+      if (p) {
+        tl('pick start: ' + JSON.stringify(await web.pick()));
+        let f = null;
+        for (let i = 0; i < 30 && !f; i++) { await wait(300); f = p.mainFrame.framesInSubtree.find((x) => /epicker-ui\.html/.test(x.url)); }
+        tl('pick ui: ' + (f ? 'loaded' : 'not found'));
+        if (f) {
+          await wait(800);
+          const pw = await pageRun(p, () => `${innerWidth}x${innerHeight}`), fw = await pageRun(f, () => `${innerWidth}x${innerHeight}`);
+          tl(`pick frame covers the page: ${pw === fw} (page ${pw}, picker ${fw})`);       // (it was a hidden 300x150 box: see surf-ublock.js)
+          const ub = (ws.extensions || ws).getAllExtensions().find((x) => /uBlock/i.test(x.name));
+          tl(`pick extension id fixed: ${!!ub && ub.id === require('./surf-ublock').ID}`);
+          // The box clicked. Drawn offscreen: as a person would, through the page (surf-route.js takes it on to the picker's frame).
+          // In a <webview>, a click sent to a hidden window never arrives: it is made in the picker's own window instead.
+          if (web.info().gpu) {
+            const [iw, ih] = await pageRun(p, () => [innerWidth, innerHeight]);
+            for (const k of ['move', 'down', 'up']) web.input({ k, b: 0, n: 1, x: 200 / iw, y: 150 / ih }, true);
+          } else await pageRun(f, () => { const s = document.querySelector('svg#sea'); for (const t of ['mousemove', 'click']) s.dispatchEvent(new MouseEvent(t, { bubbles: true, clientX: 200, clientY: 150, button: 0 })); });
+          await wait(1200);
+          tl('pick create: ' + await pageRun(f, () => { const cm = document.querySelector('.CodeMirror'); if (!cm || !cm.CodeMirror) return 'no editor'; const v = cm.CodeMirror.getValue(); document.getElementById('create').click(); return 'filter ' + JSON.stringify(v); }));
+          await wait(1500);
+          tl('pick box shown after: ' + await shown(p));
+          p.reload(); await wait(2500);
+          tl('pick box shown after reload: ' + await shown(page()));
+          p = page(); await web.pick(); await wait(1500);
+          const up = () => p.mainFrame.framesInSubtree.some((x) => /epicker-ui\.html/.test(x.url));
+          const before = up(); p.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); p.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' }); await wait(1000);
+          tl(`pick esc: picker up ${before}, after Esc ${up()}`);
+        }
+      }
+      srv.close(); web.close(); await wait(800);
+    } catch (e) { tl('pick test failed: ' + (e && e.stack || e)); web.close(); }
+  }
+  if (process.env.DRIFT_TESTTHUMBS) {       // the scenes' pictures (renderer/scene-pics.js): summed for the palette that's on into the picker's tiles and Scene Slots' reels, and summed again at once for another palette
+    const tl = (x) => { log.push(x); console.log('[test] ' + x); };
+    try {
+      const look = (wc) => pageRun(wc, () => {       // (done: a picture's canvas in it, in the colours the first tile's in. same: the first tile's canvas the one it had first, not a new one)
+        const t = [...document.querySelectorAll('#tiles .tile[data-id]:not(.game)')].filter((x) => x.dataset.id !== 'video'), p = [...document.querySelectorAll('#slTable .slPic')];
+        const first = (t[0] && t[0].dataset.thumb) || '', cv = t[0] && t[0].firstElementChild;
+        const done = (l) => l.filter((x) => x.firstElementChild && x.firstElementChild.matches('canvas.thumb') && x.dataset.thumb === first).length;
+        if (first && !window.testThumbCv) window.testThumbCv = cv;
+        const g = [...document.querySelectorAll('#tiles .tile.game[data-id]')], gk = (g[0] && g[0].dataset.thumb) || '';       // (the Games room's: pictures of the tables, keyed '<palette> <next> <fade>')
+        const gDone = g.filter((x) => x.firstElementChild && x.firstElementChild.matches('canvas.thumb') && x.dataset.thumb === gk).length;
+        return { on: document.querySelector('#slTable').classList.contains('on'), tiles: t.length, tilesDone: done(t), pics: p.length, picsDone: done(p), first, same: cv === window.testThumbCv,
+          games: `${gDone}/${g.length} game tiles (${gk})`, gk };
+      });
+      let t0 = Date.now(), w = null, s = null;
+      patch({ scene: 'slots' });
+      while (Date.now() - t0 < 10000) {
+        for (const x of visWins) if (!x.win.isDestroyed()) { const v = await look(x.win.webContents).catch(() => null); if (v && v.on) { w = x; s = v; } }
+        if (s && s.tiles && s.tilesDone === s.tiles && s.pics && s.picsDone === s.pics) break;
+        await wait(50);
+      }
+      tl(`thumbs first: ${s ? `${s.tilesDone}/${s.tiles} tiles, ${s.picsDone}/${s.pics} reel pictures` : 'the machine never came up'} in ${Date.now() - t0} ms`);
+      if (w) {
+        const lit = await pageRun(w.win.webContents, () => {       // (the first tile's picture drawn: not black)
+          const c = document.querySelector('#tiles .tile[data-id]:not(.game) > canvas.thumb'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          let sum = 0; for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+          return `${c.width}x${c.height}, ${(sum / (d.length / 4) / 3).toFixed(1)} bright on average`;
+        });
+        tl(`thumbs picture: ${lit}`);
+        const before = s.first, pal = state.palette === 'sunset' ? 'ocean' : 'sunset'; t0 = Date.now(); patch({ palette: pal });
+        while (Date.now() - t0 < 5000) { s = await look(w.win.webContents); if (s.first !== before && s.tilesDone === s.tiles && s.picsDone === s.pics) break; await wait(20); }
+        tl(`thumbs palette change: redrawn ${s.first !== before}, ${s.tilesDone}/${s.tiles} tiles, ${s.picsDone}/${s.pics} reel pictures in ${Date.now() - t0} ms`);
+        while (Date.now() - t0 < 5000 && !(s.gk === `${pal} ${pal} 0` && s.games.startsWith('7/7'))) { await wait(50); s = await look(w.win.webContents); }       // (the tables' pictures load the first time they're needed)
+        tl(`thumbs games: ${s.games} for ${pal}`);
+        // A palette of your own: the tables in the built-in one closest to it (here Ember's colours, a little off)
+        patch({ palette: 'custom', customColors: ['#0b0504', '#5c1409', '#e6621e', '#fdd07c'] }); t0 = Date.now();
+        while (Date.now() - t0 < 5000 && !(s.gk === 'ember ember 0' && s.games.startsWith('7/7'))) { await wait(50); s = await look(w.win.webContents); }
+        tl(`thumbs games custom: ${s.games}`);
+        // Cycle: one name, the colours always moving. Its fastest (a step each 5 s, the last 35% of it a blend): the pictures follow
+        patch({ palette: 'cycle', cycleSecs: 5 }); await wait(500);
+        const seen = new Set(), seenG = new Set(); t0 = Date.now();
+        while (Date.now() - t0 < 6000) { s = await look(w.win.webContents); seen.add(s.first); seenG.add(s.gk); await wait(100); }
+        tl(`thumbs cycle: ${seen.size} sets of pictures in 6 s, ${s.tilesDone}/${s.tiles} tiles, ${s.picsDone}/${s.pics} reel pictures, same canvas ${s.same}; the tables' ${seenG.size} (${s.games})`);
+        tl('thumbs timing: ' + await pageRun(w.win.webContents, async () => {       // (a composer of its own: the pictures loaded, then all summed and copied out)
+          const c = window.driftScenePics.composer(window.SCENE_TERMS, (id) => `scenes/${id}.png`), cols = [[0, 0, 0], [0.2, 0.1, 0.3], [0.9, 0.4, 0.2], [1, 0.9, 0.6]];
+          let t = performance.now(); await c.ready; const load = performance.now() - t;
+          const ys = Object.keys(window.SCENE_TERMS).map(() => { const y = document.createElement('canvas'); y.width = 256; y.height = 144; return y.getContext('2d', { willReadFrequently: true }); });
+          t = performance.now(); c.render(cols); Object.keys(window.SCENE_TERMS).forEach((id, i) => c.copy(ys[i], id)); const d = performance.now() - t;
+          // the last scene's copy, against the sum it was copied from: the same (it's the last in the tall canvas: the rows' order checked too)
+          const ids = Object.keys(window.SCENE_TERMS), id = ids[ids.length - 1], got = ys[ids.length - 1].getImageData(0, 0, 256, 144).data, want = c.pixels(id, cols);
+          let off = 0; for (let r = 0; r < 144; r++) for (let i = 0; i < 1024; i++) if (i % 4 !== 3) off = Math.max(off, Math.abs(got[r * 1024 + i] - want[(143 - r) * 1024 + i]));       // (read bottom-up)
+          return `loaded in ${Math.round(load)} ms, all summed in ${Math.round(d)} ms, a picture off its sum by ${off}/255`;
+        }));
+      }
+    } catch (e) { tl('thumbs test failed: ' + (e && e.stack || e)); }
   }
   if (process.env.DRIFT_TESTYT) {       // dev: YouTube playing in Surf, sampled each second (buffer ahead, stalls, dropped frames, its video requests) beside how late the main process runs and each process's CPU. DRIFT_TESTYT=<seconds per video>; DRIFT_TESTGPU=1 draws offscreen; DRIFT_TESTYT_OFF=1 with ad blocking off; DRIFT_TESTYT_IDS=<video ids, comma separated>
     const tl = (x) => { log.push(x); console.log('[yt] ' + x); };

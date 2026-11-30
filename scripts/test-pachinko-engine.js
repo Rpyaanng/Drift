@@ -198,7 +198,7 @@ ok('the board has a version', /^b[0-9a-z]+$/.test(B.rev));
 
 { // ---- the wallet: one set of chips across the tables ----
   const changes = [];
-  const w = createWallet({ owns: (id) => !id.startsWith('bot:'), onChange: (id) => changes.push(id) });
+  const w = createWallet({ start: 500, owns: (id) => !id.startsWith('bot:'), onChange: (id) => changes.push(id) });
   const clock = { t: 1e6 };
   const pa = createTable({ now: () => clock.t, rand: (n) => n - 1, wallet: w }), rl = roulette.createTable({ now: () => clock.t, rand: () => 17, wallet: w });
   pa.sit('a', 'Ann'); rl.sit('a', 'Ann');

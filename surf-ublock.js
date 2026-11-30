@@ -23,7 +23,12 @@ const SHA256 = '8831cad49eac3ac3d85d2c32d48a328c63e152ea890cdb2223c77f5b7c0e7837
 const URL = `https://github.com/gorhill/uBlock/releases/download/${VERSION}/uBlock0_${VERSION}.chromium.zip`;
 const TOP = 'uBlock0.chromium/';       // everything in the zip is in this folder
 const SHIM = path.join(__dirname, 'surf-ublock-shim.js');
-const REV = 1;                          // goes up when the patches or the shim change, so an old patched copy is made again
+const REV = 2;                          // goes up when the patches or the shim change, so an old patched copy is made again
+// uBO's manifest has no key, and Electron then names an extension after its folder: every new VERSION or REV would be another
+// extension to it, with empty storage (its settings, downloaded lists and the filters made with the element picker gone). With
+// this key (the public half of one made for Drift; nothing is signed with it) it is always the same one:
+const KEY = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAonvhS8g31vu3RiPXtjg/Zd9JZ0VBS977C5G0aLrC77J3/pZJqPICMhzLhJ+MWHxuM0zSjAoqO/OKw6qO1JL4VZGh3KqEEnia3VU/QPtLcW1BzK6sA2SWvJvei83W2k4Q9sF3CEYG0tg9fMO10KomdBpxiyOBkkSWgIiY/e65iSNxYROWTPW3JuDUP6FXQ+mILJ8Vq6wnDn4Dp7PWdMKVy1vjLANjgjNYvoxMz8Y4guCF8kOFlLj3ayXjt13GkKF0dXp3D33NWiBuTDkDuMeF1AZ5Mlirqus9dqtV9JLwimJ5TNMvUsbn/l7GrGYVpoXPsRhcfOvAoOawxdQG6sk5NwIDAQAB';
+const ID = 'bdijphhgeijilnfpdbcnncdmnjfibpmi';       // the extension id that key gives
 
 // [file, what is there, what it becomes]. A string must be found exactly once; a regular expression at least once.
 const toDrift = [/\bchrome\.([a-zA-Z])/g, 'driftChrome.$1'];       // the background's chrome.* calls go through the shim
@@ -57,6 +62,14 @@ self.driftScriptlets = function(url) {
 self.driftScriptletsReset = function() { contentScriptDict.clear(); };
 
 export function reset() {`],
+  // The element picker's frame sits in a closed shadow root, styled (laid over the whole page) by a user stylesheet, which in
+  // Chrome reaches into shadow roots. The shim's insertCSS is a stylesheet of the document's, which doesn't: the frame stayed a
+  // hidden 300×150 box under the page and the picker never showed. Its own shadow root has the same rules too.
+  ['js/scriptlets/epicker.js', '        shadowRoot.append(iframe);', `        // Drift: the frame's rules in its own shadow root as well (see surf-ublock.js)
+        const driftSheet = new CSSStyleSheet();
+        driftSheet.replaceSync(pickerCSS);
+        shadowRoot.adoptedStyleSheets = [ driftSheet ];
+        shadowRoot.append(iframe);`],
 ];
 
 // The files of a zip, as { name: Buffer }. (Only what GitHub's zips use: stored or deflated, no zip64.)
@@ -90,6 +103,10 @@ function patch(files) {
     files[key] = Buffer.from(s.replace(from, to), 'utf8');
   }
   files[TOP + 'js/drift-shim.js'] = fs.readFileSync(SHIM);
+  const mf = JSON.parse(files[TOP + 'manifest.json'].toString('utf8'));
+  if (mf.key) throw new Error(`uBlock Origin ${VERSION}: its manifest has a key of its own now`);
+  mf.key = KEY;
+  files[TOP + 'manifest.json'] = Buffer.from(JSON.stringify(mf, null, 2), 'utf8');
 }
 
 // The folder uBlock Origin is ready to load from, inside `root` (made the first time: downloads ~6 MB).
@@ -123,4 +140,4 @@ function prepare(root) {
   return making;
 }
 
-module.exports = { prepare, VERSION };
+module.exports = { prepare, VERSION, ID };

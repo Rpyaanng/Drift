@@ -27,11 +27,19 @@
       if (l === '=' || l === '+') return { do: 'zoom', n: 1 };
       if (l === '-' || l === '_') return { do: 'zoom', n: -1 };
       if (l === '0' && !shift) return { do: 'zoom', n: 0 };
+      // Surf's own pages and tools, at Chrome's keys (the PC's own browser only: web.js says so on the hub's)
+      if (l === 'h' && !shift) return { do: 'history' };
+      if (l === 'j' && !shift) return { do: 'downloads' };
+      if (l === 'o' && shift) return { do: 'bookmarks' };
+      if (l === 'd' && !shift) return { do: 'bookmark' };
+      if (l === 'f' && !shift) return { do: 'find' };
+      if (l === 'Delete' && shift) return { do: 'settings' };
       return null;
     }
     if (!ctrl && !alt) {
       if (l === 'F5') return { do: shift ? 'hard' : 'reload' };
       if (l === 'F6') return { do: 'url' };
+      if (l === 'F3') return { do: 'find' };
     }
     return null;
   }

@@ -96,7 +96,7 @@
   :root[data-bg="neon"] .clock { text-shadow: 0 0 24px color-mix(in srgb, var(--hi) 55%, transparent), 0 0 60px color-mix(in srgb, var(--accent) 30%, transparent); }
 
   /* ---- layout ---- */
-  :root { --addr-room: 56px; }       /* an empty strip across the top, kept for Surf's address bar to sit in */
+  :root { --addr-room: 88px; }       /* an empty strip across the top for Surf's whole bar (style.css #surfBar: 8px down, 40px of tabs, 46px nav row = 94px) */
   .wrap { width: min(1240px, 100%); margin: 0 auto; padding: calc(22px + var(--addr-room)) 28px 40px; }
   header.top { display: flex; align-items: center; gap: 14px; height: 36px; }
   .brand { display: flex; align-items: center; gap: 11px; font-weight: 600; font-size: 11px; line-height: 1; letter-spacing: .3em; text-transform: uppercase; color: var(--dim); }

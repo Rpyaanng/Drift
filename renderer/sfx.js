@@ -123,20 +123,27 @@
       }
     }
   }
-  // The ball on the wheel: a steady roll round the wooden track, with a pulse each time it goes round and a hiss from the
-  // spin, getting slower, quieter and darker as it loses speed; then it falls off the track, clatters over the metal
+  // The ball on the wheel: a hollow whirr round the wooden track rather than a hiss (a broad band of noise sounds like
+  // sand): the ball's hum, a tone pitched with its speed, and the track ringing in a narrow band under it, pulsing once a
+  // lap, getting slower, lower and quieter as it loses speed; then it falls off the track, clatters over the metal
   // diamonds, and (at the result) drops into a pocket (rlDrop)
   function ballRoll(a, dst, t, len, level) {
     const end = t + len;
-    const src = a.createBufferSource(), bp = a.createBiquadFilter(), lo = a.createBiquadFilter(), am = a.createGain(), env = a.createGain(), lfo = a.createOscillator(), depth = a.createGain();
-    src.buffer = noiseOf(a); src.loop = true;
-    bp.type = 'bandpass'; bp.Q.value = 2.2; bp.frequency.setValueAtTime(3200, t); bp.frequency.exponentialRampToValueAtTime(1300, end);       // the roll: bright, then darker as it slows
-    lo.type = 'lowpass'; lo.frequency.value = 6000;
+    const am = a.createGain(), env = a.createGain(), lfo = a.createOscillator(), depth = a.createGain(), lo = a.createBiquadFilter();
     lfo.frequency.setValueAtTime(3.4, t); lfo.frequency.exponentialRampToValueAtTime(1.1, end);       // once a lap, slowing
-    depth.gain.value = 0.35; am.gain.value = 0.65; lfo.connect(depth).connect(am.gain);
+    depth.gain.value = 0.4; am.gain.value = 0.6; lfo.connect(depth).connect(am.gain);
+    lo.type = 'lowpass'; lo.frequency.setValueAtTime(2400, t); lo.frequency.exponentialRampToValueAtTime(900, end);
     env.gain.setValueAtTime(0, t); env.gain.linearRampToValueAtTime(level, t + 0.25); env.gain.linearRampToValueAtTime(level * 0.55, t + len * 0.8); env.gain.exponentialRampToValueAtTime(0.0001, end);
-    src.connect(bp).connect(lo).connect(am).connect(env).connect(dst);
-    src.start(t); lfo.start(t); src.stop(end + 0.05); lfo.stop(end + 0.05);
+    am.connect(lo).connect(env).connect(dst);
+    const hum = a.createOscillator(), hg = a.createGain(), wob = a.createOscillator(), wg = a.createGain();       // the ball's hum (a little unsteady: it's rolling, not spinning on an axle)
+    hum.type = 'triangle'; hum.frequency.setValueAtTime(230, t); hum.frequency.exponentialRampToValueAtTime(120, end);
+    wob.frequency.value = 9; wg.gain.value = 6; wob.connect(wg).connect(hum.frequency);
+    hg.gain.value = 0.35; hum.connect(hg).connect(am);
+    const src = a.createBufferSource(), bp = a.createBiquadFilter(), sg = a.createGain();       // the wooden track ringing: noise, but in a narrow band, so it has a pitch
+    src.buffer = noiseOf(a); src.loop = true;
+    bp.type = 'bandpass'; bp.Q.value = 9; bp.frequency.setValueAtTime(1100, t); bp.frequency.exponentialRampToValueAtTime(520, end);
+    sg.gain.value = 2.2; src.connect(bp).connect(sg).connect(am);
+    for (const n of [lfo, hum, wob, src]) { n.start(t); n.stop(end + 0.05); }
     const rumble = a.createBufferSource(), rb = a.createBiquadFilter(), re = a.createGain();       // the wheel's wooden body under it
     rumble.buffer = noiseOf(a); rumble.loop = true; rb.type = 'lowpass'; rb.frequency.value = 320;
     re.gain.setValueAtTime(0, t); re.gain.linearRampToValueAtTime(level * 0.9, t + 0.3); re.gain.exponentialRampToValueAtTime(0.0001, end);
@@ -211,6 +218,14 @@
 
   // ---- the sounds ----
   const SOUNDS = {
+    // the breathing guide (main.js breathSchedule): a low tone rising C to G as you breathe in, sinking back as you breathe out, and a
+    // faint glass note at each hold. Slow to start and dark, so they sit under the ambient music, not over it
+    brIn: (a, d, t) => { voice(a, d, t, { f: N.C4, f2: N.G4, glide: 2.2, dur: 3.2, atk: 0.6, level: 0.2, cut: 1400, partials: [[2, 0.06, 0.5]] });
+      voice(a, d, t, { f: N.C4 / 2, f2: N.G4 / 2, glide: 2.2, dur: 3, atk: 0.8, level: 0.12, cut: 900 }); },
+    brOut: (a, d, t) => { voice(a, d, t, { f: N.G4, f2: N.C4, glide: 3, dur: 4, atk: 0.5, level: 0.17, cut: 1200, cut2: 700, partials: [[2, 0.05, 0.4]] });
+      voice(a, d, t, { f: N.G4 / 2, f2: N.C4 / 2, glide: 3, dur: 3.8, atk: 0.7, level: 0.1, cut: 800 }); },
+    brHold: (a, d, t) => bell(a, d, t, N.G5, 0.045, 1.6, 2600),
+    brRest: (a, d, t) => bell(a, d, t, N.C5, 0.04, 1.4, 2200),
     // you: into the hub's voice room, out of it
     join: (a, d, t) => { mallet(a, d, t, N.G4, 0.7); mallet(a, d, t + 0.085, N.C5, 0.8, 0.6); bell(a, d, t + 0.085, N.C6, 0.08, 0.6); },
     leave: (a, d, t) => { mallet(a, d, t, N.C5, 0.7, 0.4, 4500); mallet(a, d, t + 0.1, N.G4, 0.75, 0.45, 2800); },
@@ -257,10 +272,22 @@
     bjWin: (a, d, t) => { celebrate(a, d, t, 1.6, 0.5); slide(a, d, t + 0.2, 0.9); tally(a, d, t + 0.05, 1.3, 0.1); },       // (tally: the winnings counting up)
     bjBlackjack: (a, d, t) => { horn(a, d, t, 0.7, 0.12); celebrate(a, d, t + 0.1, 2.2, 0.65); chips(a, d, t + 0.5, 8, 0.9); tally(a, d, t + 0.05, 1.4, 0.1); },
     bjPush: (a, d, t) => { mallet(a, d, t, N.C5, 0.45, 0.35, 4000); mallet(a, d, t + 0.16, N.C5, 0.4, 0.45, 3500); },
-    bjLose: (a, d, t) => deflate(a, d, t, 1.1, 0.55),
+    // a loss: the dealer raking your chips off the felt (a sweep, the chips clicking away), then two soft dark notes
+    // stepping down, G to C, the last one bending a little flat (a shrug, not a joke at you)
+    bjLose: (a, d, t) => { noise(a, d, t, { f: 1300, q: 0.6, dur: 0.3, level: 0.28, atk: 0.1 }); chips(a, d, t + 0.08, 4, 0.45);
+      mallet(a, d, t + 0.32, N.G4, 0.42, 0.5, 2500);
+      voice(a, d, t + 0.5, { f: N.C4, f2: N.C4 * 0.94, glide: 0.7, dur: 0.85, level: 0.45, atk: 0.006, type: 'triangle', cut: 1500, cut2: 600, partials: [[2, 0.15, 0.3]] }); },
     bjBust: (a, d, t) => { noise(a, d, t, { f: 180, q: 0.9, dur: 0.12, level: 0.6 }); voice(a, d, t + 0.05, { f: 700, f2: 160, glide: 0.4, dur: 0.45, level: 0.35, cut: 2500, partials: [[2, 0.15, 0.4]] }); },
-    // out of chips (a longer sag, the line dropping) and back in with a fresh stack (chips stacked, a small celebration)
-    bjOut: (a, d, t) => { deflate(a, d, t, 1.5, 0.6); voice(a, d, t + 0.5, { f: N.C4 / 4, f2: N.C4 * 0.235, glide: 0.5, dur: 0.9, level: 0.3, vib: 0.02, cut: 600 }); },       // (the sag an octave under the horn's)
+    // out of chips: your last chip dropped on its edge, wobbling round faster and quieter till it lies flat, then a hollow
+    // C, G, low C, slow and far apart (an empty table). Back in with a fresh stack (chips stacked, a small celebration)
+    bjOut: (a, d, t) => {
+      let at = t, gap = 0.16;
+      chipAt(a, d, at, 1, 3000);
+      for (let i = 0; i < 16; i++) { at += gap; gap *= 0.84; chipAt(a, d, at, 0.75 * (1 - i / 20), 3000 + i * 60); }       // (the wobble quickening as it settles)
+      chipAt(a, d, at + 0.03, 0.5, 3900);
+      [N.C5, N.G4, N.C4].forEach((f, i) => mallet(a, d, at + 0.25 + i * 0.3, f, 0.4 - i * 0.03, 0.9 + i * 0.3, 2600 - i * 500));
+      voice(a, d, at + 0.85, { f: N.C4 / 2, dur: 1.2, level: 0.2, atk: 0.08, type: 'triangle', cut: 500 });       // (the floor under it)
+    },
     bjBack: (a, d, t) => { chips(a, d, t, 6, 0.9); celebrate(a, d, t + 0.2, 1, 0.35); },
     // ---- Roulette and Hold'em (main.js GM_SOUNDS; they share the cards, chips and moods above) ----
     // the ball sent round: flicked onto the track, rolling round it slower and slower, over the diamonds at the end, with
@@ -328,9 +355,13 @@
     paCatch: (a, d, t) => { bell(a, d, t, N.G5, 0.22, 0.4); chips(a, d, t + 0.04, 2, 0.8); },
     // the reels going round: a whirr of clicks, quick and slowing
     paSpin: (a, d, t) => { let x = 0; for (let i = 0; i < 16; i++) { noise(a, d, t + x, { f: 2400, q: 3, dur: 0.02, level: 0.2 - i * 0.008 }); x += 0.05 + i * 0.006; } },
-    // a reach: two alike, the third slowing: a rise with the heartbeat under it. It missed: the sag; it hit: the fever
+    // a reach: two alike, the third slowing: a rise with the heartbeat under it. It hit: the fever. It missed, so close: a
+    // run up C E G reaching for the top C, falling just short of it and sighing back down ("aww"). Its own sound, high and
+    // light, not the tables' sagging horn for a lost hand, which you hear all the time
     paReach: (a, d, t) => { rise(a, d, t, 2.6, 0.5); suspense(a, d, t, 2.6, 0.22); },
-    paMiss: (a, d, t) => deflate(a, d, t, 0.9, 0.42),
+    paMiss: (a, d, t) => { [N.C5, E5, N.G5].forEach((f, i) => mallet(a, d, t + i * 0.07, f, 0.3, 0.35, 5000));
+      voice(a, d, t + 0.21, { f: N.G5, f2: 1010, glide: 0.18, dur: 0.3, level: 0.3, atk: 0.01, cut: 6000, partials: [[2, 0.15, 0.4]] });       // (1010: a hair under C6)
+      voice(a, d, t + 0.44, { f: 1010, f2: N.G5 * 0.97, glide: 0.45, dur: 0.6, level: 0.22, atk: 0.03, vib: 0.02, cut: 3500, cut2: 1500 }); },
     paFever: (a, d, t) => { horn(a, d, t, 0.8, 0.12); celebrate(a, d, t + 0.1, 2.4, 0.65); [N.C6, N.G6, N.C7].forEach((f, i) => bell(a, d, t + 0.15 + i * 0.09, f, 0.16, 0.7)); },
     // the gate swinging open for a round (a clank and three notes up)
     paGate: (a, d, t) => { noise(a, d, t, { f: 420, q: 1.2, dur: 0.1, level: 0.5 }); [N.C5, N.G5, N.C6].forEach((f, i) => mallet(a, d, t + 0.05 + i * 0.07, f, 0.4, 0.4, 5000)); },
@@ -355,8 +386,20 @@
     // made here: the lever's ratchet, the reels' motor and clicks, each reel's chunk, the machine landing, the bells and the coins ----
     // a scene token won: a bright coin ringing out
     slToken: (a, d, t) => { [N.G5, N.C6, E5 * 2, N.G6].forEach((f, i) => bell(a, d, t + i * 0.06, f, 0.25, 0.7)); },
-    // the token in: a chunk, and the machine lighting up
-    slCoin: (a, d, t) => { chips(a, d, t, 1, 0.8); [N.C5, N.G5, N.C6].forEach((f, i) => mallet(a, d, t + 0.1 + i * 0.06, f, 0.3, 0.35, 5000)); },
+    // the token in (after "Insert Coins -- Washing Machine 01" by EdR on Pixabay; credited in the README): it scrapes into the slot, clatters down through the
+    // machine, catches for a moment, clatters on, and lands in the box with a last clink
+    slCoin: (a, d, t) => {
+      for (let i = 0; i < 6; i++) noise(a, d, t + i * 0.03, { f: 1400 + i * 500, q: 2.5, dur: 0.05, level: 0.04 + i * 0.03 });       // (the scrape)
+      // one knock of metal on metal: a ring or two of the coin, the chute's body under it, a tick on top (mostly noise: a rattle, not a tune)
+      const clink = (at, lvl, ring) => {
+        noise(a, d, at, { f: 350 + Math.random() * 800, q: 5, dur: 0.035, level: lvl }); noise(a, d, at, { f: 1800 + Math.random() * 3600, q: 7, dur: 0.025, level: lvl * 0.8 });
+        if (ring) bell(a, d, at, 950 + Math.random() * 550, lvl * 0.45, ring);
+      };
+      noise(a, d, t + 0.21, { f: 2400, q: 0.7, dur: 0.24, level: 0.07 }); noise(a, d, t + 0.5, { f: 2400, q: 0.7, dur: 0.32, level: 0.06 });
+      for (let at = t + 0.21; at < t + 0.43; at += 0.006 + Math.random() * 0.012) clink(at, 0.2 + Math.random() * 0.2, Math.random() < 0.3 && 0.06);
+      for (let at = t + 0.5; at < t + 0.8; at += 0.008 + Math.random() * 0.02) clink(at, 0.14 + Math.random() * 0.2, Math.random() < 0.3 && 0.08);
+      clink(t + 0.82, 0.42, 0.25); voice(a, d, t + 0.82, { f: 340, f2: 260, glide: 0.04, dur: 0.1, level: 0.2, atk: 0.002 });
+    },
     // the lever pulled: a ratchet run down its teeth, then the clunk at the bottom
     slLever: (a, d, t) => { for (let i = 0; i < 8; i++) noise(a, d, t + i * (0.03 - i * 0.002), { f: 2200 + i * 120, q: 9, dur: 0.012, level: 0.22 });
       voice(a, d, t + 0.2, { f: 130, f2: 70, glide: 0.05, dur: 0.16, level: 0.42, atk: 0.002 }); noise(a, d, t + 0.2, { f: 420, q: 1.2, dur: 0.08, level: 0.38 }); },
@@ -385,6 +428,16 @@
     // the camera zooming into the reels: air rushing past, rising
     slWhoosh: (a, d, t) => { noise(a, d, t, { f: 500, q: 0.7, dur: 1.0, level: 0.14, atk: 0.8 }); noise(a, d, t + 0.25, { f: 1600, q: 0.9, dur: 0.75, level: 0.12, atk: 0.55 }); noise(a, d, t + 0.5, { f: 4200, q: 1.2, dur: 0.5, level: 0.1, atk: 0.35 });
       voice(a, d, t, { f: 180, f2: 720, glide: 0.95, dur: 1.0, level: 0.08, atk: 0.7, cut: 2000 }); },
+    // the power-up under the spin (after "Power Up Game Sound Effect" by PWLPL on Pixabay; credited in the README): a square-wave arpeggio climbing C major a tenth of a
+    // second a note, each plucked bright and closing, its echoes trailing it, to a high C left ringing over a shimmer
+    slPower: (a, d, t) => {
+      [130.81, G3, N.C4, E4, N.G4, N.C5, E5, N.G5].forEach((f, i) => { for (let k = 0; k < 4; k++)
+        voice(a, d, t + i * 0.1 + k * 0.3, { f, dur: 0.22, atk: 0.003, level: 0.26 * Math.pow(0.42, k), type: 'square', cut: 5200 / (1 + k), cut2: Math.max(700, f * 2) }); });
+      const top = t + 0.8;
+      for (let k = 0; k < 6; k++) voice(a, d, top + k * 0.3, { f: N.C6, dur: 0.9, atk: 0.004, level: 0.2 * Math.pow(0.55, k), type: 'square', cut: 4200 / (1 + k * 0.6), cut2: 2100 });
+      [N.C6, N.G6, N.C7].forEach((f, i) => bell(a, d, top + 0.02 + i * 0.05, f, 0.1, 2.2));
+      [N.C5, E5, N.G5].forEach((f) => voice(a, d, top, { f, dur: 3.2, atk: 0.05, level: 0.06, partials: [[2, 0.2, 0.5]] }));
+    },
     // the white: a high shimmer opening out
     slShine: (a, d, t) => { [N.C7, E5 * 4, N.G6 * 2, N.C7 * 2].forEach((f, i) => bell(a, d, t + i * 0.04, f, 0.12, 1.4)); noise(a, d, t, { f: 7000, q: 2, dur: 0.9, level: 0.1, atk: 0.05 }); chord(a, d, t + 0.05, [N.C5, N.G5, E5 * 2], 1.2, 0.03); },
   };
@@ -398,7 +451,7 @@
     // how a hand went as loud as your own actions or a little over: a win ~.40, the big ones (blackjack, ten times your
     // bet, a big pot) ~.47, a loss or a bust ~.35, a push lower
     bjCard: 1.15 /* .2 (noise: each a little different) */, bjDeal: 1.1 /* .2 */, bjShuffle: 1.53 /* .22 */, bjChip: 1.26 /* .2 */, bjTurn: 0.77 /* .25 */,
-    bjWin: 1.86 /* .40 */, bjBlackjack: 1.43 /* .47 */, bjPush: 0.94 /* .25 */, bjLose: 2.23 /* .35 */, bjBust: 1.75 /* .35 */, bjOut: 2.2 /* .38 */, bjBack: 2.13 /* .33 */,
+    bjWin: 1.86 /* .40 */, bjBlackjack: 1.43 /* .47 */, bjPush: 0.94 /* .25 */, bjLose: 1.4 /* ~.35, by ear, not yet measured */, bjBust: 1.75 /* .35 */, bjOut: 1.5 /* ~.38, by ear, not yet measured */, bjBack: 2.13 /* .33 */,
     rlSpin: 2.03 /* .21-.25 (the roll, the diamonds' clacks, the heartbeat under them) */, rlDrop: 2.9 /* .2 */, rlWin: 1.91 /* .40 */, rlBig: 1.31 /* .47 */,
     pkCheck: 1.3 /* .15 */, pkFold: 1.4 /* .15 */, pkShuffle: 1.24 /* .22 */, pkRaise: 1.32 /* .22 */, pkAllIn: 1.68 /* .40 */, pkRiver: 1.11 /* .22 */, pkPot: 2.74 /* .25 */, pkBig: 1.3 /* .47 */,
     // Sketch & Guess: a game show, so the big moments (a game starting, your right guess, everyone getting it, winning) a
@@ -408,26 +461,27 @@
     // Pachinko: your balls' launches and pins a quiet texture under everything (they come often), a pocket like a chip, the
     // reels and the gate like your turn, a reach, the fever and its payout with the tables' wins. (Set to sit with their
     // neighbours here; not yet measured like the others.)
-    paLaunch: 0.9, paPin: 0.8, paBounce: 1.1, paStart: 1.5, paTulip: 1.1, paCatch: 1.3, paSpin: 1.6, paReach: 1.5, paMiss: 1.9, paFever: 1.4, paGate: 1.5, paPay: 1.6,
+    paLaunch: 0.9, paPin: 0.8, paBounce: 1.1, paStart: 1.5, paTulip: 1.1, paCatch: 1.3, paSpin: 1.6, paReach: 1.5, paMiss: 1.5, paFever: 1.4, paGate: 1.5, paPay: 1.6,
     // the crane machine: the coin and the claw like your own actions, the slip like a near miss, a plush like a win and the
     // grand prize like the tables' big ones (set beside their neighbours, not yet measured)
     crCoin: 1.3, crDrop: 1.4, crGrab: 1.2, crSlip: 1.6, crWin: 1.4, crGrand: 1.4, crMiss: 1.9,
     // Scene Slots: the token won like a win, the coin like your own action, the reels a texture, the unlock like a big one
     slToken: 1.3, slCoin: 1.3, slLever: 1.3, slReels: 1.2, slTense: 1.3, slReelStop: 1.3, slThud: 1.3, slR: 1.3, slSR: 1.4, slSSR: 1.5, slWhoosh: 1.3, slShine: 1.2, slPower: 1.2 };
 
-  // ---- recordings: the one sound that isn't made here (asked for: a power-up for Scene Slots' lever, the file given). Played
-  // through an <audio> of its own (the page is a file, so it loads beside it), into the same chain as the rest, at its level ----
-  const SAMPLES = { slPower: 'sounds/sl-power-up.mp3' };
-  const media = {};
-  function sample(a, dst, t, name) {
-    if (typeof AudioContext === 'undefined' || !(a instanceof AudioContext)) return;       // (a check with an OfflineAudioContext: no files)
-    let m = media[name];
-    if (!m) { const el = new Audio(SAMPLES[name]); el.preload = 'auto'; const g = a.createGain(); a.createMediaElementSource(el).connect(g); m = media[name] = { el, g }; }
-    m.g.disconnect(); m.g.connect(dst);
-    m.el.pause(); m.el.currentTime = 0;
-    setTimeout(() => m.el.play().catch(() => {}), Math.max(0, (t - a.currentTime) * 1000));
+  // More games' sounds, each in a file of its own (renderer/sfx-<game>.js, loaded before this one in audio.html): each pushes
+  // (kit) => ({ sounds: { name: (a, d, t) => ... }, levels: { name: 1.3 } }) onto window.driftSfxMore, built from the same
+  // instruments as the ones above.
+  const KIT = { N, E4, E5, G3, voice, noise, noiseOf, mallet, bell, brass, chord, buzzer, clap, applause, ballRoll, block, celebrate, deflate, rise, suspense, tally, horn, chipAt, chips, slide, riffle, card };
+  // A game's file can bring loops too: music under a moment that lasts (Cat Derby's race). A loop is one step (a beat), called
+  // again and again a little ahead of time: (a, d, t, n, lvl) => how long this step is, in seconds. n counts the steps from 0,
+  // lvl is how hard it's going (the game's to say: 1, 2...), and the step can change its length with it (a quicker tempo).
+  const LOOPS = {};
+  for (const more of window.driftSfxMore || []) {
+    try {
+      const m = more(KIT) || {}; Object.assign(SOUNDS, m.sounds || {}); Object.assign(LOOPS, m.loops || {});
+      for (const k of [...Object.keys(m.sounds || {}), ...Object.keys(m.loops || {})]) LEVEL[k] = (m.levels || {})[k] || 1.3;
+    } catch { /* one game's sounds never stop the rest */ }
   }
-  for (const name of Object.keys(SAMPLES)) SOUNDS[name] = (a, d, t) => sample(a, d, t, name);
 
   // The way out: a small dark room (1.4 s, low in the mix). No compressor: Chromium's blunts the first few milliseconds of
   // a short sound (it took 60% off the mute click's peak), and the levels here are set by hand to stay well under full scale.
@@ -445,20 +499,72 @@
     const g = a.createGain(); g.gain.value = Math.min(1, vol) * 0.5 * LEVEL[name]; g.connect(dst);
     SOUNDS[name](a, g, at);
   }
-  window.driftSfx = { play, chain, names: Object.keys(SOUNDS) };
+  // playLoop(a, dst, name, from, to, lvl): a loop's steps from `from` to `to` (seconds on a's clock), for checks offline
+  function playLoop(a, dst, name, from, to, lvl = 1, vol = 1) {
+    if (!LOOPS[name]) return 0;
+    const g = a.createGain(); g.gain.value = Math.min(1, vol) * 0.5 * LEVEL[name]; g.connect(dst);
+    let t = from, n = 0;
+    while (t < to) t += Math.max(0.05, LOOPS[name](a, g, t, n++, lvl));
+    return n;
+  }
+  window.driftSfx = { play, playLoop, chain, names: Object.keys(SOUNDS), loops: Object.keys(LOOPS) };
 
   const api = window.drift;
   if (!api) return;       // (loaded for a check, without Drift around it)
   let ctx = null, out = null;
   const last = {};
-  api.on('cmd', (c) => {
-    if (c.type !== 'sfx' || !Array.isArray(c.names)) return;
+  const wake = () => {
     if (!ctx) { ctx = new AudioContext({ latencyHint: 'interactive' }); out = chain(ctx); }
     if (ctx.state === 'suspended') ctx.resume();
+  };
+  // The loops playing: main.js sends the whole set it wants each time it changes ({ type: 'sfxLoop', loops: { name: { lvl, in } },
+  // vol }); a new one starts `in` seconds from now, one left out fades away (0.12 s). Steps are laid down 0.2 s ahead, so a
+  // late timer never makes a gap. A loop nobody has asked for again in `ttl` seconds stops by itself (main.js gone quiet).
+  const running = {};       // name -> { g, lvl, next, n, until }
+  let loopTimer = 0;
+  function loopTick() {
+    const now = ctx.currentTime, wall = performance.now();
+    for (const [name, r] of Object.entries(running)) {
+      if (wall > r.until) { loopStop(name); continue; }
+      if (r.next < now - 0.1) r.next = now + 0.02;       // (the window was held up: pick up from now, never a burst of catching up)
+      while (r.next < now + 0.2) { try { r.next += Math.max(0.05, LOOPS[name](ctx, r.g, r.next, r.n++, r.lvl)); } catch { loopStop(name); break; } }
+    }
+    if (!Object.keys(running).length) { clearInterval(loopTimer); loopTimer = 0; }
+  }
+  function loopStop(name) {
+    const r = running[name]; if (!r) return;
+    delete running[name];
+    r.g.gain.cancelScheduledValues(ctx.currentTime); r.g.gain.setTargetAtTime(0, ctx.currentTime, 0.04);
+    setTimeout(() => r.g.disconnect(), 700);
+  }
+  api.on('cmd', (c) => {
+    if (c.type !== 'sfxLoop' || !c.loops || typeof c.loops !== 'object') return;
+    wake();
+    const want = c.loops, vol = +c.vol > 0 ? +c.vol : 0, ttl = (+c.ttl > 0 ? +c.ttl : 45) * 1000;
+    for (const name of Object.keys(running)) if (!want[name] || !vol) loopStop(name);
+    if (!vol) return;
+    for (const [name, o] of Object.entries(want)) {
+      if (!LOOPS[name]) continue;
+      const lvl = +(o && o.lvl) || 1, level = Math.min(1, vol) * 0.5 * LEVEL[name];
+      let r = running[name];
+      if (!r) {
+        const g = ctx.createGain(); g.gain.value = level; g.connect(out);
+        r = running[name] = { g, lvl, n: 0, next: ctx.currentTime + 0.02 + Math.min(5, Math.max(0, +(o && o.in) || 0)) };
+      } else { r.lvl = lvl; r.g.gain.setTargetAtTime(level, ctx.currentTime, 0.05); }
+      r.until = performance.now() + ttl;
+    }
+    if (Object.keys(running).length && !loopTimer) loopTimer = setInterval(loopTick, 40);
+    if (loopTimer) loopTick();
+  });
+  api.on('cmd', (c) => {
+    if (c.type !== 'sfx' || !Array.isArray(c.names)) return;
+    wake();
     const now = performance.now();
-    c.names.filter((n) => SOUNDS[n] && !(now - (last[n] || 0) < 150)).slice(0, 2).forEach((n, i) => {       // never the same one twice at once, at most two together
+    c.names.filter((n) => (SOUNDS[n] || LOOPS[n]) && !(now - (last[n] || 0) < 150)).slice(0, 2).forEach((n, i) => {       // never the same one twice at once, at most two together
       last[n] = now;
-      play(ctx, out, n, ctx.currentTime + 0.01 + i * 0.16, +c.vol);
+      const at = ctx.currentTime + 0.01 + i * 0.16;
+      if (LOOPS[n]) { if (now - (last['loop:' + n] || 0) > 6000) { last['loop:' + n] = now; playLoop(ctx, out, n, at, at + 3, 1, +c.vol); playLoop(ctx, out, n, at + 3, at + 6, 2, +c.vol); } }       // (a loop by name: tried in Settings, 3 s of each level)
+      else play(ctx, out, n, at, +c.vol);
     });
   });
 })();

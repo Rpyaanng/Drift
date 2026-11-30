@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 640" width="1600" height="640" role="img" aria-label="Five new games in a row under a warm lamp: a coin pusher with a gold token coin on its edge, a glowing block tower, a scratch card with three tokens showing, a racing cat on a track, and a grid of gems; a green cat sits in front">
+  <defs>
+    <linearGradient id="room" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0d0a1c"/>
+      <stop offset=".7" stop-color="#151030"/>
+      <stop offset="1" stop-color="#0b0816"/>
+    </linearGradient>
+    <radialGradient id="lamp" cx=".5" cy="0" r=".9">
+      <stop offset="0" stop-color="#22c08a" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#22c08a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe9a0"/>
+      <stop offset="1" stop-color="#d9a52b"/>
+    </linearGradient>
+    <g id="catFlat" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M1150 800C1300 812 1452 730 1456 590C1459 494 1400 440 1335 448C1284 455 1266 502 1284 532C1300 558 1334 582 1327 640C1319 702 1268 742 1196 762Z" fill="#22c08a" stroke="#1a1230" stroke-width="34"/>
+      <path d="M345 355C340 250 380 150 440 125C510 105 590 160 645 225C710 205 790 205 845 225C900 160 980 105 1050 125C1110 150 1145 250 1140 355C1220 430 1260 560 1245 660C1230 760 1170 820 1080 835C900 860 600 860 420 835C320 820 250 740 240 620C235 520 270 420 345 355Z" fill="#22c08a" stroke="#1a1230" stroke-width="34"/>
+      <path d="M425 335C425 262 445 205 468 198C508 194 552 224 580 258C524 274 474 300 425 335Z" fill="#128a62"/>
+      <path d="M1059 335C1059 262 1039 205 1016 198C976 194 932 224 904 258C960 274 1010 300 1059 335Z" fill="#128a62"/>
+      <path d="M408 820C400 760 450 722 512 722C576 722 620 762 618 812C616 850 560 858 510 858C450 858 412 852 408 820Z" fill="#22c08a" stroke="#1a1230" stroke-width="30"/>
+      <path d="M918 820C910 760 960 722 1022 722C1086 722 1130 762 1128 812C1126 850 1070 858 1020 858C960 858 922 852 918 820Z" fill="#22c08a" stroke="#1a1230" stroke-width="30"/>
+      <path d="M478 790v40M548 790v40M988 790v40M1058 790v40" fill="none" stroke="#1a1230" stroke-width="12" opacity=".7"/>
+      <ellipse cx="470" cy="630" rx="58" ry="30" fill="#ff8fb8" opacity=".45"/><ellipse cx="1025" cy="630" rx="58" ry="30" fill="#ff8fb8" opacity=".45"/>
+      <path d="M690 552C690 594 738 596 750 562C762 596 810 594 810 552" fill="none" stroke="#1a1230" stroke-width="22"/>
+    </g>
+    <g id="catOpen"><circle cx="545" cy="530" r="70" fill="#f4fff4" stroke="#1a1230" stroke-width="26"/><circle cx="950" cy="530" r="70" fill="#f4fff4" stroke="#1a1230" stroke-width="26"/><circle cx="553" cy="536" r="32" fill="#1b1030"/><circle cx="958" cy="536" r="32" fill="#1b1030"/><circle cx="541" cy="522" r="10" fill="#fff"/><circle cx="946" cy="522" r="10" fill="#fff"/></g>
+    <g id="catShut" fill="none" stroke="#1a1230" stroke-width="28" stroke-linecap="round"><path d="M478 522Q545 586 612 522"/><path d="M883 522Q950 586 1017 522"/></g>
+    <g id="token"><circle r="22" fill="url(#gold)" stroke="#8a5a10" stroke-width="3"/><path d="M0 -11 L10 0 L0 11 L-10 0 Z" fill="#fff6cf"/></g>
+    <g id="cab"><rect x="-120" y="-200" width="240" height="330" rx="22" fill="#1d1638" stroke="#22c08a" stroke-opacity=".55" stroke-width="3"/><rect x="-100" y="-182" width="200" height="34" rx="10" fill="#2a2050"/></g>
+  </defs>
+  <rect width="1600" height="640" fill="url(#room)"/>
+  <rect width="1600" height="640" fill="url(#lamp)"/>
+  <rect y="520" width="1600" height="120" fill="#0a0714"/>
+  <path d="M0 520H1600" stroke="#22c08a" stroke-opacity=".25" stroke-width="2"/>
+
+  <!-- the coin pusher: a shelf of chips, the gold token coin teetering on the lip -->
+  <g transform="translate(220 340)">
+    <use href="#cab"/>
+    <text y="-158" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif" font-weight="800" font-size="20" fill="#ffe9a0" letter-spacing="3">PUSHER</text>
+    <rect x="-90" y="-120" width="180" height="40" rx="6" fill="#3a2f6a"/>
+    <path d="M-95 60 L95 60 L80 -60 L-80 -60 Z" fill="#26304e"/>
+    <g fill="#22c08a" stroke="#0f5e43" stroke-width="2">
+      <ellipse cx="-50" cy="-30" rx="22" ry="8"/><ellipse cx="-10" cy="-20" rx="22" ry="8"/><ellipse cx="34" cy="-34" rx="22" ry="8"/>
+      <ellipse cx="-56" cy="10" rx="22" ry="8"/><ellipse cx="0" cy="14" rx="22" ry="8"/><ellipse cx="50" cy="6" rx="22" ry="8"/>
+      <ellipse cx="-30" cy="40" rx="22" ry="8"/><ellipse cx="30" cy="44" rx="22" ry="8"/>
+    </g>
+    <g transform="translate(64 58) scale(1.05)"><use href="#token"/></g>
+  </g>
+
+  <!-- the stacker: a glowing tower, the moving row lining up at the top -->
+  <g transform="translate(510 340)">
+    <use href="#cab"/>
+    <text y="-158" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif" font-weight="800" font-size="20" fill="#ffe9a0" letter-spacing="3">STACKER</text>
+    <path d="M-84 -86H84" stroke="#ffd34d" stroke-width="3" stroke-dasharray="8 6"/>
+    <g fill="#22c08a">
+      <rect x="-60" y="90" width="22" height="18" rx="3"/><rect x="-36" y="90" width="22" height="18" rx="3"/><rect x="-12" y="90" width="22" height="18" rx="3"/>
+      <rect x="-36" y="68" width="22" height="18" rx="3"/><rect x="-12" y="68" width="22" height="18" rx="3"/><rect x="12" y="68" width="22" height="18" rx="3"/>
+      <rect x="-12" y="46" width="22" height="18" rx="3"/><rect x="12" y="46" width="22" height="18" rx="3"/><rect x="36" y="46" width="22" height="18" rx="3" opacity=".35"/>
+      <rect x="-12" y="24" width="22" height="18" rx="3"/><rect x="12" y="24" width="22" height="18" rx="3"/>
+      <rect x="-12" y="2" width="22" height="18" rx="3"/><rect x="12" y="2" width="22" height="18" rx="3"/>
+      <rect x="-12" y="-20" width="22" height="18" rx="3"/><rect x="12" y="-20" width="22" height="18" rx="3"/>
+      <rect x="12" y="-42" width="22" height="18" rx="3"/>
+      <rect x="12" y="-64" width="22" height="18" rx="3"/>
+    </g>
+    <g fill="#9effd6"><rect x="12" y="-110" width="22" height="18" rx="3"/><rect x="36" y="-110" width="22" height="18" rx="3"/></g>
+    <g transform="translate(-74 -101) scale(.6)"><use href="#token"/></g>
+  </g>
+
+  <!-- scratch cards: three tokens scratched clear, one panel still under the foil -->
+  <g transform="translate(800 340)">
+    <use href="#cab"/>
+    <text y="-158" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif" font-weight="800" font-size="20" fill="#ffe9a0" letter-spacing="3">SCRATCH</text>
+    <rect x="-92" y="-118" width="184" height="226" rx="14" fill="#f6f1e4"/>
+    <g transform="translate(0 -4)">
+      <rect x="-80" y="-92" width="50" height="50" rx="8" fill="#fff8e0"/><rect x="-25" y="-92" width="50" height="50" rx="8" fill="#fff8e0"/><rect x="30" y="-92" width="50" height="50" rx="8" fill="#22c08a"/>
+      <rect x="-80" y="-37" width="50" height="50" rx="8" fill="#fff8e0"/><rect x="-25" y="-37" width="50" height="50" rx="8" fill="#e8e2f6"/><rect x="30" y="-37" width="50" height="50" rx="8" fill="#e8e2f6"/>
+      <rect x="-80" y="18" width="50" height="50" rx="8" fill="#e8e2f6"/><rect x="-25" y="18" width="50" height="50" rx="8" fill="#e8e2f6"/><rect x="30" y="18" width="50" height="50" rx="8" fill="#e8e2f6"/>
+      <g transform="translate(-55 -67) scale(.75)"><use href="#token"/></g>
+      <g transform="translate(0 -67) scale(.75)"><use href="#token"/></g>
+      <g transform="translate(-55 -12) scale(.75)"><use href="#token"/></g>
+    </g>
+  </g>
+
+  <!-- Cat Derby: a cat at full stretch on the track, the finish post ahead -->
+  <g transform="translate(1090 340)">
+    <use href="#cab"/>
+    <text y="-158" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif" font-weight="800" font-size="20" fill="#ffe9a0" letter-spacing="3">DERBY</text>
+    <rect x="-100" y="-120" width="200" height="230" rx="10" fill="#1f6b4a"/>
+    <path d="M-100 -62H100M-100 -4H100M-100 54H100" stroke="#e9f7ef" stroke-opacity=".35" stroke-width="2"/>
+    <path d="M70 -120V110" stroke="#fff" stroke-width="6" stroke-dasharray="10 10"/>
+    <g transform="translate(-20 -20) scale(.075) translate(-742 -858)"><use href="#catFlat"/><use href="#catShut"/></g>
+    <g transform="translate(-60 40) scale(.05) translate(-742 -858)" opacity=".85"><use href="#catFlat"/><use href="#catOpen"/></g>
+  </g>
+
+  <!-- Mines: a grid of gems turned over, one tile left to dare -->
+  <g transform="translate(1380 340)">
+    <use href="#cab"/>
+    <text y="-158" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif" font-weight="800" font-size="20" fill="#ffe9a0" letter-spacing="3">MINES</text>
+    <g transform="translate(-95 -110)">
+      <g fill="#2e2660">
+        <rect x="0" y="0" width="34" height="34" rx="6"/><rect x="39" y="0" width="34" height="34" rx="6"/><rect x="78" y="0" width="34" height="34" rx="6"/><rect x="117" y="0" width="34" height="34" rx="6"/><rect x="156" y="0" width="34" height="34" rx="6"/>
+        <rect x="0" y="39" width="34" height="34" rx="6"/><rect x="117" y="39" width="34" height="34" rx="6"/><rect x="156" y="39" width="34" height="34" rx="6"/>
+        <rect x="0" y="78" width="34" height="34" rx="6"/><rect x="39" y="78" width="34" height="34" rx="6"/><rect x="156" y="78" width="34" height="34" rx="6"/>
+        <rect x="0" y="117" width="34" height="34" rx="6"/><rect x="78" y="117" width="34" height="34" rx="6"/><rect x="117" y="117" width="34" height="34" rx="6"/><rect x="156" y="117" width="34" height="34" rx="6"/>
+        <rect x="0" y="156" width="34" height="34" rx="6"/><rect x="39" y="156" width="34" height="34" rx="6"/><rect x="78" y="156" width="34" height="34" rx="6"/><rect x="117" y="156" width="34" height="34" rx="6"/><rect x="156" y="156" width="34" height="34" rx="6"/>
+      </g>
+      <g fill="#7ff0c8" stroke="#22c08a" stroke-width="2">
+        <path d="M56 44 l11 9 -11 14 -11 -14 z"/><path d="M95 44 l11 9 -11 14 -11 -14 z"/><path d="M95 83 l11 9 -11 14 -11 -14 z"/><path d="M134 83 l11 9 -11 14 -11 -14 z"/><path d="M56 122 l11 9 -11 14 -11 -14 z"/>
+      </g>
+    </g>
+    <text y="112" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif" font-weight="800" font-size="24" fill="#ffe9a0">12.4×</text>
+  </g>
+
+  <!-- a green cat sitting in front, watching -->
+  <g transform="translate(110 560) scale(.12) translate(-742 -858)"><use href="#catFlat"/><use href="#catOpen"/></g>
+</svg>

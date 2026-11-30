@@ -22,7 +22,7 @@
     holder.append(lampEl, felt, bar, noteEl, boardEl);
     felt.append(el('div', 'pkRail'), el('div', 'pkLine'));
     const brand = el('div', 'pkBrand'); brand.innerHTML = MARK; brand.append(el('span', '', 'DRIFT HOLD’EM'));       // (fixed markup: nothing in it comes from anyone)
-    const sign = el('div', 'bjSign pkSign'); sign.append(el('div', 'bjMode'), el('div', 'bjLimits'));
+    const sign = el('div', 'bjSign pkSign'); sign.append(el('div', 'bjMode'), el('div', 'bjLimits'), el('div', 'bjTokHint', '◆ Scene token: win with four of a kind, or a full house against two'));       // (main.js GM_TOKENS.poker)
     const middle = el('div', 'pkMiddle'), boardCards = el('div', 'pkBoard'), potEl = el('div', 'pkPot'), status = el('div', 'bjStatus pkStatus');
     middle.append(status, boardCards, potEl);
     const btnChip = el('div', 'pkButton', 'D');

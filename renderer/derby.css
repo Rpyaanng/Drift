@@ -1,0 +1,136 @@
+/* ---------- the Cat Derby scene's table (renderer/derby.js, docs/plans/token-grind.md §2.2) ----------
+   The same room as the other tables (the lamp, the bar, the board, the chips and the palette's --bj… colours come from
+   style.css's shared table rules, with #dyTable in their lists): only the felt and what's on it are here. The felt is a
+   rounded slab like Roulette's; on it: the sign, how the race stands and everyone at the table down the left; the track
+   across the top (a canvas: the lanes, the gate, the finish post and the cats); the odds board under it, and the forecast
+   slip beside that. Everything that moves is short (≤ 200 ms) except the race itself and the token. */
+#dyTable.on.live .dyFelt { pointer-events: auto; }
+#dyTable .dyFelt { position: absolute; left: 50%; top: 7vh; width: min(88vw, 150vh); aspect-ratio: 2 / 1; transform: translateX(-50%); container-type: size; border-radius: 5cqh;
+  background: radial-gradient(ellipse 55% 75% at 50% 40%, color-mix(in srgb, var(--bjFelt) 80%, var(--bjLamp)), var(--bjFelt) 45%, var(--bjFeltDeep) 100%);
+  box-shadow: 0 2.2cqh 6cqh rgba(0,0,0,.55), inset 0 0 8cqh rgba(0,0,0,.5); }
+#dyTable .dyFelt::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: .05;       /* the cloth's weave */
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+#dyTable .dyRail { position: absolute; inset: -1.1cqh; border-radius: 6.1cqh; pointer-events: none; border: 1.6cqh solid color-mix(in srgb, var(--bjDark) 70%, #2a1d14);
+  box-shadow: 0 0 0 .18cqh color-mix(in srgb, var(--bjAccent) 85%, #fff), 0 0 2.4cqh color-mix(in srgb, var(--bjAccent) 55%, transparent), inset 0 0 0 .14cqh color-mix(in srgb, var(--bjAccent) 40%, transparent); }
+#dyTable .dySign { left: 2.6cqw; top: 5cqh; width: 16.5cqw; }
+#dyTable .dyBrand { position: absolute; left: 2.8cqw; bottom: 4cqh; display: flex; align-items: center; gap: .6cqw; opacity: .28; pointer-events: none;
+  font: 700 .9cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .32em; color: color-mix(in srgb, var(--bjHi) 55%, #fff); }
+#dyTable .dyBrand .bjMark { width: 2.6cqw; }
+#dyTable .dyIc { flex: none; display: inline-block; width: 2.2cqw; height: 1.4cqw; }
+#dyTable .dyIc .dyIcon { width: 100%; height: 100%; display: block; overflow: visible; }
+#dyTable .dyCoin { flex: none; display: inline-block; width: 1.2cqw; height: 1.2cqw; border-radius: 50%; vertical-align: middle;       /* a scene token (as on the bar) */
+  background: radial-gradient(circle at 50% 50%, transparent 0 52%, rgba(120,70,0,.55) 54% 58%, transparent 60%), radial-gradient(circle at 35% 30%, #fff6c8 0 8%, #f7cf4a 30%, #d99a14 72%, #a8690a 100%);
+  box-shadow: 0 1px 3px rgba(0,0,0,.5), inset 0 0 0 1px rgba(110,60,0,.6); }
+
+/* how the race stands, and the last winners */
+#dyTable .dyStatus { position: absolute; left: 2.6cqw; top: 24cqh; width: 16.5cqw; display: flex; flex-direction: column; gap: 1.2cqh; }
+#dyTable .dyStHead { font: 700 .8cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .22em; text-transform: uppercase; color: color-mix(in srgb, var(--bjAccent) 60%, #fff); }
+#dyTable .dyStBig { display: flex; align-items: center; gap: .7cqw; min-height: 5cqh; font: 800 1.6cqw/1.1 "Segoe UI Variable Display", "Segoe UI", system-ui; color: #fff; }
+#dyTable .dyStBig .off { color: color-mix(in srgb, var(--bjAccent) 35%, #fff); text-shadow: 0 0 2.4cqh color-mix(in srgb, var(--bjAccent) 45%, transparent); }
+#dyTable .dyStBig .won { color: #ffe9a8; }
+#dyTable .dyStBig .dyIc { width: 3.2cqw; height: 2cqw; }
+#dyTable .dyStBig .bjCount { font-size: 1.2cqw; }
+#dyTable .dyHist { display: flex; flex-wrap: wrap; gap: .35cqw; min-height: 1.6cqw; }
+#dyTable .dyHist .dyIc { width: 1.7cqw; height: 1.1cqw; opacity: .7; }
+#dyTable .dyHist .dyIc.last { opacity: 1; filter: drop-shadow(0 0 .6cqh rgba(247,207,74,.7)); }
+#dyTable .dyHist.empty::before { content: 'No races yet'; font-size: .85cqw; color: rgba(255,255,255,.45); }
+
+/* everyone at the table */
+#dyTable .dyPlayers { position: absolute; left: 2.6cqw; top: 46cqh; width: 16.5cqw; max-height: 42cqh; display: flex; flex-direction: column; gap: .8cqh; overflow: hidden; }
+#dyTable .dyTag { --c: rgba(255,255,255,.4); max-width: none; font-size: .88cqw; }
+#dyTable .dyTag .nm { flex: 1; min-width: 0; }
+#dyTable .dyTag.me { background: color-mix(in srgb, var(--c) 26%, rgba(8,10,16,.7)); }
+#dyTable .dyTag.out, #dyTable .dyTag.gone { opacity: .55; }
+#dyTable .dyTag .ex { color: rgba(255,255,255,.7); font-variant-numeric: tabular-nums; }
+#dyTable .dyTag .ex.up { color: color-mix(in srgb, var(--bjAccent) 50%, #fff); font-weight: 700; }
+#dyTable .dyTag .rd { color: color-mix(in srgb, var(--bjAccent) 60%, #fff); font-weight: 800; }
+
+/* the track: a canvas, side-on, under the lamp */
+#dyTable .dyTrack { position: absolute; left: 21cqw; top: 5cqh; width: 76cqw; height: 49cqh; border-radius: 2.4cqh; overflow: hidden;
+  background: color-mix(in srgb, var(--bjFeltDeep) 80%, #000); box-shadow: inset 0 .6cqh 2.4cqh rgba(0,0,0,.6), 0 0 0 .15cqh color-mix(in srgb, var(--bjAccent) 25%, transparent); }
+#dyTable .dyCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* the photo finish: a camera flash, once (under 200 ms), and the words for a moment */
+#dyTable .dyFlash { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse 40% 90% at 88% 50%, rgba(255,255,255,.95), rgba(255,255,255,.35) 60%, transparent); }
+#dyTable .dyFlash.on { animation: dyFlash .18s ease-out both; }
+@keyframes dyFlash { 0% { opacity: 1; } 100% { opacity: 0; } }
+#dyTable .dyPhoto { position: absolute; left: 50%; top: 2.4cqh; transform: translateX(-50%); display: none; padding: .6cqh 1.4cqw; border-radius: 999px; pointer-events: none;
+  font: 800 2.6cqh/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .2em; text-transform: uppercase; color: #1a1230; background: #f4f1ea; box-shadow: 0 0 3cqh rgba(255,255,255,.5); }
+#dyTable .dyPhoto.on { display: block; animation: dyIn .16s ease-out both; }
+@keyframes dyIn { from { opacity: 0; transform: translateX(-50%) scale(.85); } }
+/* the result, over the middle of the track once they're home */
+#dyTable .dyResult { position: absolute; left: 38%; top: 50%; transform: translate(-50%, -50%); display: none; flex-direction: column; gap: 1cqh; padding: 2.2cqh 2.4cqw; border-radius: 2.4cqh; pointer-events: none;
+  background: rgba(8,10,16,.72); backdrop-filter: blur(6px); box-shadow: 0 1cqh 4cqh rgba(0,0,0,.5), inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 35%, rgba(255,255,255,.08)); }
+#dyTable .dyResult.on { display: flex; animation: dyRes .18s ease-out both; }
+@keyframes dyRes { from { opacity: 0; transform: translate(-50%, -46%); } }
+#dyTable .dyRes { display: flex; align-items: center; gap: .8cqw; font: 700 1.2cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; color: rgba(255,255,255,.85); }
+#dyTable .dyRes em { width: 2.6cqw; font-style: normal; font-size: .85cqw; letter-spacing: .1em; text-transform: uppercase; color: rgba(255,255,255,.55); }
+#dyTable .dyRes.r0 { font-size: 1.8cqw; color: #ffe9a8; }
+#dyTable .dyRes.r0 em { color: #f7cf4a; }
+#dyTable .dyRes.r0 .dyIc { width: 3.4cqw; height: 2.1cqw; }
+#dyTable .dyResDead { font: 800 .85cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .2em; text-transform: uppercase; color: #f7cf4a; }
+#dyTable .dyResNet { margin-top: .6cqh; font: 700 1.05cqw/1 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255,255,255,.7); }
+#dyTable .dyResNet.up { color: color-mix(in srgb, var(--bjAccent) 40%, #fff); font-weight: 800; }
+/* the scene token: big, over the track (the game's big moment, so it's allowed to stay a while) */
+#dyTable .dyTokBig { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: none; flex-direction: column; align-items: center; gap: 1.2cqh; pointer-events: none;
+  padding: 3cqh 4cqh; border-radius: 3cqh; background: rgba(20,12,0,.82); box-shadow: 0 0 0 .25cqh #f7cf4a, 0 0 8cqh rgba(247,207,74,.55); text-align: center; white-space: nowrap; }
+#dyTable .dyTokBig.on { display: flex; animation: dyTok 3.2s ease-out both; }
+#dyTable .dyTokBig .dyCoin { width: 12cqh; height: 12cqh; animation: dyCoin .6s ease-out both; }
+#dyTable .dyTokBig b { font: 900 6cqh/1 "Segoe UI Variable Display", "Segoe UI", system-ui; color: #ffe9a8; text-shadow: 0 0 3cqh rgba(247,207,74,.8); }
+#dyTable .dyTokBig span { font: 600 2.4cqh/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255,240,200,.8); }
+@keyframes dyTok { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.6); } 6% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 85% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes dyCoin { from { transform: rotateY(540deg) scale(.5); } }
+
+/* the odds board: a row a cat, Win and Place to click, a column to call the order in */
+#dyTable .dyOdds { position: absolute; left: 21cqw; top: 57cqh; width: 46.5cqw; height: 38cqh; display: flex; flex-direction: column; gap: .7cqh; }
+#dyTable .dyRow { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 6cqw 7.4cqw 7.4cqw 5.4cqw; align-items: center; gap: .6cqw; padding: 0 .6cqw;
+  border-radius: 1.2cqh; background: rgba(8,10,16,.32); font: 600 1cqw/1 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255,255,255,.85); }
+#dyTable .dyRow.dyHead { flex: 0 0 auto; padding-top: .3cqh; padding-bottom: .3cqh; background: none; font: 700 .72cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .2em; text-transform: uppercase; color: rgba(255,255,255,.5); }
+#dyTable .dyRow.dyHead > span:not(.nm) { text-align: center; }
+#dyTable .dyRow .nm { display: flex; align-items: center; gap: .6cqw; min-width: 0; }
+#dyTable .dyRow .nm b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: #fff; }
+#dyTable .dyRow .ln { font-style: normal; width: 1cqw; text-align: center; font-weight: 800; color: rgba(255,255,255,.45); }
+#dyTable .dyRow .fm { text-align: center; letter-spacing: .12em; font-variant-numeric: tabular-nums; color: rgba(255,255,255,.6); }
+#dyTable .dyRow.fav .nm b::after { content: 'fav'; margin-left: .5cqw; padding: .1cqw .35cqw; border-radius: .3cqw; font: 700 .6cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .12em; text-transform: uppercase;
+  color: #16161c; background: color-mix(in srgb, var(--bjAccent) 70%, #fff); vertical-align: middle; }
+#dyTable .dyRow.first { background: rgba(120,80,0,.4); box-shadow: inset 0 0 0 1px rgba(247,207,74,.7); }
+#dyTable .dyRow.second { background: rgba(255,255,255,.1); }
+#dyTable .dyOdd, #dyTable .dyPick { position: relative; height: 78%; border: 0; border-radius: .9cqh; padding: 0; display: flex; align-items: center; justify-content: center; gap: .3cqw;
+  font: 800 1.1cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; color: #fff; font-variant-numeric: tabular-nums; cursor: pointer;
+  background: linear-gradient(170deg, color-mix(in srgb, var(--bjAccent) 30%, var(--bjFelt)), color-mix(in srgb, var(--bjFelt) 70%, #000));
+  box-shadow: 0 .4cqh 0 color-mix(in srgb, var(--bjFeltDeep) 60%, #000), inset 0 0 0 .12cqh color-mix(in srgb, var(--bjAccent) 40%, rgba(255,255,255,.12)); transition: transform .1s, filter .1s; }
+#dyTable .dyOdd:hover:not(:disabled), #dyTable .dyPick:hover:not(:disabled) { transform: translateY(-.3cqh); filter: brightness(1.18); }
+#dyTable .dyOdd:active:not(:disabled), #dyTable .dyPick:active:not(:disabled) { transform: translateY(.2cqh); }
+#dyTable .dyOdd:disabled, #dyTable .dyPick:disabled { cursor: default; filter: saturate(.75) brightness(.85); }
+#dyTable .dyOdd.p { font-size: 1cqw; }
+#dyTable .dyOdd .mine { position: absolute; right: -.4cqw; top: -.9cqh; min-width: 1.6cqw; padding: .25cqh .3cqw; border-radius: 999px; font-size: .7cqw;
+  color: #16161c; background: color-mix(in srgb, var(--bjAccent) 60%, #fff); box-shadow: 0 .2cqh .6cqh rgba(0,0,0,.5); }
+#dyTable .dyOdd .oth { position: absolute; left: .3cqw; bottom: .3cqh; font-size: .6cqw; font-weight: 700; color: rgba(255,255,255,.6); }
+#dyTable .dyOdd.on { box-shadow: 0 .4cqh 0 color-mix(in srgb, var(--bjFeltDeep) 60%, #000), inset 0 0 0 .2cqh color-mix(in srgb, var(--bjAccent) 85%, #fff); }
+#dyTable .dyOdd.won { background: linear-gradient(170deg, #f7cf4a, #b07a10); color: #2a1a00; }
+#dyTable .dyPick { font-size: .9cqw; background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 .12cqh rgba(255,255,255,.18); color: rgba(255,255,255,.6); }
+#dyTable .dyPick.in { background: color-mix(in srgb, var(--bjAccent) 55%, #000); color: #fff; box-shadow: inset 0 0 0 .14cqh color-mix(in srgb, var(--bjAccent) 80%, #fff); }
+#dyTable .dyPick.right { background: linear-gradient(170deg, #f7cf4a, #b07a10); color: #2a1a00; }
+#dyTable .dyPick.wrong { opacity: .5; }
+
+/* the forecast slip */
+#dyTable .dySlip { position: absolute; left: 69.5cqw; top: 57cqh; width: 27.5cqw; height: 38cqh; display: flex; flex-direction: column; gap: 1cqh; padding: 1.6cqh 1.1cqw; border-radius: 2cqh;
+  background: rgba(8,10,16,.4); box-shadow: inset 0 0 0 1px rgba(247,207,74,.3); }
+#dyTable .dySlip.placed { box-shadow: inset 0 0 0 1px rgba(247,207,74,.7), 0 0 2.4cqh rgba(247,207,74,.2); }
+#dyTable .dySlipHead { font: 700 .75cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .2em; text-transform: uppercase; color: #ffe9a8; }
+#dyTable .dySlots { display: grid; grid-template-columns: repeat(5, 1fr); gap: .35cqw; }
+#dyTable .dySlot { display: flex; flex-direction: column; align-items: center; gap: .5cqh; padding: .7cqh .2cqw; border-radius: 1cqh; min-width: 0;
+  background: rgba(255,255,255,.05); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); font: 600 .72cqw/1 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255,255,255,.8); }
+#dyTable .dySlot em { font-style: normal; font-size: .6cqw; letter-spacing: .1em; text-transform: uppercase; color: rgba(255,255,255,.5); }
+#dyTable .dySlot span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#dyTable .dySlot .q { font: 800 1.2cqw/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui; color: rgba(255,255,255,.25); }
+#dyTable .dySlot .dyIc { width: 2cqw; height: 1.25cqw; }
+#dyTable .dySlot.in { background: color-mix(in srgb, var(--bjAccent) 18%, rgba(8,10,16,.5)); }
+#dyTable .dySlot.right { background: rgba(160,110,0,.5); box-shadow: inset 0 0 0 1px #f7cf4a; }
+#dyTable .dySlot.wrong { opacity: .45; }
+#dyTable .dySlipPay { display: flex; align-items: center; flex-wrap: wrap; gap: .3cqw; min-height: 2.2cqw; font: 600 .95cqw/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255,255,255,.8); }
+#dyTable .dySlipPay b { font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; }
+#dyTable .dySlipPay .dim { color: rgba(255,255,255,.5); }
+#dyTable .dySlipPay .hit { font-weight: 800; color: #ffe9a8; }
+#dyTable .dySlipBtns { display: flex; gap: .5cqw; flex-wrap: wrap; }
+#dyTable .dySlipBtns .bjBtn { height: 4.4cqh; padding: 0 1cqw; font-size: .85cqw; }
+#dyTable .dySlipHint { margin-top: auto; font: 500 .72cqw/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255,233,168,.6); }

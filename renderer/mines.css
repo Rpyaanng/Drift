@@ -1,0 +1,139 @@
+/* ---------- the Mines scene's table (renderer/mines.js, docs/plans/token-grind.md §2.5) ----------
+   The same room as the other tables (the lamp, the bar, the board, the chips and the palette's --bj… colours come from
+   style.css's shared table rules, with #mnTable in their lists): only the felt and what's on it are here. The felt is a
+   rounded slab like Roulette's; on it, from the left: the sign, how your grid stands and the others at the table; your 5×5
+   grid of glossy tiles under the lamp; the multiplier ladder. Everything that moves is short (≤ 200 ms) except the token. */
+#mnTable.on.live .mnFelt { pointer-events: auto; }
+#mnTable .mnFelt { position: absolute; left: 50%; top: 7vh; width: min(88vw, 150vh); aspect-ratio: 2 / 1; transform: translateX(-50%); container-type: size; border-radius: 5cqh;
+  background: radial-gradient(ellipse 55% 75% at 50% 45%, color-mix(in srgb, var(--bjFelt) 80%, var(--bjLamp)), var(--bjFelt) 45%, var(--bjFeltDeep) 100%);
+  box-shadow: 0 2.2cqh 6cqh rgba(0,0,0,.55), inset 0 0 8cqh rgba(0,0,0,.5); }
+#mnTable .mnFelt::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: .05;       /* the cloth's weave */
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+#mnTable .mnRail { position: absolute; inset: -1.1cqh; border-radius: 6.1cqh; pointer-events: none; border: 1.6cqh solid color-mix(in srgb, var(--bjDark) 70%, #2a1d14);
+  box-shadow: 0 0 0 .18cqh color-mix(in srgb, var(--bjAccent) 85%, #fff), 0 0 2.4cqh color-mix(in srgb, var(--bjAccent) 55%, transparent), inset 0 0 0 .14cqh color-mix(in srgb, var(--bjAccent) 40%, transparent); }
+#mnTable .mnSign { left: 4cqw; top: 6cqh; width: 20cqw; }
+#mnTable .mnBrand { position: absolute; right: 2.6cqw; bottom: 3.4cqh; display: flex; align-items: center; gap: .6cqw; opacity: .28; pointer-events: none;
+  font: 700 .9cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .32em; color: color-mix(in srgb, var(--bjHi) 55%, #fff); }
+#mnTable .mnBrand .bjMark { width: 2.6cqw; }
+
+/* how your grid stands */
+#mnTable .mnStat { position: absolute; left: 4cqw; top: 21cqh; width: 21cqw; display: flex; flex-direction: column; gap: 1.2cqh; }
+#mnTable .mnBig .x { font: 800 4.6cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: -.03em; font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--bjAccent) 35%, #fff); text-shadow: 0 0 3cqh color-mix(in srgb, var(--bjAccent) 45%, transparent); }
+#mnTable .mnBig .x.idle { font-size: 3.4cqw; color: rgba(255,255,255,.75); text-shadow: none; }
+#mnTable .mnBig .x.won { color: color-mix(in srgb, var(--bjAccent) 25%, #fff); }
+#mnTable .mnBig .x.boom { color: #ff8a7a; text-shadow: 0 0 3cqh rgba(255,80,60,.45); }
+#mnTable .mnSub { font: 600 1.15cqw/1.3 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255,255,255,.82); }
+#mnTable .mnSub b, #mnTable .mnSub .won { font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; }
+#mnTable .mnSub .won { color: color-mix(in srgb, var(--bjAccent) 40%, #fff); }
+#mnTable .mnSub .lost { color: rgba(255,190,180,.85); }
+#mnTable .mnNext { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2cqw .5cqw; font-size: 1cqw; color: rgba(255,255,255,.65); min-height: 2.4cqh; }
+#mnTable .mnNext b { color: #fff; font-variant-numeric: tabular-nums; }
+#mnTable .mnNext .risk { flex-basis: 100%; color: rgba(255,200,170,.75); }
+#mnTable .mnHint { display: flex; align-items: center; gap: .5cqw; margin-top: .6cqh; padding: .45cqw .8cqw; border-radius: 999px; align-self: flex-start;
+  font: 700 .95cqw/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui; color: #ffe9a8; background: rgba(40,26,0,.35); box-shadow: inset 0 0 0 1px rgba(247,207,74,.35); }
+#mnTable .mnHint em { font-style: normal; font-weight: 500; color: rgba(255,233,168,.6); }
+#mnTable .mnHint.got { background: rgba(120,80,0,.45); box-shadow: inset 0 0 0 1px #f7cf4a, 0 0 2cqh rgba(247,207,74,.35); }
+#mnTable .mnCoin { flex: none; display: inline-block; width: 1.3cqw; height: 1.3cqw; border-radius: 50%;       /* a scene token (as on the bar) */
+  background: radial-gradient(circle at 50% 50%, transparent 0 52%, rgba(120,70,0,.55) 54% 58%, transparent 60%), radial-gradient(circle at 35% 30%, #fff6c8 0 8%, #f7cf4a 30%, #d99a14 72%, #a8690a 100%);
+  box-shadow: 0 1px 3px rgba(0,0,0,.5), inset 0 0 0 1px rgba(110,60,0,.6); }
+
+/* the grid: glossy tiles, lit from the lamp above */
+#mnTable .mnGridWrap { position: absolute; left: 50%; top: 7cqh; width: 86cqh; height: 86cqh; transform: translateX(-50%); }
+#mnTable .mnGrid { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(5, 1fr); grid-template-rows: repeat(5, 1fr); gap: 1.6cqh; padding: 1.8cqh; border-radius: 3cqh;
+  background: color-mix(in srgb, var(--bjFeltDeep) 70%, #000 30%); box-shadow: inset 0 .6cqh 2.4cqh rgba(0,0,0,.6), 0 0 0 .15cqh color-mix(in srgb, var(--bjAccent) 25%, transparent); }
+#mnTable .mnTile { position: relative; border: 0; padding: 0; border-radius: 1.6cqh; cursor: default; display: grid; place-items: center; color: inherit;
+  background: radial-gradient(ellipse 80% 50% at 40% 18%, rgba(255,255,255,.34), transparent 70%),
+    linear-gradient(165deg, color-mix(in srgb, var(--bjAccent) 42%, var(--bjFelt)), color-mix(in srgb, var(--bjFelt) 70%, #000) 92%);
+  box-shadow: 0 .55cqh 0 color-mix(in srgb, var(--bjFeltDeep) 60%, #000), 0 .9cqh 1.6cqh rgba(0,0,0,.45), inset 0 0 0 .14cqh color-mix(in srgb, var(--bjAccent) 45%, rgba(255,255,255,.15));
+  transition: transform .1s, filter .1s, box-shadow .1s; }
+#mnTable .mnGrid.live .mnTile:not(:disabled) { cursor: pointer; }
+#mnTable .mnGrid.live .mnTile:not(:disabled):hover { transform: translateY(-.5cqh); filter: brightness(1.18);
+  box-shadow: 0 1.05cqh 0 color-mix(in srgb, var(--bjFeltDeep) 60%, #000), 0 1.6cqh 2.2cqh rgba(0,0,0,.45), inset 0 0 0 .2cqh color-mix(in srgb, var(--bjAccent) 80%, #fff); }
+#mnTable .mnGrid.live .mnTile:not(:disabled):active { transform: translateY(.3cqh); filter: brightness(1.05); }
+#mnTable .mnGrid:not(.live) .mnTile:not(.gem, .hit, .bomb, .left) { filter: saturate(.7) brightness(.85); }
+#mnTable .mnTile:focus-visible { outline: .3cqh solid var(--bjAccent); outline-offset: .3cqh; }
+/* turned: sunk into the tray, the gem or the bomb in it */
+#mnTable .mnTile:is(.gem, .hit, .bomb, .left) { background: radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--bjAccent) 18%, rgba(10,14,22,.9)), rgba(6,8,14,.92));
+  box-shadow: inset 0 .5cqh 1.4cqh rgba(0,0,0,.7), inset 0 0 0 .14cqh color-mix(in srgb, var(--bjAccent) 30%, transparent); }
+#mnTable .mnTile.gem { box-shadow: inset 0 .5cqh 1.4cqh rgba(0,0,0,.6), inset 0 0 0 .18cqh color-mix(in srgb, var(--bjAccent) 70%, transparent), 0 0 2.2cqh color-mix(in srgb, var(--bjAccent) 35%, transparent); }
+#mnTable .mnTile.hit { background: radial-gradient(circle at 50% 45%, #ff6b4a, #7a1408 75%); box-shadow: 0 0 3cqh rgba(255,90,50,.7), inset 0 0 0 .2cqh #ffb199; }
+#mnTable .mnTile.left { opacity: .38; }
+#mnTable .mnTile.bomb { opacity: .8; }
+#mnTable .mnFace { width: 64%; height: 64%; display: grid; place-items: center; pointer-events: none; }
+#mnTable .mnFace svg { width: 100%; height: 100%; overflow: visible; }
+#mnTable .mnTile.pop .mnFace { animation: mnPop .18s cubic-bezier(.2,1.6,.4,1) both; }
+@keyframes mnPop { from { transform: scale(.4); opacity: 0; } }
+/* the gem, cut in the palette's colours */
+#mnTable .mnGem { filter: drop-shadow(0 .4cqh .8cqh rgba(0,0,0,.5)) drop-shadow(0 0 1.2cqh color-mix(in srgb, var(--bjAccent) 55%, transparent)); }
+#mnTable .mnGem path { stroke: color-mix(in srgb, var(--bjAccent) 30%, #fff); stroke-width: 1.2; stroke-linejoin: round; }
+#mnTable .mnGem .g0 { fill: color-mix(in srgb, var(--bjAccent) 70%, var(--bjHi)); }
+#mnTable .mnGem .g1 { fill: color-mix(in srgb, var(--bjAccent) 70%, #000); }
+#mnTable .mnGem .g2 { fill: color-mix(in srgb, var(--bjHi) 60%, #000); }
+#mnTable .mnGem .g3 { fill: color-mix(in srgb, var(--bjAccent) 85%, var(--bjHi)); }
+#mnTable .mnGem .g4 { fill: color-mix(in srgb, var(--bjAccent) 45%, #fff); }
+#mnTable .mnGem .g5 { fill: color-mix(in srgb, var(--bjAccent) 80%, #fff 10%); }
+#mnTable .mnGem .g6 { fill: color-mix(in srgb, var(--bjHi) 55%, #fff); }
+#mnTable .mnGem .gl { fill: rgba(255,255,255,.85); stroke: none; }
+/* the bomb */
+#mnTable .mnBomb .body { fill: #1b1720; stroke: #000; stroke-width: 1.5; }
+#mnTable .mnBomb .shine { fill: rgba(255,255,255,.35); }
+#mnTable .mnBomb .cap { fill: #4a4550; }
+#mnTable .mnBomb .fuse { fill: none; stroke: #c9a46a; stroke-width: 4; stroke-linecap: round; }
+#mnTable .mnBomb .spark { fill: #ffd84a; filter: drop-shadow(0 0 4px #ff9a2a); }
+#mnTable .mnTile.bomb .spark { opacity: 0; }
+#mnTable .mnTile.hit .mnBomb .body { fill: #120c10; }
+/* a mine: a white-hot flash over the grid and a short shake (both under 200 ms) */
+#mnTable .mnFlash { position: absolute; inset: -4cqh; border-radius: 6cqh; pointer-events: none; opacity: 0;
+  background: radial-gradient(closest-side, rgba(255,240,200,.9), rgba(255,120,60,.45) 45%, transparent); }
+#mnTable .mnFlash.on { animation: mnFlash .2s ease-out both; }
+@keyframes mnFlash { 0% { opacity: 1; } 100% { opacity: 0; } }
+#mnTable .mnGridWrap.shake .mnGrid { animation: mnShake .18s linear both; }
+@keyframes mnShake { 0% { transform: translate(0, 0); } 20% { transform: translate(-1.2cqh, .6cqh); } 40% { transform: translate(1.1cqh, -.6cqh); } 60% { transform: translate(-.7cqh, -.4cqh); } 80% { transform: translate(.5cqh, .3cqh); } 100% { transform: none; } }
+/* the scene token: big, over the grid (the game's big moment, so it's allowed to stay a while) */
+#mnTable .mnTokBig { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: none; flex-direction: column; align-items: center; gap: 1.2cqh; pointer-events: none;
+  padding: 3cqh 4cqh; border-radius: 3cqh; background: rgba(20,12,0,.78); box-shadow: 0 0 0 .25cqh #f7cf4a, 0 0 8cqh rgba(247,207,74,.55); text-align: center; white-space: nowrap; }
+#mnTable .mnTokBig.on { display: flex; animation: mnTok 2.4s ease-out both; }
+#mnTable .mnTokBig .mnCoin { width: 12cqh; height: 12cqh; animation: mnCoin .6s ease-out both; }
+#mnTable .mnTokBig b { font: 900 6cqh/1 "Segoe UI Variable Display", "Segoe UI", system-ui; color: #ffe9a8; text-shadow: 0 0 3cqh rgba(247,207,74,.8); }
+#mnTable .mnTokBig span { font: 600 2.4cqh/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255,240,200,.8); }
+@keyframes mnTok { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.6); } 8% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes mnCoin { from { transform: rotateY(540deg) scale(.5); } }
+
+/* the ladder: the rungs climb from the bottom; yours lit as you go, the token's marked */
+#mnTable .mnLadder { position: absolute; left: 75cqw; top: 7cqh; width: 12.5cqw; height: 86cqh; display: flex; flex-direction: column; gap: 1cqh; }
+#mnTable .mnLadHead { font: 700 .8cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .22em; text-transform: uppercase; color: color-mix(in srgb, var(--bjAccent) 60%, #fff); }
+#mnTable .mnRungs { flex: 1; min-height: 0; display: flex; flex-direction: column-reverse; justify-content: flex-start; gap: .4cqh; }
+#mnTable .mnRung { flex: 0 1 calc((100% - (var(--rows, 24) - 1) * .4cqh) / var(--rows, 24)); max-height: 6cqh; min-height: 0; display: flex; align-items: center; gap: .5cqw; padding: 0 .7cqw;
+  border-radius: .5cqw; font-size: clamp(6px, .9cqw, 2.6cqh); background: rgba(8,10,16,.35); color: rgba(255,255,255,.55); font-variant-numeric: tabular-nums; overflow: hidden; }
+#mnTable .mnRung .k { width: 1.6cqw; font-weight: 600; opacity: .7; }
+#mnTable .mnRung .m { margin-left: auto; font-weight: 700; }
+#mnTable .mnRung .mnCoin { width: 1.1cqw; height: 1.1cqw; }
+#mnTable .mnRung.tok { box-shadow: inset 0 0 0 1px rgba(247,207,74,.55); color: #ffe9a8; }
+#mnTable .mnRung.got { background: color-mix(in srgb, var(--bjAccent) 28%, rgba(8,10,16,.5)); color: #fff; }
+#mnTable .mnRung.now { background: color-mix(in srgb, var(--bjAccent) 70%, #000); box-shadow: 0 0 2cqh color-mix(in srgb, var(--bjAccent) 50%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 70%, #fff); }
+#mnTable .mnRung.next { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 60%, rgba(255,255,255,.3)); color: rgba(255,255,255,.85); }
+#mnTable .mnRung.boom { background: rgba(170,40,30,.55); color: #ffd2c8; }
+
+/* the others at the table: their grid small, their multiplier */
+#mnTable .mnPlayers { position: absolute; left: 4cqw; top: 58cqh; width: 21cqw; max-height: 36cqh; display: flex; flex-direction: column; gap: .8cqh; overflow: hidden; }
+#mnTable .mnPHead { font: 700 .75cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .22em; text-transform: uppercase; color: rgba(255,255,255,.5); }
+#mnTable .mnTag { --c: rgba(255,255,255,.4); max-width: none; font-size: .9cqw; }
+#mnTable .mnTag .nm { flex: 1; min-width: 0; }
+#mnTable .mnTag.out, #mnTable .mnTag.gone { opacity: .55; }
+#mnTable .mnTag .ex { color: rgba(255,255,255,.7); font-variant-numeric: tabular-nums; }
+#mnTable .mnTag .ex.up { color: color-mix(in srgb, var(--bjAccent) 50%, #fff); font-weight: 700; }
+#mnTable .mnTag .ex.boom { color: #ff9a8a; }
+#mnTable .mnMini { flex: none; display: grid; grid-template-columns: repeat(5, .32cqw); gap: .06cqw; }
+#mnTable .mnMini i { width: .32cqw; height: .32cqw; border-radius: .06cqw; background: rgba(255,255,255,.16); }
+#mnTable .mnMini i.p { background: var(--c); }
+#mnTable .mnMini i.b { background: rgba(255,120,100,.55); }
+#mnTable .mnMini i.h { background: #ff5a3c; }
+
+/* the bar: stake and mines, each with − and + */
+#mnTable .mnStep { display: inline-flex; align-items: center; gap: 4px; padding: 3px; border-radius: 999px; background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); }
+#mnTable .mnStep .mnPm { width: 34px; height: 34px; padding: 0; font-size: 18px; }
+#mnTable .mnVal { display: inline-flex; flex-direction: column; align-items: center; min-width: 56px; line-height: 1.05; }
+#mnTable .mnVal small { font: 700 9.5px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .18em; text-transform: uppercase; color: rgba(255,255,255,.55); }
+#mnTable .mnVal b { font: 800 16px/1.15 "Segoe UI Variable Display", "Segoe UI", system-ui; font-variant-numeric: tabular-nums; }
+#mnTable .mnCash { min-width: 150px; }

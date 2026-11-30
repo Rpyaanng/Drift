@@ -1,6 +1,6 @@
 // A hub's voice room with three real copies of Drift on this PC (each with its own DRIFT_USERDATA), pressing the real
 // buttons: the host's Drift runs the hub, the others join it. Opening the hub doesn't put anyone in voice: each presses
-// Join voice in the hub bar (listening, microphone closed), then Unmute, and sends a steady test tone instead of a
+// joins voice with the microphone closed (the Join voice button would open it), presses Unmute in the hub bar, and sends a steady test tone instead of a
 // microphone, presses Mute, and (all but the host) Leave hub. Run once honestly, then once for each way a hostile hub can interfere
 // (DRIFT_HUB_TAMPER, aimed at what Third sends Guesty), and check what every copy saw:
 //   honest:   every pair connects through the hub's relay (relay -> relay), sound arrives, and the DTLS certificate each
@@ -65,6 +65,12 @@ function check(mode, R) {
     ok(fb.length === 3 && fb.some((f) => /\bme\b/.test(f.cls) && /\baway\b/.test(f.cls)), `${mode}: ${label(r)}'s hub bar shows all three online before joining voice, their own face without the in-voice badge (${JSON.stringify(fb.map((f) => f.cls))})`);       // (the others may have joined already)
     ok(ft.length === 3 && ft.every((f) => /\binCall\b/.test(f.cls)), `${mode}: ...and all three in voice once they join (${JSON.stringify(ft.map((f) => f.cls))})`);
     ok(ft.filter((f) => !/\bme\b/.test(f.cls)).every((f) => /On Scenes/.test(f.title)), `${mode}: ...each of the others says the screen they're on ("${ft.map((f) => f.title.replace(/\n/g, ' / ')).join('" "')}")`);
+    if (r !== 'third') {
+      const bub = R[r].bubble || [], card = R[r].card || {};
+      ok(bub.some((t) => /Third/.test(t) && /Blackjack/.test(t)), `${mode}: ${label(r)} saw a speech bubble when Third sat down at Blackjack (${JSON.stringify(bub)})`);
+      ok(card.on && /Up for a hand of cards/.test(card.text) && /Blackjack/.test(card.text) && card.offAfter, `${mode}: ...and Third's card, pointed at, has their line and the table, and goes when the pointer leaves ("${card.text}")`);
+      ok((card.menu || []).some((l) => /Sit with them/.test(l)) && (card.menu || []).includes('Copy name'), `${mode}: ...and Third's face has a right-click menu (${JSON.stringify(card.menu)})`);
+    }
     if (r !== 'host') ok(R[r].disconnected === true, `${mode}: ${label(r)} pressed Leave hub: the voice window and tray light went, and the hub shows as away`);
   }
   if (target) {
@@ -78,7 +84,7 @@ function check(mode, R) {
     if (mode === 'swapkey') ok(g.suspect.some((s) => s.id === id.third) && g.panel.warns.some((w) => /sent a key for Third/.test(w)), `${mode}: Guesty is told the hub sent a key for Third that isn't theirs`);
   } else {
     for (const r of ROLES) ok(/^🔒 End-to-end encrypted/.test(R[r].panel.note), `${mode}: ${label(r)}'s panel says "${R[r].panel.note}"`);
-    for (const r of ROLES) ok(/🔒/.test(R[r].panel.bar) && /Mute/.test(R[r].panel.bar) && /Leave voice/.test(R[r].panel.bar) && /Leave hub/.test(R[r].panel.bar) && R[r].panel.hot, `${mode}: ${label(r)} has the hub bar, with a lock, Mute, Leave voice and Leave hub, kept bright while the mic is open ("${R[r].panel.bar}")`);
+    for (const r of ROLES) ok(/End-to-end encrypted/.test(R[r].panel.bar) && /Mute/.test(R[r].panel.bar) && /Leave voice/.test(R[r].panel.bar) && /Leave hub/.test(R[r].panel.bar) && R[r].panel.hot, `${mode}: ${label(r)} has the hub bar, with its card saying it's encrypted, Mute, Leave voice and Leave hub, kept bright while the mic is open ("${R[r].panel.bar}")`);
     for (const r of ROLES) ok(Object.values(R[r].heard).every(Boolean), `${mode}: ${label(r)} counts everyone talking in the room as heard (so their typing stays out of the overlay)`);
     for (const r of ROLES) ok(R[r].closedReported && R[r].lightAfterMute === 'closed' && R[r].afterMute && !R[r].afterMute.mic, `${mode}: ${label(r)} presses Mute: the microphone closes, the hub hears of it and the light goes grey`);
     const relay = R.host.relay;

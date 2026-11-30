@@ -1,0 +1,2 @@
+/* Drift's own hub banners, made by scripts/make-banners.js: don't edit by hand */
+window.DRIFT_BANNERS = [{"id":"aurora","name":"Aurora"},{"id":"sunset","name":"Ocean sunset"},{"id":"ridges","name":"Blue ridges"},{"id":"synth","name":"Neon horizon"},{"id":"lanterns","name":"Lanterns"},{"id":"pixels","name":"Pixel night"},{"id":"contours","name":"Contours"},{"id":"pines","name":"Misty pines"},{"id":"nebula","name":"Nebula"},{"id":"cats","name":"Drift cats"},{"id":"felt","name":"Card table"},{"id":"sunflower","name":"Golden spiral"}];

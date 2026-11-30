@@ -256,6 +256,21 @@ async function until(pred, what, ms = 8000) {
   ok(dev.chat.info().hubs.every((h) => h.status !== 'connected'), 'a hub whose certificate doesn\'t match the invite is refused');
   dev.chat.leave(dev.chat.info().hubs[0].id);
 
+  // ---- the hub's look: the host picks a banner, tagline, style and colour, and everyone gets them ----
+  const PIC = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  ok(ben.hub(H).look && ben.hub(H).look.style === 'calm' && !ben.hub(H).look.banner, 'a new hub looks like Drift (calm, no banner)');
+  ok(!!(await ben.chat.setLook(H, { look: { style: 'neon' } })).error, 'only the host can change the hub\'s look');
+  ok(!!(await ana.chat.setLook(H, { banner: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' })).error, 'an SVG banner is refused');
+  ok(!!(await ana.chat.setLook(H, { banner: 'data:image/png;base64,' + Buffer.from('not a png at all').toString('base64') })).error, '...and so is one that isn\'t really a PNG');
+  ok(!(await ana.chat.setLook(H, { banner: PIC, name: 'Look hub', look: { style: 'neon', accent: '#FF5FA2', tagline: '  Movie   nights <b>\n' } })).error, 'the host sets a banner, name, tagline, style and colour');
+  await until(() => ben.hub(H).look.banner && ben.chat.banner(H).data === PIC, 'friends get the banner');
+  const bl = ben.hub(H).look;
+  ok(ben.hub(H).name === 'Look hub' && bl.style === 'neon' && bl.accent === '#ff5fa2' && bl.tagline === 'Movie nights <b>', `...and the rest, cleaned (${JSON.stringify(bl)})`);
+  ok(!(await ana.chat.setLook(H, { look: { style: 'nope', accent: 'red' } })).error && (await until(() => ben.hub(H).look.style === 'calm', 'an unknown style falls back')) && ben.hub(H).look.accent === '' && ben.hub(H).look.tagline === 'Movie nights <b>', 'an unknown style or colour falls back, and the tagline stays');
+  ok(!(await ana.chat.setLook(H, { name: 'Test hub', look: { style: 'cozy', accent: '#3fa7ff' } })).error, 'the host changes it again');
+  await until(() => ben.hub(H).look.style === 'cozy' && ben.hub(H).name === 'Test hub', 'friends see the change');
+  ok(ben.chat.banner(H).data === PIC, 'the banner stays while the rest changes');
+
   // ---- withdrawn invites ----
   ok(!!(await ben.chat.withdrawInvites(H)).error, 'only the host can withdraw invites');
   ok(!(await ana.chat.withdrawInvites(H)).error, 'the host withdraws every invite');
@@ -325,6 +340,8 @@ async function until(pred, what, ms = 8000) {
   ok(ana.chat.info().hosting.port === port, 'the hub comes back on the same port, so invites still work');
   await until(() => ben.hub(H).status === 'connected', 'Ben reconnects by himself', 15000);
   ok((await ben.chat.history(H, general)).msgs.some((m) => m.text === 'from Dev'), 'history survived');
+  ok(ben.hub(H).look.style === 'cozy' && ben.hub(H).look.accent === '#3fa7ff' && ben.chat.banner(H).data === PIC, 'the hub\'s look survived too');
+  ok(!(await ana.chat.setLook(H, { banner: '' })).error && await until(() => !ben.hub(H).look.banner && !ben.chat.banner(H).data, 'the banner is taken away'), 'the host takes the banner away');
   await ben.chat.bj(H, { t: 'bj-watch' });       // looking on, not sitting
   await until(() => bjView(ben) && Array.isArray(bjView(ben).board), 'Ben looks at the table');
   ok(bjView(ben).board.some((x) => x.name === 'Dev' && x.win === best) && bjView(ben).you === -1, 'the biggest pots survive the hub restarting (and looking on takes no seat)');

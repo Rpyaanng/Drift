@@ -42,7 +42,7 @@ look and sounds.
 ## 3. Scene Slots (`renderer/slots.js`, `#slTable`)
 
 - A game scene (`slots`: main.js `SCENES`, `GAMES`; renderer `SCENES`, the Blackjack room's shader, `WB_GAMES`; tile
-  picture `renderer/games/slots.jpg` from scripts/game-pics.js). Never a hub's: it doesn't go through the tables' machinery
+  picture `renderer/games/slots.<palette>.jpg`, one for each built-in palette, from scripts/game-pics.js). Never a hub's: it doesn't go through the tables' machinery
   (`GAME_RULES`, `gm`); its holder is shown like theirs (`slHere`) and talks to main.js on its own `slots` command.
 - **A pull** (asked for, then: "a lot more epic, Asian gacha game hype"): Pull ×1 (or Space / Enter), or Pull ×N, up to
   ten, with that many tokens, sends `{ op: 'spin', n }`. main.js `slotsSpin` picks n scenes at random (crypto) among those
@@ -67,18 +67,20 @@ look and sounds.
   and coins pouring, longer and bigger, the SSR with the horns), `slWhoosh` (the zoom), `slShine` (the white).
   **Then** (asked for): no Pull on the scene won (the bar says "Click to go back to the machine", with Go to it and the
   tokens), and a click or Space there dips to dark (0.35 s), lets the scene go and fades the dark off the machine (0.4 s:
-  slots.js `back`). And the reels' pictures are drawn ahead, not live: `renderer/scenes/<id>.jpg` (256 × 144, about 8 KB
-  each), made by scripts/game-pics.js in a new settings folder's palette, Aurora, and turned round the colour wheel to the
-  palette that's on (`--slHue` on the reels, a CSS hue-rotate: the palette's hue, its colours bar the darkest averaged round
-  the wheel weighted by saturation, less Aurora's: app.js `paletteHue`). Instant where drawing each scene took a while, and
-  close, a palette being mostly a hue. Run game-pics again when a scene's look changes.
+  slots.js `back`). And the reels' pictures are drawn ahead, not live. At first they were one palette's (Aurora's), turned
+  round the colour wheel by a CSS hue-rotate to the palette that's on: instant, but not close enough (asked to do better).
+  **Now** each scene's colour is summed from five pictures drawn ahead (renderer/scene-pics.js: every scene is exactly
+  `k + w0·C0 + … + w3·C3` in the palette's four colours, so `renderer/scenes/<id>.png` keeps k and the four w's, stacked,
+  256 × 144 each, 8 bits on a roll-off curve, `terms.js` the curves). The same pictures as the scene drawn live, in any
+  palette (2/255 at most, checked by scripts/scene-pics.js), all 36 summed in ~45 ms, and they're the picker's tiles too
+  (which drew each scene live before, building every scene's shader a second time). Run scene-pics again when a scene's
+  look changes.
   **Then** (asked for): suspense, the drums stopping at 2.1, 3.0 and 4.4 s (the last crawling round, over `slTense`, a
   quickening heartbeat and a rising tone), each winning card glowing as its drum stops, and a moment on them before the
   zoom (5.3 s; the white 5.75, the scene 6.3). The winning cards are a fill of their glow's colour, the rarity's, in place
-  of their picture, and once the last stops the whole middle row is a glowing panel of it (`.slLine` filled). The palette's
-  hue turn is on the pictures, not the reels, so the glow keeps its colour. The lever also plays a power-up recording the
-  user gave (`renderer/sounds/sl-power-up.mp3`, 8 s, under the whole spin: sfx.js `SAMPLES`, through an `<audio>` of its
-  own into the same chain): the one recording among Drift's sounds, everything else made in sfx.js. The machine is lit from
+  of their picture, and once the last stops the whole middle row is a glowing panel of it (`.slLine` filled). The lever also plays a power-up (`slPower`, under
+  the spin) and the token goes in with a coin-slot rattle (`slCoin`): both made in sfx.js after two recordings the user
+  gave (a square-wave arpeggio up C major with echoes, and a coin scraping in and clattering down), so no sound is a recording. The machine is lit from
   one light up to its right (a pool of light on the front, shade falling off to the left and under each standing part, the
   lit sides brighter), and the front and side panels are lacquered in the app's accent colour (`--bjAccent`); its top isn't
   drawn (the camera never sees it), and its corners are rounded no more than its sides can meet.

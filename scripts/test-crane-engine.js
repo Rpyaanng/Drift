@@ -104,12 +104,12 @@ ok('the claw waits over the chute', B.RAIL.home > B.CHUTE.x1 && B.RAIL.home < B.
 { // ---- a try: the price, the sweep, the clock, timing ----
   const w = rich(), t = machine({ wallet: w });
   t.sit('a', 'Ann');
-  ok('sitting: the wallet\'s chips', t.me().chips === 1000000 && t.view('a').cost === RULES.cost && RULES.cost === 1000);
-  ok('pays: a plush 1,000, a big one 2,000, the box 3,000', t.view('a').pays.plush === 1000 && t.view('a').pays.big === 2000 && t.view('a').pays.grand === 3000);
+  ok('sitting: the wallet\'s chips', t.me().chips === 1000000 && t.view('a').cost === RULES.cost && RULES.cost === 500);
+  ok('pays: a plush 500, a big one 1,000, the box 1,000', t.view('a').pays.plush === 500 && t.view('a').pays.big === 1000 && t.view('a').pays.grand === 1000);
   ok('dropping before paying: no', !!t.move('a', { do: 'drop' }).error);
   ok('steering is gone', !!t.move('a', { do: 'hold', key: 'right' }).error);
   const t0 = t.clock.t;
-  ok('play', !t.move('a', { do: 'play' }).error && t.view('a').step === 'move' && t.me().chips === 999000 && w.peek('a').chips === 999000);
+  ok('play', !t.move('a', { do: 'play' }).error && t.view('a').step === 'move' && t.me().chips === 999500 && w.peek('a').chips === 999500);
   ok('not twice', !!t.move('a', { do: 'play' }).error);
   t.run(1000);
   ok(`the claw goes by itself (${t._claw().cx | 0} after a second)`, Math.abs(t._claw().cx - B.sweepAt(1000)) < 6);       // (a step ahead at most)
@@ -188,7 +188,7 @@ ok('the claw waits over the chute', B.RAIL.home > B.CHUTE.x1 && B.RAIL.home < B.
   const t = machine(), g = (...a) => Math.round(t._grip(...a) * 1000) / 1000;
   ok(`dead centre and still: 70% for a plush, a big one and the box (${g(0, false, 0, 0)}, ${g(0, true, 0, 0)}, ${g(1, false, 0, 0)})`, g(0, false, 0, 0) === 0.7 && g(0, true, 0, 0) === 0.7 && g(1, false, 0, 0) === 0.7);
   ok(`a plush 11 off: about three-quarters of that (${g(0, false, 11, 0)}); 22 off: nothing`, Math.abs(g(0, false, 11, 0) - 0.525) < 0.01 && g(0, false, 22, 0) === 0);
-  ok(`the box needs it nearer: 8 off is nothing (${g(1, false, 8, 0)})`, g(1, false, 8, 0) === 0 && g(1, false, 4, 0) > 0.5);
+  ok(`the box needs it nearer: 6 off is nothing (${g(1, false, 6, 0)})`, g(1, false, 6, 0) === 0 && g(1, false, 3, 0) > 0.5);
   ok(`swinging across at 120 a second halves it (${g(0, false, 0, 120)})`, g(0, false, 0, 120) === 0.35);
   ok(`a tipped box holds worse (${g(1, false, 0, 0, 0.6)})`, g(1, false, 0, 0, 0.6) < 0.5);
 }
@@ -224,10 +224,10 @@ ok('the claw waits over the chute', B.RAIL.home > B.CHUTE.x1 && B.RAIL.home < B.
 }
 
 { // ---- short of a try: no try, and the wallet isn't touched ----
-  const w = createWallet({ start: 600 }), t = machine({ wallet: w });
+  const w = createWallet({ start: 300 }), t = machine({ wallet: w });
   t.sit('a', 'Ann');
-  ok('600 chips: not enough', !!t.move('a', { do: 'play' }).error && t.me().chips === 600 && w.peek('a').chips === 600);
-  ok('not topped up either', t.view('a').seats[0].chips === 600);
+  ok('300 chips: not enough', !!t.move('a', { do: 'play' }).error && t.me().chips === 300 && w.peek('a').chips === 300);
+  ok('not topped up either', t.view('a').seats[0].chips === 300);
 }
 
 { // ---- one seat: a line, the seat passing on after each try, and after a while of not playing ----

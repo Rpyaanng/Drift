@@ -6,6 +6,33 @@
   const init = await api.init();
   let S = init.state;
   const me = { key: init.key, index: init.index, bounds: init.bounds, union: init.union };
+  // The keyboard shortcuts that can be changed (Settings → Shortcuts; changed ones in S.keys, main.js keys), with the keys they
+  // come with. vid: only while a video is on. A key is kept as KeyboardEvent.key, a letter in lower case (normKey).
+  const KEY_ACTS = [
+    { id: 'panel', name: 'Show controls', def: ['h'] },
+    { id: 'play', name: 'Play / pause', def: [' '] },
+    { id: 'back', name: 'Back 5 seconds', def: ['ArrowLeft'] },       // (nothing to move through, a scene or a page: previous / next)
+    { id: 'fwd', name: 'Forward 5 seconds', def: ['ArrowRight'] },
+    { id: 'prev', name: 'Previous', def: [','] },
+    { id: 'next', name: 'Next', def: ['n'] },
+    { id: 'volUp', name: 'Volume up', def: ['ArrowUp'] },
+    { id: 'volDown', name: 'Volume down', def: ['ArrowDown'] },
+    { id: 'colour', name: 'Next colour', def: ['p'] },
+    { id: 'clock', name: 'Clock', def: ['c'] },
+    { id: 'breathing', name: 'Breathing guide', def: ['b'] },
+    { id: 'subs', name: 'Subtitles on / off', def: ['s'], vid: true },
+    { id: 'subTrack', name: 'Next subtitle track', def: ['v'], vid: true },
+    { id: 'subEarlier', name: 'Subtitles earlier', def: ['z'], vid: true },
+    { id: 'subLater', name: 'Subtitles later', def: ['x'], vid: true },
+  ];
+  const FIXED_KEYS = ['Escape', 'Tab', 'F11', 'Enter'];       // (and 1–9: a scene)
+  const FIXED_SAY = { Escape: 'closes the controls or leaves Drift', Tab: 'shows the controls', F11: 'makes the window full screen', Enter: 'presses what is picked' };
+  const normKey = (k) => (k.length === 1 ? k.toLowerCase() : k);
+  const keysOf = (id) => { const o = (S.keys || {})[id]; return Array.isArray(o) ? o : (KEY_ACTS.find((a) => a.id === id) || { def: [] }).def; };
+  const keyLabel = (k) => ({ ' ': 'Space', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Escape: 'Esc', PageUp: 'Page Up', PageDown: 'Page Down' }[k] || (k.length === 1 ? k.toUpperCase() : k));
+  const keyHint = (id) => (keysOf(id).length ? ` (${keyLabel(keysOf(id)[0])})` : '');       // for a button's title
+  // the breathing guide's rhythms, in seconds: in, hold, out, rest (the same table as main.js BREATH, which times the tones)
+  const BREATH = { relax: [4, 2, 6, 2], box: [4, 4, 4, 4], '478': [4, 7, 8, 0], even: [5, 0, 5, 0] };
   // Is this screen showing HDR right now? (Windows' HDR switch for this monitor.) The main process is told, and told again if it changes.
   const hdrQuery = matchMedia('(dynamic-range: high)');
   const myHdr = () => (init.fakeHdr ? init.fakeHdr === '1' : hdrQuery.matches);
@@ -162,10 +189,12 @@
       return e >= 1 || !contentFrom ? contentPal : contentFrom.map((c, j) => c.map((v, n) => v + (contentPal[j][n] - v) * e));
     }
     if (S.palette !== 'cycle') return rgb(PALETTES[S.palette] ? S.palette : 'aurora');
-    const T = (at || Date.now()) / 1000 / Math.max(5, S.cycleSecs || 30), i = Math.floor(T), f = T - i;
-    const a = rgb(PAL_IDS[i % PAL_IDS.length]), b = rgb(PAL_IDS[(i + 1) % PAL_IDS.length]);
-    const k = f < 0.65 ? 0 : (x => x * x * (3 - 2 * x))((f - 0.65) / 0.35);
+    const [pa, pb, k] = cycleAt(at), a = rgb(pa), b = rgb(pb);
     return a.map((c, j) => c.map((v, n) => v + (b[j][n] - v) * k));
+  }
+  function cycleAt(at) {       // Cycle, now: [the palette, the next, how far it's blended into the next (0..1)]
+    const T = (at || Date.now()) / 1000 / Math.max(5, S.cycleSecs || 30), i = Math.floor(T), f = T - i;
+    return [PAL_IDS[i % PAL_IDS.length], PAL_IDS[(i + 1) % PAL_IDS.length], f < 0.65 ? 0 : ((x) => x * x * (3 - 2 * x))((f - 0.65) / 0.35)];
   }
   const customNow = () => (Array.isArray(S.customColors) ? [...S.customColors] : [...PALETTES.aurora.c]);
   function rgbToHsl([r, g, b]) {
@@ -194,6 +223,7 @@
     const pc = currentColors(); ['--mbr0', '--mbr1', '--mbr2', '--mbr3'].forEach((v, i) => $('#mediaBack').style.setProperty(v, coverPal ? coverPal[i] : i === 2 ? a : toHex(pc[i])));       // Media's own screen wears the palette (style.css tones it down to --mb0..3 until something plays)
     if (a + b !== accentSent) {
       accentSent = a + b; api.cmd({ type: 'accent', a, b });
+      api.chat('flair', { accent: a }).catch(() => {});       // (your card in friends' hub bars wears it too: chat.js setFlair)
       for (const el of document.querySelectorAll('.ptr')) if (el.lastChild) el.style.setProperty('--c', el.classList.contains('self') ? window.driftSelfColor(a) : window.driftPtrColor(el.lastChild.textContent, a));       // everyone's pointer takes the new palette (yours is the accent itself)
     }
   }
@@ -308,7 +338,11 @@
   const hostMusic = (what) => api.cmd({ type: 'share-music', do: what });
   const volIsSpotify = () => ctx() === 'spotify';
   const volIsSurf = () => ctx() === 'surf';       // on Surf: the browser's pages, all of them (the mixer's Surf level)
-  const volNow = () => (volIsSurf() ? S.mixer.surf : volIsVideo() ? S.video.volume : volIsSpotify() ? ((S.spotify || {}).vol || 0) : S.music.volume);
+  // a game on screen: the bar's volume is the game's sounds (the hub's sounds' level, sfx.volume: the mixer's Sounds row)
+  const GAME_SCENES = ['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'slots'];
+  const volIsGame = () => ctx() === 'scene' && GAME_SCENES.includes(sceneFor(S));
+  const sfxVol = () => (S.sfx ? S.sfx.volume : 0.7);
+  const volNow = () => (volIsSurf() ? S.mixer.surf : volIsGame() ? sfxVol() : volIsVideo() ? S.video.volume : volIsSpotify() ? ((S.spotify || {}).vol || 0) : S.music.volume);
   // the volume mixer (the toolbar's speaker): master scales all of Drift's own sound; surf is the pages' (see web.js and surf-volume.js)
   const mixMaster = () => (S.mixer.mute ? 0 : S.mixer.master);
   const mixSurf = () => (S.mixer.surfMute ? 0 : mixMaster() * S.mixer.surf);
@@ -576,32 +610,49 @@
   $('#catCount').max = CAT_MAX;
   $('#catCount').addEventListener('input', (e) => { fill(e.target); $('#o-catCount').textContent = e.target.value; P({ catCount: +e.target.value }); });
   const ease = (x) => x * x * (3 - 2 * x);
-  let lastClock = '', accentAt = 0, pgAt = 0;
+  let lastClock = '', accentAt = 0, pgAt = 0, thumbAt = 0;
   const clockHm = $('#clockFace .hm'), clockAp = $('#clockFace .ap'), clockDate = $('#clockFace .date'), clockRule = $('#clockFace .rule i');
-  const clockFmt = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
+  // the clock's format, from Settings (clockOpts): 12 or 24 hours, or Windows' own way; seconds on the big one only
+  const fmts = new Map();
+  const clockFmt = (secs) => {
+    const o = S.clockOpts || {}, key = (o.hours || 'auto') + (secs ? 's' : '');
+    if (!fmts.has(key)) fmts.set(key, new Intl.DateTimeFormat([], { hour: o.hours === '24' ? '2-digit' : 'numeric', minute: '2-digit', ...(secs ? { second: '2-digit' } : {}),
+      ...(o.hours === '12' ? { hour12: true } : o.hours === '24' ? { hourCycle: 'h23' } : {}) }));
+    return fmts.get(key);
+  };
   // the small clock in the bottom bar, beside the exit button; the date shows on hover
   const barClock = $('#barClock');
   let barClockWas = '';
   const tickBarClock = () => {
-    const d = new Date(), t = clockFmt.format(d);
+    const d = new Date(), t = clockFmt(false).format(d);
     if (t === barClockWas) return;
     barClockWas = t; barClock.textContent = t;
     barClock.title = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   };
   tickBarClock(); setInterval(tickBarClock, 1000);
+  let ringWas = '', ringAt = 0;
   function tickOverlays() {
     const showHere = S.mode !== 'span' || isCenter;
+    // Media playing: a video, a Surf page making sound or playing a video, a friend's live Surf stream. Anything here that moves
+    // each frame has every window composited again 60 times a second (see the cats below), and the media stutters. So meanwhile
+    // the clock holds still (its colon stops pulsing, the minute rule moves once a second) and the breathing ring moves 10 times a second.
+    const w = S.web || {}, surfPlays = !!w.audible || !!S.surfVideo || (!!w.open && !!w.stream && !!w.live);       // (surfVideo: a video playing there, sound or not: main.js)
+    const mediaPlays = (!!S.videoLeader && !S.video.paused) || surfPlays;
     clockEl.classList.toggle('on', S.clock && showHere);
-    if (S.clock) {
-      const d = new Date(), t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    clockEl.classList.toggle('still', mediaPlays);
+    if (S.clock && showHere) {
+      const o = S.clockOpts || {}, look = `p-${o.place || 'top'} s-${o.size || 'm'}${o.date === false ? ' nodate' : ''}`;
+      if (clockEl.dataset.look !== look) { clockEl.dataset.look = look; clockEl.className = clockEl.className.replace(/\b(p|s)-\S+|\bnodate\b/g, '').trim() + ' ' + look; }
+      const d = new Date(), f = clockFmt(!!o.secs), t = f.format(d) + look;
       if (t !== lastClock) {
         lastClock = t;
-        const parts = clockFmt.formatToParts(d), ap = parts.filter((x) => x.type === 'dayPeriod').map((x) => x.value).join('');
+        const parts = f.formatToParts(d), ap = parts.filter((x) => x.type === 'dayPeriod').map((x) => x.value).join('');
         // the hours and minutes, with the colon wrapped so it can pulse; AM/PM (where the locale uses it) set small beside them
         clockHm.innerHTML = parts.filter((x) => x.type !== 'dayPeriod').map((x) => x.type === 'literal' ? (/[:.]/.test(x.value) ? '<b>' + x.value.trim() + '</b>' : '') : x.value).join('');
         clockAp.textContent = ap; clockDate.textContent = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
       }
-      clockRule.style.transform = `scaleX(${((d.getSeconds() + d.getMilliseconds() / 1000) / 60).toFixed(4)})`;      // fills across each minute
+      const rule = `scaleX(${((d.getSeconds() + (mediaPlays ? 0 : d.getMilliseconds() / 1000)) / 60).toFixed(4)})`;      // fills across each minute
+      if (clockRule.style.transform !== rule) clockRule.style.transform = rule;
     }
     breathEl.classList.toggle('on', S.breathing && showHere);
     const catsHere = catEls.map((c, k) => !!S.cat && k < catCount() && catAt[k] === me.index), catKey = catsHere.join();
@@ -621,18 +672,24 @@
     // The same while Surf plays something (a page making sound) or shows a friend's live Surf stream: even drawn once and
     // only moved (cats.js), awake cats have every window composited again each frame, and a 60 fps video in Surf stuttered.
     // (window.catForce: DRIFT_CATCOST in main.js holds them 'awake' or 'asleep' to measure what they cost)
-    const w = S.web || {}, surfPlays = !!w.audible || !!S.surfVideo || (!!w.open && !!w.stream && !!w.live);       // (surfVideo: a video playing there, sound or not: main.js)
-    const asleep = coEl.classList.contains('cat') && (window.catForce ? window.catForce === 'asleep' : (!!S.videoLeader && !S.video.paused) || surfPlays), zStep = Math.floor(Date.now() / 1100) % 5;
+    const asleep = coEl.classList.contains('cat') && (window.catForce ? window.catForce === 'asleep' : mediaPlays), zStep = Math.floor(Date.now() / 1100) % 5;
     coEl.classList.toggle('asleep', asleep);
     const z = asleep ? String(zStep > 3 ? 0 : zStep) : '';
     if (coEl.dataset.z !== z) coEl.dataset.z = z;
-    if (S.breathing) {
-      const ph = (Date.now() / 1000) % 14; let k, label;   // 4 in · 2 hold · 6 out · 2 rest
-      if (ph < 4) { k = ease(ph / 4); label = 'Breathe in'; }
-      else if (ph < 6) { k = 1; label = 'Hold'; }
-      else if (ph < 12) { k = 1 - ease((ph - 6) / 6); label = 'Breathe out'; }
-      else { k = 0; label = 'Rest'; }
-      ring.style.transform = `scale(${0.45 + 0.55 * k})`;
+    if (S.breathing && showHere && !(mediaPlays && performance.now() - ringAt < 100)) {
+      ringAt = performance.now();
+      // in · hold · out · rest, in seconds (Settings → Breathing guide → Rhythm), from the session's first breath (main.js breathAt):
+      // every monitor's ring breathes together, and a new session starts on a breath in
+      const o = S.breathOpts || {}, [pi, ph2, po, pr] = o.rhythm === 'custom' && Array.isArray(o.custom) ? o.custom : BREATH[o.rhythm] || BREATH.relax;
+      const look = `s-${o.size || 'm'}${o.words === false ? ' nowords' : ''}`;
+      if (breathEl.dataset.look !== look) { breathEl.dataset.look = look; breathEl.className = breathEl.className.replace(/\bs-\S+|\bnowords\b/g, '').trim() + ' ' + look; }
+      const ph = ((Date.now() - (S.breathAt || 0)) / 1000) % (pi + ph2 + po + pr); let k, label;
+      if (ph < pi) { k = ease(ph / pi); label = 'Breathe in'; }
+      else if (ph < pi + ph2) { k = 1; label = 'Hold'; }
+      else if (ph < pi + ph2 + po) { k = 1 - ease((ph - pi - ph2) / po); label = 'Breathe out'; }
+      else { k = 0; label = o.rhythm === 'box' ? 'Hold' : 'Rest'; }
+      const sc = `scale(${(0.45 + 0.55 * k).toFixed(4)})`;
+      if (sc !== ringWas) { ringWas = sc; ring.style.transform = sc; }       // (still through a hold or a rest: nothing to draw again)
       if (breathTxt.textContent !== label) breathTxt.textContent = label;
     }
     const barMusic = musicBar();
@@ -648,31 +705,76 @@
     if (vtEl.classList.contains('on')) syncPausedTitle(sceneFor(S));       // (moved while paused: where it is now)
     if (tab === 'media' && panel.classList.contains('show') && videoOn() && performance.now() - pgAt > 1000) { pgAt = performance.now(); paintProgress(); }
     if (S.palette === 'cycle' && performance.now() - accentAt > 500) { accentAt = performance.now(); setAccent(); }
+    if (performance.now() - thumbAt > 250) { thumbAt = performance.now(); if (thumbsWanted()) makeThumbs(); }       // (the scenes' pictures, when the colours have moved: Cycle, What's playing)
     const sl = $('#o-sleep');
     if (S.sleepAt > Date.now()) { const m = Math.ceil((S.sleepAt - Date.now()) / 60000); sl.textContent = m + ' min left'; } else if (sl.textContent) sl.textContent = '';
   }
 
   // ---------- thumbnails ----------
-  const tcan = document.createElement('canvas'); tcan.width = 256; tcan.height = 144;
-  let TR = null, thumbPalette = null, thumbJob = 0;
-  window.driftThumbs = () => makeThumbs();       // (scripts/game-pics.js: the pictures drawn, to keep as Scene Slots' reels: renderer/scenes)
-  function makeThumbs() {
-    const palKey = S.palette + (S.palette === 'custom' ? (S.customColors || []).join('') : S.palette === 'content' ? (contentHex || []).join('') : '');
-    if (thumbPalette === palKey) return;
-    thumbPalette = palKey; const job = ++thumbJob;
-    if (!TR) TR = makeRenderer(tcan, { preserveDrawingBuffer: true });
-    if (!TR) return;
-    const list = SCENES.filter((s) => !s.game); const cols = currentColors();       // (the Games room's tiles are pictures of the tables: renderer/games, scripts/game-pics.js)
-    const step = () => {
-      if (job !== thumbJob || !list.length) return;
-      const s = list.shift();
-      let sm = null; if (window.SIMS[s.id]) { sm = new window.SIMS[s.id](16 / 9); sm.update(47); }
-      if (!TR.draw(s.id, { view: [0, 0, 1, 1], aspect: 16 / 9, time: 47, audio: [0, 0, 0], bright: 1, colors: cols, sim: sm }, true)) { list.unshift(s); setTimeout(step, 150); return; }   // still building
-      const el = $(`.tile[data-id="${s.id}"]`); if (el) el.style.backgroundImage = `url(${tcan.toDataURL('image/jpeg', 0.8)})`;
-      setTimeout(step, 40);
-    };
-    step();
+  // The scenes' pictures, for the picker's tiles and Scene Slots' reels: summed for the palette that's on from what's drawn
+  // ahead (renderer/scene-pics.js, renderer/scenes: scripts/scene-pics.js), all of them at once and the same as the scene
+  // drawn live, without building a single scene's shader. (The Games room's tiles are pictures of the tables: renderer/games.)
+  const SP = window.SCENE_TERMS && window.driftScenePics ? window.driftScenePics.composer(window.SCENE_TERMS, (id) => `scenes/${id}.png`) : null;
+  // Keyed on the colours themselves, not the palette's name, so they follow Cycle's blends and What's playing easing to a new
+  // cover or page: tickOverlays looks a few times a second while the picker or the machine is up. Each picture is a canvas of
+  // its own (canvas.thumb, first in its tile or card) that the scene's picture is copied into, so it changes in one go.
+  let thumbPalette = null;
+  const thumbsWanted = () => panel.classList.contains('open') || !!document.querySelector('#slTable.on');
+  const thumbCanvas = (el, w, h) => {       // the picture's canvas, first in el (made the first time)
+    let c = el.firstElementChild;
+    if (!c || !c.classList.contains('thumb')) { c = document.createElement('canvas'); c.className = 'thumb'; c.width = w; c.height = h; el.prepend(c); }
+    return c;
+  };
+  function paintScenePic(el, id) {       // (also Scene Slots' cards: opts.paint) false while there's no picture for it yet
+    if (!SP || !SP.has(id) || thumbPalette === null) return false;
+    if (!SP.copy(thumbCanvas(el, SP.W, SP.H).getContext('2d'), id)) return false;
+    el.dataset.thumb = thumbPalette; return true;
   }
+  // The Games room's tiles: pictures of the tables, taken in every built-in palette (renderer/games/<id>.<palette>.jpg:
+  // scripts/game-pics.js), as a table's colours can't be summed like a scene's. The palette that's on; Cycle fades from one
+  // to the next as it blends; a palette of your own or What's playing, the built-in one closest to it (its main colour,
+  // the accent, counting double: it's most of a table's colour).
+  const gamePics = {};       // '<id>.<palette>' -> its Image, once loaded
+  let gameKey = '';
+  function gamePic(id, p) {
+    const k = id + '.' + p;
+    if (!(k in gamePics)) { gamePics[k] = null; const i = new Image(); i.src = `games/${k}.jpg`; i.decode().then(() => { gamePics[k] = i; gameKey = ''; }, () => {}); }       // (loaded: painted on the next look)
+    return gamePics[k];
+  }
+  function gameMix() {
+    if (S.palette === 'cycle') return cycleAt();
+    if (PALETTES[S.palette]) return [S.palette, S.palette, 0];
+    const cols = currentColors(); let best = 'aurora', bd = Infinity;
+    for (const id of PAL_IDS) {
+      const d = rgb(id).reduce((s, c, j) => s + c.reduce((t, v, n) => t + (v - cols[j][n]) ** 2, 0) * (j === 2 ? 2 : 1), 0);
+      if (d < bd) { bd = d; best = id; }
+    }
+    return [best, best, 0];
+  }
+  function paintGames() {
+    const [a, b, k0] = gameMix(), k = Math.round(k0 * 50) / 50, key = `${a} ${b} ${k}`;       // (the fade in 50 steps: a few a second)
+    if (key === gameKey) return;
+    let all = true;
+    for (const el of document.querySelectorAll('.tile.game[data-id]')) {
+      const A = gamePic(el.dataset.id, a), B = k > 0 ? gamePic(el.dataset.id, b) : A;
+      if (!A || !B) { all = false; continue; }
+      const c = thumbCanvas(el, A.naturalWidth, A.naturalHeight), x = c.getContext('2d');
+      x.globalAlpha = 1; x.drawImage(A, 0, 0, c.width, c.height);
+      if (B !== A) { x.globalAlpha = k; x.drawImage(B, 0, 0, c.width, c.height); x.globalAlpha = 1; }
+      el.dataset.thumb = key;
+    }
+    if (all) gameKey = key;       // (one still loading: tried again on the next look)
+  }
+  function makeThumbs() {
+    paintGames();
+    if (!SP || !SP.loaded) return;
+    const cols = currentColors(), palKey = cols.map(toHex).join('');
+    if (thumbPalette === palKey) return;
+    thumbPalette = palKey; SP.render(cols);
+    for (const el of document.querySelectorAll('.tile[data-id]')) paintScenePic(el, el.dataset.id);
+    for (const pic of document.querySelectorAll('#slTable .slPic')) if (paintScenePic(pic, pic.parentNode.dataset.id)) pic.classList.remove('none');
+  }
+  if (SP) SP.ready.then(() => { if (thumbsWanted()) makeThumbs(); });       // (the pictures in: the picker or the machine may be up already)
 
   // ---------- questions: "Close Drift?", and every other "are you sure?" ----------
   // Drift's own box, in place of the system's (confirm()), so it looks like the rest of Drift and stays on Drift's screen.
@@ -735,25 +837,52 @@
   let tab = webHere() ? 'surf' : TAB_IDS.includes(init.tab) && init.tab !== 'surf' ? init.tab : 'scenes';
   // (a game has no rotation tick: the automatic changes never pick one, main.js GAMES. A scene can be locked, S.locked: it shows
   // dimmed under a padlock until a scene token unlocks it at Scene Slots, docs/plans/scene-slots.md)
-  const tileHtml = (s) => { const i = SCENES.indexOf(s); return `<button class="tile${s.game ? ' game' : ''}" data-id="${s.id}"${s.game ? ` style="background-image:url(games/${s.id}.jpg)"` : ''}>${s.game ? '' : '<i class="rot" role="checkbox" aria-checked="true" title="Include in automatic scene changes"></i><i class="lock" aria-hidden="true"></i>'}<kbd>${i < 9 ? i + 1 : ''}</kbd><span>${s.name}</span></button>`; };
+  const tileHtml = (s) => { const i = SCENES.indexOf(s); return `<button class="tile${s.game ? ' game' : ''}" data-id="${s.id}"${s.game ? ` style="background-image:url(games/${s.id}.aurora.jpg)"` : ''}>${s.game ? '' : '<i class="rot" role="checkbox" aria-checked="true" title="Include in automatic scene changes"></i><i class="lock" aria-hidden="true"></i>'}<kbd>${i < 9 ? i + 1 : ''}</kbd><span>${s.name}</span></button>`; };
   const isLocked = (id) => (S.locked || []).includes(id);
-  const lockedSay = () => toast('Locked. Win a scene token (the crane\'s grand prize, a Pachinko fever round filled, or a Sketch & Guess game won) and spend it at Scene Slots.', 4200);
-  $('#tiles').innerHTML = `<div class="tilegrid">${SCENES.filter((s) => !s.group).map(tileHtml).join('')}</div>`
-    + `<h3 class="sub">Landscapes</h3><div class="tilegrid">${SCENES.filter((s) => s.group === 'land').map(tileHtml).join('')}</div>`
-    + `<h3 class="sub">Algorithms</h3><div class="tilegrid">${SCENES.filter((s) => s.group === 'algo').map(tileHtml).join('')}</div>`
-    + `<h3 class="sub">3D geometry</h3><div class="tilegrid">${SCENES.filter((s) => s.group === '3d').map(tileHtml).join('')}</div>`
-    + `<h3 class="sub">Mathematical geometry</h3><div class="tilegrid">${SCENES.filter((s) => s.group === 'geo').map(tileHtml).join('')}</div>`
-    + `<h3 class="sub">Games room</h3><div class="tilegrid">${SCENES.filter((s) => s.group === 'games').map(tileHtml).join('')}</div>`
-    + `<h3 class="sub">Multiplayer only</h3><div class="tilegrid">${SCENES.filter((s) => s.group === 'multi').map(tileHtml).join('')}</div>`;
+  const lockedSay = () => toast('Locked. Win a scene token at any game in the Games room and spend it at Scene Slots.', 4200);
+  // The scenes, one category at a time: a chip for each above the tiles (the one with the scene that's on wears a dot). Each
+  // category keeps its full name as a heading over its grid, for screen readers and main.js's tests; the chip shows it.
+  const SC_GROUPS = [['abstract', 'Abstract', 'Abstract'], ['land', 'Landscapes', 'Landscapes'], ['weather', 'Weather', 'Weather'], ['algo', 'Algorithms', 'Algorithms'], ['3d', '3D', '3D geometry'],
+    ['geo', 'Geometry', 'Mathematical geometry'], ['games', 'Games', 'Games room'], ['multi', 'Multiplayer', 'Multiplayer only']];
+  const groupOf = (id) => { const s = SCENES.find((x) => x.id === id); return s && !(s.id === 'video') ? s.group || 'abstract' : null; };       // (a video, or the Broadcast grid: no category)
+  $('#scCats').innerHTML = SC_GROUPS.map(([g, chip]) => `<button data-g="${g}" role="tab">${chip}</button>`).join('');
+  $('#tiles').innerHTML = SC_GROUPS.map(([g, , head]) => `<div class="tgroup" data-g="${g}"><h3 class="sub">${head}</h3><div class="tilegrid">${SCENES.filter((s) => (s.group || 'abstract') === g).map(tileHtml).join('')}</div></div>`).join('');
+  let scCatNow = 'abstract';
+  try { const g = localStorage.getItem('drift.scCat'); if (SC_GROUPS.some((x) => x[0] === g)) scCatNow = g; } catch {}
+  function scCat(g) {
+    if (!SC_GROUPS.some((x) => x[0] === g)) return;
+    scCatNow = g;
+    for (const b of $$('#scCats button')) { const on = b.dataset.g === g; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); }
+    for (const t of $$('#tiles .tgroup')) t.classList.toggle('on', t.dataset.g === g);
+    try { localStorage.setItem('drift.scCat', g); } catch {}
+  }
+  scCat(scCatNow);
+  $('#scCats').addEventListener('click', (e) => { const b = e.target.closest('button[data-g]'); if (b) scCat(b.dataset.g); });
+  // The Scenes tab shows one view at a time: the scenes themselves, Colour & motion, or Sound. The last one picked is remembered
+  // on this PC (a convenience: the scenes when it can't be read).
+  const SC_VIEWS = ['pick', 'look', 'sound'];
+  let scViewNow = 'pick';
+  try { const v = localStorage.getItem('drift.scView'); if (SC_VIEWS.includes(v)) scViewNow = v; } catch {}
+  function scView(v) {
+    if (!SC_VIEWS.includes(v)) return;
+    const moved = v !== scViewNow; scViewNow = v;
+    for (const b of $$('#scView button')) { const on = b.dataset.v === v; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); }
+    for (const p of $$('[data-tab="scenes"] .scPane')) p.classList.toggle('on', p.dataset.v === v);
+    if (moved) $('#content').scrollTop = 0;
+    try { localStorage.setItem('drift.scView', v); } catch {}
+  }
+  scView(scViewNow);
+  $('#scView').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (b) scView(b.dataset.v); });
+  window.driftScView = (v, g) => { scView(v); if (g) scCat(g); };       // (main.js's tests: the view, and category, a picture is of)
   const CYCLED = SCENES.filter((s) => !s.game);       // the scenes the automatic changes, and Next / Previous, go through
   $('#palettes').innerHTML = Object.entries(PALETTES).map(([id, p]) => `<button class="sw" data-id="${id}" title="${p.name}" style="background:linear-gradient(90deg,${p.c.join(',')})"></button>`).join('')
     + `<button class="sw cyc" data-id="cycle" title="Cycle through every colour" style="background:linear-gradient(90deg,${Object.values(PALETTES).map((p) => p.c[2]).join(',')})">↻</button>`
     + `<button class="sw art" data-id="content" title="What's playing: colours from the cover of the song that's on">♪</button>`
     + `<button class="sw cus" data-id="custom" title="Your own colours">✎</button>`;
-  $('#presets').innerHTML = PRESETS.map((p) => `<button class="preset" data-id="${p.id}"><b>${p.name}</b><span>${p.desc}</span></button>`).join('')
-    + '<button class="preset off" data-id="off"><b>Off</b><span>Silence, or just nature sounds</span></button>';
+  // each a tile with a little picture of its mood (style.css .pArt), drawn from the palette, like the scene tiles
+  $('#presets').innerHTML = PRESETS.map((p) => `<button class="preset" role="radio" data-id="${p.id}"><i class="pArt" aria-hidden="true"></i><b>${p.name}</b><span>${p.desc}</span></button>`).join('')
+    + '<button class="preset off" role="radio" data-id="off"><i class="pArt" aria-hidden="true"></i><b>Off</b><span>Silence, or just nature sounds</span></button>';
   // Settings' "Mirrored page size": after the styles, one choice per monitor, whose layout the mirrored page then takes
-  if (init.displays.length > 1) $('#surfFit').insertAdjacentHTML('beforeend', init.displays.map((d) => `<option value="${d.key}">Match monitor ${d.index + 1} (${d.width} × ${d.height})</option>`).join(''));
   $('#monitors').innerHTML = init.displays.map((d) => `<button class="mon" data-i="${d.index}"><b>Monitor ${d.index + 1}</b>${d.width} × ${d.height}${d.index === me.index ? '<em>this screen</em>' : ''}</button>`).join('');
 
   // ---------- windowed (Settings → Show Drift → In a window; main.js buildWindows) ----------
@@ -765,7 +894,7 @@
   // a game), and the two or three controls that matter there, which are the panel toolbar's own (ctx, ctxToggle, ctxStep).
   // Settings and the Hub, open over the screen, name themselves while they're open.
   const winBar = $('#winBar');
-  const WB_GAMES = ['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'slots'];
+  const WB_GAMES = GAME_SCENES;
   const wbHost = (u) => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? { host: x.hostname.replace(/^www\./, ''), safe: x.protocol === 'https:' } : null; } catch { return null; } };
   let wbLast = null, wbOnAir = null;       // (null: not heard yet, so S.bcOnAir from the last state)
   api.on('chat', (c) => { if (c && c.type === 'bclive') { wbOnAir = !!c.live; if (S.windowed) syncWinBar(); } });
@@ -868,7 +997,7 @@
   function hidePanel() { panel.classList.remove('show'); document.body.classList.add('idle'); $('#mixer').classList.remove('open'); $('#mixBtn').classList.remove('lit'); }
   function armHide() {
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => { if (overPanel || document.activeElement?.tagName === 'SELECT' || document.activeElement?.tagName === 'TEXTAREA') armHide(); else hidePanel(); }, 3500);       // (not while choosing from a list or typing a message)
+    hideTimer = setTimeout(() => { if (overPanel || window.driftMenu?.isOpen() || document.activeElement?.tagName === 'SELECT' || document.activeElement?.tagName === 'TEXTAREA') armHide(); else hidePanel(); }, 3500);       // (not while choosing from a list or typing a message)
   }
   function setTab(t, toggle) {
     const same = t === tab && panel.classList.contains('open'), bcWas = bcHere();
@@ -981,7 +1110,7 @@
       if (contentHex && pal.join() === contentHex.join()) return;       // (a page that's still, or barely changed: nothing to ease to)
       contentFrom = contentPal ? currentColors() : rgb('aurora'); contentPal = pal.map(hex); contentHex = pal; contentAt = performance.now();
       syncUI();
-      setTimeout(() => { setAccent(); if (!live && panel.classList.contains('open')) makeThumbs(); }, 2100);       // (once it has eased in; not the tiles again every few seconds for a page)
+      setTimeout(setAccent, 2100);       // (once it has eased in. The tiles follow it in by themselves: makeThumbs)
     });
   }
   // A cover blurred for the screen's backdrop (style.css .mbBackArt): drawn once into a 64 × 64 canvas with a blur, a little
@@ -1288,7 +1417,7 @@
     const dA = aTime - mbAT; mbAT = aTime;
     if (playing && !stillMotion.matches) { mbSpin = (mbSpin + dt * 200 + Math.max(0, Math.min(1, dA)) * 140) % 360; mbLabel.style.setProperty('--spin', mbSpin.toFixed(1) + 'deg'); }
   }
-  window.appUI = { toTable: (g) => { g = ['roulette', 'poker', 'sketch', 'pachinko', 'crane'].includes(g) ? g : 'blackjack'; P(S.mode === 'mix' ? { perDisplay: { [me.key]: g } } : { scene: g }); window.appUI.setTab('scenes'); }, tab: () => tab, setTab: (t) => { if (panel.classList.contains('open')) setTab(t); else { tab = t; if (!SIDE_TABS.includes(t)) screenTab = t; pickScreen(t); tellTab(); syncUI(); } }, open: () => panel.classList.contains('open'), key: me.key };       // (a closed panel stays closed)       // (broadcast.js: its tab comes and goes)
+  window.appUI = { toTable: (g) => { g = ['roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines'].includes(g) ? g : 'blackjack'; P(S.mode === 'mix' ? { perDisplay: { [me.key]: g } } : { scene: g }); window.appUI.setTab('scenes'); }, tab: () => tab, openTab: (t) => { showPanel(true); setTab(t); }, setTab: (t) => { if (panel.classList.contains('open')) setTab(t); else { tab = t; if (!SIDE_TABS.includes(t)) screenTab = t; pickScreen(t); tellTab(); syncUI(); } }, open: () => panel.classList.contains('open'), key: me.key };       // (a closed panel stays closed)       // (broadcast.js: its tab comes and goes)
   panel.addEventListener('mouseenter', () => { overPanel = true; });
   panel.addEventListener('mouseleave', () => { overPanel = false; armHide(); });
   let lastMove = [0, 0];
@@ -1308,6 +1437,8 @@
 
   const fill = (el) => el.style.setProperty('--fill', ((el.value - el.min) / (el.max - el.min)) * 100 + '%');
   const setVal = (el, v) => { if (document.activeElement !== el || el.tagName !== 'INPUT') { el.value = v; } if (el.type === 'range') fill(el); };
+  // a nature sound's tile (Scenes → Sound): lit while it plays, with its level
+  const syncNat = (x) => { const t = x.closest('.nat'); if (!t) return; const v = +x.value; t.classList.toggle('on', v > 0); t.querySelector('output').textContent = v > 0 ? Math.round(v * 100) + '%' : 'Off'; t.querySelector('.natIcon').setAttribute('aria-pressed', String(v > 0)); };
   const base = (p) => p.split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
   let plKey = '';
 
@@ -1338,8 +1469,10 @@
     $$('#content section').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
     panel.classList.toggle('notab', tab === 'surf');
     $$('.tile').forEach((x) => x.classList.toggle('active', x.dataset.id === cur));
+    { const g = groupOf(cur); $$('#scCats button').forEach((x) => { x.classList.toggle('playing', x.dataset.g === g); x.title = x.classList.contains('playing') ? 'The scene that\'s on is in here' : ''; }); }
     const skip = S.cycleSkip || [];                  // ticks for which scenes the automatic changes may pick
     $('#tiles').classList.toggle('rotating', S.autoCycle > 0);
+    $('#cycleShuffle').disabled = !(S.autoCycle > 0);       // (shuffle only means something while the scenes change by themselves)
     $$('.tile[data-id]').forEach((x) => { const on = !skip.includes(x.dataset.id), lk = isLocked(x.dataset.id); x.classList.toggle('skip', !on); x.classList.toggle('locked', lk); x.title = lk ? 'Locked: unlock it with a scene token at Scene Slots' : ''; const r = x.querySelector('.rot'); if (r) r.setAttribute('aria-checked', String(on)); });
     const open = CYCLED.filter((s) => !isLocked(s.id)), ticked = open.filter((s) => !skip.includes(s.id)).length;       // (the rotation goes through the open ones only)
     $('#rotNote').textContent = S.autoCycle > 0 ? (ticked < 2 ? 'Tick at least two scenes to rotate between.' : `Rotating through ${ticked} of ${open.length} scenes. Untick a scene to leave it out. Games and locked scenes are never picked.`) : '';
@@ -1358,12 +1491,12 @@
       : S.mode === 'mirror' ? 'Each monitor shows the whole scene or video, and a page open in Surf.'
       : 'Each monitor plays its own scene or video: open the panel on a monitor and pick one there.';
     const ambOn = !S.music.ambientOff && S.music.source !== 'off';       // the ambient choice (it waits while your music plays)
-    $$('.preset').forEach((x) => x.classList.toggle('active', x.dataset.id === (ambOn ? S.music.preset : 'off')));
+    $$('.preset').forEach((x) => { const on = x.dataset.id === (ambOn ? S.music.preset : 'off'); x.classList.toggle('active', on); x.setAttribute('aria-checked', String(on)); });
     $('#presets').classList.toggle('waiting', S.music.source === 'files' || !!theirMusic());
     $$('.mon').forEach((x) => x.classList.toggle('on', !S.displaysOff.includes(+x.dataset.i)));
     for (const k of ['speed', 'brightness', 'reactivity']) setVal($('#' + k), S[k]);
     setVal($('#volume'), S.music.volume);
-    $$('[data-nature]').forEach((x) => setVal(x, S.music.nature[x.dataset.nature]));
+    $$('[data-nature]').forEach((x) => { setVal(x, S.music.nature[x.dataset.nature]); syncNat(x); });
     $('#o-speed').textContent = S.speed.toFixed(2) + '×';
     $('#o-brightness').textContent = Math.round(S.brightness * 100) + '%';
     $('#o-reactivity').textContent = S.reactivity < 0.01 ? 'Off' : Math.round(S.reactivity * 100) + '%';
@@ -1372,12 +1505,20 @@
     $('#catCountRow').hidden = !S.catsUnlocked;
     $('#catName').textContent = S.catsUnlocked ? 'Summon the cats' : 'Summon the cat';
     for (const k of ['autoCycle', 'quality', 'fps']) $('#' + k).value = String(S[k]);
-    $('#surfFit').value = [...$('#surfFit').options].some((o) => o.value === S.surfFit) ? S.surfFit : 'own';       // (a monitor that's been unplugged: shown as the default)
-    const sbTheme = S.surfTheme || 'glass';       // Surf's bar wears its style as a class (style.css #surfBar.t-*)
-    $('#surfTheme').value = sbTheme;
+    const sbTheme = S.surfTheme || 'glass';       // Surf's bar wears its style as a class (style.css #surfBar.t-*), picked in drift://settings
     for (const c of [...$('#surfBar').classList]) if (c.startsWith('t-') && c !== 't-' + sbTheme) $('#surfBar').classList.remove(c);
     $('#surfBar').classList.add('t-' + sbTheme);
-    for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'autoUpdate', 'surfGpu', 'ambientYields']) $('#' + k).checked = !!S[k];
+    for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'autoUpdate', 'ambientYields']) $('#' + k).checked = !!S[k];
+    {       // the clock's and the breathing guide's Customise options
+      const c = S.clockOpts || {}, b = S.breathOpts || {}, ph = b.rhythm === 'custom' && Array.isArray(b.custom) ? b.custom : BREATH[b.rhythm] || BREATH.relax;
+      $('#ckHours').value = c.hours || 'auto'; $('#ckPlace').value = c.place || 'top'; $('#ckSize').value = c.size || 'm';
+      $('#ckDate').checked = c.date !== false; $('#ckSecs').checked = !!c.secs;
+      $('#brRhythm').value = b.rhythm || 'relax'; $('#brMins').value = String(b.mins || 0); $('#brSize').value = b.size || 'm';
+      $('#brTones').checked = !!b.tones; $('#brWords').checked = b.words !== false;
+      $('#brCustomRow').hidden = b.rhythm !== 'custom';
+      $$('[data-br]').forEach((x, i) => { if (document.activeElement !== x) x.value = String((b.custom || [4, 2, 6, 2])[i]); });
+      $('#brNote').textContent = ['in', 'hold', 'out', 'rest'].map((w, i) => (ph[i] ? `${ph[i]} ${w}` : '')).filter(Boolean).join(' · ') + ` · ${ph.reduce((x, y) => x + y, 0)} seconds a breath`;
+    }
     $('#hsCard').hidden = !S.hosting;       // the hub's Surf stream: its host's to set
     if (S.hubSurf) { $('#hsNoDl').checked = !!S.hubSurf.noDownloads; $('#hsSpecs').checked = !!S.hubSurf.showSpecs; $('#hsBrowsing').checked = !!S.hubSurf.showBrowsing; if (document.activeElement !== $('#hsLan')) $('#hsLan').value = S.hubSurf.allowLan || ''; }
     if (S.hubHeld && JSON.stringify(S.hubHeld.map((d) => d.id)) !== JSON.stringify(heldList.map((d) => d.id))) drawHeld(S.hubHeld);       // (a window that opened while one waits)
@@ -1408,7 +1549,7 @@
     panel.classList.toggle('hasvideo', videoOn()); panel.classList.toggle('surf', ctx() === 'surf');
     syncMixer();
     setVal($('#qvol'), volNow());
-    $('#qvol').title = volIsSurf() ? 'Surf volume (every web page)' : volIsVideo() ? 'Media volume (videos and your music)' : !volIsSpotify() ? 'Ambient volume (music and nature sounds)' : sp.volMode === 'app' ? 'Spotify volume' : sp.volMode === 'system' ? 'PC volume (Spotify is not playing yet)' : 'Spotify volume is not available';
+    $('#qvol').title = volIsSurf() ? 'Surf volume (every web page)' : volIsGame() ? 'Game sounds volume' : volIsVideo() ? 'Media volume (videos and your music)' : !volIsSpotify() ? 'Ambient volume (music and nature sounds)' : sp.volMode === 'app' ? 'Spotify volume' : sp.volMode === 'system' ? 'PC volume (Spotify is not playing yet)' : 'Spotify volume is not available';
     const c = ctx();
     $('#ctxTag').textContent = { scene: 'Scene', video: 'Video', music: 'Music', surf: 'Surf', spotify: 'Spotify' }[c];
     // in the tabs' pill, the one on this screen now: a broadcast being watched here, else what the bar's controls are for
@@ -1422,7 +1563,7 @@
     const ej = c === 'video' ? (videoOn() && (S.p2p || {}).role !== 'guest' ? 'video' : '') : c === 'music' && filesOn() && !theirMusic() ? 'music' : '';
     $('#eject').style.display = ej ? '' : 'none'; $('#eject').dataset.what = ej;
     $('#eject').title = ej === 'video' ? 'Eject: close the video' : 'Eject: stop the music';
-    $('#prevTrack').title = c === 'surf' ? 'Back (←)' : 'Previous (←)'; $('#nextTrack').title = c === 'surf' ? 'Forward (→)' : 'Next (→)';
+    $('#prevTrack').title = (c === 'surf' ? 'Back' : 'Previous') + keyHint('prev'); $('#nextTrack').title = (c === 'surf' ? 'Forward' : 'Next') + keyHint('next');       // (the keys as set in Settings → Shortcuts)
     syncPausedTitle(cur);
     const noStep = c === 'scene' && cur === 'video';       // on Scenes with a video on screen: no scene playing to step from
     const wb = S.web || {};       // (on Surf: Back and Forward, when the page has somewhere to go)
@@ -1435,7 +1576,7 @@
       : c === 'video' ? (S.videoName ? S.videoName.replace(/\.[^.]+$/, '') : 'No video chosen')
       : c === 'surf' ? ((S.web || {}).has ? (S.web.title || S.web.url || 'New tab') : 'No page open')
       : spOn ? (sp.title || 'Spotify (paused)') : tm ? `${tmName} · from ${S.p2p.host || 'your friend'}` : filesOn() ? (S.nowPlaying.title || 'Music') : 'No music chosen';
-    $('#play').dataset.now = nowName; $('#play').title = (playing ? 'Pause' : 'Play') + (nowName ? `: ${nowName}` : '') + ' (Space)';
+    $('#play').dataset.now = nowName; $('#play').title = (playing ? 'Pause' : 'Play') + (nowName ? `: ${nowName}` : '') + keyHint('play');
     syncWinBar({ cur, c, nowName, playing, tm, tmName });
     const pp2 = S.p2p || {}, mine = S.music.source === 'files' || S.music.source === 'generative';
     $('#mShare').textContent = tm ? `You are listening to ${pp2.host || 'your friend'}'s music${tm.on ? '' : ' (paused)'}: ${tmName}. Your own music waits until you leave${pp2.ctrl ? '. Play, pause and skip work on theirs' : `. Only ${pp2.host || 'your friend'} can change it`}.`
@@ -1709,7 +1850,10 @@
   // the active hub's table or your own, the others' pointers over the felt and yours to them. The same light from the palette.
   const gmPtrBox = $('#gmPtrs'), gmPtrEls = new Map();
   let gmPtrList = [], gmPtrAt = 0, gmPtrOut = false, gmHub = '';
-  const GM = { roulette: { el: $('#rlTable'), make: window.driftRoulette }, poker: { el: $('#pkTable'), make: window.driftPoker }, sketch: { el: $('#skTable'), make: window.driftSketch }, pachinko: { el: $('#paTable'), make: window.driftPachinko }, crane: { el: $('#crTable'), make: window.driftCrane } };
+  const GM = { roulette: { el: $('#rlTable'), make: window.driftRoulette }, poker: { el: $('#pkTable'), make: window.driftPoker }, sketch: { el: $('#skTable'), make: window.driftSketch }, pachinko: { el: $('#paTable'), make: window.driftPachinko }, crane: { el: $('#crTable'), make: window.driftCrane },
+    pusher: { el: $('#cpTable'), make: window.driftPusher }, stacker: { el: $('#stTable'), make: window.driftStacker }, scratch: { el: $('#scTable'), make: window.driftScratch },
+    derby: { el: $('#dyTable'), make: window.driftDerby }, mines: { el: $('#mnTable'), make: window.driftMines } };       // (1.14.0's games: docs/plans/new-games-contract.md)
+  for (const [g, x] of Object.entries(GM)) if (typeof x.make !== 'function' || !x.el) delete GM[g];       // (a game whose drawing didn't load: left out, not the others with it)
   for (const [g, x] of Object.entries(GM)) {
     x.on = false;
     x.t = x.make(x.el, (m) => api.cmd({ type: 'game', g, ...m }), { face: (id) => (gmHub && window.chatUI ? window.chatUI.face(gmHub, id, '') : null),
@@ -1755,26 +1899,17 @@
   // Up on this screen while it shows the scene, like the tables. It's given your tokens and the scenes still locked (S.tokens,
   // S.locked: main.js), asks main.js for a scene when you pull (slotsSpin), and spins round to the one it's told.
   const slEl = $('#slTable'), SCENE_NAMES = Object.fromEntries(SCENES.filter((s) => !s.game).map((s) => [s.id, s.name]));
-  // (its reels' pictures are drawn once, ahead, in Aurora's colours: renderer/scenes, scripts/game-pics.js; here they're turned
-  // round the colour wheel to the palette that's on: --slHue, the turn from Aurora's hue to its. Instant, where drawing each
-  // scene live took a while, and close: a palette is mostly a hue)
-  const paletteHue = (cols) => {       // the palette's hue, its colours' (bar the darkest) averaged round the wheel, the more saturated counting more
-    let x = 0, y = 0; for (const c of cols.slice(1)) { const [h, s] = rgbToHsl(c); x += Math.cos(h * 2 * Math.PI) * s; y += Math.sin(h * 2 * Math.PI) * s; }
-    return Math.atan2(y, x) / (2 * Math.PI) * 360;
-  };
-  const AURORA_HUE = paletteHue(rgb('aurora'));
-  let slHue = null;
   const slT = window.driftSlots(slEl, (m) => api.cmd({ type: 'slots', ...m }), {
     names: SCENE_NAMES, preview: (id) => { scenePreview = id && SCENE_NAMES[id] ? id : ''; }, warm: (id) => { if (R && SCENE_NAMES[id]) R.warm(id); },
-    thumb: (id) => (SCENE_NAMES[id] ? `url(scenes/${id}.jpg)` : ''),
+    paint: (pic, id) => !!SCENE_NAMES[id] && paintScenePic(pic, id),       // (the picker's own pictures, in the palette that's on: makeThumbs)
     go: (id) => P(S.mode === 'mix' ? { perDisplay: { [me.key]: id } } : { scene: id }) });
   let slOn = false;
   const slHere = () => shown === 'slots' && sceneFor(S) === 'slots' && (S.mode !== 'span' || isCenter) && !webUp && !mbOn && !bcHere();
   function slSync() {
     const on = slHere();
     if (on !== slOn) { slOn = on; slEl.classList.toggle('on', on); if (!on) slT.view(null); syncMediaBack(); }
-    if (on) { const h = Math.round(((paletteHue(currentColors()) - AURORA_HUE) % 360 + 540) % 360 - 180); if (h !== slHue) { slHue = h; slEl.style.setProperty('--slHue', h + 'deg'); } }
-    if (on) slT.view({ tokens: S.tokens || 0, locked: (S.locked || []).filter((id) => SCENE_NAMES[id]), unlocked: S.unlocked || [], total: Object.keys(SCENE_NAMES).length });
+    if (on) makeThumbs();       // (nothing to do unless the palette changed)
+    if (on) slT.view({ tokens: S.tokens || 0, locked: (S.locked || []).filter((id) => SCENE_NAMES[id]), unlocked: S.unlocked || [], total: Object.keys(SCENE_NAMES).length, stats: S.stats || null });
   }
   setInterval(slSync, 250);
 
@@ -1783,7 +1918,7 @@
   let sbTimer = null, sbOver = false, sbKey = '';
   function surfHideSoon(ms = 900) {
     clearTimeout(sbTimer);
-    sbTimer = setTimeout(() => { if (sbOver || document.activeElement === $('#sbUrl')) surfHideSoon(); else surfBar.classList.remove('show'); }, ms);
+    sbTimer = setTimeout(() => { if (sbOver || window.driftMenu?.isOpen() || document.activeElement === $('#sbUrl') || !$('#sbDlPop').hidden) surfHideSoon(); else surfBar.classList.remove('show'); }, ms);
   }
   const surfPeek = () => { surfBar.classList.add('show'); surfHideSoon(3500); };       // a first look at where it is
   surfEdge.addEventListener('mouseenter', () => { surfBar.classList.add('show'); surfHideSoon(1500); });
@@ -1793,8 +1928,17 @@
   // name on a colour picked from it (the same on every PC)
   const SB_GLOBE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9s1.2-6.4 3.8-9z"/></svg>';
   const SB_AUDIO = '<svg class="sbAud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-label="Playing sound"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></svg>';
+  // Surf's own pages (drift://downloads…: web.js tabView's `page`), as Chrome draws its own: their page's symbol
+  const SB_PAGE = {
+    downloads: '<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>',
+    history: '<path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v4.5H8M12 7.5V12l3 2"/>',
+    bookmarks: '<path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+  };
+  const sbPageIcon = (p) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${SB_PAGE[p] || ''}</svg>`;
   function sbIcon(t) {
     if (t.home) return SB_GLOBE;
+    if (t.page && SB_PAGE[t.page]) return sbPageIcon(t.page);
     if (t.icon && /^data:image\/png;base64,/.test(t.icon)) return `<img src="${t.icon}" alt="">`;
     const name = String(t.title || '?').trim() || '?';
     let h = 0; for (const ch of name) h = (h * 31 + ch.codePointAt(0)) % 360;
@@ -1815,6 +1959,7 @@
     lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="10" rx="2.2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg>',
     warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.4v.1"/></svg>',
     ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
+    drift: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M3 14c3-4 6-4 9 0s6 4 9 0M3 9c3-4 6-4 9 0s6 4 9 0"/></svg>',
   };
   let sbChipKey = '';
   function syncSurfBar() {
@@ -1828,13 +1973,15 @@
     // what kind of page it is, at the start of the address bar: the start page (a search), a secure page, one that isn't, or one open in the PC's browser
     const raw = w.url || '', isHome = /^drift:\/\/home\//i.test(raw) || !raw;
     const chip = w.out ? ['ext', `In ${w.out}`, `Open in ${w.out}`] : isHome ? ['search', '', 'Search the web or type an address']
+      : /^drift:/i.test(raw) ? ['drift', 'Drift', 'One of Surf\'s own pages']
       : /^https:/i.test(raw) ? ['lock', '', 'Connection is secure'] : /^http:/i.test(raw) ? ['warn', 'Not secure', 'Your connection to this site is not secure'] : ['search', '', ''];
     const ck = chip.join('|');
-    if (ck !== sbChipKey) { sbChipKey = ck; const c = $('#sbChip'); c.className = 'sbChip' + (chip[0] === 'warn' ? ' warn' : chip[0] === 'ext' ? ' ext' : ''); c.innerHTML = SB_CHIP[chip[0]] + (chip[1] ? `<span>${esc(chip[1])}</span>` : ''); c.title = chip[2]; }
+    if (ck !== sbChipKey) { sbChipKey = ck; const c = $('#sbChip'); c.className = 'sbChip' + (chip[0] === 'warn' ? ' warn' : chip[0] === 'ext' || chip[0] === 'drift' ? ' ext' : ''); c.innerHTML = SB_CHIP[chip[0]] + (chip[1] ? `<span>${esc(chip[1])}</span>` : ''); c.title = chip[2]; }
     const ob = $('#sbOut');       // open the page in the PC's own browser: for the host, when there is one
     ob.hidden = !!w.stream || !w.ext;
     ob.title = w.out ? `Open in ${w.out}: close its window to come back to Surf` : `Open this page in ${w.ext || 'your browser'} (for sign-ins Surf can't do, like Google). Friends watch it but can't click in it`;
     ob.classList.toggle('off', !!w.out);
+    $('#sbPick').hidden = !!w.stream || !!w.out || !(S.share || {}).adblock || isHome;       // uBlock Origin's element picker: the host's own, with blocking on, on a web page
     const mb = $('#sbMirror');       // show the page on every other monitor too: this PC's own browser, with more than one monitor
     mb.hidden = !!w.stream || !((S.screens || 0) > 1);
     mb.classList.toggle('lit', !!S.surfMirror);
@@ -1844,7 +1991,191 @@
     const view = $('#sbUrlView'), pretty = w.out ? '' : sbPretty(url);
     if (view.dataset.k !== pretty) { view.dataset.k = pretty; view.innerHTML = pretty; }
     $('#sbOmni').classList.toggle('pretty', !!pretty);
+    // what only this PC's own Surf has (web.js ownView): the star, the zoom, the downloads, Ctrl+F's count and the search engine
+    const own = !w.stream && !w.hub;
+    const star = $('#sbStar');
+    star.hidden = !own || !w.canStar; star.classList.toggle('lit', !!w.star);
+    star.title = w.star ? 'Remove this bookmark (Ctrl+D)' : 'Bookmark this page (Ctrl+D)';
+    const zb = $('#sbZoom'), z = +w.zoom || 100;
+    zb.hidden = !own || z === 100; zb.lastElementChild.textContent = z + '%';
+    u.placeholder = own && w.engine ? `Search ${w.engine} or type a web address` : 'Search or type a web address';
+    syncDl(own ? w.dl : null, w);
+    syncFind(own ? w.find : null);
   }
+  // ---- the downloads button: a ring round it while files are coming, a dot when one has finished and not been looked at, and
+  // its list of the latest (web.js dlSummary). A download starting brings the bar down with the list open, for a few seconds. ----
+  let dlPopSeen = null, dlPopTimer = null;
+  const dlPop = $('#sbDlPop');
+  const fmtBytes = (n) => { n = +n || 0; if (n < 1024) return n + ' B'; const u = ['KB', 'MB', 'GB', 'TB']; let i = -1; do { n /= 1024; i++; } while (n >= 1024 && i < 3); return (n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2)) + ' ' + u[i]; };
+  const fmtLeft = (s) => { s = Math.max(1, Math.round(s)); return s < 60 ? s + ' s left' : s < 3600 ? Math.round(s / 60) + ' min left' : Math.floor(s / 3600) + ' h ' + Math.round((s % 3600) / 60) + ' min left'; };
+  const DL_ICO = {
+    pause: '<path d="M9 6v12M15 6v12"/>', resume: '<path d="M8 5.5v13l10-6.5z"/>', cancel: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+    show: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>', retry: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+  };
+  const dlBtn = (op, title) => `<button data-dop="${op}" title="${title}" aria-label="${title}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${DL_ICO[op]}</svg></button>`;
+  function dlStatus(d) {
+    if (d.state === 'completed') return d.gone ? 'Deleted' : fmtBytes(d.total) + ' · Done';
+    if (d.state === 'cancelled') return 'Cancelled';
+    if (d.state === 'interrupted') return 'Failed';
+    const of = d.total ? `${fmtBytes(d.got)} of ${fmtBytes(d.total)}` : fmtBytes(d.got);
+    if (d.state === 'paused') return 'Paused · ' + of;
+    return of + (d.total && d.speed > 0 ? ' · ' + fmtLeft((d.total - d.got) / d.speed) : '');
+  }
+  function drawDlPop(d) {
+    let h = `<div class="dpHead"><b>Recent downloads</b>${dlBtn('show', 'Open downloads folder').replace('data-dop="show"', 'data-dop="folder"')}</div><div class="dpList">`;
+    for (const x of d.list) {
+      const going = x.state === 'progressing' || x.state === 'paused', ok = x.state === 'completed' && !x.gone, bad = !going && !ok;
+      const ext = ((x.name.match(/\.([a-z0-9]{1,5})$/i) || [])[1] || 'file').toUpperCase().slice(0, 4);
+      let hue = 0; for (const ch of ext) hue = (hue * 31 + ch.codePointAt(0)) % 360;
+      const btns = going ? (x.state === 'paused' ? dlBtn('resume', 'Resume') : dlBtn('pause', 'Pause')) + dlBtn('cancel', 'Cancel') : ok ? dlBtn('show', 'Show in folder') : dlBtn('retry', 'Download again');
+      h += `<div class="dpItem${ok ? ' ok' : ''}${bad ? ' bad' : ''}" data-id="${x.id}" ${ok ? 'title="Open"' : ''}><span class="dpIco" style="--h:${hue}">${esc(ext)}</span>`
+        + `<span class="dpMid"><b>${esc(x.name)}</b><small>${esc(dlStatus(x))}</small>${going ? `<i class="dpBar${x.state === 'paused' ? ' paused' : ''}${x.total ? '' : ' unknown'}"><i style="width:${x.total ? Math.min(100, x.got / x.total * 100) : 0}%"></i></i>` : ''}</span>`
+        + `<span class="dpBtns">${btns}</span></div>`;
+    }
+    h += `</div><button class="dpAll" data-dop="all">Show all downloads<kbd>Ctrl+J</kbd></button>`;
+    dlPop.innerHTML = h;
+  }
+  function openDlPop(brief) {
+    const d = (S.web || {}).dl;
+    if (!d) return;
+    drawDlPop(d); dlPop.hidden = false; $('#sbDl').classList.add('lit');
+    surfBar.classList.add('show');
+    surf('dl', { op: 'seen' });
+    clearTimeout(dlPopTimer);
+    if (brief) dlPopTimer = setTimeout(function later() { if (dlPop.matches(':hover')) { dlPopTimer = setTimeout(later, 1500); return; } closeDlPop(); surfHideSoon(); }, 5000);
+  }
+  function closeDlPop() { if (dlPop.hidden) return; clearTimeout(dlPopTimer); dlPop.hidden = true; $('#sbDl').classList.remove('lit'); }
+  function syncDl(d, w) {
+    const b = $('#sbDl');
+    b.hidden = !d;
+    if (!d) { closeDlPop(); return; }
+    b.classList.toggle('going', d.going > 0); b.classList.toggle('unknown', d.going > 0 && d.pct < 0);
+    b.classList.toggle('done', d.done > 0 && !d.going);
+    b.style.setProperty('--p', d.going ? Math.round(Math.max(0, d.pct) * 100) : 0);
+    b.title = d.going ? `${d.going} download${d.going > 1 ? 's' : ''} in progress` : d.done ? 'Downloads: finished' : 'Downloads';
+    if (dlPopSeen === null) dlPopSeen = d.pop;       // (what had started before this window opened doesn't pop up)
+    else if (d.pop !== dlPopSeen) { dlPopSeen = d.pop; if (w.open && w.key === me.key) openDlPop(true); }
+    if (!dlPop.hidden) drawDlPop(d);
+  }
+  $('#sbDl').addEventListener('click', () => { if (dlPop.hidden) openDlPop(false); else closeDlPop(); });
+  dlPop.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-dop]'), row = e.target.closest('[data-id]');
+    if (b) {
+      const op = b.dataset.dop;
+      if (op === 'all') { closeDlPop(); surf('downloads'); surfHideSoon(300); return; }
+      if (op === 'folder') { surf('dl', { id: 0, op: 'folder' }); return; }
+      if (row) surf('dl', { id: +row.dataset.id, op });
+      return;
+    }
+    if (row && row.classList.contains('ok')) { surf('dl', { id: +row.dataset.id, op: 'open' }); closeDlPop(); surfHideSoon(300); }
+  });
+  driftMenu.on('#sbDlPop .dpItem', (r) => {
+    const id = +r.dataset.id, d = ((S.web || {}).dl || { list: [] }).list.find((x) => x.id === id);
+    if (!d) return [];
+    const ok = d.state === 'completed' && !d.gone, going = d.state === 'progressing' || d.state === 'paused';
+    return [
+      { label: 'Open', off: !ok, act: () => surf('dl', { id, op: 'open' }) },
+      { label: 'Show in folder', off: !ok, act: () => surf('dl', { id, op: 'show' }) },
+      { sep: true },
+      { label: 'Copy download link', act: () => surf('dl', { id, op: 'copy' }) },
+      going ? { label: 'Cancel', act: () => surf('dl', { id, op: 'cancel' }) } : { label: 'Remove from list', act: () => surf('dl', { id, op: 'remove' }) },
+    ];
+  });
+  addEventListener('pointerdown', (e) => { if (!dlPop.hidden && !e.target.closest('#sbDlPop, #sbDl, #driftMenu, #driftMenuCover')) closeDlPop(); }, true);
+
+  // ---- Ctrl+F: the find box (web.js find). It stays put while the bar comes and goes, until Esc or its ✕ ----
+  const findEl = $('#sbFind'), findQ = $('#sbFindQ');
+  let findT = null;
+  function openFind() {
+    const w = S.web || {};
+    if (w.stream || w.hub) { toast('Find in page is in your own Surf, not on the hub\'s Surf stream.'); return; }
+    if (webEl) webEl.blur();
+    findEl.hidden = false; findQ.focus(); findQ.select();
+    if (findQ.value) surf('find', { text: findQ.value });
+  }
+  function closeFind(back = true) {
+    if (findEl.hidden) return;
+    findEl.hidden = true; clearTimeout(findT);
+    surf('find', { stop: true });
+    if (back) toPage();
+  }
+  function syncFind(f) {
+    if (!document.body.classList.contains('surfing') || (S.web || {}).stream || (S.web || {}).hub) { closeFind(false); return; }
+    if (findEl.hidden) return;
+    const n = $('#sbFindN'), q = findQ.value;
+    n.textContent = !q ? '' : f && f.q === q ? `${f.of ? f.n : 0}/${f.of}` : '';
+    findEl.classList.toggle('none', !!q && !!f && f.q === q && !f.of);
+  }
+  findQ.addEventListener('input', () => { clearTimeout(findT); findT = setTimeout(() => surf('find', { text: findQ.value }), 120); });
+  findQ.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') { e.preventDefault(); closeFind(); return; }
+    if (e.key === 'Enter' || e.key === 'F3') { e.preventDefault(); clearTimeout(findT); surf('find', { text: findQ.value, dir: e.shiftKey ? 'prev' : 'next' }); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); findQ.select(); }
+  });
+  $('#sbFindDown').addEventListener('click', () => surf('find', { text: findQ.value, dir: 'next' }));
+  $('#sbFindUp').addEventListener('click', () => surf('find', { text: findQ.value, dir: 'prev' }));
+  $('#sbFindX').addEventListener('click', () => closeFind());
+
+  // ---- the address bar's suggestions as it's typed into: a search first, then bookmarks and pages from the history (web.js suggest) ----
+  const sugEl = $('#sbSuggest');
+  let sugList = [], sugAt = 0, sugT = null;
+  const SUG_ICO = { search: SB_CHIP.search, mark: sbPageIcon('bookmarks'), page: sbPageIcon('history') };
+  function sugHide() { sugEl.hidden = true; sugList = []; sugAt = 0; }
+  function sugDraw() {
+    const v = $('#sbUrl').value.trim(), w = S.web || {};
+    if (!v || document.activeElement !== $('#sbUrl')) { sugHide(); return; }
+    const rows = [{ search: true, t: v }, ...sugList];
+    sugAt = Math.min(sugAt, rows.length - 1);
+    sugEl.innerHTML = rows.map((r, i) => `<div class="sgRow${i === sugAt ? ' on' : ''}" data-i="${i}" role="option" aria-selected="${i === sugAt}"><span class="sgIco">${r.search ? SUG_ICO.search : r.mark ? SUG_ICO.mark : SUG_ICO.page}</span>`
+      + (r.search ? `<b>${esc(r.t)}</b><em>${/^[^\s/]+\.[^\s/.]{2,}(\/\S*)?$/.test(r.t) ? 'Go to this address' : `Search ${esc(w.engine || 'the web')}`}</em>`
+        : `<b>${esc(r.t || r.u)}</b><em>${esc(r.u.replace(/^https?:\/\/(www\.)?/i, ''))}</em>`) + '</div>').join('');
+    const o = $('#sbOmni');       // under the address box, as wide as it
+    sugEl.style.left = o.offsetLeft + 'px'; sugEl.style.width = o.offsetWidth + 'px';
+    sugEl.hidden = false;
+    sugEl._rows = rows;
+  }
+  function sugGo(i) {
+    const r = (sugEl._rows || [])[i];
+    if (!r) return false;
+    surf('go', { text: r.search ? r.t : r.u });
+    sugHide(); $('#sbUrl').blur(); toPage(); surfHideSoon();
+    return true;
+  }
+  $('#sbUrl').addEventListener('input', () => {
+    const w = S.web || {}, v = $('#sbUrl').value.trim();
+    sugAt = 0;
+    if (w.stream || w.hub || !v) { sugHide(); return; }
+    sugDraw();
+    clearTimeout(sugT); sugT = setTimeout(() => surf('suggest', { text: v }), 60);
+  });
+  $('#sbUrl').addEventListener('blur', () => setTimeout(sugHide, 150));
+  sugEl.addEventListener('mousedown', (e) => e.preventDefault());       // (the address box keeps its focus)
+  sugEl.addEventListener('click', (e) => { const r = e.target.closest('[data-i]'); if (r) sugGo(+r.dataset.i); });
+  sugEl.addEventListener('mousemove', (e) => { const r = e.target.closest('[data-i]'); if (r && +r.dataset.i !== sugAt) { sugAt = +r.dataset.i; for (const el of sugEl.children) el.classList.toggle('on', +el.dataset.i === sugAt); } });
+
+  // ---- the ⋮ menu: Surf's pages and tools, as a browser's has them ----
+  $('#sbMenu').addEventListener('click', (e) => {
+    const w = S.web || {}, own = !w.stream && !w.hub, r = e.currentTarget.getBoundingClientRect(), z = +w.zoom || 100;
+    driftMenu.open(r.right, r.bottom + 6, [
+      { label: 'New tab', key: 'Ctrl+T', act: () => { surf('new'); $('#sbUrl').value = ''; $('#sbUrl').focus(); } },
+      { label: 'Reopen closed tab', key: 'Ctrl+Shift+T', act: () => surf('reopen') },
+      { sep: true },
+      { label: 'History', key: 'Ctrl+H', off: !own, act: () => surf('history') },
+      { label: 'Downloads', key: 'Ctrl+J', off: !own, act: () => surf('downloads') },
+      { label: 'Bookmarks', key: 'Ctrl+Shift+O', off: !own, act: () => surf('bookmarks') },
+      { label: w.star ? 'Remove bookmark' : 'Bookmark this page', key: 'Ctrl+D', off: !own || !w.canStar, act: () => surf('bookmark') },
+      { sep: true },
+      { label: 'Find in page…', key: 'Ctrl+F', off: !own, act: () => openFind() },
+      { label: 'Zoom in', key: 'Ctrl++', act: () => surf('zoom', { n: 1 }) },
+      { label: 'Zoom out', key: 'Ctrl+−', act: () => surf('zoom', { n: -1 }) },
+      { label: own && z !== 100 ? `Reset zoom (${z}%)` : 'Reset zoom', key: 'Ctrl+0', act: () => surf('zoom', { n: 0 }) },
+      { sep: true },
+      { label: 'Settings', off: !own, act: () => surf('settings') },
+    ]);
+  });
+  $('#sbStar').addEventListener('click', (e) => { e.preventDefault(); surf('bookmark'); });
+  $('#sbZoom').addEventListener('click', (e) => { e.preventDefault(); surf('zoom', { n: 0 }); });
   const tabClick = (e) => {
     const b = e.target.closest('[data-id]');
     if (e.target.closest('[data-new]')) { surf('new'); $('#sbUrl').value = ''; $('#sbUrl').focus(); }
@@ -1858,6 +2189,7 @@
   $('#sbTabs').addEventListener('dblclick', (e) => { if (e.target === e.currentTarget) { surf('new'); $('#sbUrl').value = ''; $('#sbUrl').focus(); } });       // the empty strip, as in a browser: a new tab
   $('#sbHome').addEventListener('click', () => surf('home'));
   $('#sbOut').addEventListener('click', () => { surf('outside'); surfHideSoon(300); });
+  $('#sbPick').addEventListener('click', () => { surf('pick'); surfHideSoon(300); });       // (out of the way: the picker covers the page)
   $('#sbMirror').addEventListener('click', () => api.patch({ surfMirror: !S.surfMirror }));
   // The hub chat's quick box (chat.js) over Surf: 💬 in the chat overlay's corner (pressed again, it closes), or Enter pressed in
   // the page while nothing in it was taking typing (web.js "Enter"; main.js sends 'chat-quick'). Once the box closes, the keys
@@ -1877,10 +2209,20 @@
   function toBar() { if (webEl) webEl.blur(); surfBar.classList.add('show'); const u = $('#sbUrl'); u.focus(); u.select(); surfHideSoon(); }
   $('#sbUrl').addEventListener('focus', (e) => e.target.select());
   $('#sbUrl').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !sugEl.hidden) { e.stopPropagation(); sugHide(); return; }       // Esc closes the suggestions first
     if (e.key === 'Escape') { e.stopPropagation(); e.target.blur(); syncSurfBar(); toPage(); surfHideSoon(); return; }       // the address as it was, and back to the page
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !sugEl.hidden) {
+      e.preventDefault();
+      const n = (sugEl._rows || []).length;
+      if (n) { sugAt = (sugAt + (e.key === 'ArrowDown' ? 1 : -1) + n) % n; sugDraw(); }
+      return;
+    }
+    if (e.key === 'Enter' && !sugEl.hidden && sugAt > 0 && sugGo(sugAt)) { e.preventDefault(); return; }       // a suggestion picked with the arrows
     const s = surfKey(e.key, keyMods(e));       // the browser's shortcuts work here too (Ctrl+T, Ctrl+W, Ctrl+Tab…)
+    if (s && s.do === 'find') { e.preventDefault(); openFind(); return; }
     if (s && s.do !== 'url') { e.preventDefault(); surf(s.do, { n: s.n }); return; }
     if (e.key !== 'Enter') return;
+    sugHide();
     surf('go', { text: e.target.value.trim() }); e.target.blur();
     toPage();
     surfHideSoon();
@@ -2539,7 +2881,9 @@
     const key = (d) => (e) => {
       if (e.key === 'Escape') { if (d) { v.blur(); tab = 'surf'; showPanel(true); syncUI(); } e.stopPropagation(); return; }       // Esc: our controls, and the keys come back to us
       e.preventDefault(); e.stopPropagation();
-      if ((surfKey(e.key, mods(e)) || {}).do === 'url') { if (d) toBar(); return; }       // this screen's bar (the other shortcuts are seen to where the page is: web.js)
+      const sk = surfKey(e.key, mods(e)) || {};
+      if (sk.do === 'url') { if (d) toBar(); return; }       // this screen's bar (the other shortcuts are seen to where the page is: web.js)
+      if (sk.do === 'find') { if (d) openFind(); return; }       // ...and its find box
       api.cmd({ type: 'web-input', e: { k: 'key', d, key: e.key, m: mods(e) } });
     };
     v.addEventListener('keydown', key(true)); v.addEventListener('keyup', key(false));
@@ -2617,8 +2961,7 @@
     const nm = $('#shName');
     nm.placeholder = p.defaultName || 'Your name';
     if (document.activeElement !== nm) nm.value = sh.name || '';
-    $('#shControl').checked = !!sh.control; $('#shWait').checked = !!sh.wait; $('#shInternet').checked = !!sh.internet; $('#shAdblock').checked = !!sh.adblock;
-    $('#shAdblock').closest('label').style.display = p.role === 'guest' ? 'none' : '';       // a friend's pages are theirs
+    $('#shControl').checked = !!sh.control; $('#shWait').checked = !!sh.wait; $('#shInternet').checked = !!sh.internet;
     $('#shQuality').value = sh.quality || 'original';
     $('#shOverlay').value = sh.overlay || 'all';
     $('#shQNote').textContent = p.role === 'guest' && sh.quality !== p.quality ? `${p.host || 'Your friend'} is sending ${QNAME[p.quality] || p.quality} at most.` : '';
@@ -2882,7 +3225,7 @@
   $('#cycleSecs').addEventListener('change', (e) => P({ cycleSecs: +e.target.value }));
   $('#overlay').addEventListener('change', (e) => P({ overlay: e.target.value }));
   $('#algoInfo').addEventListener('change', (e) => P({ algoInfo: e.target.checked }));
-  $('#modeHint').addEventListener('click', () => setTab('settings'));
+  $('#modeHint').addEventListener('click', () => { setCat('display'); setTab('settings'); });       // (setCat: further down, a function declaration)
   $('#mode').addEventListener('click', (e) => { const v = e.target.dataset.v; if (v) P(v === 'mirror' && S.mode !== 'mirror' ? { mode: v, mirrorFrom: { key: me.key, tab: screenTab } } : { mode: v }); });       // (into Mirror: every monitor takes what this one shows)
   // Ambient sound, in Scenes: a preset, or Off. Music from the library takes over from it while it plays, and it comes back after.
   $('#presets').addEventListener('click', (e) => {
@@ -2899,11 +3242,16 @@
   });
   for (const k of ['speed', 'brightness', 'reactivity']) $('#' + k).addEventListener('input', (e) => { fill(e.target); P({ [k]: +e.target.value }); });
   $('#volume').addEventListener('input', (e) => { fill(e.target); P({ music: { volume: +e.target.value } }); });
-  $$('[data-nature]').forEach((x) => x.addEventListener('input', () => { fill(x); P({ music: { nature: { [x.dataset.nature]: +x.value } } }); }));
+  $$('[data-nature]').forEach((x) => x.addEventListener('input', () => { fill(x); syncNat(x); P({ music: { nature: { [x.dataset.nature]: +x.value } } }); }));
+  // a nature tile's picture turns it off, and back on at the level it had (or halfway)
+  const natLast = {};
+  $$('.nat .natIcon').forEach((b) => b.addEventListener('click', () => {
+    const k = b.closest('.nat').dataset.nat, v = +S.music.nature[k] || 0;
+    if (v > 0) natLast[k] = v;
+    P({ music: { nature: { [k]: v > 0 ? 0 : natLast[k] || 0.5 } } });
+  }));
   for (const k of ['autoCycle', 'quality', 'fps']) $('#' + k).addEventListener('change', (e) => P({ [k]: +e.target.value }));
-  $('#surfFit').addEventListener('change', (e) => P({ surfFit: e.target.value }));
-  $('#surfTheme').addEventListener('change', (e) => P({ surfTheme: e.target.value }));
-  for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'autoUpdate', 'surfGpu', 'ambientYields']) $('#' + k).addEventListener('change', (e) => P({ [k]: e.target.checked }));
+  for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'autoUpdate', 'ambientYields']) $('#' + k).addEventListener('change', (e) => P({ [k]: e.target.checked }));
   $('#shuffle').addEventListener('change', (e) => P({ music: { shuffle: e.target.checked } }));
   // Settings → Updates: what the updater is doing, and the one button that does the next thing
   function syncUpdate() {
@@ -2912,6 +3260,7 @@
     // a newer version is out and hasn't been downloaded: the same download icon on the Settings tab and on the button
     const waiting = !!(u && u.supported && ['available', 'manual'].includes(u.status));
     $('#updTabIcon').classList.toggle('on', waiting);
+    $('#updNavIcon').classList.toggle('on', waiting);
     b.querySelector('.updIcon').classList.toggle('on', waiting);
     if (!u || !u.supported) return;
     const pct = Math.round((u.progress || 0) * 100);
@@ -2935,7 +3284,7 @@
   $('#shLeave').addEventListener('click', () => api.cmd({ type: 'share-stop' }));
   $('#shName').addEventListener('change', (e) => P({ share: { name: e.target.value.trim() } }));
   $('#shName').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
-  for (const [id, k] of [['#shControl', 'control'], ['#shWait', 'wait'], ['#shInternet', 'internet'], ['#shAdblock', 'adblock']]) $(id).addEventListener('change', (e) => P({ share: { [k]: e.target.checked } }));
+  for (const [id, k] of [['#shControl', 'control'], ['#shWait', 'wait'], ['#shInternet', 'internet']]) $(id).addEventListener('change', (e) => P({ share: { [k]: e.target.checked } }));
   $('#shQuality').addEventListener('change', (e) => P({ share: { quality: e.target.value } }));
   $('#shOverlay').addEventListener('change', (e) => P({ share: { overlay: e.target.value } }));
   $('#videoFit').addEventListener('change', (e) => P({ video: { fit: e.target.value } }));
@@ -2955,7 +3304,35 @@
     else api.cmd({ type: 'play-videos', files: lib.videos.map((v) => v.path), index: +t.dataset.i, key: me.key });
   });
   $('#vcrumb').addEventListener('click', (e) => { if (e.target.closest('button') && lib && lib.parent) openDir(lib.parent); });
-  const setVol = (v) => { if (volIsSurf()) P({ mixer: { surf: v, ...(v > 0 ? { surfMute: false } : {}) } }); else if (volIsSpotify()) { if ((S.spotify || {}).volMode) { S.spotify.vol = v; api.cmd({ type: 'spotify-volume', value: v }); } } else P(volIsVideo() ? { video: { volume: v } } : { music: { volume: v } }); };
+  // right-click menus (menu.js) for what's in Media: a video, a song or a folder in the grid, and the folders down the side
+  const fileMenu = (p) => [{ label: 'Show in folder', act: () => api.cmd({ type: 'show-file', path: p }) }, { label: 'Copy file path', act: () => api.cmd({ type: 'clip', text: p }) }];
+  driftMenu.on('#vgrid .vt', (t) => {
+    if (!lib) return [];
+    if (t.dataset.dir) return [{ label: 'Open', act: () => openDir(t.dataset.dir) }, { sep: true }, ...fileMenu(t.dataset.dir)];
+    const item = t.dataset.t ? lib.tracks[+t.dataset.t] : lib.videos[+t.dataset.i];
+    if (!item) return [];
+    return [{ label: t.dataset.t ? 'Play' : 'Play video', act: () => t.click() }, { sep: true }, ...fileMenu(item.path)];
+  });
+  driftMenu.on('#vfolders .vf', (f) => [
+    { label: 'Open', act: () => { libRoot = f.dataset.p; $('#vsearch').value = ''; openDir(libRoot); renderFolders(); } },
+    ...fileMenu(f.dataset.p),
+    { sep: true },
+    { label: 'Remove from list', danger: true, act: () => f.querySelector('button').click() },
+  ]);
+  // ...and a tab in the Surf bar
+  driftMenu.on('#sbTabs .sbTab', (b) => {
+    const id = +b.dataset.id, w = S.web || {};
+    return [
+      { label: 'New tab', key: 'Ctrl+T', act: () => surf('new') },
+      { label: 'Reload', key: 'Ctrl+R', act: () => { if (id !== w.active) surf('tab', { id }); surf('reload'); } },
+      { sep: true },
+      { label: 'Close tab', key: 'Ctrl+W', act: () => surf('close', { id }) },
+      { label: 'Reopen closed tab', key: 'Ctrl+Shift+T', act: () => surf('reopen') },
+    ];
+  });
+  // (a game's: turning it up also turns its sounds back on, Scenes → Sound → Game sounds, as the mixer's rows unmute)
+  const setGameVol = (v) => P({ sfx: { volume: v, ...(v > 0 && S.sfx && S.sfx.table === false ? { table: true } : {}) }, ...(v > 0 && S.mixer.sfxMute ? { mixer: { sfxMute: false } } : {}) });
+  const setVol = (v) => { if (volIsSurf()) P({ mixer: { surf: v, ...(v > 0 ? { surfMute: false } : {}) } }); else if (volIsGame()) setGameVol(v); else if (volIsSpotify()) { if ((S.spotify || {}).volMode) { S.spotify.vol = v; api.cmd({ type: 'spotify-volume', value: v }); } } else P(volIsVideo() ? { video: { volume: v } } : { music: { volume: v } }); };
   $('#qvol').addEventListener('input', (e) => { fill(e.target); setVol(+e.target.value); });
 
   // ---------- the volume mixer: the toolbar's speaker opens it, a row for each of Drift's sounds, as Windows' own mixer ----------
@@ -2974,6 +3351,9 @@
       set: (v) => P({ video: { volume: v }, ...(v > 0 && S.mixer.mediaMute ? { mixer: { mediaMute: false } } : {}) }), mute: () => P({ mixer: { mediaMute: !S.mixer.mediaMute } }) },
     { id: 'surf', name: 'Surf (every web page)', label: 'Surf', icon: () => svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9s1.2-6.4 3.8-9z"/>'), get: () => S.mixer.surf, muted: () => S.mixer.surfMute,
       set: (v) => P({ mixer: { surf: v, ...(v > 0 ? { surfMute: false } : {}) } }), mute: () => P({ mixer: { surfMute: !S.mixer.surfMute } }) },
+    { id: 'sounds', name: 'Sounds (games and the hub)', label: 'Sounds', icon: () => svg('<rect x="3" y="7.5" width="18" height="10" rx="5"/><path d="M8 10.5v4M6 12.5h4"/><circle cx="15.5" cy="11.3" r=".9" fill="currentColor"/><circle cx="17.3" cy="13.7" r=".9" fill="currentColor"/>'),
+      get: sfxVol, muted: () => !!S.mixer.sfxMute,
+      set: (v) => P({ sfx: { volume: v }, ...(v > 0 && S.mixer.sfxMute ? { mixer: { sfxMute: false } } : {}) }), mute: () => P({ mixer: { sfxMute: !S.mixer.sfxMute } }) },
     { id: 'spotify', name: 'Spotify', label: 'Spotify', icon: () => svg('<circle cx="12" cy="12" r="9" fill="#1ed760" stroke="none"/><path d="M7.5 9.6c3-.9 6.4-.6 9 .9M8 12.6c2.4-.7 5-.4 7.2.8M8.5 15.3c1.9-.5 3.8-.3 5.5.6" stroke="#0b0d13" stroke-width="1.5"/>'),
       show: () => !!(S.spotify || {}).volMode, get: () => (S.spotify || {}).vol || 0, muted: () => false, nomute: true,
       set: (v) => { S.spotify.vol = v; api.cmd({ type: 'spotify-volume', value: v }); } },
@@ -3064,6 +3444,16 @@
     else if (filesOn()) api.cmd({ type: dir > 0 ? 'next' : 'prev' });
     else toast('Pick a song in the Media tab first', 1800);
   };
+  // ← / →: 5 seconds through the video or the song up in Media; with neither (a scene, a page, Spotify), previous / next
+  const ctxSkip = (dir) => {
+    const c = ctx();
+    if (c === 'video' && videoOn() && vDur() > 0) api.cmd({ type: 'video-jump', pos: Math.max(0, Math.min(vDur() - 0.5, vTime() + 5 * dir)), final: true });
+    else if (c === 'music' && musicBar()) {
+      const t = Math.max(0, Math.min(musicPos.d - 0.5, musicPos.t + (S.music.playing ? (performance.now() - musicPos.at) / 1000 : 0) + 5 * dir));
+      api.cmd({ type: 'music-seek', pos: t }); musicPos = { ...musicPos, t, at: performance.now() };
+    }
+    else ctxStep(dir);
+  };
   let vTimer;
   $('#vsearch').addEventListener('input', (e) => { clearTimeout(vTimer); vTimer = setTimeout(() => { const q = e.target.value.trim(); if (q) searchVideos(q); else openDir(libRoot); }, 250); });
   $('#reset').addEventListener('click', async () => {       // (main.js 'reset': the settings only; hubs, chat and Surf's data are their own)
@@ -3078,9 +3468,134 @@
   $('#hsClear').addEventListener('click', async () => {
     if (await question({ title: 'Clear the hub\'s browser?', note: 'Its tabs close, and it forgets every sign-in, cookie and page it has visited, for everyone in the hub.', yes: 'Clear it' })) api.cmd({ type: 'hub-surf-clear' });
   });
-  $('#forgetSurf').addEventListener('click', async () => {
-    if (await question({ title: 'Forget Surf\'s sign-ins and history?', note: 'You\'ll be signed out of every site in Surf, and its cookies, site data, cache and history are cleared. Your normal browser isn\'t touched.', yes: 'Forget everything' })) api.cmd({ type: 'surf-forget' });
+  // drift://settings, in Surf (web.js openPage puts the browser up here, on that tab): Surf's own settings live there. The Surf tab
+  // is picked as its button would, without surfFor (which would open a start page first when Surf has none)
+  $('#surfSettings').addEventListener('click', () => {
+    surf('settings');
+    tab = 'surf'; screenTab = 'surf'; tellTab(); pickScreen('surf');
+    panel.classList.remove('open'); syncUI();
   });
+  // Settings categories: the bar on the left shows one category's pane at a time. The last one picked is remembered on this PC
+  // (a convenience: Display when it can't be read). Find a setting, below, shows every pane with something that matches.
+  const SET_CATS = $$('.setNav button[data-cat]').map((b) => b.dataset.cat);
+  let setCatNow = 'display';
+  try { const c = localStorage.getItem('drift.setCat'); if (SET_CATS.includes(c)) setCatNow = c; } catch {}
+  function setCat(c) {
+    if (!SET_CATS.includes(c)) return;
+    setCatNow = c;
+    for (const b of $$('.setNav button[data-cat]')) { const on = b.dataset.cat === c; b.classList.toggle('on', on); b.setAttribute('aria-current', on ? 'page' : 'false'); }
+    for (const p of $$('.setPane')) p.classList.toggle('on', p.dataset.cat === c);
+    try { localStorage.setItem('drift.setCat', c); } catch {}
+  }
+  setCat(setCatNow);
+  for (const b of $$('.setNav button[data-cat]')) b.addEventListener('click', () => {
+    const box = $('#setFind');
+    if (box.value) { box.value = ''; box.dispatchEvent(new Event('input')); }       // (picking a category ends a search)
+    setCat(b.dataset.cat);
+    $('#content').scrollTop = 0;
+  });
+  // Find a setting: rows (and whole cards, by their heading) whose words have every word typed. A card's data-k and a row's
+  // data-k add words people might look for that aren't on screen ("gpu", "ads"); a select's choices count too ("4K").
+  {
+    const box = $('#setFind'), sec = $('section[data-tab="settings"]');
+    const words = (el) => [el.textContent, el.dataset.k || '', el.title || '', ...[...el.querySelectorAll('[title],[aria-label]')].map((x) => x.title || x.getAttribute('aria-label'))].join(' ').toLowerCase();
+    const find = () => {
+      const q = box.value.trim().toLowerCase().split(/\s+/).filter(Boolean)
+        .map((w) => new RegExp('(^|[^a-z0-9])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));       // from the start of a word: "ads" isn't in "downloads"
+      const has = (t) => q.every((w) => w.test(t));
+      let any = false;
+      for (const card of sec.querySelectorAll('.optCard')) {
+        const rows = [...card.querySelectorAll('.optRow, .keyGrid > span, #monitors')];
+        const whole = !q.length || has(((card.querySelector('h3') || {}).textContent || '').toLowerCase() + ' ' + (card.dataset.k || '').toLowerCase());
+        let n = 0;
+        for (const r of rows) { const ok = whole || has(words(r)); r.classList.toggle('findOut', !ok); if (ok) n++; }
+        for (const x of card.querySelectorAll('h3.sub, .note')) x.classList.toggle('findOut', !whole);       // (headings and notes in a card: with the whole card only)
+        for (const m of card.querySelectorAll('.optMore')) {       // a match among a setting's Customise options opens them, under their switch
+          const hit = q.length > 0 && !whole && [...m.querySelectorAll('.optRow')].some((r) => !r.classList.contains('findOut'));
+          m.classList.toggle('findOpen', hit);
+          if (hit && m.previousElementSibling) m.previousElementSibling.classList.remove('findOut');
+        }
+        const shown = whole || n > 0;
+        card.classList.toggle('findOut', !shown);
+        if (shown && !card.hidden) any = true;
+      }
+      for (const p of sec.querySelectorAll('.setPane')) {       // a category with nothing left in it steps out too, and dims in the bar
+        const has = [...p.querySelectorAll('.optCard')].some((c) => !c.hidden && !c.classList.contains('findOut'));
+        p.classList.toggle('findOut', q.length > 0 && !has);
+        const b = sec.querySelector(`.setNav button[data-cat="${p.dataset.cat}"]`);
+        if (b) b.classList.toggle('none', q.length > 0 && !has);
+      }
+      $('#setNone').hidden = any;
+      sec.classList.toggle('finding', q.length > 0);
+    };
+    box.addEventListener('input', find);
+    box.addEventListener('keydown', (e) => { if (e.key === 'Escape' && box.value) { box.value = ''; find(); e.stopPropagation(); } });       // (Esc clears it first; again, Drift's own Esc)
+  }
+  // Customise: a setting's own options, folded away under its switch till asked for (the button sits in the switch's row: a
+  // button inside a <label> doesn't flip its checkbox. The label needs for="…": without it, the button, coming first, is what the
+  // label points at, and a click anywhere on the row pressed Customise instead of the switch)
+  for (const b of $$('.moreBtn')) b.addEventListener('click', (e) => {
+    e.preventDefault();
+    const m = $('#' + b.dataset.more); m.hidden = !m.hidden;
+    b.setAttribute('aria-expanded', String(!m.hidden)); b.classList.toggle('on', !m.hidden);
+  });
+  // the clock's options and the breathing guide's (main.js clockOpts, breathOpts: it checks each)
+  for (const [id, k] of [['#ckHours', 'hours'], ['#ckPlace', 'place'], ['#ckSize', 'size']]) $(id).addEventListener('change', (e) => P({ clockOpts: { [k]: e.target.value } }));
+  for (const [id, k] of [['#ckDate', 'date'], ['#ckSecs', 'secs']]) $(id).addEventListener('change', (e) => P({ clockOpts: { [k]: e.target.checked } }));
+  for (const [id, k] of [['#brRhythm', 'rhythm'], ['#brSize', 'size']]) $(id).addEventListener('change', (e) => P({ breathOpts: { [k]: e.target.value } }));
+  $('#brMins').addEventListener('change', (e) => P({ breathOpts: { mins: +e.target.value } }));
+  for (const [id, k] of [['#brTones', 'tones'], ['#brWords', 'words']]) $(id).addEventListener('change', (e) => P({ breathOpts: { [k]: e.target.checked } }));
+  for (const x of $$('[data-br]')) x.addEventListener('change', () => P({ breathOpts: { custom: $$('[data-br]').map((y) => +y.value || 0) } }));       // (on change, not each keystroke: a new rhythm starts a new first breath)
+  // ---------- keyboard shortcuts: changeable ----------
+  // Click a shortcut's key in Settings, then press the key it should be. A key does one thing: taken from another, that one is
+  // left with whatever else it has. Esc, Tab, F11, Enter and 1–9 stay as they are (always: leave, show controls, full screen, …).
+  // Only changed ones are saved (main.js keys); Reset puts them all back.
+  let keyWant = '';       // the action waiting for its new key
+  function drawKeys() {
+    const grid = (vid) => KEY_ACTS.filter((a) => !!a.vid === vid).map((a) => {
+      const s = document.createElement('span'), b = document.createElement('button');
+      b.className = 'keyBtn' + (keyWant === a.id ? ' want' : ''); b.type = 'button'; b.dataset.act = a.id;
+      b.title = keyWant === a.id ? 'Press the new key (Esc: keep it, Backspace: no key)' : `Change the key for ${a.name}`;
+      const ks = keyWant === a.id ? ['Press a key'] : keysOf(a.id).length ? keysOf(a.id).map(keyLabel) : ['None'];
+      for (const t of ks) { const k = document.createElement('kbd'); k.textContent = t; b.append(k); }
+      s.append(b, a.name); return s;
+    });
+    $('#keyGrid').replaceChildren(...grid(false)); $('#keyGridVid').replaceChildren(...grid(true));
+    for (const el of $$('[data-keyof]')) { const ks = keysOf(el.dataset.keyof); el.textContent = ks.map(keyLabel).join(' / '); el.closest('em').hidden = !ks.length; }
+    $('#vcc').title = `Subtitles on / off${keysOf('subs').length ? ` (${keyLabel(keysOf('subs')[0])})` : ''}`;
+    const box = $('#setFind'); if (box.value) box.dispatchEvent(new Event('input'));       // (a search running: the new rows are looked through too)
+  }
+  let keysWas = '';
+  const syncKeys = () => { const k = JSON.stringify(S.keys || {}); if (k !== keysWas) { keysWas = k; drawKeys(); } };
+  $('#keysCard').addEventListener('click', (e) => {
+    const b = e.target.closest('.keyBtn'); if (!b) return;
+    keyWant = keyWant === b.dataset.act ? '' : b.dataset.act; drawKeys();
+    const again = $(`.keyBtn[data-act="${keyWant}"]`); if (again) again.focus();
+  });
+  addEventListener('pointerdown', (e) => { if (keyWant && !e.target.closest('.keyBtn')) { keyWant = ''; drawKeys(); } }, true);       // (a click anywhere else: nothing changes)
+  addEventListener('keydown', (e) => {
+    if (!keyWant) return;
+    e.preventDefault(); e.stopImmediatePropagation();       // the key is the new shortcut, not a shortcut (and not a meow)
+    const k = e.key, a = KEY_ACTS.find((x) => x.id === keyWant);
+    if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'NumLock', 'Dead', 'Unidentified', 'Process'].includes(k)) return;       // (still waiting for a real key)
+    keyWant = '';
+    const set = (id, ks, next = { ...(S.keys || {}) }) => {       // (back to its default: not saved at all)
+      const def = KEY_ACTS.find((x) => x.id === id).def;
+      if (String(ks) === String(def)) delete next[id]; else next[id] = ks;
+      return next;
+    };
+    if (k === 'Escape') { drawKeys(); return; }
+    if (k === 'Backspace' || k === 'Delete') { P({ keys: set(a.id, []) }); toast(`${a.name} has no key now`, 1800); return; }
+    if (FIXED_KEYS.includes(k) || /^[0-9]$/.test(k)) { toast(`${keyLabel(k)} always ${FIXED_SAY[k] || 'picks a scene'}. Pick another key.`, 2400); drawKeys(); return; }
+    if (e.ctrlKey || e.altKey || e.metaKey) { toast('A shortcut is one key, without Ctrl or Alt', 2200); drawKeys(); return; }
+    const nk = normKey(k), other = KEY_ACTS.find((x) => x.id !== a.id && keysOf(x.id).includes(nk));
+    let next = set(a.id, [nk]);
+    if (other) next = set(other.id, keysOf(other.id).filter((x) => x !== nk), next);
+    P({ keys: next });
+    toast(other ? `${keyLabel(nk)}: ${a.name} now, instead of ${other.name}` : `${keyLabel(nk)}: ${a.name}`, 2200);
+  }, true);
+  $('#keysReset').addEventListener('click', () => { keyWant = ''; P({ keys: {} }); toast('Shortcuts back to how they came', 1800); });
+  syncKeys();
   $('#play').addEventListener('click', ctxToggle);
   $('#prevTrack').addEventListener('click', () => ctxStep(-1));
   $('#nextTrack').addEventListener('click', () => ctxStep(1));
@@ -3173,37 +3688,45 @@
     const k = e.key;
     if (k === 'Escape') { if (panel.classList.contains('show') && panel.classList.contains('open')) { panel.classList.remove('open'); syncUI(); } else askQuit(); }
     else if (k === 'F11' && S.windowed) { e.preventDefault(); api.cmd({ type: 'win', op: 'full' }); }       // the window fills its own monitor, and back
-    else if (k === 'Tab' || k === 'h' || k === 'H') { e.preventDefault(); if (panel.classList.contains('show') && panel.classList.contains('open')) hidePanel(), panel.classList.remove('open'); else { showPanel(true); syncUI(); } }
-    else if (k === 'ArrowRight') ctxStep(1);
-    else if (k === 'ArrowLeft') ctxStep(-1);
-    else if (k === 'ArrowUp' || k === 'ArrowDown') {
-      e.preventDefault();
-      if (volIsSpotify() && !(S.spotify || {}).volMode) return;
-      const v = Math.max(0, Math.min(1, +(volNow() + (k === 'ArrowUp' ? 0.05 : -0.05)).toFixed(2)));
-      setVol(v); toast('Volume ' + Math.round(v * 100) + '%', 1200);
-    }
-    else if (k === ' ') { e.preventDefault(); ctxToggle(); }
-    else if (k === 'n' || k === 'N') ctxStep(1);
-    else if (k === 'p' || k === 'P') { const ids = [...Object.keys(PALETTES), 'cycle', 'content', ...(Array.isArray(S.customColors) ? ['custom'] : [])]; const n = ids[(ids.indexOf(S.palette) + 1) % ids.length]; P({ palette: n }); toast(n === 'cycle' ? 'Colour cycle' : n === 'custom' ? 'Your colours' : PALETTES[n].name, 1200); }
-    else if ((k === 's' || k === 'S') && videoOn()) { subAsk = true; api.cmd({ type: 'sub-toggle' }); }
-    else if ((k === 'v' || k === 'V') && videoOn()) subCycle();
-    else if ((k === 'z' || k === 'Z') && videoOn()) subNudge(-0.1);
-    else if ((k === 'x' || k === 'X') && videoOn()) subNudge(0.1);
-    else if (k === 'c' || k === 'C') P({ clock: !S.clock });
-    else if (k === 'b' || k === 'B') P({ breathing: !S.breathing });
+    else if (k === 'Tab') keyDo('panel', e);
     else if (/^[1-9]$/.test(k) && SCENES[+k - 1] && (ctx() === 'scene' || tab === 'scenes') && isLocked(SCENES[+k - 1].id)) lockedSay();
     else if (/^[1-9]$/.test(k) && SCENES[+k - 1] && (ctx() === 'scene' || tab === 'scenes')) P(S.mode === 'mix' ? { perDisplay: { [me.key]: SCENES[+k - 1].id } } : { scene: SCENES[+k - 1].id });
+    else if (!e.ctrlKey && !e.altKey && !e.metaKey) {       // (Ctrl+C is a copy, not the clock)
+      const a = KEY_ACTS.find((x) => keysOf(x.id).includes(normKey(k)));
+      if (a && (!a.vid || videoOn())) keyDo(a.id, e);
+    }
   });
+  // what each changeable shortcut does (KEY_ACTS)
+  function keyDo(id, e) {
+    if (id === 'panel') { e.preventDefault(); if (panel.classList.contains('show') && panel.classList.contains('open')) hidePanel(), panel.classList.remove('open'); else { showPanel(true); syncUI(); } }
+    else if (id === 'next') ctxStep(1);
+    else if (id === 'prev') ctxStep(-1);
+    else if (id === 'fwd' || id === 'back') { e.preventDefault(); ctxSkip(id === 'fwd' ? 1 : -1); }
+    else if (id === 'volUp' || id === 'volDown') {
+      e.preventDefault();
+      if (volIsSpotify() && !(S.spotify || {}).volMode) return;
+      const v = Math.max(0, Math.min(1, +(volNow() + (id === 'volUp' ? 0.05 : -0.05)).toFixed(2)));
+      setVol(v); toast('Volume ' + Math.round(v * 100) + '%', 1200);
+    }
+    else if (id === 'play') { e.preventDefault(); ctxToggle(); }
+    else if (id === 'colour') { const ids = [...Object.keys(PALETTES), 'cycle', 'content', ...(Array.isArray(S.customColors) ? ['custom'] : [])]; const n = ids[(ids.indexOf(S.palette) + 1) % ids.length]; P({ palette: n }); toast(n === 'cycle' ? 'Colour cycle' : n === 'custom' ? 'Your colours' : PALETTES[n].name, 1200); }
+    else if (id === 'subs') { subAsk = true; api.cmd({ type: 'sub-toggle' }); }
+    else if (id === 'subTrack') subCycle();
+    else if (id === 'subEarlier') subNudge(-0.1);
+    else if (id === 'subLater') subNudge(0.1);
+    else if (id === 'clock') P({ clock: !S.clock });
+    else if (id === 'breathing') P({ breathing: !S.breathing });
+  }
 
   // ---------- state sync ----------
   api.on('state', (ns) => {
     const prevPal = S.palette + (S.customColors || []).join('');
-    S = ns; resize(); syncWeb(); syncBcView(); selfSync();
+    S = ns; resize(); syncWeb(); syncBcView(); selfSync(); syncKeys();
     if (sceneFor(S) !== shown) setScene(sceneFor(S));
     syncVideo();
     syncSubs();
     syncUI();
-    if (prevPal !== S.palette + (S.customColors || []).join('') && panel.classList.contains('open')) { clearTimeout(thumbTimer); thumbTimer = setTimeout(makeThumbs, S.palette === 'custom' ? 350 : 0); }
+    if (prevPal !== S.palette + (S.customColors || []).join('') && panel.classList.contains('open')) { clearTimeout(thumbTimer); thumbTimer = setTimeout(makeThumbs, 0); }       // (at once; a colour being dragged is followed by the tick, a few times a second)
   });
   api.on('levels', (m) => {
     const l = Array.isArray(m) ? m : m.l;
@@ -3250,6 +3773,8 @@
     else if (c.type === 'game') gmCmd(c);
     else if (c.type === 'slots') slT.result(c);       // (Scene Slots: the scene won, or why not)
     else if (c.type === 'web-url') toBar();       // Ctrl+L in the web page
+    else if (c.type === 'web-find') openFind();       // Ctrl+F in the web page (web.js)
+    else if (c.type === 'web-suggest') { if (Array.isArray(c.list) && c.q === $('#sbUrl').value.trim()) { sugList = c.list.slice(0, 6).filter((r) => r && /^https?:/i.test(r.u)); sugDraw(); } }       // the address bar's suggestions (web.js suggest)
     else if (c.type === 'chat-quick') { if (webEl) webEl.blur(); quickOverSurf(); }       // Enter in a Surf page that wasn't for the page (web.js "Enter")
     else if (c.type === 'web-esc') { if (webEl) webEl.blur(); window.focus(); tab = 'surf'; showPanel(true); syncUI(); }       // Esc in the web page: our controls, and the keys come back to us
     else if (c.type === 'share-code') { $('#chCode').value = c.code; $('#chCode').focus(); }

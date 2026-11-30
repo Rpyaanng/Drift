@@ -104,7 +104,7 @@
     felt.append(el('div', 'rlRail'));
     const wheelBox = el('div', 'rlWheel'), W = wheelSvg();
     wheelBox.append(W.root);
-    const sign = el('div', 'bjSign rlSign'); sign.append(el('div', 'bjMode'), el('div', 'bjLimits'));
+    const sign = el('div', 'bjSign rlSign'); sign.append(el('div', 'bjMode'), el('div', 'bjLimits'), el('div', 'bjTokHint', '◆ Scene token: hit a number with the most on it'));       // (main.js GM_TOKENS.roulette)
     const status = el('div', 'bjStatus rlStatus'), hist = el('div', 'rlHist');
     const layout = el('div', 'rlLayout'), cells = new Map(), chipsEl = el('div', 'rlChips'), ghost = el('div', 'rlGhost');
     const place = (box, x, y, w, h) => Object.assign(box.style, { left: (x / 14 * 100) + '%', top: (y / 5 * 100) + '%', width: (w / 14 * 100) + '%', height: (h / 5 * 100) + '%' });

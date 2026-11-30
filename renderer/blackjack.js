@@ -72,7 +72,7 @@
     const tray = el('div', 'bjTray');
     for (const c of [500, 500, 100, 100, 25, 25, 10, 10]) tray.append(el('i', 't' + c));
     const sign = el('div', 'bjSign'), limits = el('div', 'bjLimits');
-    sign.append(el('div', 'bjMode'), limits);
+    sign.append(el('div', 'bjMode'), limits, el('div', 'bjTokHint', '◆ Scene token: a suited A J blackjack, or 21 with 5 cards'));       // (main.js bjTokens)
     const dealerEl = el('div', 'bjDealer'), dCards = el('div', 'bjCards'), dTotal = el('div', 'bjTotal');
     dealerEl.append(dCards, dTotal);
     const shoe = el('div', 'bjShoe'); shoe.append(el('i'), el('b'));

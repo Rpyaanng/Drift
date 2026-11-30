@@ -1,0 +1,116 @@
+/* Drift — the Scratch cards table (renderer/scratch.js). The holder (#scTable) shares the other tables' frame in style.css:
+   the lamp, the bar, the note, the board, the sign, the tags, the lamp's flashes (fWin, fBj). Here: the felt, your ticket
+   under the lamp (a glossy card, nine panels under a foil drawn on a canvas in the palette's accent), the paytable on the
+   right, the people at the table and the latest wins on the left, and the token's big moment. Sizes are in the felt's own
+   units: it's a 2:1 box, so 1cqh is half of 1cqw. */
+#scTable.on.live .scFelt, #scTable.on .bjBar { pointer-events: auto; }
+#scTable .scFelt { position: absolute; left: 50%; top: 7vh; width: min(88vw, 150vh); aspect-ratio: 2 / 1; transform: translateX(-50%); container-type: size; border-radius: 5cqh;
+  background: radial-gradient(ellipse 60% 80% at 50% 40%, color-mix(in srgb, var(--bjFelt) 80%, var(--bjLamp)), var(--bjFelt) 45%, var(--bjFeltDeep) 100%);
+  box-shadow: 0 2.2cqh 6cqh rgba(0,0,0,.55), inset 0 0 8cqh rgba(0,0,0,.5); }
+#scTable .scFelt::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: .05;       /* the cloth's weave */
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+#scTable .scRail { position: absolute; inset: -1.1cqh; border-radius: 6.1cqh; pointer-events: none; border: 1.6cqh solid color-mix(in srgb, var(--bjDark) 70%, #2a1d14);
+  box-shadow: 0 0 0 .18cqh color-mix(in srgb, var(--bjAccent) 85%, #fff), 0 0 2.4cqh color-mix(in srgb, var(--bjAccent) 55%, transparent), inset 0 0 0 .14cqh color-mix(in srgb, var(--bjAccent) 40%, transparent); }
+#scTable .scBrand { position: absolute; left: 3cqw; top: 4cqh; display: flex; align-items: center; gap: .8cqw; opacity: .3; pointer-events: none;
+  font: 600 1.1cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .5em; color: color-mix(in srgb, var(--bjHi) 55%, #fff); }
+#scTable .scBrand .bjMark { width: 4cqw; }
+#scTable .w1 { fill: var(--bjAccent); }
+#scTable .w2 { fill: color-mix(in srgb, var(--bjHi) 85%, #fff); }
+#scTable .scSym { display: block; width: 100%; height: 100%; overflow: visible; }
+
+/* ---------- the ticket: a glossy card under the lamp ---------- */
+#scTable .scTicket { position: absolute; left: 50%; top: 5cqh; width: 66cqh; height: 89cqh; transform: translateX(-50%) rotate(-1.2deg); display: none; border-radius: 2.4cqh;
+  color: #1d1b26; background: linear-gradient(172deg, #fffdf6, #f3ecdc 60%, #e9e0cb);
+  box-shadow: 0 3cqh 6cqh rgba(0,0,0,.55), 0 .6cqh 1.2cqh rgba(0,0,0,.35), inset 0 0 0 .5cqh color-mix(in srgb, var(--bjAccent) 70%, #fff), inset 0 0 0 .9cqh #fffdf6, inset 0 0 0 1.1cqh color-mix(in srgb, var(--bjAccent) 35%, transparent); }
+#scTable .scTicket.on { display: block; }
+#scTable .scHead { position: absolute; left: 1.8cqh; right: 1.8cqh; top: 1.8cqh; height: 13cqh; border-radius: 1.4cqh 1.4cqh .6cqh .6cqh; display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 1.6cqh; align-content: center; padding: 0 2.4cqh;
+  background: linear-gradient(100deg, color-mix(in srgb, var(--bjAccent) 85%, #0b1220), color-mix(in srgb, var(--bjAccent) 55%, var(--bjHi)) 60%, color-mix(in srgb, var(--bjHi) 70%, var(--bjAccent)));
+  box-shadow: inset 0 -.4cqh 0 rgba(0,0,0,.18); color: #fff; }
+#scTable .scHMark { grid-row: 1 / 3; width: 8cqh; align-self: center; }
+#scTable .scHMark .bjMark { width: 100%; display: block; }
+#scTable .scHMark .w1 { fill: #fff; }
+#scTable .scHMark .w2 { fill: color-mix(in srgb, var(--bjHi) 30%, #fff); opacity: .8; }
+#scTable .scTitle { font: 900 4.6cqh/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .14em; text-shadow: 0 .3cqh 0 rgba(0,0,0,.22); }
+#scTable .scSub { font: 700 1.9cqh/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui; letter-spacing: .2em; text-transform: uppercase; opacity: .85; }
+#scTable .scGrid { position: absolute; left: 50%; top: 17.5cqh; width: 58cqh; height: 58cqh; transform: translateX(-50%); }
+#scTable .scPanel { position: absolute; border-radius: 10%; overflow: hidden; display: grid; place-items: center;
+  background: radial-gradient(circle at 50% 40%, #fffdf8, #efe6d2), repeating-linear-gradient(45deg, rgba(0,0,0,.03) 0 .4cqh, transparent .4cqh .8cqh);
+  box-shadow: inset 0 0 0 .25cqh rgba(40,30,20,.12), inset 0 .5cqh 1cqh rgba(0,0,0,.08); }
+#scTable .scPanel::before { content: 'DRIFT'; position: absolute; font: 800 2.2cqh/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .3em; color: rgba(40,30,20,.08); transform: rotate(-24deg); }
+#scTable .scPanel.shown::before { display: none; }
+#scTable .scPanel .scSym { width: 78%; height: 78%; filter: drop-shadow(0 .5cqh 0 rgba(26,18,48,.18)); }
+#scTable .scPanel.pop .scSym { animation: scPop .18s cubic-bezier(.2,1.6,.4,1); }
+@keyframes scPop { from { transform: scale(.6); } to { transform: none; } }
+#scTable .scTicket.done.won .scPanel.shown:not(.win) { opacity: .42; filter: saturate(.4); }
+#scTable .scPanel.win { background: radial-gradient(circle at 50% 42%, #fff, color-mix(in srgb, var(--bjAccent) 30%, #fff8e6));
+  box-shadow: inset 0 0 0 .6cqh var(--bjAccent), 0 0 3cqh color-mix(in srgb, var(--bjAccent) 80%, transparent); animation: scLit .2s ease-out; }
+#scTable .scPanel.win.tok { background: radial-gradient(circle at 50% 42%, #fff, #ffe9a0); box-shadow: inset 0 0 0 .6cqh #f2b61c, 0 0 3.6cqh rgba(255,200,60,.9); }
+@keyframes scLit { from { transform: scale(1.08); } to { transform: none; } }
+#scTable .scFoil { position: absolute; left: 0; top: 0; width: 100%; height: 100%; touch-action: none; }
+#scTable .scFoil.live.over { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23f7cf4a' stroke='%231a1230' stroke-width='2.5'/%3E%3Ccircle cx='16' cy='16' r='8.5' fill='none' stroke='%23b97a10' stroke-width='2'/%3E%3C/svg%3E") 16 16, crosshair; }
+#scTable .scGloss { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; mix-blend-mode: screen;       /* the lamp on the gloss */
+  background: linear-gradient(118deg, transparent 22%, rgba(255,255,255,.22) 34%, rgba(255,255,255,.06) 40%, transparent 48%), radial-gradient(ellipse 60% 30% at 40% 6%, rgba(255,255,255,.35), transparent 70%); }
+#scTable .scFoot { position: absolute; left: 3cqh; right: 3cqh; top: 78cqh; height: 8cqh; display: flex; align-items: center; justify-content: space-between; gap: 2cqh; }
+#scTable .scResult { display: flex; align-items: baseline; gap: 1.6cqh; white-space: nowrap; }
+#scTable .scHint { font: 700 2.6cqh/1 "Segoe UI Variable Text", "Segoe UI", system-ui; letter-spacing: .12em; text-transform: uppercase; color: rgba(40,30,20,.55); }
+#scTable .scWinSym { font: 800 2.8cqh/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .08em; text-transform: uppercase; color: color-mix(in srgb, var(--bjAccent) 60%, #1d1b26); }
+#scTable .scWinAmt { font: 900 5cqh/1 "Segoe UI Variable Display", "Segoe UI", system-ui; color: color-mix(in srgb, var(--bjAccent) 70%, #0b1220); font-variant-numeric: tabular-nums; }
+#scTable .scWinTok { font: 800 2.6cqh/1 "Segoe UI Variable Display", "Segoe UI", system-ui; color: #b97a10; }
+#scTable .scTicket.won .scSerial { display: none; }       /* (room for the win) */
+#scTable .scSerial { font: 600 1.7cqh/1 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .1em; color: rgba(40,30,20,.4); }
+#scTable .scEmpty { position: absolute; left: 50%; top: 5cqh; width: 66cqh; height: 89cqh; transform: translateX(-50%); display: none; place-items: center; border-radius: 2.4cqh; text-align: center; padding: 4cqh;
+  border: .5cqh dashed color-mix(in srgb, var(--bjAccent) 45%, rgba(255,255,255,.2)); color: color-mix(in srgb, var(--bjAccent) 40%, #fff);
+  font: 700 3cqh/1.3 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .1em; text-transform: uppercase; opacity: .7; }
+#scTable .scEmpty.on { display: grid; }
+
+/* ---------- a token: the big moment (1.4 s, then gone) ---------- */
+#scTable .scBoom { position: absolute; inset: 0; display: none; pointer-events: none; border-radius: inherit; overflow: hidden; }
+#scTable.scTok .scBoom { display: block; animation: scBoom 1.4s ease-out both; }
+#scTable .scBoom > * { position: absolute; }
+#scTable .scRays { left: calc(50% - 75cqh); top: calc(44% - 75cqh); width: 150cqh; height: 150cqh; border-radius: 50%; background: repeating-conic-gradient(rgba(255,214,90,.55) 0 8deg, transparent 8deg 20deg); -webkit-mask: radial-gradient(closest-side, #000 20%, transparent); mask: radial-gradient(closest-side, #000 20%, transparent); }
+#scTable.scTok .scRays { animation: scSpin 1.4s linear both; }
+#scTable .scCoin { left: calc(50% - 15cqh); top: calc(44% - 15cqh); width: 30cqh; height: 30cqh; border-radius: 50%;
+  background: radial-gradient(circle at 50% 50%, transparent 0 52%, rgba(120,70,0,.55) 54% 58%, transparent 60%), radial-gradient(circle at 35% 30%, #fff6c8 0 8%, #f7cf4a 30%, #d99a14 72%, #a8690a 100%);
+  box-shadow: 0 0 6cqh rgba(255,200,60,.9), 0 1cqh 2cqh rgba(0,0,0,.4), inset 0 0 0 .6cqh rgba(110,60,0,.6); }
+#scTable.scTok .scCoin { animation: scCoin 1.4s cubic-bezier(.2,1.4,.4,1) both; }
+#scTable .scBoomT { left: 0; right: 0; top: 66%; text-align: center; font: 900 6cqh/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .1em; color: #fff3c4;
+  text-shadow: 0 .4cqh 0 #a8690a, 0 0 3cqh rgba(255,190,40,.9); }
+@keyframes scBoom { 0% { opacity: 0; background: rgba(255,230,150,0); } 8% { opacity: 1; background: rgba(255,230,150,.75); } 30% { background: rgba(40,24,0,.35); } 80% { opacity: 1; } 100% { opacity: 0; background: rgba(40,24,0,0); } }
+@keyframes scCoin { 0% { transform: scale(.2) rotate(-40deg); } 30% { transform: scale(1.15) rotate(8deg); } 45%, 100% { transform: none; } }
+@keyframes scSpin { from { transform: rotate(0); } to { transform: rotate(50deg); } }
+
+/* ---------- the right: the sign and the paytable ---------- */
+#scTable .scSign { left: 72cqw; top: 5cqh; width: 25cqw; }
+#scTable .scPay { position: absolute; left: 72cqw; top: 17cqh; width: 25cqw; padding: 1cqw 1.2cqw; border-radius: .8cqw; background: rgba(4,8,16,.35); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+#scTable .scPHead, #scTable .scSHead { margin-bottom: .6cqw; font: 700 .85cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .22em; text-transform: uppercase; color: color-mix(in srgb, var(--bjAccent) 60%, #fff); }
+#scTable .scPRow { display: flex; align-items: center; justify-content: space-between; height: 2.9cqw; padding: 0 .5cqw; margin: 0 -.5cqw; border-radius: .5cqw; }
+#scTable .scPRow + .scPRow { border-top: 1px solid rgba(255,255,255,.06); }
+#scTable .scThree { display: flex; gap: .25cqw; }
+#scTable .scThree .scSym { width: 2.2cqw; height: 2.2cqw; }
+#scTable .scPAmt { font: 800 1.15cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; font-variant-numeric: tabular-nums; color: #fff; }
+#scTable .scPRow.tok { background: linear-gradient(90deg, rgba(255,200,60,.18), rgba(255,200,60,.04)); }
+#scTable .scPRow.tok .scPAmt { color: #ffe07a; }
+#scTable .scPNote { margin-top: .5cqw; font: 600 .78cqw/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui; letter-spacing: .08em; color: rgba(255,255,255,.55); }
+
+/* ---------- the left: the people at the table (each card in small), the latest wins ---------- */
+#scTable .scPlayers { position: absolute; left: 3cqw; top: 11cqh; width: 24cqw; max-height: 46cqh; overflow: hidden; display: flex; flex-direction: column; gap: .45cqw; }
+#scTable .scTag { --c: rgba(255,255,255,.4); max-width: none; width: 100%; box-sizing: border-box; }
+#scTable .scTag .nm { flex: 1; min-width: 0; }
+#scTable .scTag.me { background: color-mix(in srgb, var(--c) 26%, rgba(8,10,16,.7)); }
+#scTable .scTag.out { opacity: .55; }
+#scTable .scTag .ex { color: rgba(255,255,255,.7); }
+#scTable .scMini { display: grid; grid-template-columns: repeat(3, .78cqw); grid-auto-rows: .78cqw; gap: .12cqw; flex: none; }
+#scTable .scMini i { border-radius: .15cqw; background: linear-gradient(135deg, color-mix(in srgb, var(--bjAccent) 60%, #fff), var(--bjAccent)); }
+#scTable .scMini i.on { background: #f7f0e0; }
+#scTable .scMini i.none { background: rgba(255,255,255,.08); }
+#scTable .scMini i.win { box-shadow: 0 0 0 .1cqw var(--bjAccent), 0 0 .5cqw var(--bjAccent); }
+#scTable .scMini .scSym { width: 100%; height: 100%; }
+#scTable .scFeed { position: absolute; left: 3cqw; top: 60cqh; bottom: 6cqh; width: 24cqw; overflow: hidden; }
+#scTable .scFRow { display: flex; align-items: center; gap: .6cqw; height: 2.2cqw; padding: 0 .4cqw; margin: 0 -.4cqw; border-radius: .4cqw; font-size: .95cqw; transition: background 1s; }
+#scTable .scFRow .scSym { width: 1.6cqw; height: 1.6cqw; flex: none; }
+#scTable .scFRow .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#scTable .scFRow.me .nm { font-weight: 700; color: color-mix(in srgb, var(--bjAccent) 55%, #fff); }
+#scTable .scFRow .amt { font-weight: 700; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--bjAccent) 45%, #fff); }
+#scTable .scFRow.fresh { background: color-mix(in srgb, var(--bjAccent) 22%, transparent); }
+#scTable .scTokB { font: 800 .62cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; padding: .25cqw .35cqw; border-radius: .3cqw; letter-spacing: .06em; color: #3a2400; background: linear-gradient(90deg, #ffe07a, #f2b61c); }
+#scTable .scFNone { font-size: .9cqw; color: rgba(255,255,255,.55); }

@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/Rpyaanng/Drift/releases/latest"><b>⬇ Download for Windows</b></a>
-  &nbsp;·&nbsp; Free &nbsp;·&nbsp; No account &nbsp;·&nbsp; No ads &nbsp;·&nbsp; MIT licensed
+  &nbsp;·&nbsp; Free &nbsp;·&nbsp; No account &nbsp;·&nbsp; No ads &nbsp;·&nbsp; GPL-3.0 licensed
 </p>
 
 <p align="center">
@@ -235,13 +235,23 @@ for markets, headlines, the weather and more (**Customize** picks which). Move t
 bar (tabs, back, forward, reload, address). Move it to the **bottom edge**, or press `Esc`, for Drift's panel.
 
 - Up to 12 tabs, with the usual shortcuts (`Ctrl+T`, `Ctrl+W`, `Ctrl+Shift+T`, `Ctrl+Tab`, `Ctrl+L`, `F5`, zoom…).
-- **Adverts blocked** with uBlock Origin, the real extension, running inside Surf (on by default; Settings).
+- **Adverts blocked** with uBlock Origin, the real extension, running inside Surf (on by default; Surf's settings, drift://settings).
+  Its **element picker** is on the Surf bar (the corners-and-pointer button): click anything on a page, such as a box a site
+  lays over its video, and it's hidden on that site from then on.
 - **Netflix, Disney+ and other protected video** play (Widevine), at the 720p these services give Chromium browsers.
 - **Show it on every monitor**: the two-screens button in the tab bar, or **Mirror** in Settings, mirrors the page to
   your other monitors. You can click and type in it from any of them.
 - Choosing Scenes or Media puts the browser away **without closing it**: come back and your tabs are exactly as you left
   them, still playing. Close Drift with Surf open and your tabs come back next time, paused.
 - Sign-ins made in Surf are kept apart from your normal browser.
+- **The things a browser has.** A **downloads button** on the Surf bar shows how far along files are and lists the latest
+  (open one, show it in its folder, pause, cancel or try again). **Bookmarks** come from the star in the address bar (`Ctrl+D`),
+  the **address bar suggests** bookmarks and pages you've visited as you type, **Find in page** is `Ctrl+F`, and the zoom shows in
+  the address bar while it isn't 100%. The ⋮ menu at the end of the bar has the rest.
+- **Surf's own pages**, as Chrome has them: `drift://downloads` (`Ctrl+J`), `drift://history` (`Ctrl+H`), `drift://bookmarks`
+  (`Ctrl+Shift+O`) and `drift://settings`: the search engine (Google, DuckDuckGo, Bing, Brave, Ecosia or Startpage), where
+  downloads go and whether to ask each time, ad blocking, keeping history, and clearing browsing data by time range. History,
+  bookmarks and the downloads list stay on this PC, and only in your own Surf, never on a hub's Surf stream.
 
 ## The Hub: your friends, in Drift
 
@@ -271,6 +281,11 @@ company or account in between. In a hub you can:
 friends. They paste it into their own Hub tab and press **Join**. An invite works for 7 days. Click a hub to go online in
 it. Drift never connects to a hub by itself.
 
+**Make it yours.** As the host, open the hub's **⋯** menu and choose **Banner and look…**. Pick one of Drift's 12
+banners or a picture of your own, rename the hub, and add a tagline. Then choose a style for the whole Hub tab (**Calm**, **Neon**, **Cozy**, **Arcade** or
+**Minimal**) and a colour, or let each person keep their own accent. Everyone in the hub sees each change as you make it,
+and the look stays with the hub while it's offline.
+
 **The hub bar.** While you're in voice or watching together, a slim rail sits on the left edge of every screen. It
 shows the hub, everyone online with their mic state and what they're sharing, and buttons for **Mute**, **Leave voice**
 and **Hide cursor**. Click someone's face to jump to what they're looking at. When nobody touches it, it fades into the
@@ -285,7 +300,7 @@ sees each other's pointer in their own colour with their name. **Hide cursor** i
   (RNNoise, running on your PC) removes keyboards, fans and traffic and adds about 10 ms of delay. **Test** shows what
   others would hear, without sending anything.
 - Up to 16 people in a room, 8 talking at once. Each person has their own volume slider, just for you.
-- Your microphone starts closed every time Drift starts, unless you tick *Keep my microphone on between sessions*.
+- You're out of voice every time Drift starts. **Join voice** puts you in with your microphone open; **Mute** closes it.
 - The tray icon is grey while your mic is closed and red while it's open. Click it to mute or unmute.
 
 ### Private by design
@@ -319,7 +334,8 @@ offers to close just that monitor.
 | --- | --- |
 | `Tab` | Show / hide the panel |
 | `Space` | Play / pause |
-| `Left` / `Right` | Previous / next |
+| `Left` / `Right` | Back / forward 5 seconds in a video or song (on a scene or a page: previous / next) |
+| `,` / `N` | Previous / next |
 | `Up` / `Down` | Volume |
 | `1`–`9` | Pick a scene (Scenes tab) |
 | `P` | Next colour palette |
@@ -329,6 +345,13 @@ offers to close just that monitor.
 | `S` | Subtitles on / off (during a video) |
 | `V` | Next subtitle track |
 | `Z` / `X` | Subtitles 0.1 s earlier / later |
+
+These are the keys Drift comes with (`H` shows the panel too). Change any of them in **Settings → Shortcuts**:
+click a key, then press the new one. `Esc`, `Tab`, `Enter`, `F11` and `1`–`9` stay as they are.
+
+The clock and the breathing guide have their own options under **Customise** in **Settings → On screen**: 12 or 24 hours,
+seconds, the date, where the clock sits and how big; the breathing rhythm (Relax, Box, 4-7-8, Even or your own), a
+session that ends by itself, soft tones, and the guide's size.
 
 Surf's own shortcuts are listed under [Surf in detail](#surf-in-detail).
 
@@ -431,7 +454,7 @@ asks once whether to let Drift through its firewall: allow it.
 - With Surf selected, the panel's previous / next buttons go back and forward.
 - The browser lives on one monitor. Choosing Surf on another monitor moves it there.
 - While mirrored, the page keeps the layout of the monitor you browse on, stretched slightly toward the shape of your
-  other monitors so the black bars are shared out. **Settings → Draw Surf on the graphics card** (experimental) sends the
+  other monitors so the black bars are shared out. **Draw pages on the graphics card** in Surf's settings (drift://settings, experimental) sends the
   mirrored page straight from the graphics card instead of as a video stream, for a sharper picture at full frame rate.
 - **Adverts**: the first time, Drift downloads one exact release of [uBlock Origin](https://github.com/gorhill/uBlock)
   (GPLv3) from its GitHub page (about 6 MB, checked against a known fingerprint) into its settings folder. uBlock Origin
@@ -574,7 +597,11 @@ Environment variables for trying things out:
   `DRIFT_PANEL=1` and `DRIFT_SHOTWAIT=<ms>`). The scene pictures in this README were made with it.
   `node scripts/readme-shots.js [folder]` makes the rest (Span, Mix, the panel, Media, Surf and the Hub) on this PC's
   own monitors, with a made-up library and its own settings folder. `node scripts/game-pics.js` makes the Games room
-  tiles' pictures (`renderer/games/`): each table mid-game. Run it again when a table's look changes.
+  tiles' pictures (`renderer/games/`): each table mid-game, in every built-in palette (about 10 minutes). Run it again when
+  a table's look changes.
+  `node scripts/scene-pics.js` draws the other scenes ahead (`renderer/scenes/`), as the pictures the picker's tiles and
+  Scene Slots' reels are summed from in whatever palette is on, and checks them against the live scenes. Run it again when
+  a scene's look changes.
 - `DRIFT_FAKE_VERSION=1.0.0` (in a packaged copy) makes Drift think the latest release is newer;
   `DRIFT_UPDATE_AUTOINSTALL=1` installs and restarts as soon as the download is ready.
 
@@ -592,6 +619,10 @@ Tests (each starts its own copies of Drift, with their own settings):
 | `node scripts/test-mic.js` | The microphone test and noise suppression |
 | `node scripts/test-covers.js` | Song covers, titles and artists from tags |
 | `node scripts/test-surf-stream.js` | Two copies through a hub's Surf stream |
+| `node scripts/test-embed.js` | Surf drawn on the graphics card: clicks, typing and scrolling reach embeds from other sites (a video player in an iframe), and an embed inside one |
+| `node scripts/test-browser.js` | Surf as a browser: history and the address bar's suggestions, a bookmark, Find in page, a download into the list and its folder, `drift://downloads`, `history`, `bookmarks` and `settings`, and web pages kept out of them |
+| `node scripts/test-thumbs.js` | The scenes' pictures: every tile and Scene Slots reel filled for the palette, and all redone at once for another; the Games room's tiles in the palette that's on, the closest for your own, fading through Cycle |
+| `node scripts/test-pick.js [--gpu]` | uBlock Origin's element picker in Surf: a box over a "video" picked and hidden, still hidden after a reload; Esc leaves it |
 | `node scripts/test-blackjack-engine.js` | Blackjack's rules, with stacked cards and a fake clock (no Electron needed; seconds) |
 | `node scripts/test-blackjack.js` | Two copies at the Blackjack table: alone, then side by side at a hub's (about a minute; `timeout 240`) |
 | `node scripts/test-roulette-engine.js` | Roulette's rules: every bet's odds, payouts, the clock, crapping out (no Electron needed; a second) |
@@ -607,6 +638,20 @@ In-app checks are switched on with `DRIFT_TEST*` variables alongside `DRIFT_SHOT
 `DRIFT_TESTKEYS` (Surf's shortcuts), `DRIFT_TESTMIX` (the volume mixer) and `DRIFT_TESTPARK` (a Surf page put away and
 shown again isn't reloaded).
 
+## Credits
+
+Drift makes all its sounds itself, but two of Scene Slots' sounds are modelled on recordings from Pixabay:
+
+- The coin going into the machine: [Insert Coins -- Washing Machine 01](https://pixabay.com/sound-effects/film-special-effects-insert-coins-washing-machine-01-629230/)
+  by [EdR](https://pixabay.com/users/edr-1177074/)
+- The power-up when you pull the lever: [Power Up Game Sound Effect](https://pixabay.com/sound-effects/film-special-effects-power-up-game-sound-effect-359227/)
+  by [PWLPL](https://pixabay.com/users/pwlpl-16464651/)
+
 ## License
 
-MIT
+Copyright (C) 2026 Ryan Pang
+
+Drift is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as
+published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is
+distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) for the full text.

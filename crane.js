@@ -18,13 +18,15 @@
 const B = require('./renderer/crane-board.js');
 
 const RULES = {
-  start: 1000, cost: 1000, plushPay: 1000, bigPay: 2000, grandPay: 3000,       // chips: a try, and what each prize pays (a plush, a big one, the box; the box a scene token too: main.js GM_TOKENS)
+  start: 1000, cost: 500, plushPay: 500, bigPay: 1000, grandPay: 1000,       // chips: a try, and what each prize pays (a plush, a big one, the box; the box a scene token too: main.js GM_TOKENS)
+  // (1.14.0, docs/plans/token-grind.md §1.1: a try 500, so it fits what you're back in with; the box worth two tries, not
+  // three, since the token is most of it, and going for it should pay back well under what it costs)
   // the chance the claw holds a prize it came down on dead centre and still (asked for: 70%), each kind (a big plush: bigGrip
   // of a small one's); less the further off its middle, to nothing `within` across off it (grip())
   // (the box, worth five tries, needs coming down much nearer its middle: `boxWithin`)
-  plushGrip: 0.7, boxGrip: 0.7, bigGrip: 1, within: 22, boxWithin: 8,       // (then asked for: a little more forgiving off dead centre; it was 18 and 5)
+  plushGrip: 0.7, boxGrip: 0.7, bigGrip: 1, within: 22, boxWithin: 6,       // (then asked for: a little more forgiving off dead centre; it was 18 and 5; the box 8, then 6 in 1.14.0)
   swingGrip: 120,       // and less if it was still swinging as it landed: halved at this speed across
-  cornerGrip: 0.8, cornerReach: 14,       // (asked for: a hook holds 80% of the time, however it's tipped or swinging; it was 0.35 at best, and 12 across)       // a tipped box's top corner catching on the prongs: how well it holds, and how near the claw must come (cornerCatch)
+  cornerGrip: 0.35, cornerReach: 14,       // (1.14.0: about a third of the time, so the box can't be farmed; before that, asked for: a hook holds 80% of the time, however it's tipped or swinging; it was 0.35 at best, and 12 across)       // a tipped box's top corner catching on the prongs: how well it holds, and how near the claw must come (cornerCatch)
 };
 const TIMES = { move: 15000, late: 500, close: 650, hold: 250, release: 450, settleMin: 900, settleMax: 3500, idle: 25000 };
 const PHYS = { g: 1500, dt: 1 / 120, e: 0.12, mu: 0.6, frame: 1000 / 30, keep: 45, iters: 3 };       // (mu: how grippy, at a contact)
