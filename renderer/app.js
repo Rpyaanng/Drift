@@ -571,6 +571,7 @@
     const k = +c.dataset.k || 0;
     c.style.animationDelay = `${d.toFixed(2)}s`;
     c.catT0 = performance.now() / 1000; c.catBreath = d + CAT_IN + (k * 1.1) % 3.6;       // (catMotion: its blinking and tail from now, its breathing once it's down)
+    const cs = catState(c); cs.act = null; cs.next = performance.now() + (d + CAT_IN) * 1000 + 5000 + Math.random() * 8000;       // settled in before it gets up to anything
   }
   // 0 → 1 → 0 over one unit of t, easing in and out at both ends (the curve the CSS animations had, near enough)
   const wave = (t) => 0.5 - 0.5 * Math.cos(2 * Math.PI * t);
@@ -578,26 +579,231 @@
   // An awake cat breathes (3.6 s), blinks (every 5.2 s), swings its tail (2.8 s) and its fringe glows (4.4 s). Set here, on each
   // frame Drift draws (tickOverlays), rather than as infinite CSS animations: those ran at the monitor's refresh rate and had every
   // window composited that often, two to five times as often as the scene draws. Asleep, or with reduced motion, it holds still.
+  // On top of that it gets up to things (catAct): a hop, a curious tilt, a stretch, a flick of the tail, a stroll along the edge,
+  // a look at a neighbour, a catnap. It turns to face the mouse, a cat that's just arrived, or the chat when a message comes in;
+  // it's pleased to be pointed at and petted (a click), up to a point; it bobs to the music; and it says so in a little picture
+  // over its head (catSay). All of it moves and fades the pictures cats.js drew once: nothing about a cat is drawn again.
+  // Nobody at this screen for a while (no mouse or keys over it), its cats doze off one by one, and wake when someone's back:
+  // asleep, nothing about them moves, so an unattended screen costs less too.
   function catSet(el, prop, v) { if (el.catSet === undefined) el.catSet = {}; if (el.catSet[prop] !== v) { el.catSet[prop] = v; el.style[prop] = v; } }
-  function catMotion(c, still) {
-    const p = c.catParts || (c.catParts = { eyes: c.querySelectorAll('.cl-eyes'), tail: c.querySelectorAll('.cl-tail, .cl-haloTail'), bang: c.querySelectorAll('.cl-bang, .cl-haloBang') });
-    if (still) {
-      catSet(c, 'transform', '');
+  function catClass(el, cls, on) { if (el.catCls === undefined) el.catCls = {}; if (el.catCls[cls] !== on) { el.catCls[cls] = on; el.classList.toggle(cls, on); } }
+  // each cat's own temper, the same on every screen: how often it gets up to something, whether it bobs to music, how many pets
+  // in a row it puts up with
+  const catRand = (k, n) => { const v = Math.sin((k + 1) * 127.1 + n * 311.7) * 43758.5453; return v - Math.floor(v); };
+  const CAT_PERS = CAT_NAMES.map((_, k) => ({ energy: 0.6 + catRand(k, 1) * 0.9, bops: catRand(k, 2) < 0.65, patience: 3 + Math.floor(catRand(k, 3) * 4) }));
+  const CAT_NAP_AFTER = 4 * 60 * 1000, CAT_SAY = 1300;       // nobody about this long and they doze off; how long a picture over its head lasts
+  const CAT_ACTS = { hop: 420, tilt: 1400, stretch: 1500, flick: 800 };       // how long each lasts, ms (a stroll: as long as its walk)
+  let catInputAt = performance.now(), catPtr = null, catRow = { left: 0, top: 0, at: -1e9 }, catW = 36;       // (catW: measured as each lands)
+  function catState(c) {
+    return c.cs || (c.cs = { act: null, next: performance.now() + 8000, face: 1, faceTo: 1, lookX: null, lookUntil: 0, joyUntil: 0, say: null,
+      pets: [], nap: 0, napAt: 0, greetAt: 0, last: performance.now(), tailPh: 0, beatSeen: 0, beatN: 0 });
+  }
+  const catRowMeasure = () => { const r = $('#coCats').getBoundingClientRect(); catRow = { left: r.left, top: r.top, at: performance.now() }; catW = catEls[0].offsetWidth || catW; };
+  const catXOf = (c) => parseFloat(c.style.getPropertyValue('--cat-x')) || 0;
+  const catAwakeHere = () => catEls.filter((c) => c.classList.contains('here') && !c.classList.contains('leaving') && !catState(c).nap && !coEl.classList.contains('asleep'));
+  function catAct(c, kind, o = {}) {
+    const cs = catState(c);
+    if (cs.nap || (cs.act && (cs.act.kind === 'walk' || !o.force))) return false;       // (one thing at a time, never restarted mid-way; a stroll isn't cut short)
+    cs.act = { kind, t0: performance.now(), d: CAT_ACTS[kind] || 1000, ...o }; return true;
+  }
+  function catSay(c, kind) {       // never restarted mid-way: a second one while one shows is dropped
+    const cs = catState(c), now = performance.now();
+    if (cs.nap || (cs.say && now - cs.say.t0 < CAT_SAY)) return;
+    cs.say = { kind, t0: now };
+    const e = c.querySelector('.catEmote');
+    if (e.dataset.e !== kind) { e.dataset.e = kind; e.src = Cats.emote(kind); }
+  }
+  // the roomiest free spot along the edge, near x if given (within ±near px)
+  function catSpot(c, x = null, near = 0) {
+    const room = catRoom(), w = (c.getBoundingClientRect().width || 33) + 8;
+    const taken = catEls.filter((o) => o !== c && o.classList.contains('here') && !o.classList.contains('leaving')).map(catXOf);
+    const pick = () => Math.max(0, Math.min(room, x === null ? Math.random() * room : x + (Math.random() * 2 - 1) * near));
+    let best = pick(), bestGap = -1;
+    for (let i = 0; i < 24; i++) {       // the roomiest of a few random spots, so it doesn't land on another cat
+      const s = pick(), gap = Math.min(Infinity, ...taken.map((t) => Math.abs(t - s)));
+      if (gap >= w) return s;
+      if (gap > bestGap) { best = s; bestGap = gap; }
+    }
+    return best;
+  }
+  // a stroll to x: --cat-x jumps there at once (so other cats and the name tag see where it's going) and a translate walks it over
+  function catWalk(c, to) {
+    const from = catXOf(c), x = Math.round(to), dx = from - x;
+    if (Math.abs(dx) < 8) return false;
+    const cs = catState(c); if (cs.nap) return false;
+    c.style.setProperty('--cat-x', x + 'px'); catTagOff(+c.dataset.k);
+    cs.act = { kind: 'walk', t0: performance.now(), d: Math.min(3200, Math.max(700, Math.abs(dx) / 50 * 1000)), dx };
+    return true;
+  }
+  // nothing going on: something to do, weighted by what makes sense now
+  function catIdle(c, cs, now, music) {
+    const k = +c.dataset.k || 0, per = CAT_PERS[k], others = catAwakeHere().filter((o) => o !== c);
+    const opts = [['tilt', 3], ['flick', 2.5], ['hop', 1], ['stretch', 1.2], ['walk', 2], ['huh', 0.5], ['nap', 0.35], ['look', others.length ? 1.5 : 0], ['note', music && per.bops ? 2.5 : 0]];
+    let r = Math.random() * opts.reduce((s, o) => s + o[1], 0), pick = 'tilt';
+    for (const [n, w] of opts) { if ((r -= w) < 0) { pick = n; break; } }
+    cs.next = now + (7000 + Math.random() * 14000) / per.energy;
+    if (pick === 'walk') { if (!catWalk(c, catSpot(c, catXOf(c), 180))) catAct(c, 'flick'); }
+    else if (pick === 'huh') { catAct(c, 'tilt', { dir: Math.random() < 0.5 ? -1 : 1 }); catSay(c, 'huh'); }
+    else if (pick === 'nap') { cs.nap = now + 40000 + Math.random() * 80000; }       // a catnap: up again by itself
+    else if (pick === 'look') { const o = others[Math.floor(Math.random() * others.length)]; cs.lookX = catXOf(o) + catW / 2; cs.lookUntil = now + 2500; }
+    else if (pick === 'note') { catAct(c, 'tilt', { dir: Math.random() < 0.5 ? -1 : 1 }); catSay(c, 'note'); }
+    else catAct(c, pick, pick === 'tilt' ? { dir: Math.random() < 0.5 ? -1 : 1 } : {});
+  }
+  // asleep: the whole overlay's (a video plays); still: reduced motion; music: { age } of the last beat while music plays
+  function catMotion(c, asleep, still, music) {
+    const p = c.catParts || (c.catParts = { eyes: c.querySelectorAll('.cl-eyes'), tail: c.querySelectorAll('.cl-tail, .cl-haloTail'), bang: c.querySelectorAll('.cl-bang, .cl-haloBang'),
+      clip: c.querySelector('.catClip'), say: c.querySelector('.catEmote') });
+    const cs = catState(c), now = performance.now(), dt = Math.min(200, now - cs.last), k = +c.dataset.k || 0;
+    cs.last = now;
+    // dozing off with nobody about, one by one over a minute and a half; waking, one by one, when someone's back
+    if (!asleep) {
+      const idle = now - catInputAt > CAT_NAP_AFTER;
+      if (idle && !cs.nap) { if (!cs.napAt) cs.napAt = now + Math.random() * 90000; else if (now >= cs.napAt) { cs.nap = Infinity; cs.napAt = 0; } }
+      if (!idle) { cs.napAt = 0; if (cs.nap === Infinity) cs.nap = now + 150 + Math.random() * 1300; }
+      if (cs.nap && now >= cs.nap) { cs.nap = 0; cs.act = null; catAct(c, 'stretch'); cs.joyUntil = now + CAT_ACTS.stretch; cs.next = now + 6000 + Math.random() * 6000; }
+    }
+    catClass(c, 'zz', !!cs.nap && !asleep);
+    if (asleep || still || cs.nap) {
+      catSet(c, 'transform', ''); catSet(p.clip, 'transform', '');
       for (const l of [...p.eyes, ...p.tail]) catSet(l, 'transform', '');
       for (const l of p.bang) catSet(l, 'opacity', '');
+      catClass(c, 'joy', false); catClass(p.say, 'on', false); cs.say = null;
+      if (!cs.nap) cs.act = null;
       return;
     }
-    const t = performance.now() / 1000 - (c.catT0 || 0), tb = t - (c.catBreath || 0);
-    const br = tb > 0 ? wave(tb / 3.6) : 0;
-    catSet(c, 'transform', br ? `scale(${(1 + 0.035 * br).toFixed(4)}, ${(1 - 0.03 * br).toFixed(4)})` : '');
+    if (!cs.act && now > cs.next) catIdle(c, cs, now, music);
+    const t = now / 1000 - (c.catT0 || 0), tb = t - (c.catBreath || 0), br = tb > 0 ? wave(tb / 3.6) : 0;
+    let tx = 0, ty = 0, rot = 0, sx = 1 + 0.035 * br, sy = 1 - 0.03 * br, flick = 0, brisk = now < cs.joyUntil;
+    // bobbing to the music: a little dip on each beat, leaning one way then the other
+    if (music && CAT_PERS[k].bops) {
+      if (music.at !== cs.beatSeen) { cs.beatSeen = music.at; cs.beatN++; }
+      const e = Math.exp(-music.age * 9);
+      sy *= 1 - 0.07 * e; sx *= 1 + 0.045 * e; rot += (cs.beatN % 2 ? 3 : -3) * e;
+    }
+    const a = cs.act;
+    if (a) {
+      const q = Math.max(0, Math.min(1, (now - a.t0) / a.d)), env = q < 0.2 ? ease(q / 0.2) : q > 0.8 ? ease((1 - q) / 0.2) : 1;
+      if (a.kind === 'hop') {
+        const air = Math.sin(Math.PI * q), squash = q < 0.15 ? Math.sin(Math.PI * q / 0.15) : q > 0.85 ? Math.sin(Math.PI * (q - 0.85) / 0.15) : 0;
+        ty -= air * catW * 0.3 * (a.big || 1); sy *= (1 - 0.14 * squash) * (1 + 0.06 * air); sx *= 1 + 0.1 * squash;
+      } else if (a.kind === 'tilt') rot += (a.dir || 1) * 9 * env;
+      else if (a.kind === 'stretch') { sx *= 1 + 0.16 * env; sy *= 1 - 0.14 * env; brisk = true; }
+      else if (a.kind === 'flick') flick = 18 * Math.sin(q * 6 * Math.PI) * (1 - q);
+      else if (a.kind === 'walk') {
+        const steps = Math.max(2, Math.round(a.d / 190));
+        tx = a.dx * (1 - ease(q)); ty -= Math.abs(Math.sin(q * steps * Math.PI)) * catW * 0.06; brisk = true;
+      }
+      if (q >= 1) cs.act = null;
+    }
+    // which way it faces: where it's walking, else what it's looking at (a newcomer, the chat), else the mouse when it's near
+    const mid = catXOf(c) + tx + catW / 2;
+    if (a && a.kind === 'walk') cs.faceTo = a.dx > 0 ? -1 : 1;
+    else if (now < cs.lookUntil && cs.lookX !== null) cs.faceTo = cs.lookX < mid - 4 ? -1 : cs.lookX > mid + 4 ? 1 : cs.faceTo;
+    else if (catPtr && now - catPtr.at < 4000 && Math.abs(catPtr.y - catRow.top) < 240) {
+      const px = catPtr.x - catRow.left;
+      if (Math.abs(px - mid) < 360 && Math.abs(px - mid) > 6) cs.faceTo = px < mid ? -1 : 1;
+    }
+    const turn = dt / 75;       // all the way round in 150 ms
+    cs.face += Math.max(-turn, Math.min(turn, cs.faceTo - cs.face));
+    const f = Math.abs(cs.face) < 0.06 ? Math.sign(cs.faceTo) * 0.06 : cs.face;
+    catSet(p.clip, 'transform', f > 0.999 ? '' : `scaleX(${f.toFixed(3)})`);
+    let tf = '';
+    if (Math.abs(tx) > 0.05 || Math.abs(ty) > 0.05) tf += `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) `;
+    if (Math.abs(rot) > 0.05) tf += `rotate(${rot.toFixed(2)}deg) `;
+    if (Math.abs(sx - 1) > 0.0004 || Math.abs(sy - 1) > 0.0004) tf += `scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+    catSet(c, 'transform', tf.trim());
+    catClass(c, 'joy', brisk && (!a || a.kind !== 'walk'));
     const b = (t / 5.2) % 1, shut = b < 0.92 ? 0 : b < 0.95 ? (b - 0.92) / 0.03 : 1 - (b - 0.95) / 0.05;       // shut quickly, open a little slower
     const eyes = shut > 0 ? `scaleY(${(1 - 0.92 * shut).toFixed(3)})` : '';
     for (const l of p.eyes) catSet(l, 'transform', eyes);
-    const tail = `rotate(${(-4 + 10 * wave(t / 2.8)).toFixed(2)}deg)`;
+    cs.tailPh += dt / 1000 / (brisk ? 1.1 : 2.8);       // pleased or walking, the tail goes quicker, and higher
+    const tail = `rotate(${(-4 + 10 * wave(cs.tailPh) + (brisk ? 4 : 0) + flick).toFixed(2)}deg)`;
     for (const l of p.tail) catSet(l, 'transform', tail);
     const bang = (1 - 0.65 * wave(t / 4.4)).toFixed(3);
     for (const l of p.bang) catSet(l, 'opacity', bang);
+    // what it says: pops up, floats up a little, fades
+    if (cs.say) {
+      const q = (now - cs.say.t0) / CAT_SAY;
+      if (q >= 1) { cs.say = null; catClass(p.say, 'on', false); }
+      else {
+        const s = q < 0.12 ? 0.4 + 0.75 * (q / 0.12) : q < 0.2 ? 1.15 - 0.15 * ((q - 0.12) / 0.08) : 1;
+        catSet(p.say, 'transform', `translateY(${(-q * catW * 0.5).toFixed(1)}px) scale(${s.toFixed(3)})`);
+        catSet(p.say, 'opacity', (q > 0.65 ? 1 - (q - 0.65) / 0.35 : 1).toFixed(3));
+        catClass(p.say, 'on', true);
+      }
+    }
   }
+  // petted (a click on it): pleased, a heart and a purr, a rub against the hand; one pet too many in a row and it's had
+  // enough: a "!" and it walks off. One that's napping just wakes up, puzzled
+  function catPet(c) {
+    const cs = catState(c), now = performance.now(), per = CAT_PERS[+c.dataset.k || 0];
+    if (coEl.classList.contains('asleep')) return;
+    if (cs.nap) { cs.nap = now; catInputAt = now; setTimeout(() => catSay(c, 'huh'), 200); return; }
+    cs.pets = cs.pets.filter((x) => now - x < 3000); cs.pets.push(now);
+    if (cs.pets.length > per.patience) {
+      cs.pets = []; cs.joyUntil = 0; catSay(c, 'bang'); catMew('w', 0.6);
+      const px = catPtr ? catPtr.x - catRow.left : catXOf(c), away = catXOf(c) + (catXOf(c) + catW / 2 < px ? -1 : 1) * 160;
+      setTimeout(() => catWalk(c, catSpot(c, away, 80)), 350);
+      return;
+    }
+    cs.joyUntil = now + 1800; catSay(c, 'heart'); catPurr();
+    if (!cs.act) catAct(c, 'tilt', { dir: catPtr && catPtr.x - catRow.left < catXOf(c) + catW / 2 ? -1 : 1 });
+  }
+  // the cats' own sounds, at the Sounds level (the mixer's Sounds row): a short kitten trill, made with Web Audio like the meows below
+  const catVol = () => (S.mixer.sfxMute ? 0 : mixMaster() * sfxVol());
+  let purrUntil = 0;
+  function catPurr() {
+    const vol = catVol(); if (vol <= 0) return;
+    const a = mewCtx || (mewCtx = new AudioContext()); if (a.currentTime < purrUntil) return;
+    // a kitten's trill, "prrr-rp": a small soft voice fluttering ~30 times a second as it rises, then a little chirp up at the
+    // end. Light and high, not a big cat's rumble. j: each one a touch higher or lower than the last
+    const t = a.currentTime + 0.01, dur = 0.42, j = 1 + (Math.random() - 0.5) * 0.08; purrUntil = t + 0.5;
+    const out = a.createGain(); out.connect(a.destination);
+    const tone = a.createBiquadFilter(); tone.type = 'lowpass'; tone.frequency.value = 2600; tone.connect(out);       // (soft: no buzz on top)
+    const voice = a.createOscillator(), shape = a.createGain(), flutter = a.createOscillator(), depth = a.createGain();
+    voice.type = 'triangle';
+    voice.frequency.setValueAtTime(520 * j, t); voice.frequency.exponentialRampToValueAtTime(640 * j, t + dur * 0.7); voice.frequency.exponentialRampToValueAtTime(600 * j, t + dur);
+    shape.gain.value = 0.55; depth.gain.value = 0.45; flutter.type = 'sine';       // the "rrr": the voice's level fluttering
+    flutter.frequency.setValueAtTime(28, t); flutter.frequency.linearRampToValueAtTime(34, t + dur); flutter.connect(depth).connect(shape.gain);
+    const env = a.createGain(), v = 0.16 * vol;
+    env.gain.setValueAtTime(0, t); env.gain.linearRampToValueAtTime(v, t + 0.04); env.gain.setValueAtTime(v, t + dur - 0.08); env.gain.linearRampToValueAtTime(0.0001, t + dur);
+    voice.connect(shape).connect(env).connect(tone);
+    // the "rp": a quick sine chirp rising at the end
+    const chirp = a.createOscillator(), cg = a.createGain(), c0 = t + dur - 0.02, cd = 0.09;
+    chirp.type = 'sine'; chirp.frequency.setValueAtTime(720 * j, c0); chirp.frequency.exponentialRampToValueAtTime(1150 * j, c0 + cd);
+    cg.gain.setValueAtTime(0, c0); cg.gain.linearRampToValueAtTime(0.13 * vol, c0 + 0.015); cg.gain.exponentialRampToValueAtTime(0.0001, c0 + cd);
+    chirp.connect(cg).connect(tone);
+    voice.start(t); flutter.start(t); chirp.start(c0);
+    voice.stop(t + dur + 0.02); flutter.stop(t + dur + 0.02); chirp.stop(c0 + cd + 0.02);
+  }
+  const catMew = (ch, lvl) => { const vol = catVol(); if (vol > 0) mew(ch, lvl * vol); };
+  // a message in the chat over this screen: the cats look over at it; a cat whose name is in it is delighted; "meow" gets
+  // a hop from each of them in turn
+  coEl.addEventListener('catperk', (e) => {
+    const text = String(e.detail || ''), now = performance.now(), awake = catAwakeHere();
+    catEls.forEach((c, k) => {
+      if (!c.classList.contains('here') || c.classList.contains('leaving') || !new RegExp(`\\b${CAT_NAMES[k]}\\b`, 'i').test(text)) return;
+      const cs = catState(c);
+      if (cs.nap) { cs.nap = now; return; }
+      cs.joyUntil = now + 1800; catAct(c, 'hop', { big: 1.3, force: true }); catSay(c, 'heart');
+    });
+    awake.forEach((c, i) => { const cs = catState(c); cs.lookX = -200; cs.lookUntil = now + 2500 + i * 90; });
+    if (/\bmeow\b/i.test(text)) awake.forEach((c, i) => catAct(c, 'hop', { t0: now + i * 130 }));
+    else if (awake.length && Math.random() < 0.3) catAct(awake[Math.floor(Math.random() * awake.length)], 'hop');
+  });
+  // what the mouse and keys are doing over this window: where the cats look, and whether anyone's about
+  addEventListener('mousemove', (e) => {
+    const now = performance.now(); catInputAt = now; catPtr = { x: e.clientX, y: e.clientY, at: now };
+    if (now - catRow.at > 500 && coEl.classList.contains('cat')) catRowMeasure();
+  }, { passive: true });
+  for (const ev of ['mousedown', 'keydown', 'wheel']) addEventListener(ev, () => { catInputAt = performance.now(); }, { passive: true, capture: true });
+  api.on('cmd', (c) => { if (c && c.type === 'pointer-moved') catInputAt = performance.now(); });       // (over a Surf page the window doesn't see the mouse)
+  // for the test (DRIFT_TESTCATS): nobody about since long ago, and every cat dozes off now rather than over a minute and a half
+  // calm: none of them gets up to anything till told otherwise, so its layers can be looked at at rest
+  window.catTest = {
+    idle: () => { catInputAt = -1e9; for (const c of catEls) catState(c).napAt = performance.now(); },
+    calm: (on) => { catInputAt = performance.now(); for (const c of catEls) Object.assign(catState(c), on ? { next: Infinity, act: null, nap: 0, napAt: 0, joyUntil: 0, lookUntil: 0 } : { next: performance.now() + 2000 }); },
+  };
   // the cats: the drawing in index.html is only a template. cats.js draws its pieces once into small images, and each cat is
   // a stack of those (all the cats share them), which CSS only moves. They sit in a row under the chat.
   const catEls = (() => {
@@ -613,8 +819,15 @@
         tag.textContent = CAT_NAMES[k]; tag.dataset.for = k;
         tag.style.left = Math.round((parseFloat(c.style.getPropertyValue('--cat-x')) || 0) + (c.getBoundingClientRect().width || 33) / 2) + 'px';
         tag.classList.add('on');
+        // pointed at: pleased to see you (a hop and happy eyes, not more than every 10 s); napping, it stirs and wakes
+        const cs = catState(c), now = performance.now();
+        if (coEl.classList.contains('asleep') || cs.act) return;
+        if (cs.nap) { if (cs.nap !== Infinity) cs.nap = now + 600; return; }
+        if (now - cs.greetAt > 10000) { cs.greetAt = now; cs.joyUntil = now + 1200; catAct(c, 'hop'); }
       });
       c.addEventListener('mouseleave', () => tag.classList.remove('on'));
+      // (a click on a cat pets it: it doesn't also open or close the panel, which would shoo it)
+      c.addEventListener('mousedown', (e) => { if (e.button !== 0) return; e.stopPropagation(); e.preventDefault(); catPet(c); });
     });
     return out;
   })();
@@ -626,15 +839,9 @@
   // i: its place among the cats landing at once, so they come one after another (a moment after the overlay fades back in)
   function placeCat(c, i = 0) {
     landAt(c, 0.15 + i * 0.14);
-    const room = catRoom(), w = (c.getBoundingClientRect().width || 33) + 8;
-    const taken = catEls.filter((o) => o !== c && o.classList.contains('here') && !o.classList.contains('leaving')).map((o) => parseFloat(o.style.getPropertyValue('--cat-x')) || 0);
-    let best = Math.random() * room, bestGap = -1;
-    for (let i = 0; i < 24; i++) {       // the roomiest of a few random spots, so it doesn't land on another cat
-      const x = Math.random() * room, gap = Math.min(Infinity, ...taken.map((t) => Math.abs(t - x)));
-      if (gap >= w) { best = x; break; }
-      if (gap > bestGap) { best = x; bestGap = gap; }
-    }
-    c.style.setProperty('--cat-x', Math.round(best) + 'px');
+    c.style.setProperty('--cat-x', Math.round(catSpot(c)) + 'px');
+    catRow.at = -1e9;       // (measured again at the next mouse move: the edge may have moved)
+    catW = c.offsetWidth || catW;
   }
   function fadeOff(c) {       // gone to another screen: it fades away where it sat
     c.classList.add('leaving');
@@ -651,7 +858,7 @@
     const here = catEls.filter((c) => c.classList.contains('here') && !c.classList.contains('leaving'));
     $('#coCatTag').classList.remove('on');
     here.forEach((c) => c.style.removeProperty('--cat-x'));
-    here.forEach((c) => { c.classList.remove('here'); });
+    here.forEach((c) => { c.classList.remove('here'); const cs = catState(c); cs.act = null; cs.say = null; });
     void coEl.offsetWidth;       // (seen without 'here' for a moment, so they land again rather than just jump)
     here.forEach((c, i) => { c.classList.add('here'); placeCat(c, i); });
   }
@@ -712,11 +919,14 @@
     if (catKey !== catWas) {       // one arrived or left. One that's leaving fades away; the ones arriving land in free spots
       const was = catWas.split(','); catWas = catKey;
       let landing = 0;
+      const landed = [], settled = catEls.filter((c) => c.classList.contains('here') && !c.classList.contains('leaving'));
       catEls.forEach((c, k) => {
-        if (catsHere[k]) { c.classList.remove('leaving'); if (!c.classList.contains('here')) { c.classList.add('here'); placeCat(c, landing++); } }
+        if (catsHere[k]) { c.classList.remove('leaving'); if (!c.classList.contains('here')) { c.classList.add('here'); placeCat(c, landing++); landed.push(c); } }
         else if (c.classList.contains('here') && was[k] === 'true' && S.cat && k < catCount()) { fadeOff(c); catTagOff(k); }
         else { c.classList.remove('here', 'leaving'); catTagOff(k); }
       });
+      // the ones already here look round at a newcomer (the last to land, if several)
+      if (landed.length) { const to = catXOf(landed[landed.length - 1]) + catW / 2, now = performance.now(); for (const c of settled) { const cs = catState(c); cs.lookX = to; cs.lookUntil = now + 2800; } }
     }
     coEl.classList.toggle('cat', catEls.some((c) => c.classList.contains('here')));       // (one fading away still counts, till it's gone)
     // While a video plays (on any screen: they all draw in Chromium's one GPU process) the cats fall asleep. Awake, their breathing,
@@ -727,8 +937,11 @@
     // (window.catForce: DRIFT_CATCOST in main.js holds them 'awake' or 'asleep' to measure what they cost)
     const asleep = coEl.classList.contains('cat') && (window.catForce ? window.catForce === 'asleep' : mediaPlays), zStep = Math.floor(Date.now() / 1100) % 5;
     coEl.classList.toggle('asleep', asleep);
-    for (const c of catEls) if (c.classList.contains('here') && !c.classList.contains('leaving')) catMotion(c, asleep || reduceMotion.matches);
-    const z = asleep ? String(zStep > 3 ? 0 : zStep) : '';
+    // music playing (a beat in the last second and a half, the scenes listening): the cats that like to, bob to it
+    const beatAge = beats[0] ? (Date.now() - beats[0]) / 1000 : 99, music = !asleep && beatAge < 1.5 && S.reactivity > 0 ? { age: beatAge, at: beats[0] } : null;
+    let napping = false;
+    for (const c of catEls) if (c.classList.contains('here') && !c.classList.contains('leaving')) { catMotion(c, asleep, reduceMotion.matches, music); napping = napping || !!catState(c).nap; }
+    const z = asleep || napping ? String(zStep > 3 ? 0 : zStep) : '';
     if (coEl.dataset.z !== z) coEl.dataset.z = z;
     if (S.breathing && showHere && !(mediaPlays && performance.now() - ringAt < 100)) {
       ringAt = performance.now();
@@ -1100,10 +1313,13 @@
     const w = S.web || {};
     if (t === 'surf') {
       // (Mirror: a page already up on another monitor is mirrored here, so it stays where it is; main.js turns mirroring on)
-      if (w.has) { if (!w.open) surf('show'); else if (w.key !== me.key) surf(S.mode === 'mirror' && !w.hub ? 'show' : 'move'); }       // (a hub's Surf is one picture: it moves)
+      // (drawn offscreen, it's added here, on the tab already showing, and each monitor can then pick its own tab: web.js "views".
+      // A hub's Surf is one picture on this PC: it moves)
+      if (w.has) { if (!w.open) surf('show'); else if (w.key !== me.key) surf(S.mode === 'mirror' && !w.hub ? 'show' : w.gpu && !w.hub && !w.stream ? 'add' : 'move'); }
       else surf('new');
     }
     else if (!SIDE_TABS.includes(t) && w.open && (w.key === me.key || S.mode === 'mirror')) surf('hide');       // (Mirror: whichever monitor it was picked on, it comes down on all of them)
+    else if (!SIDE_TABS.includes(t) && (w.also || []).includes(me.key)) surf('drop');       // added on this monitor: it comes down here alone
     else if (!SIDE_TABS.includes(t) && (mirEl || (gpuEl && !gpuEl.own))) api.patch({ surfMirror: false });       // on a monitor mirroring the page: Scenes or Media is what was asked for here
   }
   const SIDE_TABS = ['settings', 'hub'];       // tabs that leave what's on screen where it is (the browser, the Broadcast scene)
@@ -1696,7 +1912,7 @@
     if ((w.sid || '') !== capSid) { capSid = w.sid || ''; dropPeers(); }       // another tab came to the front: friends ask for its picture
     if ((S.p2p || {}).role !== 'host') for (const id of [...pcs.keys()]) if (!isLocal(id)) dropPeer(id);       // (this PC's other monitors keep theirs)
     if (!S.surfMirror || !webEl) for (const id of [...pcs.keys(), ...asks.keys()]) if (isLocal(id)) dropPeer(id);
-    const gpuWant = !!w.open && !w.stream && !!w.gpu && (here || !!S.surfMirror);       // drawn offscreen: shown here, or mirrored here
+    const gpuWant = !!w.open && !w.stream && !!w.gpu && (here || !!S.surfMirror || (w.also || []).includes(me.key));       // drawn offscreen: shown here, mirrored here, or added here (each on this monitor's own tab)
     if (gpuEl && (!gpuWant || gpuEl.own !== here)) dropGpuView();
     if (gpuWant && !gpuEl) { makeGpuView(here); if (here) { edgeHint(); surfPeek(); } }
     const mirror = mirrorHere(), mirroring = mirror || (!!gpuEl && !gpuEl.own);
@@ -1884,7 +2100,13 @@
   }
   // The room's light is the palette's: the felt from its second colour (pulled a little toward a card table's green), the rail
   // and the lamp from the accent, the chips from the darkest and lightest. Set again whenever the colours change.
+  // Not while a button is held: a table redraws its buttons with new colours, and a click whose press and release land on
+  // different (rebuilt) buttons is lost, so through Cycle's blends nothing could be clicked. It catches up once you let go.
+  let bjHeld = false;
+  addEventListener('pointerdown', () => { bjHeld = true; }, true);
+  for (const ev of ['pointerup', 'pointercancel', 'blur']) addEventListener(ev, () => setTimeout(() => { bjHeld = false; }), true);       // (after the click that follows the release)
   function bjColors() {
+    if (bjHeld) return;
     const pc = currentColors(), a = accentHex(), key = a + pc.map((c) => toHex(c)).join('');
     if (key === bjColKey) return;
     bjColKey = key;
@@ -2000,8 +2222,26 @@
     let h = 0; for (const ch of name) h = (h * 31 + ch.codePointAt(0)) % 360;
     return `<b style="--h:${h}">${esc([...name][0])}</b>`;
   }
+  // Where each tab is showing, once Surf shows in more than one place: the numbers of the monitors on it in your own Surf, the faces
+  // of the people on it in a hub's (filled in by sbFaces). Each monitor, or person, has a tab of their own (web.js "views").
+  const sbHereOn = (w) => (w.tabs || []).reduce((n, t) => n + (t.here || []).length, 0) > 1;
+  const sbHere = (w, t) => {
+    const ids = t.here || [];
+    if (!ids.length || !sbHereOn(w)) return '';
+    if (w.hub) return `<span class="sbHere" data-ids="${esc(ids.join(','))}"></span>`;
+    return `<span class="sbHere" title="On monitor ${ids.join(', ')}">${ids.map((n) => `<b>${+n}</b>`).join('')}</span>`;
+  };
+  function sbFaces(w) {
+    const ui = window.chatUI;
+    if (!ui) return;
+    for (const el of $$('#sbTabs .sbHere[data-ids]')) {
+      const ids = el.dataset.ids.split(',').slice(0, 4);
+      el.replaceChildren(...ids.map((id) => ui.face(w.hubId, id, '.small')).filter(Boolean));
+      el.title = ids.map((id) => ui.nameOf(w.hubId, id)).join(', ');
+    }
+  }
   const tabsHtml = (w) => (w.tabs || []).map((t) => `<button class="sbTab${t.id === w.active ? ' active' : ''}" data-id="${t.id}" title="${esc(t.title)}" role="tab" aria-selected="${t.id === w.active}">`
-    + `<span class="sbFav${t.loading ? ' spin' : ''}">${sbIcon(t)}</span><span class="sbTitle">${esc(t.title)}</span>${t.audible ? SB_AUDIO : ''}`
+    + `<span class="sbFav${t.loading ? ' spin' : ''}">${sbIcon(t)}</span><span class="sbTitle">${esc(t.title)}</span>${sbHere(w, t)}${t.audible ? SB_AUDIO : ''}`
     + `<i data-x="1" title="Close tab (Ctrl+W)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" pointer-events="none"><path d="M6 6l12 12M18 6L6 18"/></svg></i></button>`).join('');
   // the address as a browser shows it until it's clicked: no https:// or www., the site bright and the rest of it dimmed
   function sbPretty(url) {
@@ -2019,8 +2259,8 @@
   };
   let sbChipKey = '';
   function syncSurfBar() {
-    const w = S.web || {}, k = JSON.stringify([w.tabs, w.active]);
-    if (k !== sbKey) { sbKey = k; $('#sbTabs').innerHTML = tabsHtml(w) + '<button class="sbAdd" data-new="1" title="New tab (Ctrl+T)" aria-label="New tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>'; }
+    const w = S.web || {}, k = JSON.stringify([w.tabs, w.active, w.hubId]);
+    if (k !== sbKey) { sbKey = k; $('#sbTabs').innerHTML = tabsHtml(w) + '<button class="sbAdd" data-new="1" title="New tab (Ctrl+T)" aria-label="New tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>'; sbFaces(w); }
     $('#sbBack').classList.toggle('off', !w.back); $('#sbFwd').classList.toggle('off', !w.fwd);
     const front = (w.tabs || []).find((t) => t.id === w.active) || {}, busy = !!front.loading && !w.out;
     const rb = $('#sbReload');       // reload, or stop while the page is loading
@@ -2041,7 +2281,8 @@
     const mb = $('#sbMirror');       // show the page on every other monitor too: this PC's own browser, with more than one monitor
     mb.hidden = !!w.stream || !((S.screens || 0) > 1);
     mb.classList.toggle('lit', !!S.surfMirror);
-    mb.title = S.surfMirror ? 'Showing this page on your other monitors too. Click to stop' : 'Show this page on your other monitors too';
+    mb.title = w.gpu ? (S.surfMirror ? 'Surf is on every monitor, each on a tab of its own. Click to stop' : 'Show Surf on every monitor: they start on this tab, and each can pick its own')
+      : S.surfMirror ? 'Showing this page on your other monitors too. Click to stop' : 'Show this page on your other monitors too';
     const u = $('#sbUrl'), url = /^drift:\/\/home\//i.test(w.url || '') ? '' : w.url || '';       // Drift's start page: an empty box to type in
     if (document.activeElement !== u && u.value !== url) u.value = url;
     const view = $('#sbUrlView'), pretty = w.out ? '' : sbPretty(url);
@@ -2838,12 +3079,18 @@
     const ids = (w.watchers || []).slice(0, 8), k = JSON.stringify([w.hubId, w.hubName, ids, w.waiting, w.note]);
     if (k === ssLineKey) return;
     ssLineKey = k;
-    const ui = window.chatUI, faces = ids.map((id) => (ui ? ui.face(w.hubId, id, '.small') : null)).filter(Boolean);
+    const ui = window.chatUI, faces = ids.map((id) => { const f = ui ? ui.face(w.hubId, id, '.small') : null; if (f) { f.dataset.who = id; f.title = `${ui.nameOf(w.hubId, id)}: go to their tab`; } return f; }).filter(Boolean);       // (a face clicked: their tab, ssLineClick)
     const text = document.createElement('span');
     text.textContent = w.note || (w.waiting ? `${w.hubName} · starting the stream…` : w.hubName);
     el.title = `Surf stream · ${w.hubName} · everyone can control`;
     el.replaceChildren(...(loud ? [] : [Object.assign(document.createElement('i'), { className: 'live' })]), text, ...faces);
   }
+  // A face in it clicked: you go to the tab that person is on (everyone has a tab of their own in the hub's browser)
+  $('#ssLine').addEventListener('click', (e) => {
+    const f = e.target.closest('[data-who]'), w = S.web || {};
+    const t = f && (w.tabs || []).find((x) => (x.here || []).includes(f.dataset.who));
+    if (t && t.id !== w.active) surf('tab', { id: t.id });
+  });
   const onRtc = (c) => { if (!c.d || typeof c.d !== 'object') return; (c.local ? rtcMirror(c.d) : c.from ? rtcHost(c.from, c.d) : Promise.resolve()).catch((e) => console.log('stream set-up: ' + e.message)); };
 
   // -- mirroring: this PC's own page, held in the window of another monitor, shown here too. It comes over a WebRTC connection
@@ -3693,12 +3940,12 @@
   // rises and falls. [start, top, end] pitch in Hz, length in seconds, where the top comes (0 to 1)
   const MEOWS = { m: [700, 1150, 760, 0.42, 0.35], e: [880, 1400, 1000, 0.3, 0.3], o: [600, 960, 560, 0.58, 0.45], w: [820, 1250, 620, 0.5, 0.25] };
   let mewCtx = null;
-  function mew(ch) {
+  function mew(ch, vol = 1) {       // (vol: a petted cat's, at the Sounds level: catMew)
     const [f0, f1, f2, dur, top] = MEOWS[ch], a = mewCtx || (mewCtx = new AudioContext()), t = a.currentTime + 0.01, j = 1 + (Math.random() - 0.5) * 0.06;
     const voice = a.createOscillator(); voice.type = 'sawtooth';
     voice.frequency.setValueAtTime(f0 * j, t); voice.frequency.exponentialRampToValueAtTime(f1 * j, t + dur * top); voice.frequency.exponentialRampToValueAtTime(f2 * j, t + dur);
     const vib = a.createOscillator(), vibAmt = a.createGain(); vib.frequency.value = 6.5; vibAmt.gain.value = f1 * 0.012; vib.connect(vibAmt).connect(voice.frequency);
-    const out = a.createGain(); out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(0.22, t + 0.05); out.gain.setValueAtTime(0.2, t + dur * 0.7); out.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    const out = a.createGain(); out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(0.22 * vol, t + 0.05); out.gain.setValueAtTime(0.2 * vol, t + dur * 0.7); out.gain.exponentialRampToValueAtTime(0.001, t + dur);
     for (const [from, mid, to, q, lvl] of [[900, 1700, 750, 4, 1], [2400, 3300, 1500, 6, 0.5]]) {       // "m" opening to "ee-ah", closing to "ow"
       const bp = a.createBiquadFilter(), g = a.createGain(); bp.type = 'bandpass'; bp.Q.value = q; g.gain.value = lvl;
       bp.frequency.setValueAtTime(from, t); bp.frequency.linearRampToValueAtTime(mid, t + dur * top); bp.frequency.linearRampToValueAtTime(to, t + dur);

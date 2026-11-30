@@ -1,19 +1,20 @@
-// Drift — the Surf tab's browser: web pages (YouTube, or any other page) in tabs, shown on one monitor, inside Drift.
-// While this PC is sharing, the picture and sound of the tab in front are streamed to friends' copies of Drift (renderer/app.js does that,
-// over WebRTC), and what friends do with their mouse and keyboard over that picture is played back into the page here.
+// Drift — the Surf tab's browser: web pages (YouTube, or any other page) in tabs, inside Drift. One set of tabs, but each view (a
+// monitor showing Surf, or a person on the hub's Surf stream) has its own tab in front: see "views" below.
+// While this PC is sharing, the picture and sound of the Surf monitor's tab are streamed to friends' copies of Drift (renderer/app.js
+// does that, over WebRTC), and what friends do with their mouse and keyboard over that picture is played back into the page here.
 // Only this PC loads the pages: friends never open them themselves.
 // Two ways to show a page (Settings → "Draw Surf on the graphics card"):
 //   - normally, as a <webview> in the Drift window of the Surf monitor (renderer/app.js makes it). Other monitors mirroring it get a
-//     WebRTC stream of it, as friends do.
+//     WebRTC stream of it, as friends do, so they show the same tab.
 //   - "gpu": in a hidden offscreen window made here. Each frame it draws is a texture on the graphics card, handed as it is to
-//     every Drift window showing the page (the Surf monitor's and any mirroring it: see preload.js), with no video encoding. Their
-//     mouse and keyboard are played back into it (input()). Chromium doesn't draw a <select>'s open list offscreen, so
-//     surf-select.js stands in for it there.
+//     every Drift window showing that tab (see preload.js), with no video encoding: each monitor can be on a tab of its own, and a
+//     tab on several is drawn once. Their mouse and keyboard are played back into it (input()). Chromium doesn't draw a <select>'s
+//     open list offscreen, so surf-select.js stands in for it there.
 //
 // It can be made twice (docs/plans/streams.md §3): the host's own browser (persist:web) and, on the PC hosting a hub, the hub's
 // Surf stream, a browser of the whole hub's in a profile of its own (persist:hub-<id>, `headless`). That one always draws offscreen,
-// keeps running whether or not any window of this PC shows it, and is captured from the page itself to stream to the hub's
-// members. Everyone in the hub can drive it, so its profile refuses what would happen on this PC instead of theirs: pop-up
+// keeps running whether or not any window of this PC shows it, and each tab someone is on is captured from the page itself to
+// stream to the hub's members on it. Everyone in the hub can drive it, so its profile refuses what would happen on this PC instead of theirs: pop-up
 // windows, file pickers, page dialogs, permissions, this PC's own network (surf-lan.js), and downloads the host hasn't agreed to.
 const { app, session, ipcMain, webContents, BrowserWindow, sharedTexture, screen, nativeImage, clipboard, dialog, shell } = require('electron');
 const path = require('path');
@@ -83,7 +84,7 @@ function learnIdent(wc, then) {
 // and each finds the browser whose session the page is in.
 const browsers = new Map();       // session -> { scriptlets(e, url), gain(), note(wc, what) }
 ipcMain.on('surf-scriptlets', (e, u) => { const b = browsers.get(e.sender.session); if (b) b.scriptlets(e, u); else e.returnValue = ''; });
-ipcMain.on('surf-gain', (e) => { const b = browsers.get(e.sender.session); e.returnValue = b ? b.gain() : 1; });
+ipcMain.on('surf-gain', (e) => { const b = browsers.get(e.sender.session); e.returnValue = b ? b.gain(e.sender) : 1; });
 ipcMain.on('surf-menu-pick', (e, token, id) => { const b = browsers.get(e.sender.session); if (b && b.menuPick) b.menuPick(e.sender, String(token || ''), String(id || '')); });       // (surf-menu.js)
 ipcMain.on('surf-hub-note', (e, what) => { const b = browsers.get(e.sender.session); if (b && b.note) b.note(e.sender, String(what || '').slice(0, 20)); });       // (surf-hub-guard.js)
 ipcMain.on('surf-video', (e, m) => { const b = browsers.get(e.sender.session); if (b && b.video && m && typeof m === 'object') b.video(e.sender, { playing: m.playing === true, more: typeof m.more === 'boolean' ? m.more : undefined }); });       // (surf-frames.js)
@@ -127,20 +128,40 @@ module.exports = function createWeb(hooks, opts = {}) {
   let parked = false;        // put away (Scenes or Media chosen) with its pages kept loaded, out of sight: showing it again there is instant
   let gen = 0;               // goes up each time the browser is put somewhere: the window makes new <webview>s for it
   let holder = null;         // the Drift window the pages are in
-  const tabs = [];           // { id, wc, url, title, pending, full, ready, seq }: wc is the tab's page, a <webview> in that window (renderer/app.js makes it)
-  let active = 0, nextId = 1;
+  const tabs = [];           // see makeTab: wc is the tab's page, a <webview> in that window (renderer/app.js makes it) or an offscreen one of ours
+  let nextId = 1;
+  // ---- views (docs/plans/surf-tabs-per-person.md): one browser, one set of tabs, but each view has a tab of its own in front ----
+  // A view is a monitor (its key, 'd0'…) in this PC's own browser, and a person (their member id, the host's own too) in the hub's.
+  // The default view is the Surf monitor's (`key`), or the host's in the hub's browser (hooks.me()). Pages drawn as <webview>s
+  // belong to one window, so there every monitor shares the Surf monitor's tab (decision (a): per-monitor tabs need the pages drawn
+  // on the graphics card). Work is done once per tab, however many views show it.
+  const views = new Map();   // view -> tab id
+  const dflt = () => (headless ? (hooks.me ? String(hooks.me() || '') : '') : key);
+  const given = (v) => v !== undefined && v !== null;
+  const norm = (v) => (!given(v) || (!headless && !gpu) ? dflt() : String(v));
+  // a view asked for by a monitor not showing Surf acts for the Surf monitor (main.js passes each window's monitor)
+  const usable = (v) => (given(v) && !headless && !shows(String(v)) ? undefined : v);
   const closed = [];         // the addresses of the last tabs closed, newest last: Ctrl+Shift+T opens them again
-  let sid = '';              // names the stream of the tab in front: friends ask for it again when it changes
+  let outSid = '';           // names the stream of the page open in the PC's own browser (each tab names its own: t.sid)
   let out = null;            // { name, id, title, stop }: the page is open in the PC's own browser, whose window (`id`, a capture source) friends see instead
   let gpu = false;           // the pages are offscreen windows of ours, drawn into the Drift windows in `viewers` (see the top)
-  const viewers = new Set(); // webContents of the Drift windows drawing the page in front (they say so: viewer())
+  const viewers = new Map(); // webContents of the Drift windows drawing a page -> the view (monitor) each is (they say so: viewer())
   const outside = createOutside();
   let ses = null, made = 0;
   const fresh = new Map();   // pages the window has made that it hasn't yet said which tab they are for
   const run = crypto.randomBytes(4).toString('hex');
-  const cur = () => tabs.find((t) => t.id === active) || null;
+  const byId = (id) => tabs.find((t) => t.id === id) || null;
+  // the tab in front for view `v` (the default view's when `v` has none of its own yet, then the first)
+  const cur = (v) => byId(views.get(norm(v))) || byId(views.get(dflt())) || tabs[0] || null;
   const live = (t) => !!t && !!t.wc && !t.wc.isDestroyed();
-  const alive = () => live(cur());
+  const alive = (v) => live(cur(v));
+  // A view keeps the tab it's on from now on, whatever the default view does (a monitor that starts showing Surf, someone who joins)
+  const pin = (v) => { v = norm(v); const t = cur(v); if (t && !views.has(v)) views.set(v, t.id); };
+  // The views on tab `t`, and whether anyone at all is looking at it
+  const viewsOn = (t) => { const ks = new Set(); for (const [v, id] of views) if (id === t.id) ks.add(v); if (cur() === t) ks.add(dflt()); return [...ks]; };
+  // whose a page is, for what it does by itself (opens a tab): the view whose input last reached it, else one on its tab
+  const lastBy = new WeakMap();
+  const viewFor = (t) => { const v = t && live(t) ? lastBy.get(t.wc) : undefined; return v !== undefined && cur(v) === t ? v : t ? viewsOn(t)[0] : undefined; };
   // Surf's own pages (drift://downloads…): the PC's own browser only. A web page can't go to one, or open one, by itself, as in
   // Chrome (chrome://settings): only the bar, the shortcuts and the pages themselves lead there.
   const okPage = (u) => isPage(u) || (!headless && isInternal(u));
@@ -153,10 +174,14 @@ module.exports = function createWeb(hooks, opts = {}) {
   });
   // The hub's browser is everyone's: its start page shows the host's specs and browsing only as hooks.showcase() allows, and only
   // the host may change it, which they're taken to be doing when the last click or key in its pages was theirs (`lastHand`).
+  // (The start page's requests don't say which tab they come from, so it's the last hand in any of the pages: someone else's click in
+  // another tab since the host's takes the right away, which errs on the safe side.)
   let lastHand = false;
   const home = createHome(PART, { private: headless, tabs: () => tabs.length, front: () => (on && !parked && !out && alive() ? cur().url : ''),
     showcase: hooks.showcase, owner: hooks.owner, hostTouched: () => lastHand, accent: hooks.accent });
-  const restream = () => { sid = (alive() && cur().ready) || (out && out.id) ? `${run}-${++made}` : ''; };       // a page still on its way in can't be captured yet
+  // Each tab names the stream of its page: watchers ask for it again when it changes (a page still on its way in can't be captured yet)
+  const restream = (t) => { if (t) { t.sid = live(t) && t.ready ? `${run}-${++made}` : ''; return; } outSid = out && out.id ? `${run}-${++made}` : ''; };
+  const sidOf = (t) => (out ? outSid : (t && t.sid) || '');
 
   function sess() {
     if (ses) return ses;
@@ -418,11 +443,14 @@ module.exports = function createWeb(hooks, opts = {}) {
     return lanSet;
   }
   // ---- the volume mixer's Surf level (0..1): the pages' sound is scaled by it, from inside them (Electron has no volume for a page) ----
-  const gain = () => { const g = +hooks.gain(); return isFinite(g) ? Math.max(0, Math.min(1, g)) : 1; };
+  // hooks.gain(tabId) may answer per tab (the hub's: a tab being captured plays at full level for its watchers); 0 for a page of no tab
+  const tabIdOf = (wc) => { const t = tabs.find((x) => live(x) && x.wc === wc); return t ? t.id : 0; };
+  const gain = (wc) => { const g = +hooks.gain(wc ? tabIdOf(wc) : 0); return isFinite(g) ? Math.max(0, Math.min(1, g)) : 1; };
   function gainChanged() {
-    const g = gain(), pages = new Set(tabs.filter(live).map((t) => t.wc));
+    const pages = new Set(tabs.filter(live).map((t) => t.wc));
     for (const wc of webContents.getAllWebContents()) if (!wc.isDestroyed() && wc.session === ses && wc.getType() !== 'backgroundPage') pages.add(wc);       // (sign-in pop-ups too)
     for (const wc of pages) {
+      const g = gain(wc);
       let frames = [];
       try { frames = wc.mainFrame.framesInSubtree; } catch { /* going */ }
       for (const f of frames) { try { f.send('surf-gain', g); } catch { /* a frame on its way out */ } }
@@ -481,16 +509,16 @@ module.exports = function createWeb(hooks, opts = {}) {
   function bind(t, page, hostWc) {
     t.wc = page; t.full = false; t.ready = false; holder = hostWc;
     const mine = () => t.wc === page;
-    page.setAudioMuted(!!process.env.DRIFT_MUTE || (headless && !!hooks.muted && !!hooks.muted()));
+    page.setAudioMuted(headless ? hubMuted(t) : !!process.env.DRIFT_MUTE);
     if (headless) {
       page.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');       // a page's own WebRTC goes through the proxy too, so it can't reach this PC's network either
       page.on('will-prevent-unload', (e) => e.preventDefault());       // "Leave this site?" would be a box on this PC's screen: just leave
     }
     // a link that asks for a new tab gets one; a small window a page opens (sign in with Shop, Google, PayPal…) opens as one
     watchInput(page);
-    page.setWindowOpenHandler((d) => opened(d, page, hostWc, mine));
-    page.on('did-create-window', (w) => popup(w, page, hostWc, mine));
-    const ready = () => { if (!mine() || t.ready || !okPage(page.getURL())) return; t.ready = true; if (t.id === active) restream(); };       // its first real page is in
+    page.setWindowOpenHandler((d) => opened(d, page, hostWc, mine, t));
+    page.on('did-create-window', (w) => popup(w, page, hostWc, mine, t));
+    const ready = () => { if (!mine() || t.ready || !okPage(page.getURL())) return; t.ready = true; restream(t); };       // its first real page is in
     const moved = () => {
       if (!mine()) return;
       const u = page.getURL();
@@ -507,12 +535,12 @@ module.exports = function createWeb(hooks, opts = {}) {
     page.on('page-favicon-updated', (_e, urls) => { if (mine()) favicon(t, page, urls); });
     page.on('did-navigate-in-page', (_e, _u, main) => { if (main) moved(); });
     page.on('page-title-updated', (_e, title) => { if (!mine()) return; t.title = String(title || '').slice(0, 200); if (pages) pages.titled(t.url, t.title); hooks.changed(); });
-    page.on('found-in-page', (_e, r) => { if (mine() && t.id === active && finding && finding.wc === page && r && r.finalUpdate) { finding.n = r.activeMatchOrdinal || 0; finding.of = r.matches || 0; hooks.changed(); } });       // (Ctrl+F: find())
+    page.on('found-in-page', (_e, r) => { if (mine() && finding && finding.wc === page && r && r.finalUpdate) { finding.n = r.activeMatchOrdinal || 0; finding.of = r.matches || 0; hooks.changed(); } });       // (Ctrl+F: find())
     page.on('did-start-navigation', (e, _u, inPage, main) => { if ((e && e.isMainFrame !== undefined ? e.isMainFrame && !e.isSameDocument : main && !inPage) && finding && finding.wc === page) findStop(); });
     page.on('enter-html-full-screen', () => { if (mine()) t.full = true; });
     page.on('leave-html-full-screen', () => { if (mine()) t.full = false; if (hostWc) hooks.unfull(hostWc); });
     page.on('audio-state-changed', () => { if (mine()) hooks.changed(); });       // the visuals listen to the PC's sound while a page plays some (see info().audible)
-    page.on('zoom-changed', (_e, dir) => { if (mine() && t.id === active) zoom(dir === 'in' ? 1 : -1); });       // Ctrl + the mouse wheel
+    page.on('zoom-changed', (_e, dir) => { if (mine()) zoomPage(page, dir === 'in' ? 1 : -1); });       // Ctrl + the mouse wheel
     page.on('context-menu', (_e, p) => { if (mine()) menuOpen(page, p); });       // a right-click the page left alone (see "the right-click menu")
     page.on('did-start-navigation', (e, _u, inPage, main) => { if ((e && e.isMainFrame !== undefined ? e.isMainFrame && !e.isSameDocument : main && !inPage)) menus.delete(page); });
     // The browser's shortcuts. They have to be caught here: a key the page leaves alone goes on to the Drift window around it,
@@ -524,18 +552,18 @@ module.exports = function createWeb(hooks, opts = {}) {
       const s = mine() && surfKey(k.key, MODS.filter((n) => k[n]));
       if (!s) return;
       e.preventDefault();
-      if (s.do === 'url') toBar(hostWc); else if (s.do === 'find') { if (!headless && hostWc && !hostWc.isDestroyed()) hostWc.send('cmd', { type: 'web-find' }); } else act(s);       // (Ctrl+F: the find box, in the window the page is in)
+      if (s.do === 'url') toBar(hostWc); else if (s.do === 'find') { if (!headless && hostWc && !hostWc.isDestroyed()) hostWc.send('cmd', { type: 'web-find' }); } else act(s, undefined, viewFor(t));       // (Ctrl+F: the find box, in the window the page is in)
     });
     page.on('destroyed', () => {       // its tab was closed, or the monitors changed under it
       if (!mine()) return;
       t.wc = null; t.full = false; t.ready = false; t.loading = false;
       if (!t.pending) t.pending = t.url;       // if it is still wanted, it loads again where it turns up next
-      if (t.id === active) restream();
+      restream(t);
       hooks.changed();
     });
     // a tab brought back from last time: its page mustn't start playing by itself (it was paused when Drift closed, as far as anyone knows)
     page.on('dom-ready', () => { if (mine() && t.hold && isWeb(page.getURL())) { t.hold = false; page.executeJavaScript(HOLD).catch(() => {}); } });
-    if (t.id === active) restream();
+    restream(t);
     go(t); hooks.changed();
   }
   // What a page (or one of its pop-ups) gets when it opens a window. Sign-in buttons open a small window and wait for it to
@@ -544,11 +572,13 @@ module.exports = function createWeb(hooks, opts = {}) {
   // Only right after someone clicked or pressed a key in the page: windows that open by themselves are pop-up adverts.
   const touched = new WeakMap();
   const watchInput = (wc) => wc.on('input-event', (_e, i) => { if (/^(mouseDown|mouseUp|keyDown|rawKeyDown|char|touchStart|gestureTap)$/.test(i.type)) touched.set(wc, Date.now()); });
-  function opened({ url: u, disposition }, page, hostWc, mine) {
+  // (a new tab opens for the view that asked for it: the one whose input last reached the page, viewFor)
+  function opened({ url: u, disposition }, page, hostWc, mine, t) {
     if (!mine() || !isWeb(u)) return { action: 'deny' };
-    if (disposition === 'foreground-tab' || disposition === 'background-tab') { setImmediate(() => newTab(u, disposition === 'background-tab')); return { action: 'deny' }; }
+    const v = viewFor(t);
+    if (disposition === 'foreground-tab' || disposition === 'background-tab') { setImmediate(() => newTab(u, disposition === 'background-tab', v)); return { action: 'deny' }; }
     // The hub's browser opens no windows: one would open on this PC's screen only, where nobody else can see or use it (§8)
-    if (headless) { if (Date.now() - (touched.get(page) || 0) < 5000) setImmediate(() => newTab(u)); return { action: 'deny' }; }
+    if (headless) { if (Date.now() - (touched.get(page) || 0) < 5000) setImmediate(() => newTab(u, false, v)); return { action: 'deny' }; }
     if (disposition !== 'new-window' || !(Date.now() - (touched.get(page) || 0) < 5000)) return { action: 'deny' };
     const parent = BrowserWindow.fromWebContents(hostWc);
     return { action: 'allow', overrideBrowserWindowOptions: {
@@ -556,13 +586,13 @@ module.exports = function createWeb(hooks, opts = {}) {
       webPreferences: { nodeIntegration: false, nodeIntegrationInSubFrames: true, contextIsolation: true, sandbox: true, offscreen: false },       // as the page itself (the password guard runs in it too), but on screen
     } };
   }
-  function popup(w, page, hostWc, mine) {
+  function popup(w, page, hostWc, mine, t) {
     const wc = w.webContents, parent = BrowserWindow.fromWebContents(hostWc);
     w.setMenuBarVisibility(false);
     if (parent && parent.isAlwaysOnTop()) w.setAlwaysOnTop(true, 'screen-saver');       // above Drift, when Drift stays above everything
     watchInput(wc);
-    wc.setWindowOpenHandler((d) => opened(d, wc, hostWc, () => mine() && !wc.isDestroyed()));
-    wc.on('did-create-window', (c) => popup(c, page, hostWc, mine));
+    wc.setWindowOpenHandler((d) => opened(d, wc, hostWc, () => mine() && !wc.isDestroyed(), t));
+    wc.on('did-create-window', (c) => popup(c, page, hostWc, mine, t));
     wc.on('will-navigate', (e, u) => { if (!isPage(u) || isInternal(u)) e.preventDefault(); });
     const gone = () => { if (!w.isDestroyed()) w.close(); };
     page.once('destroyed', gone);
@@ -572,9 +602,9 @@ module.exports = function createWeb(hooks, opts = {}) {
   function toBar(hostWc) { if (!hostWc || hostWc.isDestroyed()) return; hostWc.focus(); hostWc.send('cmd', { type: 'web-url' }); }
   // Ctrl+plus, Ctrl+minus, Ctrl+0: the page in front a step bigger, smaller, or back to its own size. As in Chrome, it sticks to
   // the site (other tabs on it follow).
-  function zoom(dir) {
-    if (!alive()) return;
-    const wc = cur().wc, f = wc.getZoomFactor();
+  function zoom(dir, v) { if (alive(v)) zoomPage(cur(v).wc, dir); }
+  function zoomPage(wc, dir) {
+    const f = wc.getZoomFactor();
     const to = !dir ? 1 : dir > 0 ? ZOOMS.find((z) => z > f + 0.01) || ZOOMS[ZOOMS.length - 1] : [...ZOOMS].reverse().find((z) => z < f - 0.01) || ZOOMS[0];
     wc.setZoomFactor(to);
     hooks.say(`Zoom ${Math.round(to * 100)}%`);
@@ -582,7 +612,7 @@ module.exports = function createWeb(hooks, opts = {}) {
   }
   // A tab's page starts blank and then loads what it's for (see host()): that blank start isn't somewhere Back goes
   const canBack = (h) => { if (!h.canGoBack()) return false; const e = h.getEntryAtIndex(h.getActiveIndex() - 1); return !(e && /^about:blank\b/i.test(e.url)); };
-  function nav(dir) { if (!alive()) return; const h = cur().wc.navigationHistory; if (dir < 0) { if (canBack(h)) h.goBack(); } else if (h.canGoForward()) h.goForward(); }
+  function nav(dir, v) { if (!alive(v)) return; const h = cur(v).wc.navigationHistory; if (dir < 0) { if (canBack(h)) h.goBack(); } else if (h.canGoForward()) h.goForward(); }
 
   // ---- Surf's extensions (in this window's session only) ----
   const exts = () => sess().extensions || sess();       // (session.extensions came in Electron 36; before, the session itself)
@@ -677,9 +707,9 @@ module.exports = function createWeb(hooks, opts = {}) {
   // Electron's tab ids are the pages' webContents ids. The host's only: friends can't add filters (main.js doesn't pass it on).
   // (while it is up, Esc is the picker's, to leave it, not Drift's)
   const picking = (wc) => { try { return wc.mainFrame.framesInSubtree.some((f) => /^chrome-extension:\/\/[^/]+\/web_accessible_resources\/epicker-ui\.html/.test(f.url)); } catch { return false; } };
-  async function pick() {
-    const t = cur();
-    if (out || !alive() || !isWeb(t.url)) return { error: 'Open a web page first, then pick what to block on it.' };
+  async function pick(v) {
+    const t = cur(v);
+    if (out || !live(t) || !isWeb(t.url)) return { error: 'Open a web page first, then pick what to block on it.' };
     if (!blocking) return { error: 'Turn on Block adverts in Surf\'s settings (⋮ menu) to block things on pages.' };
     try {
       const { bg } = await loadUbo();
@@ -694,9 +724,12 @@ module.exports = function createWeb(hooks, opts = {}) {
   // Lets go of the pages (the browser moved, or closed). The tabs remember where they were, and load again when they are next shown.
   function unplace() {
     endOut(true); parked = false;
-    for (const t of tabs) { if (!t.pending) t.pending = t.url || HOME; drop(t); t.full = false; t.ready = false; }
-    holder = null; sid = ''; fresh.clear(); gpu = false; frameOut = null;
-    if (frameNext) { frameNext.release(); frameNext = null; }
+    for (const t of tabs) {
+      if (!t.pending) t.pending = t.url || HOME;
+      drop(t); t.full = false; t.ready = false; t.sid = ''; t.out = null; t.drawn = null;
+      if (t.next) { t.next.release(); t.next = null; }
+    }
+    holder = null; outSid = ''; fresh.clear(); gpu = false;
   }
   // A tab lets go of its page. An offscreen page is ours to close; a <webview> goes when the window takes it away.
   function drop(t) {
@@ -717,11 +750,21 @@ module.exports = function createWeb(hooks, opts = {}) {
     if (!tabs.length) return;
     sess();
     const there = hooks.screen(k || key);
-    if (on && parked && there === hooks.screen(key)) { parked = false; restream(); painting(); hooks.changed(); return; }       // its pages are still there: just shown again
+    if (on && parked && there === hooks.screen(key)) { parked = false; for (const t of tabs) restream(t); restream(); painting(); hooks.changed(); return; }       // its pages are still there: just shown again
     if (on && there === hooks.screen(key)) return;
+    const was = cur();       // (the tab in front comes along to the monitor it moves to)
     unplace(); on = true; key = there; gen++;
+    if (was) views.set(key, was.id);
     if (hooks.gpu() && hooks.win(key)) { gpu = true; for (const t of tabs) offscreen(t); }
     hooks.changed();
+  }
+  // Drawn offscreen, the pages belong to no window: monitor `k` (one already showing Surf) becomes the Surf monitor, with nothing
+  // loaded again (the Surf monitor put Surf away while another still shows it). False when that can't be done that way.
+  function rekey(k) {
+    if (headless || !on || !gpu || parked || !hooks.win(k)) return false;
+    const there = hooks.screen(k);
+    if (there !== key) { key = there; holder = null; painting(); hooks.changed(); }
+    return true;
   }
   // The setting changed while the browser is up: put it up again the other way (its pages load again).
   function gpuChanged() {
@@ -733,11 +776,11 @@ module.exports = function createWeb(hooks, opts = {}) {
   function hide() {
     if (headless) { if (!local) return; local = false; painting(); hooks.changed(); return; }       // the host looks away: the hub's members still have it
     if (!on || parked) return;
-    endOut(true); parked = true; sid = '';
-    for (const t of tabs) if (live(t) && t.wc.drift) t.wc.stopPainting();
+    endOut(true); parked = true;
+    for (const t of tabs) { t.sid = ''; t.drawn = null; if (live(t) && t.wc.drift) t.wc.stopPainting(); }
     hooks.changed();
   }
-  function close() { if (!on && !tabs.length) return; on = false; local = false; unplace(); tabs.length = 0; active = 0; hooks.changed(); }
+  function close() { if (!on && !tabs.length) return; on = false; local = false; unplace(); tabs.length = 0; views.clear(); hooks.changed(); }
   // The hub's browser: its pages, offscreen, running whether or not this PC shows them. Starts on Drift's start page.
   function start() {
     if (!headless) return;
@@ -749,34 +792,66 @@ module.exports = function createWeb(hooks, opts = {}) {
   }
   const up = (k) => (headless ? start() : show(k));       // what a command that opens a page does with the browser itself
 
-  function newTab(u, behind) {
+  // A tab waiting to load `u` (hold: brought back from last time, so it mustn't start playing by itself). sid names its stream;
+  // out and next are its frames on their way to the windows (hand); drawn, the windows it was last drawn for (painting).
+  const makeTab = (u, hold) => ({ id: nextId++, wc: null, url: '', title: '', pending: u, full: false, ready: false, seq: 0, sid: '', out: null, next: null, drawn: null, hold: !!hold });
+  // A new tab, next to view `v`'s, comes to the front for `v` alone (behind: it stays where it is)
+  function newTab(u, behind, v) {
     if (tabs.length >= MAX_TABS) { hooks.say(`${MAX_TABS} tabs is the most Drift keeps open. Close one first.`); return; }
-    const t = { id: nextId++, wc: null, url: '', title: '', pending: u || HOME, full: false, ready: false, seq: 0 };
-    tabs.splice(tabs.indexOf(cur()) + 1 || tabs.length, 0, t);       // next to the one it came from
-    if (!behind || !cur()) { active = t.id; sid = ''; }
+    const t = makeTab(u || HOME);
+    const from = cur(v);
+    tabs.splice(tabs.indexOf(from) + 1 || tabs.length, 0, t);       // next to the one it came from
+    if (!behind || !from) { if (!from) views.set(dflt(), t.id); views.set(norm(v), t.id); }
     if (on && gpu) offscreen(t);
     painting(); hooks.changed();
   }
-  // ---- kept between runs: the open tabs, the one in front and the monitor ----
-  const saved = (any) => ((any || headless ? tabs.length : on && !parked && tabs.length) ? { urls: tabs.map((t) => t.url || t.pending || HOME).filter(okPage), active: Math.max(0, tabs.indexOf(cur())), key } : null);
+  // ---- kept between runs: the open tabs, the one in front, the monitor, and each other monitor's tab ----
+  const saved = (any) => {
+    if (!(any || headless ? tabs.length : on && !parked && tabs.length)) return null;
+    const s = { urls: tabs.map((t) => t.url || t.pending || HOME).filter(okPage), active: Math.max(0, tabs.indexOf(cur())), key };
+    if (!headless) { s.views = {}; for (const [v, id] of views) { const i = tabs.findIndex((t) => t.id === id); if (v && v !== key && i >= 0) s.views[v] = i; } }
+    return s;
+  };
   function restore(s) {
     const urls = (Array.isArray(s.urls) ? s.urls : []).map(String).filter(okPage).slice(0, MAX_TABS);
     if (!urls.length || tabs.length) return;
-    for (const u of urls) tabs.push({ id: nextId++, wc: null, url: '', title: '', pending: u, full: false, ready: false, seq: 0, hold: isWeb(u) });
-    active = (tabs[Math.min(Math.max(0, s.active | 0), tabs.length - 1)]).id;
+    for (const u of urls) tabs.push(makeTab(u, isWeb(u)));
+    const at = (i) => tabs[Math.min(Math.max(0, i | 0), tabs.length - 1)].id;
+    views.clear(); views.set(dflt(), at(s.active));
     up(String(s.key || ''));
+    if (!headless && s.views && typeof s.views === 'object') for (const [v, i] of Object.entries(s.views)) if (/^d\d+$/.test(v) && v !== key) views.set(v, at(i));
+    painting(); hooks.changed();
   }
-  function select(id) { if (id === active || !tabs.some((t) => t.id === id)) return; findStop(true); active = id; restream(); painting(); hooks.changed(); }
-  function closeTab(id) {
+  function select(id, v) {
+    const t = byId(id);
+    v = norm(v);
+    if (!t || (views.get(v) === id && cur(v) === t)) return;
+    const was = cur(v);
+    if (finding && was && finding.wc === was.wc) findStop(true);
+    if (was && was !== t) leftPage(was, v);
+    views.set(v, id); painting(); hooks.changed();
+    const h = live(t) ? hoverOf(t.wc) : null;       // this monitor's windows take the new page's pointer
+    if (h) for (const [wc, vv] of viewers) if (vv === v && !wc.isDestroyed()) wc.send('cmd', { type: 'web-cursor', c: hereCursor(h) });
+  }
+  // Closing a tab moves every view on it to the tab next to it (hooks.closed tells the hub's members who closed it)
+  function closeTab(id, by) {
     const i = tabs.findIndex((t) => t.id === id);
     if (i < 0) return;
     if (tabs.length === 1) { if (!headless) { close(); return; } newTab(HOME); }       // the last tab takes the browser with it (the hub's goes back to its start page: it's everyone's)
-    const t = tabs.splice(i, 1)[0]; drop(t);
+    const t = byId(id), moved = viewsOn(t), name = label(t), at = tabs.indexOf(t);
+    tabs.splice(at, 1); drop(t);
+    if (t.next) { t.next.release(); t.next = null; }
     const u = t.url || t.pending;
     if (okPage(u)) { closed.push(u); if (closed.length > 20) closed.shift(); }
-    if (id === active) { active = tabs[Math.min(i, tabs.length - 1)].id; restream(); painting(); }
-    hooks.changed();
+    const next = tabs[Math.min(at, tabs.length - 1)];
+    for (const v of moved) views.set(v, next.id);
+    if (hooks.closed && moved.length) hooks.closed(moved, by === undefined ? '' : String(by), name);
+    painting(); hooks.changed();
   }
+  // A view that's gone (a member who left): it's forgotten
+  function unview(v) { v = String(v); if (v !== dflt() && views.delete(v)) { painting(); hooks.changed(); } }
+  // Every other monitor back on the Surf monitor's tab (Mirror turned on: they start where it is)
+  function gather() { if (headless) return; const t = cur(); views.clear(); if (t) views.set(dflt(), t.id); painting(); hooks.changed(); }
   // What was typed, as an address: an address as it is, anything else as a search, with the engine picked in drift://settings
   // (the hub's browser: Google). Surf's own pages can be typed too, as drift://settings (or chrome://settings, from habit).
   const searchFor = (q) => (pages ? pages.searchUrl(q) : 'https://www.google.com/search?q=' + encodeURIComponent(String(q || '').trim().slice(0, 2000)));
@@ -789,20 +864,20 @@ module.exports = function createWeb(hooks, opts = {}) {
     try { const u = new URL(t); return isWeb(u.href) ? u.href : ''; } catch { return ''; }
   }
   // One of Surf's own pages: the tab already showing it comes to the front, or a new one opens on it
-  function openPage(name, k) {
+  function openPage(name, k, v) {
     if (headless || !pages.PAGES.includes(name)) return { error: 'That\'s only in your own Surf, not the hub\'s.' };
     const u = `drift://${name}/`, had = tabs.find((x) => internalName(x.url || x.pending) === name);
-    if (had) select(had.id); else newTab(u);
+    if (had) select(had.id, v); else newTab(u, false, v);
     up(k);
     return { ok: true };
   }
   // ---- Ctrl+F: finding text in the page in front (the find box is the window's, renderer/app.js) ----
   let finding = null;       // { wc, q, n, of }: n is the match picked, of how many
-  function find(m) {
+  function find(m, v) {
     if (headless) return { error: 'Find isn\'t on the hub\'s Surf stream.' };
     if (m.stop) { findStop(); return { ok: true }; }
-    if (!alive()) return { ok: true };
-    const wc = cur().wc, q = String(m.text || '').slice(0, 300);
+    if (!alive(v)) return { ok: true };
+    const wc = cur(v).wc, q = String(m.text || '').slice(0, 300);
     if (!q) { findStop(true); finding = { wc, q: '', n: 0, of: 0 }; hooks.changed(); return { ok: true }; }
     const again = !!finding && finding.wc === wc && finding.q === q;
     if (!again) finding = { wc, q, n: 0, of: 0 };
@@ -816,8 +891,8 @@ module.exports = function createWeb(hooks, opts = {}) {
     if (!quiet) hooks.changed();
   }
   // Ctrl+D, or the star in the address bar: the page in front bookmarked, or its bookmark taken away
-  function bookmark() {
-    const t = cur();
+  function bookmark(v) {
+    const t = cur(v);
     if (headless || !t || !isWeb(t.url)) return { error: 'Only web pages can be bookmarked.' };
     const on = pages.toggleMark(t.url, t.title, t.icon);
     hooks.say(on ? 'Bookmarked. See them all in drift://bookmarks' : 'Bookmark removed');
@@ -825,29 +900,35 @@ module.exports = function createWeb(hooks, opts = {}) {
   }
   // Something done with the browser's own controls or shortcuts, here or (m.do only) by a friend: go, new, tab, close, back, fwd,
   // reload, home, and (from the shortcuts) reopen, hard (reload, past the cache), step (`n` tabs along), nth (the `n`th tab) and zoom.
-  // `k` is the monitor to show the browser on if it isn't showing.
-  function act(m, k) {
-    const t = cur();
+  // `k` is the monitor to show the browser on if it isn't showing. `v` is the view it was done in (a monitor, or a person in the
+  // hub's browser): the tab it acts on is that view's, and a tab it picks or opens comes to the front there alone. (A monitor not
+  // showing Surf acts for the Surf monitor.)
+  const shows = (v) => v === key || [...viewers.values()].includes(v);
+  function act(m, k, v) {
+    v = usable(v);
+    if (given(v)) pin(v);
+    const t = cur(v);
+    if (live(t) && given(v)) lastBy.set(t.wc, norm(v));
     if (m.do === 'go' || m.do === 'home') {
       const u = m.do === 'home' ? HOME : address(m.text);
       if (!u) return { error: 'That doesn\'t look like a web address.' };
-      if (!t) newTab(u); else { t.pending = u; go(t); }
+      if (!t) newTab(u, false, v); else { t.pending = u; go(t); }
       up(k);
-    } else if (m.do === 'new') { newTab(HOME); up(k); }
-    else if (m.do === 'tab') select(+m.id);
-    else if (m.do === 'close') closeTab(+m.id || active);
-    else if (m.do === 'back') nav(-1);
-    else if (m.do === 'fwd') nav(1);
-    else if (m.do === 'reload') { if (alive()) cur().wc.reload(); }
-    else if (m.do === 'stop') { if (alive()) cur().wc.stop(); }
-    else if (m.do === 'hard') { if (alive()) cur().wc.reloadIgnoringCache(); }
-    else if (m.do === 'reopen') { const u = closed.pop(); if (u) { newTab(u); up(k); } }
-    else if (m.do === 'step') { const i = tabs.indexOf(cur()), n = Math.sign(+m.n || 0); if (n && i >= 0) select(tabs[(i + n + tabs.length) % tabs.length].id); }
-    else if (m.do === 'nth') { const n = +m.n | 0, x = n === 9 ? tabs[tabs.length - 1] : tabs[n - 1]; if (x) select(x.id); }
-    else if (m.do === 'zoom') zoom(Math.sign(+m.n || 0));
-    else if (m.do === 'history' || m.do === 'downloads' || m.do === 'bookmarks' || m.do === 'settings') return openPage(m.do, k);
-    else if (m.do === 'bookmark') return bookmark();
-    else if (m.do === 'find') return find(m);
+    } else if (m.do === 'new') { newTab(HOME, false, v); up(k); }
+    else if (m.do === 'tab') select(+m.id, v);
+    else if (m.do === 'close') closeTab(+m.id || (t ? t.id : 0), v);
+    else if (m.do === 'back') nav(-1, v);
+    else if (m.do === 'fwd') nav(1, v);
+    else if (m.do === 'reload') { if (live(t)) t.wc.reload(); }
+    else if (m.do === 'stop') { if (live(t)) t.wc.stop(); }
+    else if (m.do === 'hard') { if (live(t)) t.wc.reloadIgnoringCache(); }
+    else if (m.do === 'reopen') { const u = closed.pop(); if (u) { newTab(u, false, v); up(k); } }
+    else if (m.do === 'step') { const i = tabs.indexOf(t), n = Math.sign(+m.n || 0); if (n && i >= 0) select(tabs[(i + n + tabs.length) % tabs.length].id, v); }
+    else if (m.do === 'nth') { const n = +m.n | 0, x = n === 9 ? tabs[tabs.length - 1] : tabs[n - 1]; if (x) select(x.id, v); }
+    else if (m.do === 'zoom') zoom(Math.sign(+m.n || 0), v);
+    else if (m.do === 'history' || m.do === 'downloads' || m.do === 'bookmarks' || m.do === 'settings') return openPage(m.do, k, v);
+    else if (m.do === 'bookmark') return bookmark(v);
+    else if (m.do === 'find') return find(m, v);
     else if (m.do === 'dl') return dlAct(+m.id || 0, String(m.op || ''));
     return { ok: true };
   }
@@ -861,12 +942,15 @@ module.exports = function createWeb(hooks, opts = {}) {
     if (isHome(u)) r.home = true; else if (isInternal(u)) r.page = internalName(u); else if (x.icon) r.icon = x.icon;
     if (x.loading && live(x)) r.loading = true;
     if (live(x) && x.wc.isCurrentlyAudible()) r.audible = true;
+    // the views on it: the monitors showing it (main.js numbers them), or the people on it (main.js keeps those watching: faces)
+    r.here = headless ? viewsOn(x) : !gpu ? (cur() === x && on && !parked ? [key] : []) : viewsOn(x).filter(shows);
     return r;
   };
-  const hist = (d) => { if (!alive()) return false; const h = cur().wc.navigationHistory; return d < 0 ? canBack(h) : h.canGoForward(); };
-  const view = () => { const t = cur() || {}; return { sid, out: out ? out.name : '', url: out ? '' : t.url || t.pending || '', title: out ? out.title || out.name : t.title || '', tabs: tabs.map(tabView), active, back: hist(-1), fwd: hist(1) }; };
-  // What friends are told about the browser. The picture and sound of the tab in front reach them as a stream, named by `sid`.
-  const shared = () => (on && !parked && (alive() || (out && out.id)) && sid ? view() : null);
+  const hist = (d, v) => { if (!alive(v)) return false; const h = cur(v).wc.navigationHistory; return d < 0 ? canBack(h) : h.canGoForward(); };
+  // The browser as view `v` sees it: the same tabs for everyone, with its own tab in front and its own Back and Forward
+  const view = (v) => { const t = cur(v) || {}; return { sid: sidOf(t), out: out ? out.name : '', url: out ? '' : t.url || t.pending || '', title: out ? out.title || out.name : t.title || '', tabs: tabs.map(tabView), active: t.id || 0, back: hist(-1, v), fwd: hist(1, v) }; };
+  // What friends are told about the browser: the Surf monitor's view. The picture and sound of its tab reach them as a stream, named by `sid`.
+  const shared = () => (on && !parked && (alive() || (out && out.id)) && sidOf(cur()) ? view() : null);
   // The Drift window holding the browser now. Pages drawn offscreen outlive the windows: when main makes its windows again (a monitor
   // turned on or off, the window mode left for full screen) the pages stay, still holding the window they were made in, which is gone,
   // and every move, click and key for them was dropped (holder.isDestroyed()). They follow the window on their screen now instead.
@@ -877,22 +961,26 @@ module.exports = function createWeb(hooks, opts = {}) {
   }
   // The frame whose picture and sound `hostWc` (the Drift window holding the browser) may capture to send to friends.
   const frame = (hostWc) => (!headless && !out && !parked && alive() && holderNow() === hostWc ? cur().wc.mainFrame : null);
-  // The hub's browser: the frame of the tab in front, for the Surf stream's capture (main.js answers its getDisplayMedia with it)
-  const captureFrame = () => (headless && on && alive() && cur().ready ? cur().wc.mainFrame : null);
+  // The hub's browser: the frame of tab `id` (the default view's without one), for the Surf stream's capture (main.js answers its
+  // getDisplayMedia with it: the stream window says which tab it wants first)
+  const captureFrame = (id) => { const t = id ? byId(+id) : cur(); return headless && on && live(t) && t.ready ? t.wc.mainFrame : null; };
   // ...or, while the page is open in the PC's own browser, that browser's window (a desktop capture source id)
   const source = (hostWc) => (out && out.id && holderNow() === hostWc ? out.id : null);
   // Plays back what a friend did over their picture of the page, or (local) what this PC did over a picture of it on one of its
   // monitors. Positions are fractions of the page's width and height.
   // `who`: whose input it is (the hub's browser remembers, to name who started a download); `from`: where on this PC it came from
-  // (handed back to hooks.chat)
-  function input(e, local, who, from) {
-    if (out || !alive() || !e || typeof e !== 'object') return;       // friends can't click in the PC's own browser
+  // (handed back to hooks.chat); `v`: the view it came from (a monitor; in the hub's browser, `who`). It reaches that view's tab only.
+  function input(e, local, who, from, v) {
+    if (headless && !given(v) && who) v = String(who);
+    if (out || !alive(v) || !e || typeof e !== 'object') return;       // friends can't click in the PC's own browser
     const hold = headless ? holder : holderNow();
     if (!headless && (parked || !hold || hold.isDestroyed())) return;
-    const wc = cur().wc, win = BrowserWindow.fromWebContents(wc.drift ? wc : hold);
+    if (given(v)) pin(v);
+    const wc = cur(v).wc, win = BrowserWindow.fromWebContents(wc.drift ? wc : hold);
     const mouse = e.k === 'move' || e.k === 'down' || e.k === 'up' || e.k === 'wheel';
-    const took = mouse ? takeHover(who ? String(who) : local ? 'here' : 'friend', !!local, e) : false;
+    const took = mouse ? takeHover(wc, who ? String(who) : local ? 'here' : 'friend', !!local, e) : false;
     if (took === null) return;       // someone else has the hover: their pointer still shows, the page doesn't follow it
+    if (e.k !== 'move') lastBy.set(wc, norm(v));
     if (who && e.k !== 'move') touchedBy.set(wc, { who: String(who), at: Date.now() });
     if (headless && e.k !== 'move' && e.k !== 'wheel') { touched.set(wc, Date.now()); lastHand = !!local; }
     if (!win) return;
@@ -902,12 +990,12 @@ module.exports = function createWeb(hooks, opts = {}) {
     const send = (ev) => (wc.drift ? route(wc, ev) : wc.sendInputEvent(ev));       // offscreen: to the frame under the point (surf-route.js)
     try {
       if (took && e.k !== 'move') send({ type: 'mouseMove', x, y, modifiers });       // the hover changed hands with a click or a scroll: it comes over first, so the page is under them as it lands
-      if (took) cursorOut();
+      if (took) cursorOut(wc);
       if (e.k === 'move') send({ type: 'mouseMove', x, y, modifiers: [...modifiers, ...HELD.filter((_n, i) => e.bt & (1 << i))] });       // held buttons make it a drag
       else if (e.k === 'down' || e.k === 'up') {
-        if (e.b === 3 || e.b === 4) { if (e.k === 'down') nav(e.b === 3 ? -1 : 1); return; }       // the mouse's side buttons
+        if (e.b === 3 || e.b === 4) { if (e.k === 'down') nav(e.b === 3 ? -1 : 1, v); return; }       // the mouse's side buttons
         if (!BUTTONS[e.b]) return;
-        if (e.b === 2) menuBy = { who: who ? String(who) : '', local: !!local, at: Date.now() };       // whose right-click the page's menu will be for
+        if (e.b === 2) menuBy.set(wc, { who: who ? String(who) : '', local: !!local, at: Date.now(), view: norm(v) });       // whose right-click the page's menu will be for
         send({ type: e.k === 'down' ? 'mouseDown' : 'mouseUp', x, y, button: BUTTONS[e.b], clickCount: Math.max(1, Math.min(3, e.n | 0)), modifiers });
       } else if (e.k === 'wheel') {
         const lim = (n) => Math.max(-3000, Math.min(3000, Math.round(+n || 0)));
@@ -916,7 +1004,7 @@ module.exports = function createWeb(hooks, opts = {}) {
         const k = String(e.key || ''), ch = [...k].length === 1, code = KEYS[k] || (ch || /^F([1-9]|1[0-2])$/.test(k) ? k : '');
         const cmd = modifiers.includes('control') || modifiers.includes('meta');
         const s = surfKey(k, modifiers);       // the browser's shortcuts, for friends too (they can use the bar's buttons anyway)
-        if (s) { if (e.d && s.do !== 'url') act(s); return; }       // (Ctrl+L is for the bar of the screen it was pressed on: the window sees to that)
+        if (s) { if (e.d && s.do !== 'url') act(s, undefined, v); return; }       // (Ctrl+L is for the bar of the screen it was pressed on: the window sees to that)
         if (k === 'Escape' && menus.has(wc)) { if (e.d) menuClose(wc); return; }       // Esc closes the right-click menu, whoever's it is
         if (!code || k === 'Escape' || (!local && cmd && /^v$/i.test(k))) return;       // Esc is for Drift's controls; a friend pasting would hand over this PC's clipboard
         if (k === 'Enter' && !modifiers.length && hooks.chatOk && hooks.chatOk(who ? String(who) : '')) { enter(wc, !!e.d, who ? String(who) : '', from); return; }
@@ -977,10 +1065,12 @@ module.exports = function createWeb(hooks, opts = {}) {
   // a drag takes it at once; anyone else's moves take it once its holder has been still for HOVER_HOLD (or has let go of a drag:
   // HOVER_DRAG, in case the release never comes). Everyone's pointer is drawn either way (main.js ptrSet).
   const HOVER_HOLD = 600, HOVER_DRAG = 8000;
-  let hover = { who: '', here: false, at: 0, held: false };
+  // (one hover for each page: people on different tabs never wait for each other)
+  const hovers = new WeakMap();       // page -> { who, here, at, held, cursor, told }
+  const hoverOf = (wc) => { let h = wc && hovers.get(wc); if (!h && wc) hovers.set(wc, h = { who: '', here: false, at: 0, held: false, cursor: '', told: '' }); return h || { who: '', here: false, cursor: '' }; };
   // Returns null when the move is someone else's to make, true when the hover has just changed hands, false otherwise.
-  function takeHover(by, here, e) {
-    const now = Date.now(), theirs = hover.who === by;
+  function takeHover(wc, by, here, e) {
+    const hover = hoverOf(wc), now = Date.now(), theirs = hover.who === by;
     const free = !hover.who || now - hover.at > (hover.held ? HOVER_DRAG : HOVER_HOLD);
     if (e.k === 'move' && !theirs && !free) return null;
     hover.at = now;
@@ -998,13 +1088,14 @@ module.exports = function createWeb(hooks, opts = {}) {
   // It's for whoever right-clicked (`menuBy`, from input(); a click straight on a <webview> is this PC's). Copying for a friend goes
   // to their clipboard, not this PC's (hooks.clip, when there is one; without it they get no Copy), and a friend can't paste this
   // PC's clipboard, as with Ctrl+V.
-  let menuBy = null;       // { who, local, at }: the last right-click played back into a page
+  const menuBy = new WeakMap();       // page -> { who, local, at, view }: the last right-click played back into it
   const menus = new Map();       // page -> { token, p, by, ids }: the menu open in it
   const shorten = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
   function menuOpen(page, p) {
     if (!p || page.isDestroyed()) return;
-    const by = menuBy && Date.now() - menuBy.at < 1500 ? menuBy : { who: '', local: true };
-    menuBy = null;
+    const mb = menuBy.get(page), t = tabs.find((x) => x.wc === page);
+    const by = mb && Date.now() - mb.at < 1500 ? mb : { who: '', local: true, view: viewFor(t) };
+    menuBy.delete(page);
     const friend = !by.local, clipOk = !friend || (!!by.who && !!hooks.clip);
     const items = [], add = (id, label, key, off) => items.push({ id, label, key: key || '', off: !!off });
     const sep = () => { if (items.length && !items[items.length - 1].sep) items.push({ sep: true }); };
@@ -1061,7 +1152,7 @@ module.exports = function createWeb(hooks, opts = {}) {
       else if (by.who && hooks.clip) hooks.clip(by.who, s);
     };
     if (headless) { touched.set(page, Date.now()); lastHand = !friend; if (by.who) touchedBy.set(page, { who: by.who, at: Date.now() }); }       // (as a click of theirs: a download it starts is theirs)
-    const open = (u) => { if (isWeb(u)) newTab(u, true); };
+    const open = (u) => { if (isWeb(u)) newTab(u, true, by.view); };
     // Editing commands go to the page's focused frame, and a page drawn offscreen is never focused by the PC (its window is never
     // shown): it's given the focus first, or Undo, Cut, Paste and the rest do nothing. (Copy takes the selection as the menu saw it.)
     if (/^(undo|redo|cut|paste|delete|all)$/.test(id) && page.drift && !page.isFocused()) page.focus();
@@ -1081,7 +1172,7 @@ module.exports = function createWeb(hooks, opts = {}) {
         case 'paste': if (!friend) page.paste(); break;
         case 'delete': page.delete(); break;
         case 'all': page.selectAll(); break;
-        case 'search': newTab(searchFor(String(p.selectionText || '').trim().slice(0, 500))); break;
+        case 'search': newTab(searchFor(String(p.selectionText || '').trim().slice(0, 500)), false, by.view); break;
         case 'back': if (canBack(page.navigationHistory)) page.navigationHistory.goBack(); break;
         case 'fwd': if (page.navigationHistory.canGoForward()) page.navigationHistory.goForward(); break;
         case 'reload': page.reload(); break;
@@ -1104,11 +1195,11 @@ module.exports = function createWeb(hooks, opts = {}) {
   // ---- the page in the PC's own browser ----
   // Opens the page in front in this PC's default browser, over the Surf monitor. While that window is open, friends see it in
   // place of Surf's page (and hear the PC's sound), and Surf's own tab keeps quiet. Closing the window brings Surf back.
-  async function goOutside() {
-    if (headless || !on || parked || !alive()) return;
+  async function goOutside(v) {
+    if (headless || !on || parked || !alive(v)) return;
     if (out) { hooks.say(`The page is already open in ${out.name}. Close its window to come back to Surf.`); return; }
-    if (taking) { await taking; if (out || !on || parked || !alive()) return; }       // (a window opened now would join the copy reading the sign-ins)
-    const t = cur(), url = isWeb(t.url) ? t.url : '';
+    if (taking) { await taking; if (out || !on || parked || !alive(v)) return; }       // (a window opened now would join the copy reading the sign-ins)
+    const t = cur(v), url = isWeb(t.url) ? t.url : '';
     const me = out = { name: outside.name() || 'your browser', id: '', title: '', stop: () => {} };
     hooks.changed();
     try {
@@ -1161,25 +1252,26 @@ module.exports = function createWeb(hooks, opts = {}) {
   }
 
   // (parked: the monitor whose window keeps the hidden pages)
-  const info = () => (headless ? { open: on && local, has: tabs.length > 0, key: on && local ? hooks.screen(key) : '', parked: '', gen, gpu: on, page: { ...SIZE }, ext: '', hub: true,
-    audible: on && tabs.some((t) => live(t) && t.wc.isCurrentlyAudible()), ...view() } : { open: on && !parked, has: tabs.length > 0, key: on && !parked ? hooks.screen(key) : '', parked: on && parked ? hooks.screen(key) : '', gen, gpu: on && gpu, page: on ? hooks.pageSize(hooks.screen(key)) : null, ext: outside.name(), audible: on && tabs.some((t) => live(t) && t.wc.isCurrentlyAudible()), ...view(), ...ownView() });
+  // `v`: the view asking (a monitor; a person in the hub's browser), whose own tab is the one in front
+  const info = (v) => (headless ? { open: on && local, has: tabs.length > 0, key: on && local ? hooks.screen(key) : '', parked: '', gen, gpu: on, page: { ...SIZE }, ext: '', hub: true,
+    audible: on && tabs.some((t) => live(t) && t.wc.isCurrentlyAudible()), ...view(v) } : { open: on && !parked, has: tabs.length > 0, key: on && !parked ? hooks.screen(key) : '', parked: on && parked ? hooks.screen(key) : '', gen, gpu: on && gpu, page: on ? hooks.pageSize(hooks.screen(key)) : null, ext: outside.name(), audible: on && tabs.some((t) => live(t) && t.wc.isCurrentlyAudible()), ...view(v), ...ownView(v) });
   // What only the PC's own bar shows (never sent to friends: not in view()): whether the page is bookmarked, its zoom, the
   // downloads, Ctrl+F's matches and the search engine's name (the address box's hint)
-  function ownView() {
-    const t = cur(), z = alive() && !out ? Math.round(cur().wc.getZoomFactor() * 100) : 100;
+  function ownView(v) {
+    const t = cur(v), z = live(t) && !out ? Math.round(t.wc.getZoomFactor() * 100) : 100;
     return { star: !!t && isWeb(t.url) && pages.marked(t.url), canStar: !!t && isWeb(t.url) && !out, zoom: z, dl: dlSummary(),
       find: finding && finding.wc === (t && t.wc) ? { q: finding.q, n: finding.n, of: finding.of } : null, engine: pages.engine().name };
   }
-  // The hub's pages are silent on this PC unless the host is in the hub (muted() says): the capture has their sound either way
-  function audioChanged() { if (headless) for (const t of tabs) if (live(t)) t.wc.setAudioMuted(!!process.env.DRIFT_MUTE || (!!hooks.muted && !!hooks.muted())); }
+  // The hub's pages are silent on this PC unless the host is in the hub (muted(tabId) says, for each tab): a capture has their sound either way
+  const hubMuted = (t) => !!process.env.DRIFT_MUTE || (!!hooks.muted && !!hooks.muted(t.id));
+  function audioChanged() { if (headless) for (const t of tabs) if (live(t)) t.wc.setAudioMuted(hubMuted(t)); }
   // The page's size in its own units (CSS pixels): drawn at pageSize's pixels, at the scale of the Surf monitor
   function dips(scale) { if (headless) return [Math.round(SIZE.w / scale), Math.round(SIZE.h / scale)]; const px = hooks.pageSize(key); if (px) return [Math.round(px.w / scale), Math.round(px.h / scale)]; const hw = hooks.win(key); return hw ? hw.getContentSize() : [1280, 720]; }
   function pageDips() { const d = (!headless && hooks.display(key)) || {}; return dips(d.scaleFactor || 1); }
-  // Mirroring started or stopped: an offscreen page takes its new size (a <webview> is sized by its window, from info().page)
+  // Mirroring started or stopped, or a window changed size: an offscreen page takes its new size (painting() fits each tab shown to
+  // the monitors showing it; a <webview> is sized by its window, from info().page)
   function resized() {
     if (headless || !on || !gpu) { hooks.changed(); return; }
-    const d = hooks.display(key) || {}, [w, h] = dips(d.scaleFactor || 1);
-    for (const t of tabs) if (live(t) && t.wc.drift) { const pw = BrowserWindow.fromWebContents(t.wc); if (pw && !pw.isDestroyed()) pw.setContentSize(w, h); }
     painting(); hooks.changed();
   }
   if (!headless) outside.detect().then((b) => { if (b) hooks.changed(); });       // the Surf bar's button names it
@@ -1189,7 +1281,7 @@ module.exports = function createWeb(hooks, opts = {}) {
   function offscreen(t) {
     const hw = headless ? null : hooks.win(key);
     if ((!headless && (!hw || hw.isDestroyed())) || live(t)) return;
-    const d = headless ? { scaleFactor: 1, displayFrequency: 30 } : hooks.display(key) || {}, [w, h] = dips(d.scaleFactor || 1), at = hw ? hw.getBounds() : screen.getPrimaryDisplay().bounds;
+    const d = headless ? { scaleFactor: 1, displayFrequency: 30 } : hooks.display(key) || {}, [w, h] = tabDips(t), at = hw ? hw.getBounds() : screen.getPrimaryDisplay().bounds;
     // Over the Surf monitor, and on top, though never shown: a box the page asks for (alert(), confirm(), "leave this site?") is
     // a window of its own over this one. Otherwise it came up behind Drift's window, which stays above everything, while the page
     // waited for it to be answered: nothing could be clicked or typed in the page again. Where the page opens a pop-up goes by
@@ -1200,75 +1292,135 @@ module.exports = function createWeb(hooks, opts = {}) {
         additionalArguments: ['--drift-offscreen'] } });       // (surf-select.js looks for it)
     if (!headless) win.setAlwaysOnTop(true, 'screen-saver');       // (the hub's pages have no boxes to show: surf-hub-guard.js)
     win.setFullScreenable(false);       // a page going full screen fills its own picture, not a hidden window
-    // Windows makes a new window as big as a whole monitor a little narrower than asked (1920 wide came out 1872), which put bars
-    // beside the page on 16:9 monitors. Sized again once it exists, it takes the size asked for.
-    const fit = () => { if (win.isDestroyed()) return; const [tw, th] = dips(d.scaleFactor || 1), [cw, ch] = win.getContentSize(); if (cw !== tw || ch !== th) win.setContentSize(tw, th); };
-    fit(); win.webContents.once('did-finish-load', fit);
     const page = win.webContents;
     page.drift = true;
     watch(page);       // its frames from other sites, for input to reach them (surf-route.js)
     page.setFrameRate(headless ? 30 : Math.max(30, Math.min(240, Math.round(d.displayFrequency) || 60)));
     page.on('will-navigate', (e, u) => { if (!navOk(page, u)) e.preventDefault(); });
     page.on('paint', (e) => { const tex = e.texture; if (tex) paint(t, page, tex); });
-    page.on('cursor-changed', (_e, type) => { if (t.wc === page && t.id === active) cursor(type); });
+    page.on('cursor-changed', (_e, type) => { if (t.wc === page) cursor(page, type); });
     bind(t, page, hw ? hw.webContents : null);
+    // Windows makes a new window as big as a whole monitor a little narrower than asked (1920 wide came out 1872), which put bars
+    // beside the page on 16:9 monitors. Sized again once it exists, it takes the size asked for.
+    const fit = () => { if (t.wc === page) fitTab(t, true); };
+    fit(); page.once('did-finish-load', fit);
+    t.drawn = null;       // (a new page: drawn afresh for whoever shows it)
     painting();
   }
-  // Only the tab in front draws; showing it again draws it at once.
-  // (The hub's browser draws only while a window of this PC shows it: its capture pulls frames by itself, spike S1 found, and
-  // with nobody watching and no window showing it, it draws nothing.)
+  // The monitors showing tab `t` (this PC's own browser drawn offscreen): the windows drawing it, and the Surf monitor while it's
+  // the tab in front there
+  function shownOn(t) {
+    const ks = new Set();
+    if (!headless && on && !parked && cur() === t) ks.add(key);
+    for (const [wc, v] of viewers) if (!wc.isDestroyed() && cur(v) === t) ks.add(v);
+    return [...ks];
+  }
+  // Each tab is sized for the monitors showing it (pageSize, stretched toward their shapes as mirroring does); one shown nowhere
+  // keeps the size it had. A tab moving between monitors takes its new size without loading again.
+  function tabDips(t) {
+    if (headless) return dips(1);
+    const d = hooks.display(key) || {}, s = d.scaleFactor || 1, ks = shownOn(t);
+    const px = ks.length ? hooks.pageSize(ks.includes(key) ? key : ks[0], ks) : null;
+    return px ? [Math.round(px.w / s), Math.round(px.h / s)] : dips(s);
+  }
+  // `any`: a page just made, sized whether or not anyone shows it yet (the hub's always at SIZE)
+  function fitTab(t, any) {
+    if (!live(t) || !t.wc.drift || (!any && (headless || !shownOn(t).length))) return;
+    const pw = BrowserWindow.fromWebContents(t.wc);
+    if (!pw || pw.isDestroyed()) return;
+    const [tw, th] = tabDips(t), [cw, ch] = pw.getContentSize();
+    if (cw !== tw || ch !== th) pw.setContentSize(tw, th);
+  }
+  // Only the tabs someone is looking at draw (each once, however many windows show it). This PC's own browser always draws the
+  // Surf monitor's tab (friends' capture, the content palette). The hub's browser draws only while a window of this PC shows it:
+  // its captures pull frames by themselves, spike S1 found, and a tab nobody watches and no window shows draws nothing.
+  // A tab is given a fresh frame (repaint) only when it starts drawing or a window starts showing it: another monitor changing
+  // tab leaves the others' pages alone. (t.drawn: the windows it was last drawn for; null while it isn't drawing.)
   function painting() {
     if (!gpu) return;
-    for (const t of tabs) if (live(t) && t.wc.drift) { if (t.id === active && (!headless || viewers.size)) repaint(t.wc); else t.wc.stopPainting(); }
+    const want = new Set();
+    if (!headless && !parked) want.add(cur());
+    for (const [wc, v] of viewers) if (!wc.isDestroyed()) want.add(cur(v));
+    for (const t of tabs) if (live(t) && t.wc.drift) {
+      if (!want.has(t)) { if (t.drawn) t.wc.stopPainting(); t.drawn = null; continue; }
+      fitTab(t);
+      const now = new Set(drawing(t).map((wc) => wc.id)), gained = !t.drawn || [...now].some((id) => !t.drawn.has(id));
+      t.drawn = now;
+      if (gained) repaint(t.wc);
+    }
   }
   // A new frame now, even of a page that is standing still. (invalidate() isn't enough: on a still page its paint comes without a
   // texture. Stopping and starting painting again gives a whole new frame.)
   function repaint(page) { page.stopPainting(); page.startPainting(); }
-  // Each frame goes to every window drawing the page, one at a time: a frame that comes while the last is still on its way waits,
-  // and is replaced by any newer one.
-  let frameOut = null, frameNext = null;
+  // The windows drawing tab `t`
+  const drawing = (t) => { const list = []; for (const [wc, v] of viewers) if (!wc.isDestroyed() && cur(v) === t) list.push(wc); return list; };
+  // Each frame goes to every window drawing its tab, one at a time: a frame that comes while the last is still on its way waits,
+  // and is replaced by any newer one. (Each tab keeps its own: t.out, t.next.)
   function paint(t, page, tex) {
-    if (t.wc !== page || t.id !== active || tex.textureInfo.widgetType !== 'frame' || !viewers.size) { tex.release(); return; }
-    if (frameOut) { if (frameNext) frameNext.release(); frameNext = tex; return; }
-    hand(tex);
+    if (t.wc !== page || tex.textureInfo.widgetType !== 'frame') { tex.release(); return; }
+    if (t.out) { if (t.next) t.next.release(); t.next = tex; return; }
+    hand(t, tex);
   }
-  function hand(tex) {
+  function hand(t, tex) {
+    const to = live(t) ? drawing(t) : [];
+    if (!to.length) { tex.release(); return; }
     let imp;
     try { imp = sharedTexture.importSharedTexture({ textureInfo: tex.textureInfo, allReferencesReleased: () => tex.release() }); } catch { tex.release(); return; }
-    const mine = frameOut = Promise.all([...viewers].filter((v) => !v.isDestroyed()).map((v) => sharedTexture.sendSharedTexture({ frame: v.mainFrame, importedSharedTexture: imp }).catch(() => {})))
+    const mine = t.out = Promise.all(to.map((v) => sharedTexture.sendSharedTexture({ frame: v.mainFrame, importedSharedTexture: imp }).catch(() => {})))
       .then(() => {
         imp.release();
-        if (frameOut !== mine) return;
-        frameOut = null;
-        const n = frameNext; frameNext = null;
-        if (n) hand(n);
+        if (t.out !== mine) return;
+        t.out = null;
+        const n = t.next; t.next = null;
+        if (n) hand(t, n);
       });
   }
-  // A Drift window starts (or stops) drawing the page. It gets a frame straight away.
-  function viewer(wc, yes) {
-    if (!yes) { viewers.delete(wc); if (headless && !viewers.size) painting(); return; }
-    if (!viewers.has(wc)) { viewers.add(wc); wc.once('destroyed', () => { viewers.delete(wc); if (headless && !viewers.size) painting(); }); }
-    if (alive() && cur().wc.drift) repaint(cur().wc);
-    if (lastCursor) wc.send('cmd', { type: 'web-cursor', c: hereCursor() });
+  // A Drift window starts (or stops) drawing a page: the page of its monitor's view `v` (in the hub's browser, always the host's).
+  // A monitor that starts showing Surf starts on the Surf monitor's tab. It gets a frame straight away.
+  function viewer(wc, yes, v) {
+    if (!yes) { if (viewers.delete(wc)) { painting(); hooks.changed(); } return; }
+    v = headless ? dflt() : String(!given(v) || v === '' ? key : v);
+    if (!viewers.has(wc)) wc.once('destroyed', () => viewer(wc, false));
+    pin(v);
+    viewers.set(wc, v);
+    painting(); hooks.changed();
+    const t = cur(v), h = live(t) ? hoverOf(t.wc) : null;
+    if (h && h.cursor) wc.send('cmd', { type: 'web-cursor', c: hereCursor(h) });
   }
-  // The pointer the page wants (a hand over a link, a bar over text…), as CSS names it. It's for whoever has the hover: this PC's
-  // windows show it while the hover is this PC's (or nobody's yet), the plain arrow otherwise; a member with it is told (hooks.cursor).
+  // The pointer the page wants (a hand over a link, a bar over text…), as CSS names it. It's for whoever has the page's hover: this
+  // PC's windows on that tab show it while the hover is this PC's (or nobody's yet), the plain arrow otherwise; a member with it is
+  // told (hooks.cursor), and one who had it before gets the plain arrow back.
   const CURSORS = { pointer: 'default', hand: 'pointer', nodrop: 'no-drop', 'm-panning': 'all-scroll', custom: 'default' };
-  let lastCursor = '';
-  const hereCursor = () => (!hover.who || hover.here ? lastCursor || 'default' : 'default');
-  function cursor(type) {
-    const c = CURSORS[type] || (/^[a-z-]+$/.test(type) && !/panning/.test(type) ? type : 'default');
-    if (c === lastCursor) return;
-    lastCursor = c;
-    cursorOut();
+  const hereCursor = (h) => (!h.who || h.here ? h.cursor || 'default' : 'default');
+  function cursor(wc, type) {
+    const h = hoverOf(wc), c = CURSORS[type] || (/^[a-z-]+$/.test(type) && !/panning/.test(type) ? type : 'default');
+    if (c === h.cursor) return;
+    h.cursor = c;
+    cursorOut(wc);
   }
-  function cursorOut() {
-    const c = hereCursor();
-    for (const v of viewers) if (!v.isDestroyed()) v.send('cmd', { type: 'web-cursor', c });
-    if (hooks.cursor) hooks.cursor(hover.who && !hover.here ? hover.who : '', lastCursor || 'default');
+  function cursorOut(wc) {
+    const h = hoverOf(wc), t = tabs.find((x) => x.wc === wc);
+    if (t) for (const v of drawing(t)) v.send('cmd', { type: 'web-cursor', c: hereCursor(h) });
+    if (!hooks.cursor) return;
+    const who = h.who && !h.here ? h.who : '';
+    if (h.told && h.told !== who) hooks.cursor(h.told, 'default');
+    if (who) hooks.cursor(who, h.cursor || 'default');
+    h.told = who;
   }
+  // Someone left a page for another tab: its hover is free, and their pointer is the plain arrow until the new page says otherwise
+  function leftPage(t, v) {
+    if (!live(t)) return;
+    const h = hoverOf(t.wc);
+    if (h.who && h.who === v) { h.who = ''; h.held = false; }
+    if (h.told && h.told === v) { h.told = ''; if (hooks.cursor) hooks.cursor(v, 'default'); }
+  }
+  // The views, and each tab's stream (the hub's Surf stream: who is on which tab, and the name of each tab's picture)
+  const sids = () => Object.fromEntries(tabs.map((t) => [t.id, t.sid || '']));
 
-  return { home, suggest: (text) => (pages ? pages.suggest(text) : []), searchFor, host, attached, act, pick, show, hide, close, nav, shared, frame, source, input, info, blockChanged, forget, outside: goOutside, saved, restore, viewer, gpuChanged, resized, gainChanged,
-    menuNow: () => { const m = alive() && menus.get(cur().wc); return m ? m.items : null; } /* the right-click menu open in the tab in front (tests) */,
-    start, captureFrame, audioChanged, pageWc:() => (on && !out && alive() ? cur().wc : null) /* the tab in front: main.js contentTick pictures it */, hover: () => hover.who, running: () => on, stop: () => { close(); if (lan) lan.close(); } };
+  return { home, suggest: (text) => (pages ? pages.suggest(text) : []), searchFor, host, attached, act, pick, show, hide, close, shared,
+    nav: (d, v) => nav(d, usable(v)),
+    frame, source, input, info, blockChanged, forget, outside: goOutside, saved, restore, viewer, gpuChanged, resized, gainChanged,
+    pin, unview, gather, shows, rekey, sids, tabOf: (v) => { const t = cur(v); return t ? t.id : 0; },
+    menuNow: (v) => { const m = alive(v) && menus.get(cur(v).wc); return m ? m.items : null; } /* the right-click menu open in a view's tab (tests) */,
+    start, captureFrame, audioChanged, pageWc: (v) => (on && !out && alive(v) ? cur(v).wc : null) /* a view's tab: main.js contentTick pictures it */, hover: (v) => (alive(v) ? hoverOf(cur(v).wc).who : ''), running: () => on, stop: () => { close(); if (lan) lan.close(); } };
 };

@@ -47,6 +47,10 @@ const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); i
     const a = r.asleep || {};
     ok(String(a[0]) === 'sleep' && String(a[1]) === 'sleep,z1' && String(a[3]) === 'sleep,z1,z2,z3', `${pal}: asleep, the sleeping cat and its z's one at a time (${JSON.stringify(a)})`);
   }
+  const pt = R.petted || {};
+  ok(pt.joy && pt.joyShown && pt.eyesHidden && pt.say === 'heart' && pt.png && pt.sayW > 0 && !pt.panel, `a click pets a cat: happy eyes and a heart, and the panel stays put (${JSON.stringify(pt)})`);
+  ok(R.napping && R.napZ, `nobody about, the cats nap, with their z's (${R.napping} / ${R.napZ})`);
+  ok(R.woken, 'the mouse moving wakes them');
   ok(R.redrawnForPalette, 'a palette change draws them again');
   console.log(`\npictures in ${shots}`);
   if (!process.env.KEEP && !failed) fs.rmSync(dir, { recursive: true, force: true });

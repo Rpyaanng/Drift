@@ -19,6 +19,13 @@ plan while building it:
   frame while anything in it moves). The cats sleep while a Surf page makes sound (`S.web.audible`) or a friend's live Surf
   stream shows. `DRIFT_CATCOST=1` (main.js, a normal visible run) measures the GPU process with the cats off, awake, asleep,
   and awake with the chat's blurred boxes unblurred, to decide whether to do more (moving in bursts, fewer moving parts).
+- Later (2026-11-30), what they get up to (`catMotion`/`catIdle`/`catPet` in app.js), built the same way, so it adds
+  nothing drawn per frame: hops, tilts, stretches, tail flicks, strolls along the edge, turning to face the mouse / a newcomer /
+  the chat (a `scaleX` on `.catClip`), bobbing to the beat, happy eyes (`cl-joy`, one more baked layer) and emotes over the
+  head (heart, !, ?, ♪: canvas stickers baked once, `Cats.emote`). Petting is a click (it doesn't reach the panel); too many in
+  a row and it walks off. With no mouse or keys over a screen for 4 minutes its cats nap one by one (the asleep pictures,
+  nothing moving), so an unattended screen costs less than before. Every value is written only when it changes, one action
+  at a time, never restarted mid-way.
 
 The cats (Summon the cats) look the same and move the same, but each piece of a cat is drawn once into a small bitmap,
 and the animations only move and fade those bitmaps. Today every awake cat is drawn again from scratch on every frame, in

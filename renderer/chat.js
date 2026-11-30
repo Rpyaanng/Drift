@@ -1694,6 +1694,7 @@
     coList.append(row);
     while (coList.children.length > 8) coList.firstChild.remove();
     coFade(row, ms);
+    co.dispatchEvent(new CustomEvent('catperk', { detail: msg.text || '' }));       // the cats look over at it (app.js)
   }
   // The quick box written in while not watching anything of that hub's: the channel's last few messages show above it while
   // it's open, and for a while after sending (with what comes into that channel meanwhile), then fade like the rest.

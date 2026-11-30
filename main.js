@@ -1262,7 +1262,14 @@ function broadcast(channel, payload, includeAudio = true) {
   for (const v of visWins) if (!v.win.isDestroyed()) v.win.webContents.send(channel, payload);
   if (includeAudio && audioWin && !audioWin.isDestroyed()) audioWin.webContents.send(channel, payload);
 }
-function pushState() { broadcast('state', publicState()); p2p.sync(); syncLive(); sfxTick(); }
+// Each window gets its own monitor's view of your own Surf (its tab in front, its Back and Forward: web.js "views"); the rest is the same for all
+function pushState() {
+  surfAlsoTidy();
+  const s = publicState(), own = surfMode() === 'own' && visWins.length > 1;
+  for (const v of visWins) if (!v.win.isDestroyed()) v.win.webContents.send('state', own ? { ...s, web: surfView(v.key) } : s);
+  if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('state', s);
+  p2p.sync(); syncLive(); sfxTick();
+}
 // For what changes in flurries (Surf: a page starting to load, its title, icon and sound, stopping; a title a site animates):
 // the first change goes out at once, and any more within 30 ms after it go together in one, rather than the whole state
 // being built and sent to every window for each.
@@ -1513,8 +1520,11 @@ const web = createWeb({
   //   'sharpest' the pixels of the monitor with the most of them, so a 4K screen beside an ultrawide stays crisp
   //   'd<n>'     monitor n's layout (its size in its own units, at the Surf monitor's scale), e.g. a TV everyone watches; one that's
   //              off falls back to 'own'
-  pageSize: (key) => {
-    const fit = state.surfFit, live = visWins.filter((x) => !x.win.isDestroyed() && x.win.getContentSize().every((n) => n > 0));
+  // `keys`, with the page drawn offscreen: the monitors showing this one tab (each monitor can be on a tab of its own). The page is
+  // then fitted to those alone, stretched toward their shapes when there's more than one.
+  pageSize: (key, keys) => {
+    const fit = state.surfFit, live = visWins.filter((x) => !x.win.isDestroyed() && x.win.getContentSize().every((n) => n > 0) && (!keys || keys.includes(x.key)));
+    const surfMirror = keys ? keys.length > 1 : state.surfMirror;
     if (state.windowed) {       // one window, nothing to mirror to: the page is the window less Surf's bar across its top (style.css --wbRow), so it fills what's under the bar, no bars beside it
       const x = live[0];
       if (!x) return null;
@@ -1522,7 +1532,7 @@ const web = createWeb({
       return { w: Math.round(w * k), h: Math.round(Math.max(1, h - WIN_SURF_ROW) * k) };
     }
     const px = (x) => { const k = scaleOf(x), [w, h] = x.win.getContentSize(); return { w: Math.round(w * k), h: Math.round(h * k) }; };
-    if (state.surfMirror && (fit === 'widest' || fit === 'sharpest')) {
+    if (surfMirror && (fit === 'widest' || fit === 'sharpest')) {
       let best = null;
       for (const p of live.map(px)) if (!best || (fit === 'widest' ? p.w > best.w || (p.w === best.w && p.h > best.h) : p.w * p.h > best.w * best.h)) best = p;
       if (best) return best;
@@ -1530,13 +1540,13 @@ const web = createWeb({
     const own = live.find((x) => x.key === key);
     if (!own) return null;
     const k = scaleOf(own), [sw, sh] = own.win.getContentSize();
-    if (state.surfMirror && /^d\d+$/.test(fit)) {
+    if (surfMirror && /^d\d+$/.test(fit)) {
       const m = live.find((x) => x.key === fit);
       if (m) { const [mw, mh] = m.win.getContentSize(); return { w: Math.round(mw * k), h: Math.round(mh * k) }; }
     }
     let w = sw, h = sh;
-    if (state.surfMirror && fit !== 'exact') for (const x of visWins) {
-      if (x === own || x.win.isDestroyed()) continue;
+    if (surfMirror && fit !== 'exact') for (const x of visWins) {
+      if (x === own || x.win.isDestroyed() || (keys && !keys.includes(x.key))) continue;
       const [mw, mh] = x.win.getContentSize();
       if (!mw || !mh) continue;
       const a = mw / mh;       // (a wider monitor widens the page, a taller one makes it taller)
@@ -1592,10 +1602,19 @@ function hubBrowser() {
       say: (t) => { if (surfMode() === 'hub' && surfShown) say(t); ssNote(t); },       // to whoever is looking at it
       blockAds: () => state.share.adblock,
       ublockDir: () => path.join(app.getPath('userData'), 'ublock'),
-      // The members' own mixers set what they hear, so while the stream is captured the pages play at full level and are silent
-      // here; the host hears the capture instead, at their Surf level (ssEar). Otherwise the pages play here at that level.
-      gain: () => (ssEar ? 1 : mixGain().surf),
-      muted: () => ssEar || hubHear() === 0,       // (setAudioMuted doesn't silence the capture: spike S1)
+      me: () => (chat ? chat.myId() : ''),       // the host's own view (web.js "views"): everyone else's is their member id
+      // The members' own mixers set what they hear, so a tab being captured plays at full level and is silent here; the host hears
+      // the capture of their own tab instead, at their Surf level (renderer/surf-stream.js ear). Other tabs play here at that level.
+      gain: (tab) => (ssCaps.has(tab) ? 1 : mixGain().surf),
+      muted: (tab) => ssCaps.has(tab) || hubHear() === 0,       // (setAudioMuted doesn't silence the capture: spike S1)
+      closed: (moved, by, title) => {       // someone closed a tab people were on: they're on the one next to it now, and told who closed it
+        const name = chat && by === chat.myId() ? shareName() : hubName(by), t = String(title || 'a tab').slice(0, 60);       // (hubName calls the host "You")
+        for (const id of moved) {
+          if (id === by) continue;
+          const text = `${name} closed ${t}`;
+          if (chat && id === chat.myId()) { if (surfMode() === 'hub' && surfShown) say(text); } else toSs({ t: 'send', to: id, m: { t: 'note', text } });
+        }
+      },
       held: hubHeld,
       holdDir: () => path.join(app.getPath('userData'), 'hub-downloads'),
       allowLan: () => state.hubSurf.allowLan,
@@ -1625,14 +1644,22 @@ function hubStart() {
   return hw;
 }
 function hubShow(k) { const hw = hubStart(); if (hw) { surfShown = true; surfKey = k || surfKey; hw.show(surfKey); } }
-let hubChangeTimer = null;
+// What the hub says its Surf stream shows: the tab most people are on (the host too, while they look at it), "and 2 more" for the rest
+function hubTitle(i) {
+  const count = new Map();
+  for (const id of hubHere()) { const t = hubWeb.tabOf(id); count.set(t, (count.get(t) || 0) + 1); }
+  const top = [...count.entries()].sort((a, b) => b[1] - a[1])[0], t = (i.tabs || []).find((x) => x.id === (top ? top[0] : i.active));
+  const name = t ? t.title || 'New tab' : i.title || (/^drift:\/\/home\//i.test(i.url || '') ? 'New tab' : i.url) || 'New tab';
+  return count.size > 1 ? `${name} and ${count.size - 1} more` : name;
+}
+let hubChangeTimer = null, ssTabsSent = '';
 function hubChanged() {
   if (surfMode() === 'hub') pushState();
   if (hubChangeTimer) return;
   hubChangeTimer = setTimeout(() => {       // what the members see of it, and what the hub says it is, at most 5 times a second
     hubChangeTimer = null;
     const hw = hubWeb, i = hw && hw.info(), running = !!(hw && hw.running());
-    const title = running ? i.title || (/^drift:\/\/home\//i.test(i.url || '') ? 'New tab' : i.url) || 'New tab' : null;
+    const title = running ? hubTitle(i) : null;
     if (title !== hubTitleSent && chat) {
       hubTitleSent = title;
       chat.ssSet(running ? { on: true, title } : { on: false }).catch(() => {});
@@ -1640,9 +1667,19 @@ function hubChanged() {
     }
     if (running) ssState();
     ssWinSync();
-    if (ssWin && i && i.sid !== ssSid) { ssSid = i.sid; toSs({ t: 'recapture' }); }       // another tab came to the front, or a page came in
+    ssTabs();       // someone went to another tab, or a page came in: the stream window captures what each watcher is on
+    ptrFlush();       // (pointers show only to the people on the same tab)
     saveSoon();
   }, 200);
+}
+// The stream window's picture of who watches which tab, and the name of each tab's stream (a new one: capture it again). Sent when it changes.
+function ssTabs(force) {
+  if (!ssWin || !hubWeb) return;
+  const peers = {};
+  for (const id of ssWatchers()) peers[id] = hubWeb.tabOf(id);
+  const m = { t: 'tabs', peers, sids: hubWeb.sids(), me: hubWeb.tabOf(chat.myId()) }, k = JSON.stringify(m);
+  if (k === ssTabsSent && !force) return;
+  ssTabsSent = k; toSs(m);
 }
 // ---- held downloads (§6): only the host can say yes, on this PC's own screens ----
 const held = [];       // { d (from web.js), from (member id, or ''), until, timer }
@@ -1672,12 +1709,19 @@ function heldAnswer(id, yes) {
 // A hidden window, made while anyone watches and closed when nobody does. It captures the hub's browser (main.js answers its
 // getDisplayMedia with the browser's own frame), holds one connection per watcher, all fed by that one capture, and their data
 // channels. It never sees a key or the hub: chat.js signs what it sends and checks what arrives before it sees it.
-let ssWin = null, ssUp = false, ssQueue = [], ssSid = '', ssEar = false;       // ssEar: the stream window is capturing, and plays its sound here
+let ssWin = null, ssUp = false, ssQueue = [], ssWant = 0;       // ssWant: the tab the stream window's next capture is of (it says before each)
+const ssCaps = new Set();       // the hub's tabs being captured now: they play at full level and are silent here (the host hears their own tab's capture)
 // What the host hears of their hub's browser: their Surf level while they're in the hub, else nothing
 const hubHear = () => (surfMode() === 'hub' ? mixGain().surf : 0);
 function hubSound() {
   if (hubWeb) { hubWeb.gainChanged(); hubWeb.audioChanged(); }
   toSs({ t: 'hear', v: hubHear() });
+}
+function ssCapsSet(list) {
+  const now = new Set((Array.isArray(list) ? list : []).map((n) => +n).filter((n) => n > 0));
+  if (now.size === ssCaps.size && [...now].every((n) => ssCaps.has(n))) return;
+  ssCaps.clear(); for (const n of now) ssCaps.add(n);
+  hubSound();
 }
 const ssPeers = {};       // watcher -> connection state (tests read it)
 const ssWatchers = () => { const x = chat && chat.info().ss.host; return x ? x.watchers : []; };
@@ -1685,28 +1729,35 @@ function toSs(m) { if (!ssWin) return; if (ssUp && !ssWin.isDestroyed()) ssWin.w
 function ssWinSync() {
   const need = !!(hubWeb && hubWeb.running() && ssWatchers().length);
   if (need && !ssWin) {
-    ssUp = false; ssSid = hubWeb.info().sid;
+    ssUp = false; ssTabsSent = '';
     ssQueue = [{ t: 'start', policy: state.voice.direct ? 'all' : 'relay' }, { t: 'hear', v: hubHear() }];
     const w = ssWin = new BrowserWindow({ show: false, width: 240, height: 120, skipTaskbar: true, title: 'Drift Surf stream',
       webPreferences: { preload: path.join(__dirname, 'surf-stream-preload.js'), sandbox: true, contextIsolation: true, backgroundThrottling: false } });
-    w.on('closed', () => { if (ssWin === w) { ssWin = null; ssUp = false; ssQueue = []; for (const k of Object.keys(ssPeers)) delete ssPeers[k]; if (ssEar) { ssEar = false; hubSound(); } } });
+    w.on('closed', () => { if (ssWin === w) { ssWin = null; ssUp = false; ssQueue = []; for (const k of Object.keys(ssPeers)) delete ssPeers[k]; ssCapsSet([]); } });
     w.loadFile(path.join(__dirname, 'renderer', 'surf-stream.html')).catch(() => {});
+    ssTabs(true);
   } else if (!need && ssWin) ssWinClose();
 }
-function ssWinClose() { const w = ssWin; ssWin = null; ssUp = false; ssQueue = []; for (const k of Object.keys(ssPeers)) delete ssPeers[k]; if (w && !w.isDestroyed()) w.destroy(); if (ssEar) { ssEar = false; hubSound(); } }
-function ssState() {       // what the watchers' Surf bar shows
+function ssWinClose() { const w = ssWin; ssWin = null; ssUp = false; ssQueue = []; for (const k of Object.keys(ssPeers)) delete ssPeers[k]; if (w && !w.isDestroyed()) w.destroy(); ssCapsSet([]); }
+// What each watcher's Surf bar shows: the tabs once, the same for all, and each watcher's own tab in front with its Back and
+// Forward (the stream window puts them together for each, and sends only what's changed for them; `force`: send anyway)
+function ssState(force) {
   if (!hubWeb) return;
-  const i = hubWeb.info();
-  toSs({ t: 'send', m: { t: 'state', url: i.url, title: i.title, tabs: i.tabs, active: i.active, back: i.back, fwd: i.fwd } });
+  const ids = ssWatchers();
+  if (!ids.length) return;
+  const per = {};
+  for (const id of ids) { const i = hubWeb.info(id); per[id] = { url: i.url, title: i.title, active: i.active, back: i.back, fwd: i.fwd }; }
+  toSs({ t: 'state', common: { tabs: hubTabs(hubWeb.info().tabs) }, per, force: !!force });
 }
-// The pointer the hub's page asks for (a hand over a link, a bar over text) belongs to whoever has its hover (web.js takeHover):
-// it goes to that watcher alone, and the one who had it before gets the plain arrow back.
-let ssCur = { who: '', c: '' };
+// The hub's tabs as shown: each says who is on it, of the people whose place is shown (hubHere)
+function hubTabs(tabs) { const ok = hubHere(); return (tabs || []).map((t) => ({ ...t, here: (t.here || []).filter((id) => ok.has(id)) })); }
+// The pointer a hub's page asks for (a hand over a link, a bar over text) belongs to whoever has that page's hover (web.js
+// takeHover): it goes to that watcher alone, and web.js gives the one who had it before the plain arrow back.
+const ssCur = new Map();       // watcher -> the pointer last sent them
 function ssCursor(who, c) {
-  if (who === ssCur.who && c === ssCur.c) return;
-  if (ssCur.who && ssCur.who !== who) toSs({ t: 'send', to: ssCur.who, m: { t: 'cur', c: 'default' } });
-  if (who) toSs({ t: 'send', to: who, m: { t: 'cur', c } });
-  ssCur = { who, c };
+  if (!who || ssCur.get(who) === c) return;
+  ssCur.set(who, c);
+  toSs({ t: 'send', to: who, m: { t: 'cur', c } });
 }
 function ssNote(text) { if (text) toSs({ t: 'send', m: { t: 'note', text: String(text).slice(0, 200) } }); }
 // What a watcher sends over their data channel. The channel is end to end, so the hub can't check any of it: it's checked here.
@@ -1718,12 +1769,12 @@ function onSsData(from, m) {
   if (!r[m.t] || now - r[m.t].at >= 1000) r[m.t] = { at: now, n: 0 };
   ssRate.set(from, r);
   if (++r[m.t].n > SS_RATE[m.t]) { ssDropped++; return; }       // a flood is slowed: the rest of that second is dropped
-  if (m.t === 'in' && m.e && typeof m.e === 'object') hubWeb.input(m.e, false, from);
+  if (m.t === 'in' && m.e && typeof m.e === 'object') hubWeb.input(m.e, false, from, null, from);       // (each watcher is a view of their own: their own tab)
   else if (m.t === 'bar' && m.m && typeof m.m === 'object' && SURF.includes(m.m.do)) {
-    const res = hubWeb.act({ do: m.m.do, text: String(m.m.text || '').slice(0, 2000), id: +m.m.id || 0, n: +m.m.n || 0 });       // (only web addresses and the start page: web.js address())
+    const res = hubWeb.act({ do: m.m.do, text: String(m.m.text || '').slice(0, 2000), id: +m.m.id || 0, n: +m.m.n || 0 }, undefined, from);       // (only web addresses and the start page: web.js address())
     if (res.error) toSs({ t: 'send', to: from, m: { t: 'note', text: res.error } });
   } else if (m.t === 'ptr') ptrSet(from, hubName(from), m.x >= 0 ? { x: +m.x, y: +m.y } : null);
-  else if (m.t === 'hello') ssState();
+  else if (m.t === 'hello') ssState(true);
 }
 let ssDropped = 0;
 ipcMain.on('surf-stream', (e, type, d) => {
@@ -1735,20 +1786,27 @@ ipcMain.on('surf-stream', (e, type, d) => {
   else if (type === 'cert') chat.ssCert(String(d.peer || ''), String(d.alg || ''), String(d.fp || ''));       // a mismatch comes back as ss-verdict and closes it
   else if (type === 'data') onSsData(String(d.from || ''), d.m);
   else if (type === 'peer') { if (d.state) ssPeers[String(d.id)] = String(d.state); else delete ssPeers[String(d.id)]; }
-  else if (type === 'ear') { if (ssEar !== !!d.on) { ssEar = !!d.on; hubSound(); } }       // the capture started or stopped: the host's sound comes from it, or from the pages
+  else if (type === 'caps') ssCapsSet(d.tabs);       // the tabs being captured: they're silent here and play at full level (the host hears their own tab's capture)
+});
+// Before each capture, the stream window says which tab it's for (one at a time, so answers can't cross): the next getDisplayMedia is answered with that tab
+ipcMain.handle('surf-stream-want', (e, tab) => {
+  if (!ssWin || ssWin.isDestroyed() || e.sender !== ssWin.webContents) return false;
+  ssWant = +tab || 0;
+  return !!(hubWeb && hubWeb.captureFrame(ssWant));
 });
 // What chat.js says about the Surf stream (all of it already checked there).
 async function onSsEvent(hub, m) {
   switch (m.t) {
     case 'ss-wake': hubStart(); break;       // a member opened Surf: the hub's browser starts (decision §11.3)
     case 'ss-viewer': {       // a watcher's request checked out: the stream window makes them an offer, through the relay
-      ssWinSync();
+      if (hubWeb) hubWeb.pin(m.id);       // they start on the host's tab, and keep the one they're on from then on (web.js "views")
+      ssWinSync(); ssTabs(); ssState();
       const r = await chat.ssRelay();
       if (!r.error && (r.iceServers.length || state.voice.direct)) toSs({ t: 'viewer', id: m.id, iceServers: r.iceServers });
       else chatLog('surf stream: no relay for a watcher' + (r.error ? ': ' + r.error : ''));
       break;
     }
-    case 'ss-viewer-left': toSs({ t: 'left', id: m.id }); ptrSet(m.id, '', null); if (ssCur.who === m.id) ssCur = { who: '', c: '' }; setTimeout(ssWinSync, 0); break;
+    case 'ss-viewer-left': toSs({ t: 'left', id: m.id }); ptrSet(m.id, '', null); ssCur.delete(m.id); if (hubWeb) hubWeb.unview(m.id); setTimeout(ssWinSync, 0); break;
     // (hosting, these are for the stream window; watching another hub's, for the screen window that shows it)
     case 'ss-sdp':
       if (hub !== chat.hostedHub()) { if (ssW && m.from === ssW.host) toScreen({ type: 'ss-rtc', d: { type: 'offer', sdp: m.sdp.sdp, iceServers: ssW.ice, policy: ssW.policy } }); }
@@ -1795,6 +1853,7 @@ const cleanTabs = (t) => (Array.isArray(t) ? t : []).slice(0, 12).map((x) => {
   if (x.loading) r.loading = true;
   if (x.audible) r.audible = true;
   if (typeof x.icon === 'string' && x.icon.length <= 12000 && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(x.icon)) r.icon = x.icon;       // the site's icon as web.js makes it, and nothing else
+  r.here = (Array.isArray(x.here) ? x.here : []).slice(0, 12).map((id) => String(id).slice(0, 16)).filter((id) => /^[\w-]+$/.test(id));       // who is on it (member ids: the bar shows their faces)
   return r;
 });
 function onSsDc(m) {       // from the host, over the data channel (the screen window passes it on as it is)
@@ -1818,12 +1877,14 @@ function onSsDc(m) {       // from the host, over the data channel (the screen w
 }
 const ssCurSeen = new Set();       // (the pointers the host has sent: tests read it)
 let ssClickAt = 0;       // when we last clicked on another hub's Surf stream (a Copy from its host is taken only just after one)
-function surfView() {
+// The Surf tab as monitor `k` sees it (default: the Surf monitor). Each tab says where it's showing (`here`): the numbers of the
+// monitors on it in your own Surf, the people on it in a hub's (faces).
+function surfView(k) {
   const m = surfMode(), h = surfHub();
   const hubBits = h ? { hub: true, hubId: h.id, hubName: h.name || 'Hub', mine: m === 'hub' } : {};
   if (m === 'hub') {
-    const x = chat.info().ss.host, i = hubWeb ? hubWeb.info() : { open: false, has: false, tabs: [] };
-    return { ...i, open: surfShown && !!i.open, key: surfShown && i.open ? screenFor(surfKey) : '', has: true, ...hubBits, watchers: x ? x.watchers : [] };
+    const x = chat.info().ss.host, i = hubWeb ? hubWeb.info(chat.myId()) : { open: false, has: false, tabs: [] };
+    return { ...i, tabs: hubTabs(i.tabs), open: surfShown && !!i.open, key: surfShown && i.open ? screenFor(surfKey) : '', has: true, ...hubBits, watchers: x ? x.watchers : [] };
   }
   if (m === 'stream') {
     const st = (ssW && ssW.state) || { url: '', title: '', tabs: [], active: 0, back: false, fwd: false };
@@ -1831,8 +1892,21 @@ function surfView() {
     return { open: surfShown, has: true, stream: true, key: surfShown ? screenFor(surfKey) : '', parked: !surfShown && ssW ? screenFor(surfKey) : '', sid: ssW ? ssW.sid : '', live, ctrl: true, ...st, ...hubBits,
       watchers: h.surf ? h.surf.watchers : [], waiting: !!ssW && !live, note: (ssW && ssW.err) || '' };
   }
-  return web.info();
+  const i = web.info(k), shown = new Set(visWins.map((x) => x.key));
+  return { ...i, also: surfAlsoNow(), tabs: (i.tabs || []).map((t) => ({ ...t, here: (t.here || []).filter((x) => shown.has(x)).map((x) => +String(x).slice(1) + 1) })) };
 }
+// The other monitors your own Surf shows on, each on a tab of its own, with the page drawn offscreen (Surf chosen there: 'add').
+// Mirror shows it on all of them.
+const surfAlso = new Set();
+function surfAlsoNow() {
+  const i = web.info();
+  return i.open && i.gpu ? [...surfAlso].filter((k) => k !== i.key && visWins.some((x) => x.key === k)) : [];
+}
+// The browser closed (its last tab too), was put away or isn't drawn offscreen any more: the added monitors are forgotten, so
+// opening it again later doesn't bring them back. Checked as the state goes out (pushState), which every such change leads to.
+function surfAlsoTidy() { if (surfAlso.size) { const i = web.info(); if (!i.open || !i.gpu) surfAlso.clear(); } }
+// The people whose place on the hub's tabs is shown: the watchers, and the host while they look at it
+function hubHere() { const x = chat && chat.info().ss.host, s = new Set(x ? x.watchers : []); if (chat && surfShown && surfMode() === 'hub') s.add(chat.myId()); return s; }
 
 // Where everyone's mouse is over the Surf stream, as fractions of the page, so everyone can draw the others' pointers. The
 // host's Drift gathers them (the host's own too, while they look at it) and passes each watcher everyone's but their own.
@@ -1847,12 +1921,20 @@ function ptrSet(id, name, m) {
   if (!ok && !pointers.has(id)) return;
   if (ok) pointers.set(id, { id, name, x: +m.x, y: +m.y }); else pointers.delete(id);
   if (ptrTimer) return;
-  ptrTimer = setTimeout(() => {       // at most 25 times a second
-    ptrTimer = null;
-    const all = ptrClean([...pointers.values()]), me = chat ? chat.myId() : '', blocked = new Set(chat ? chat.info().blocked : []);
-    if (surfMode() === 'hub' && surfShown) ptrShow(screenFor(surfKey), all.filter((q) => q.id !== me && !blocked.has(q.id)));
-    toSs({ t: 'ptrs', list: all });       // (the stream window leaves out each watcher's own)
-  }, 40);
+  ptrTimer = setTimeout(ptrFlush, 40);       // at most 25 times a second
+}
+// Each person sees the pointers of the others on the same tab as them (web.js "views"), never their own
+function ptrFlush() {
+  clearTimeout(ptrTimer); ptrTimer = null;
+  if (!hubWeb) return;
+  const me = chat ? chat.myId() : '', blocked = new Set(chat ? chat.info().blocked : []), on = ptrsOn();
+  if (surfMode() === 'hub' && surfShown) ptrShow(screenFor(surfKey), on(me).filter((q) => !blocked.has(q.id)));
+  toSs({ t: 'ptrs', list: ptrClean([...pointers.values()]).map((q) => ({ ...q, tab: hubWeb.tabOf(q.id) })) });       // (the stream window gives each watcher the others' on their tab)
+}
+// (id) => the pointers person `id` sees: the others' on the same tab
+function ptrsOn() {
+  const all = ptrClean([...pointers.values()]), tab = (id) => (hubWeb ? hubWeb.tabOf(id) : 0);
+  return (id) => all.filter((q) => q.id !== id && tab(q.id) === tab(id));
 }
 setInterval(() => {       // the host's own mouse over the hub's browser: the page swallows it, so ask Windows where it is
   // (surfMode builds the whole hub picture (chat.info), so it's asked last, only while the hub's browser is up here)
@@ -3938,7 +4020,7 @@ function initFor(wc) {
     union: unionOf(act),
     displays: allDisplays().map((d) => ({ index: d.index, key: d.key, width: d.bounds.width, height: d.bounds.height, primary: d.primary })),
     cats: catAt,
-    state: publicState(),
+    state: v ? { ...publicState(), web: surfView(v.key) } : publicState(),
     tab: v ? tabOf[v.key] || startTab(v.key) : '', reopen: !!v && v.key === refocusKey,
     langs: subsLib.LANGS.map(([code, name]) => [code, name]),
     testMode: !!SHOT_DIR, freeze: !!process.env.DRIFT_FREEZE, fakeHdr: process.env.DRIFT_FAKE_HDR || '',     // dev: pretend this screen is ('1') or isn't ('0') showing HDR
@@ -3981,7 +4063,7 @@ function buildWindows() {
     if (d.windowed) winWatch(win);
     else { let t = null; win.on('resize', () => { clearTimeout(t); t = setTimeout(() => { if (!win.isDestroyed()) web.resized(); }, 250); }); }       // (going full screen, from the window mode too: a page drawn offscreen takes the new size, not the window's it had)
     web.host(win.webContents);
-    win.on('app-command', (_e, c) => { if (c === 'browser-backward') web.nav(-1); else if (c === 'browser-forward') web.nav(1); });       // the mouse's side buttons
+    win.on('app-command', (_e, c) => { if (c === 'browser-backward') web.nav(-1, d.key); else if (c === 'browser-forward') web.nav(1, d.key); });       // the mouse's side buttons (this monitor's tab)
     if (process.env.DRIFT_MUTE) win.webContents.setAudioMuted(true);      // dev: silent runs
     const entry = { win, key: d.key, index: d.index, bounds: d.bounds, hdr: undefined };
     visWins.push(entry);
@@ -4304,7 +4386,11 @@ function patch(p, soon = false) {
   applySideEffects(prev);
   if (JSON.stringify(prev.mixer) !== JSON.stringify(state.mixer)) { web.gainChanged(); hubSound(); toVoice({ t: 'master', v: mixGain().master }); }       // (a voice room not open yet takes it as it starts)
   if (prev.surfGpu !== state.surfGpu) web.gpuChanged();       // the browser goes up again the other way
-  else if (prev.surfMirror !== state.surfMirror || prev.surfFit !== state.surfFit) web.resized();       // the page's shape meets the other monitors' partway while mirroring, or takes the widest one's (pageSize)
+  else if (prev.surfMirror !== state.surfMirror || prev.surfFit !== state.surfFit) {
+    // Mirror is "Surf on every monitor": each monitor it adds starts on the Surf monitor's tab, and can go its own way from there (web.js "views")
+    if (!prev.surfMirror && state.surfMirror) web.gather();
+    web.resized();       // the page's shape meets the other monitors' partway while mirroring, or takes the widest one's (pageSize)
+  }
   const pv = prev.video, nv = state.video;
   if (pv.enc !== nv.enc) encFallback = false;
   // anything that changes what the converted stream looks like, or who needs it, starts a new one
@@ -4571,16 +4657,17 @@ ipcMain.on('cmd', async (e, c) => {
         if (mode !== 'own') { if (d !== 'suggest' && d !== 'find') say('That\'s in your own Surf, not on the hub\'s Surf stream.'); break; }
         if (d === 'suggest') { e.sender.send('cmd', { type: 'web-suggest', q: String(c.text || '').slice(0, 300), list: web.suggest(String(c.text || '').slice(0, 300)) }); break; }
         surfBack();
-        const r = web.act({ do: d, text: c.text, dir: c.dir, stop: !!c.stop, id: c.id, op: c.op }, web.info().open ? web.info().key : k);
+        const r = web.act({ do: d, text: c.text, dir: c.dir, stop: !!c.stop, id: c.id, op: c.op }, web.info().open ? web.info().key : k, k);
         if (r && r.error) say(r.error);
         break;
       }
-      if (mode === 'hub') {       // the hub's Surf stream, on this PC
+      if (mode === 'hub') {       // the hub's Surf stream, on this PC (the host is a view of their own: their own tab, web.js "views")
+        const me = chat.myId();
         if (d === 'hide' || d === 'quit') { surfShown = false; if (hubWeb) hubWeb.hide(); ptrClear(); }
         else if (d === 'show' || d === 'move' || d === 'new' && !(hubWeb && hubWeb.running())) hubShow(d === 'move' || !surfShown ? k : surfKey);       // (a first "new tab" just starts it, on its start page)
         else if (d === 'view') { if (k && hubWeb) hubWeb.viewer(e.sender, !!c.on); }       // this window starts or stops drawing it
-        else if (d === 'pick') { if (hubWeb) hubWeb.pick().then((r) => { if (r.error) say(r.error); }); }       // the element picker (web.js pick): the host's own, not in SURF
-        else if (SURF.includes(d)) { if (!surfShown) hubShow(k); const r = hubWeb ? hubWeb.act(c) : {}; if (r.error) say(r.error); }
+        else if (d === 'pick') { if (hubWeb) hubWeb.pick(me).then((r) => { if (r.error) say(r.error); }); }       // the element picker (web.js pick): the host's own, not in SURF
+        else if (SURF.includes(d)) { if (!surfShown) hubShow(k); const r = hubWeb ? hubWeb.act(c, undefined, me) : {}; if (r.error) say(r.error); }
         pushState();
         break;
       }
@@ -4597,15 +4684,24 @@ ipcMain.on('cmd', async (e, c) => {
         break;
       }
       if (d === 'show' || d === 'move' || SURF.includes(d)) surfBack();       // your own tabs, kept while you were online in a hub, come back first
-      const was = web.info().open;
+      const was = web.info().open, wi = web.info();
       if (d === 'attached') web.attached(e.sender, +c.tab, +c.wc);
-      else if (d === 'hide') web.hide();
+      // Surf chosen on another monitor, the page drawn offscreen: it shows there too, on the tab already showing, and can go its own way (web.js "views")
+      else if (d === 'add') { if (was && wi.gpu && k && k !== wi.key) { surfAlso.add(k); pushState(); } else web.show(k); }
+      else if (d === 'drop') { surfAlso.delete(k); pushState(); }       // Scenes or Media chosen on such a monitor
+      else if (d === 'hide') {
+        // put away on the Surf monitor while another still shows it (not Mirror, where it comes down everywhere): that one carries
+        // on as the Surf monitor, with nothing loaded again
+        const next = k === wi.key && state.mode !== 'mirror' ? surfAlsoNow()[0] : '';
+        if (next && web.rekey(next)) { surfAlso.delete(next); pushState(); }
+        else { surfAlso.clear(); web.hide(); }
+      }
       else if (d === 'show' || d === 'move') web.show(d === 'move' || !was ? k : '');       // show: bring it back where it was; move: onto the screen that asked
       else if (d === 'quit') web.close();
-      else if (d === 'outside') web.outside();       // open the page in the PC's own browser
-      else if (d === 'pick') web.pick().then((r) => { if (r.error) say(r.error); });       // uBlock Origin's element picker, in the tab in front (web.js pick)
-      else if (d === 'view') { if (k) web.viewer(e.sender, !!c.on); }       // this window starts or stops drawing the offscreen page
-      else if (SURF.includes(d)) { const r = web.act(c, was ? web.info().key : k); if (r.error) say(r.error); }       // (the bar on a monitor mirroring the page steers it where it is)
+      else if (d === 'outside') web.outside(k);       // open the page in the PC's own browser
+      else if (d === 'pick') web.pick(k).then((r) => { if (r.error) say(r.error); });       // uBlock Origin's element picker, in this monitor's tab (web.js pick)
+      else if (d === 'view') { if (k) web.viewer(e.sender, !!c.on, k); }       // this window starts or stops drawing its monitor's tab, offscreen
+      else if (SURF.includes(d)) { const r = web.act(c, was ? web.info().key : k, k); if (r.error) say(r.error); }       // (the bar on each monitor steers that monitor's own tab; drawn as <webview>s, they share the Surf monitor's)
       // Mirror: the browser put up (the Surf tab, or a link with no page open) shows on every monitor. Turning that off from the
       // bar's button still holds for the page that's up; it comes back on the next time Surf is picked.
       if (state.mode === 'mirror' && !state.surfMirror && !remote && (['show', 'move', 'new'].includes(d) || (SURF.includes(d) && !was))) patch({ surfMirror: true });
@@ -4673,7 +4769,10 @@ ipcMain.on('cmd', async (e, c) => {
       }
       if (surfMode() === 'stream') { if (c.e.k === 'down') ssClickAt = Date.now(); ssOut({ t: 'in', e: c.e }); }       // over another hub's Surf stream: to its host
       else if (surfMode() === 'hub') { if (hubWeb && visWins.some((x) => x.win.webContents === e.sender)) hubWeb.input(c.e, true, chat.myId(), e.sender); }       // over the hub's own, on this PC
-      else if (visWins.some((x) => x.win.webContents === e.sender && (x.key !== web.info().key ? state.surfMirror : web.info().gpu))) web.input(c.e, true);       // (the Surf monitor's own, when the page is drawn offscreen)
+      else {       // over our own page: the Surf monitor's when it's drawn offscreen, a mirror's, or another monitor's own tab
+        const wi = web.info(), x = visWins.find((y) => y.win.webContents === e.sender);
+        if (x && (x.key !== wi.key ? state.surfMirror || web.shows(x.key) : wi.gpu)) web.input(c.e, true, undefined, e.sender, x.key);
+      }
       break;
     case 'share-join': { mediaPrivate = ''; joinedCode = mediaTried = String(c.code || ''); const r = await p2p.join(c.code, shareName()); if (!r.ok) say(r.error); break; }
     case 'edit': if (['undo', 'redo', 'cut', 'copy', 'paste', 'delete', 'selectAll'].includes(c.op)) e.sender[c.op](); break;       // a right-click menu's Cut, Copy, Paste… on the window's focused box (renderer/menu.js)
@@ -4885,7 +4984,7 @@ else {
     session.defaultSession.setDisplayMediaRequestHandler((req, cb) => {
       const from = req.frame ? webContents.fromFrame(req.frame) : null;
       if (from && ssWin && !ssWin.isDestroyed() && from === ssWin.webContents) {       // the Surf stream's window: the hub's browser, and nothing else
-        const f = hubWeb && hubWeb.captureFrame();
+        const f = hubWeb && hubWeb.captureFrame(ssWant);       // (the tab it said it wants: surf-stream-want)
         cb(f ? { video: f, audio: f, enableLocalEcho: true } : {});       // (local echo: the host hears it when muted() lets them)
         return;
       }
@@ -5179,6 +5278,9 @@ async function runShots() {
       // (the moving pieces are set by app.js catMotion each frame: wait till this one has landed and is breathing, then read them.
       // Landing waits its turn, up to about 6.5 s with twelve cats, and a cat placed again starts over)
       for (let t = 0; t < 8000 && !c.style.transform; t += 100) await new Promise((ok) => setTimeout(ok, 100));
+      // at rest: not mid-stretch, napping or pleased (what they get up to is looked at after: 'petted', 'napping')
+      window.catTest.calm(true);
+      for (let t = 0; t < 2000 && (c.classList.contains('joy') || c.classList.contains('zz') || c.style.transform.includes('translate')); t += 50) await new Promise((ok) => setTimeout(ok, 50));
       for (const i of imgs) { const cs = getComputedStyle(i); layers[i.dataset.l] = { w: i.naturalWidth, h: i.naturalHeight, shown: cs.display !== 'none', anim: cs.animationName, tf: i.style.transform, op: i.style.opacity, moved: !!(c.catParts && [...c.catParts.eyes, ...c.catParts.tail, ...c.catParts.bang].includes(i)), origin: cs.transformOrigin, lit: alpha(i) }; }
       const root = getComputedStyle(document.documentElement), wcs = getComputedStyle(c), r = (e) => { return [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight]; };       // (untransformed: the cat may be mid-breath)
       const vars = Object.fromEntries(['--cat-pad', '--cat-iw', '--cat-ih', '--cat-tail-o', '--cat-eyes-o', '--cat-w'].map((n) => [n, root.getPropertyValue(n).trim()]));
@@ -5201,6 +5303,35 @@ async function runShots() {
     const save = (name, url) => fs.writeFileSync(path.join(SHOT_DIR, name), Buffer.from(url.split(',')[1], 'base64'));
     const r1 = await look(); save('cats-layers-aurora.png', r1.A); save('cats-reference-aurora.png', r1.B); save('cats-asleep-aurora.png', r1.S); delete r1.A; delete r1.B; delete r1.S;
     tl('aurora', r1);
+    // what they get up to (app.js catMotion): a pet makes one pleased, with a heart over its head, and doesn't bring the panel;
+    // nobody about, they nap (the sleeping picture, the z's), and wake when the mouse moves
+    tl('petted', await pageRun(wc, async () => {
+      const c = document.querySelector('.coCat.here'), e = c.querySelector('.catEmote');
+      c.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+      const t0 = performance.now();       // (set on the next frame Drift draws: a hidden window draws few)
+      while (performance.now() - t0 < 1200 && !(c.classList.contains('joy') && e.classList.contains('on'))) await new Promise((ok) => setTimeout(ok, 40));
+      const shown = (sel) => getComputedStyle(c.querySelector(sel)).display !== 'none';
+      return { joy: c.classList.contains('joy'), joyShown: shown('.cl-joy'), eyesHidden: !shown('.cl-eyes'), say: e.classList.contains('on') && e.dataset.e, png: e.src.startsWith('data:image/png'),
+        sayW: e.offsetWidth, panel: document.querySelector('#panel').classList.contains('show') };
+    }));
+    // the pictures to look at: the four emotes side by side and the cat pleased, enlarged
+    save('cats-moods.png', await pageRun(wc, async () => {
+      const c = document.querySelector('.coCat.here'), get = async (src) => { const i = new Image(); i.src = src; await i.decode(); return i; };
+      const ems = await Promise.all(['heart', 'bang', 'huh', 'note'].map((k) => get(window.Cats.emote(k))));
+      const lay = await Promise.all([...c.querySelectorAll('img.catAwake:not(.cl-eyes), img.cl-joy')].map((i) => get(i.src)));
+      const s = 4, W = lay[0].naturalWidth, k = document.createElement('canvas'); k.width = W * s + ems.length * 70; k.height = Math.max(lay[0].naturalHeight * s, 70);
+      const x = k.getContext('2d'); x.fillStyle = '#10121a'; x.fillRect(0, 0, k.width, k.height); x.imageSmoothingEnabled = false;
+      for (const i of lay) x.drawImage(i, 0, 0, W * s, i.naturalHeight * s);
+      ems.forEach((i, n) => x.drawImage(i, W * s + n * 70 + 5, 5, 60, 60));
+      return k.toDataURL();
+    }));
+    await pageRun(wc, () => window.catTest.idle());
+    tl('napping', await until(() => pageRun(wc, () => [...document.querySelectorAll('.coCat.here')].every((c) => c.classList.contains('zz') && getComputedStyle(c.querySelector('.cl-sleep')).display !== 'none'
+      && getComputedStyle(c.querySelector('.cl-body')).display === 'none')), 3000));
+    tl('napZ', await until(() => pageRun(wc, () => document.querySelector('#chatOverlay').dataset.z !== ''), 6000));
+    await pageRun(wc, () => dispatchEvent(new MouseEvent('mousemove', { clientX: 5, clientY: 5 })));
+    tl('woken', await until(() => pageRun(wc, () => [...document.querySelectorAll('.coCat.here')].every((c) => !c.classList.contains('zz'))), 4000));
+    await wait(2500);       // (each stretches as it wakes, eyes happily shut, before the look at it in the next palette)
     const src = () => pageRun(wc, () => document.querySelector('.coCat.here .cl-body').src);
     const before = await src();
     patch({ palette: 'mono' });
@@ -6094,10 +6225,30 @@ async function runShots() {
         const tabs0 = hubWeb.info().tabs.length;
         tl('a link that opens a window opens a tab instead (no window on my screen)', await until(() => hubWeb.info().tabs.length === tabs0 + 1, 20000) && BrowserWindow.getAllWindows().every((w) => !w.getParentWindow()));
         await step('popped');
-        tl('a file picker and page boxes don\'t open', await until(() => /^pick:no:NotAllowedError/.test(hubWeb.info().title), 20000));
+        const g = chat.info().ss.host.watchers[0], me = chat.myId();       // (the tab it opened is theirs: they're on it, I'm still on mine)
+        tl('a file picker and page boxes don\'t open', await until(() => /^pick:no:NotAllowedError/.test(hubWeb.info(g).title), 20000));
         await step('picked');
         await wait(3000);
         tl('another local address isn\'t reached', lanHits === 0);
+        {       // each person has a tab of their own (docs/plans/surf-tabs-per-person.md, web.js "views")
+          await step('own-tab');       // (the member has taken their tab back to the first page and clicked its link)
+          need('the member is on a tab of their own, I\'m still on mine', await until(() => hubWeb.tabOf(g) !== hubWeb.tabOf(me), 10000));
+          tl('...their click went to their tab alone', await until(() => hubWeb.info(g).title === 'page two', 10000) && hubWeb.info(me).title === 'pop');
+          tl('...my bar shows my own tab, and marks theirs with them', surfView().title === 'pop' && surfView().tabs.some((t) => t.id === hubWeb.tabOf(g) && (t.here || []).includes(g)));
+          const stream = () => pageJs(ssWin.webContents, 'window.surfStreamTest()').catch(() => null);
+          tl('...their stream is a capture of their tab', await until(async () => { const s = await stream(); return !!s && !!s.peers[g] && s.peers[g].tab === hubWeb.tabOf(g); }, 15000)
+            && (await hubWeb.captureFrame(hubWeb.tabOf(g)).executeJavaScript('document.title')) === 'page two');
+          tl('...the only tab captured is theirs (mine plays here as it is)', await until(() => ssCaps.has(hubWeb.tabOf(g)) && !ssCaps.has(hubWeb.tabOf(me)), 5000));
+          tl('their pointer isn\'t shown to me while we\'re on different tabs', await until(() => pointers.has(g), 10000) && !ptrsOn()(me).some((q) => q.id === g));
+          hubWeb.act({ do: 'tab', id: hubWeb.tabOf(g) }, undefined, me);       // I go to their tab
+          tl('...but is once I go to theirs', await until(() => hubWeb.tabOf(me) === hubWeb.tabOf(g) && ptrsOn()(me).some((q) => q.id === g), 5000));
+          ptrSet(me, shareName(), { x: 0.3, y: 0.3 });       // my own pointer, as the real one is read from Windows (they check it reaches them)
+          const shut = hubWeb.tabOf(g), n0 = hubWeb.info().tabs.length;
+          hubWeb.act({ do: 'close', id: shut }, undefined, me);       // ...and close it
+          tl('closing the tab we\'re on moves us both to the one beside it', hubWeb.info().tabs.length === n0 - 1 && hubWeb.tabOf(g) !== shut && hubWeb.tabOf(g) === hubWeb.tabOf(me));
+          tl('...and their stream follows them there', await until(async () => { const s = await stream(); return !!s && !!s.peers[g] && s.peers[g].tab === hubWeb.tabOf(g); }, 15000));
+          await step('closed');
+        }
         // the media stream at the same time: a video on it, while the Surf stream carries on
         if (process.env.DRIFT_TESTSS_CLIP) {
           state.video.folders = [path.dirname(process.env.DRIFT_TESTSS_CLIP)];
@@ -6112,7 +6263,7 @@ async function runShots() {
         tl('...and the hub\'s browser still runs for everyone else', hubWeb.running() && Object.values(ssPeers).includes('connected'));
         await step('away');
         chat.reconnect(chat.hostedHub());
-        tl('connecting again: the hub\'s browser is back where it was', await until(() => surfMode() === 'hub' && surfView().open && /^typed:hi|page two|pick/.test(hubWeb.info().title || ''), 20000));
+        tl('connecting again: the hub\'s browser is back where it was', await until(() => surfMode() === 'hub' && surfView().open && /^typed:hi|page two|pick|pop/.test(hubWeb.info().title || ''), 20000));
         tl('...and my own is put away again', !web.info().has && !!surfKept);
         await step('back');
         srv.close(); lan.close();
@@ -6175,6 +6326,19 @@ async function runShots() {
         await step('picked');
         surf('go', { text: lanUrl });
         await wait(2000);
+        {       // a tab of my own (docs/plans/surf-tabs-per-person.md): since the window that opened as a tab, I'm on that tab, the host on theirs
+          surf('go', { text: base + '/' });
+          need('my tab goes to the first page', await until(() => surfView().title === 'Test one', 20000));
+          await wait(1000);
+          click(0.25, 0.25);
+          tl('clicking its link: my bar follows', await until(() => surfView().title === 'page two', 20000));
+          tl('...and marks the host on a tab of their own', surfView().tabs.some((t) => t.id !== surfView().active && (t.here || []).length > 0));
+          for (let i = 0; i < 5; i++) ipcMain.emit('cmd', { sender: wc }, { type: 'web-ptr', x: 0.5, y: 0.5 + i / 100 });
+          await step('own-tab');
+          await step('closed');
+          tl('the host closed my tab: I\'m on the one beside it, and told who closed it', await until(() => /Hosty closed/.test(lastToast) && surfView().title !== 'page two', 15000));
+          tl('...and on the same tab as them, I see their pointer', await until(() => pageRun(wc, () => [...document.querySelectorAll('#ptrs .ptr')].some((e) => /Hosty/.test(e.textContent))), 10000));
+        }
         if (process.env.DRIFT_TESTSS_CLIP) tl('the media stream\'s video reaches me too', await until(() => p2p.connected(), 40000));
         await step('media');
         tl('the host disconnected: the stream carries on', (await wait(3000), (await t()).state === 'connected'));
@@ -7812,8 +7976,8 @@ async function runShots() {
       log.push(`surf monitor: dropdown list shown=${open} page=${await pageSays()} pointer over the link=${(await see(sw)).cursor}`);
       log.push('clicks the page saw: ' + await pageJs(page(), 'hits.join(" ")'));
     }
-    ipcMain.emit('cmd', { sender: mw }, { type: 'surf', do: 'new' }); await wait(4000);       // a new tab, from the mirror's bar: it opens where the browser is, and the mirror follows it
-    log.push('new tab from the mirror: browser on ' + web.info().key + ', tabs=' + web.info().tabs.length + ' ' + JSON.stringify(await see(mw)));
+    ipcMain.emit('cmd', { sender: mw }, { type: 'surf', do: 'new' }); await wait(4000);       // a new tab, from the mirror's bar: it opens where the browser is; drawn offscreen, in front on the mirror alone (web.js "views"), else on both
+    log.push('new tab from the mirror: browser on ' + web.info().key + ', tabs=' + web.info().tabs.length + ` front: surf monitor ${web.info(visWins[0].key).title} / mirror ${web.info(visWins[1].key).title} ` + JSON.stringify(await see(mw)));
     { const f = web.frame(sw), pg = f && webContents.fromFrame(f); log.push('new tab (made while mirroring) size: ' + (pg ? await pageJs(pg, 'innerWidth + "x" + innerHeight') : 'no page')); }
     patch({ surfMirror: false }); await wait(1500);
     log.push('mirror stopped: ' + JSON.stringify(await see(mw)) + ' surf monitor: ' + JSON.stringify(await see(sw)));
@@ -7825,6 +7989,77 @@ async function runShots() {
     if (gpuRun) { patch({ surfGpu: false }); await wait(3000); log.push('setting off again: info.gpu=' + web.info().gpu + ' surf monitor: ' + JSON.stringify(await see(sw))); }
     srv.close(); web.close(); await wait(800);
     } catch (e) { log.push('mirror test failed: ' + (e && e.stack || e)); web.close(); }
+  }
+  if (process.env.DRIFT_TESTVIEWS && visWins.length > 1) {       // your own Surf with a tab of its own on each monitor, drawn offscreen (docs/plans/surf-tabs-per-person.md): scripts/test-surf-views.js, with DRIFT_FAKE_DISPLAYS=2
+    const tl = (k, v) => { log.push(`views ${k}: ${v}`); console.log(`[test] views ${k}: ${v}`); return v; };       // (also printed: a crash leaves no log.txt)
+    const need = (k, v) => { if (!tl(k, v)) throw new Error('stopped early: ' + k); };       // what everything after it depends on
+    const until = async (f, ms = 15000) => { for (let t = 0; t < ms; t += 200) { if (await f()) return true; await wait(200); } return !!(await f()); };
+    let srv = null;
+    try {
+      patch({ surfGpu: true, mode: 'span', surfMirror: false }); await wait(300);
+      // two pages, each always drawing something (a still page paints once and stops, which would say nothing about who draws)
+      const PAGE = (name, bg) => `<!DOCTYPE html><title>page ${name}</title><body style="margin:0;height:100vh;background:${bg}" onclick="if (event.target === document.body) window.clicks = (window.clicks || 0) + 1">
+        <input id="i" style="position:absolute;left:20px;top:20px;width:300px;height:30px"><canvas id="c" width="40" height="40" style="position:absolute;right:0;top:0"></canvas>
+        <script>const g = c.getContext('2d'); let n = 0; (function f() { g.fillStyle = 'hsl(' + (n++ % 360) + ' 80% 50%)'; g.fillRect(0, 0, 40, 40); requestAnimationFrame(f); })();</script></body>`;
+      srv = http.createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'text/html' }); r.end(q.url === '/b' ? PAGE('B', '#22cc22') : PAGE('A', '#dd2222')); });
+      await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+      const base = `http://127.0.0.1:${srv.address().port}`, [w0, w1] = visWins, k0 = w0.key, k1 = w1.key;
+      const from = (w, c) => ipcMain.emit('cmd', { sender: w.win.webContents }, c);       // as that monitor's window does
+      const input = (w, e) => from(w, { type: 'web-input', e });
+      const click = (w, x, y) => { input(w, { k: 'down', x, y, b: 0, n: 1 }); input(w, { k: 'up', x, y, b: 0, n: 1 }); };
+      const pageOf = (u) => webContents.getAllWebContents().find((x) => !x.isDestroyed() && x.getURL() === u);
+      const ask = (p, f) => (p && !p.isDestroyed() ? pageRun(p, f) : Promise.resolve(null));
+      web.act({ do: 'go', text: base + '/a' }, k0, k0);
+      need('the page is up on monitor 1, drawn offscreen', await until(() => web.info(k0).title === 'page A' && web.info().gpu, 20000));
+      from(w1, { type: 'surf', do: 'add' });       // Surf chosen on monitor 2
+      need('Surf chosen on monitor 2 shows it there too, on the same tab', await until(() => web.shows(k1) && web.tabOf(k1) === web.tabOf(k0), 10000));
+      from(w1, { type: 'surf', do: 'new' }); from(w1, { type: 'surf', do: 'go', text: base + '/b' });
+      need('monitor 2 opens another tab, monitor 1 stays on its own', await until(() => web.info(k1).title === 'page B' && web.info(k0).title === 'page A', 15000));
+      const pA = pageOf(base + '/a'), pB = pageOf(base + '/b'), idA = web.tabOf(k0), idB = web.tabOf(k1);
+      need('both pages found', !!pA && !!pB);
+      const bar = (w) => pageRun(w.win.webContents, () => { const a = document.querySelector('#sbTabs .sbTab.active'); return a ? a.title : ''; });
+      const marks = (w) => pageRun(w.win.webContents, () => [...document.querySelectorAll('#sbTabs .sbHere')].map((e) => e.textContent).join(' '));
+      tl('each monitor\'s bar shows its own tab', await until(async () => (await bar(w0)) === 'page A' && (await bar(w1)) === 'page B', 5000));
+      tl('...and each tab says which monitor it\'s on', await until(async () => (await marks(w0)) === '1 2', 5000));
+      // what each window draws: the middle of its canvas, red for page A, green for page B
+      const px = (w) => pageRun(w.win.webContents, () => {
+        const v = document.querySelector('#webGpu'); if (!v || !v.width) return null;
+        const c = document.createElement('canvas'); c.width = c.height = 1; const g = c.getContext('2d');
+        g.drawImage(v, v.width / 2, v.height / 2, 1, 1, 0, 0, 1, 1); return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      });
+      const red = (p) => !!p && p[0] > 150 && p[1] < 100, green = (p) => !!p && p[1] > 150 && p[0] < 100;
+      tl('each window draws its own tab', await until(async () => red(await px(w0)) && green(await px(w1)), 8000));
+      click(w1, 0.5, 0.6);
+      tl('a click on monitor 2 reaches its tab alone', await until(async () => (await ask(pB, () => window.clicks || 0)) === 1, 5000) && (await ask(pA, () => window.clicks || 0)) === 0);
+      {       // both monitors typing at once, each into its own page
+        const [aw, ah] = await ask(pA, () => [innerWidth, innerHeight]), [bw, bh] = await ask(pB, () => [innerWidth, innerHeight]);
+        click(w0, 100 / aw, 35 / ah); click(w1, 100 / bw, 35 / bh); await wait(300);
+        const key = (w, k, d) => input(w, { k: 'key', d, key: k, m: [] });
+        for (const ch of 'abc') { key(w0, ch, true); key(w1, ch.toUpperCase(), true); key(w0, ch, false); key(w1, ch.toUpperCase(), false); }
+        const typed = (p) => ask(p, () => document.querySelector('#i').value);
+        tl('typing on both monitors at once: each page gets its own keys', await until(async () => (await typed(pA)) === 'abc' && (await typed(pB)) === 'ABC', 5000));
+      }
+      // the work is done once per tab: each page's frames counted (not pictures: test windows are hidden)
+      const n = new Map([[pA, 0], [pB, 0]]);
+      for (const p of [pA, pB]) p.on('paint', () => n.set(p, n.get(p) + 1));
+      const paints = async () => { n.set(pA, 0); n.set(pB, 0); await wait(1500); return [n.get(pA), n.get(pB)]; };
+      const two = await paints();
+      tl(`two tabs on screen: both draw (${two})`, two[0] > 5 && two[1] > 5);
+      from(w1, { type: 'surf', do: 'tab', id: idA });
+      need('monitor 2 goes to monitor 1\'s tab', await until(() => web.tabOf(k1) === idA, 5000));
+      await wait(300);
+      const one = await paints();
+      tl(`both on one tab: only that page draws (${one})`, one[0] > 5 && one[1] === 0);
+      tl('...and both windows draw it', await until(async () => red(await px(w0)) && red(await px(w1)), 5000));
+      from(w1, { type: 'surf', do: 'tab', id: idB });
+      need('monitor 2 back on its tab', await until(() => web.tabOf(k1) === idB, 5000));
+      from(w0, { type: 'surf', do: 'close', id: idB });       // monitor 1 closes the tab monitor 2 is on
+      tl('closing a tab moves the monitor on it to the one beside it', await until(() => web.info().tabs.length === 1 && web.tabOf(k1) === idA, 5000));
+      from(w0, { type: 'surf', do: 'hide' });       // Scenes picked on monitor 1
+      tl('put away on monitor 1, Surf carries on on monitor 2 without loading again', await until(() => web.info().open && web.info().key === k1, 5000) && pageOf(base + '/a') === pA && !pA.isDestroyed());
+    } catch (e) { tl('failed: ' + (e && e.stack || e), false); }
+    if (srv) srv.close();
+    web.close(); await wait(800);
   }
   if (process.env.DRIFT_TESTREFOCUS && visWins.length > 1) {       // turning a monitor off and on: each screen keeps its tab, Surf included
     const tabs = () => Promise.all(visWins.map(async (v) => `${v.key}=${await pageJs(v.win.webContents, "document.querySelector('.tabs button.active').dataset.tab + (document.querySelectorAll('webview.web').length ? '+browser' : '')")}`));

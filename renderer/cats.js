@@ -20,6 +20,10 @@
   // the layers, back to front. Awake, the glows sit behind everything (as the drop-shadow did), each moving with its piece
   const AWAKE = ['haloBang', 'haloTail', 'haloBody', 'bang', 'tail', 'body', 'eyes'];
   const ASLEEP = ['sleep', 'z1', 'z2', 'z3'];
+  // happy eyes (^ ^), shown in place of the open ones while a cat is pleased (petted, greeted, stretching: app.js catMotion)
+  const MOOD = ['joy'];
+  // what a cat "says" in a little picture above its head, drawn once like the rest (catEmote in app.js): EMOTE_W of the cat's width
+  const EMOTES = ['heart', 'bang', 'huh', 'note'], EMOTE_W = .62;
   const POLL = 250, GAP = 1500;       // how often to look for a change, and the least time between two drawings (a cycling palette changes all the time)
 
   let tpl = null, pivots = null, drawnKey = '', lastDraw = 0, busy = false;
@@ -50,11 +54,14 @@
   const PIECES = {
     bang: (s) => keepOnly(s, '.catBang'),
     tail: (s) => keepOnly(s, '.catTail'),
-    body: (s) => drop(s, '.catBang, .catTail, .catEyes, .catShut, .catZ'),
+    body: (s) => drop(s, '.catBang, .catTail, .catEyes, .catShut, .catJoy, .catZ'),
     eyes: (s) => keepOnly(s, '.catEyes'),
-    // asleep it's a ghost: its fur faded right down as one piece (so no overlaps show through), the face clearer, eyes shut
-    // (the face drawn light, as the ink mouth would be lost on a video)
-    sleep: (s) => set(set(set(drop(s, '.catBang, .catEyes, .catZ'), '.catFur', { opacity: .22 }), '.catFace', { opacity: .6 }), '.catShut, .catMouth', { stroke: '#b8c2b8' }),
+    joy: (s) => keepOnly(s, '.catJoy'),
+    // asleep it's a bright ghost: its colours lighter (style.css .catPaint.asleep), its fur faded right down as one piece (so
+    // no overlaps show through), eyes shut. The face stays solid, light and glowing, a little bolder: dark lines over fur that
+    // faint vanished into the scene
+    sleep: (s) => set(set(set(drop(s, '.catBang, .catEyes, .catJoy, .catZ'), '.catFur', { opacity: .15 }), '.catFace', { opacity: 1 }),
+      '.catShut, .catMouth', { stroke: 'var(--cat-rim)', 'stroke-width': 34 }),
     z: (n, z) => (s) => set(keepOnly(s, `.catZ > path:nth-child(${n})`), '.catZ', { stroke: z }),
   };
 
@@ -85,6 +92,29 @@
     shadowOnly(out, lit, col.glow2, r2); shadowOnly(out, c, col.glow1, r1);
     return out;
   }
+  // the emotes: a flat sticker each, in Drift's ink outline, with a soft glow. s: its size in CSS px, k: device px per CSS px
+  function emote(kind, s, k, col) {
+    const n = Math.ceil(s * k), c = canvas(n, n), x = c.getContext('2d'), u = n / 100;       // drawn on a 100 × 100 grid
+    x.scale(u, u); x.lineJoin = 'round'; x.lineCap = 'round';
+    x.shadowColor = col.glow2; x.shadowBlur = 3 * k;       // (a shadow's blur ignores the scale)
+    const ink = '#1a1230', inked = (fill, w = 9) => { x.lineWidth = w; x.strokeStyle = ink; x.stroke(); x.shadowColor = 'transparent'; x.fillStyle = fill; x.fill(); };
+    if (kind === 'heart') {
+      x.beginPath(); x.moveTo(50, 86);
+      x.bezierCurveTo(18, 64, 8, 46, 12, 32); x.bezierCurveTo(16, 14, 42, 10, 50, 30);
+      x.bezierCurveTo(58, 10, 84, 14, 88, 32); x.bezierCurveTo(92, 46, 82, 64, 50, 86); x.closePath();
+      inked('#ff8fb8');
+      x.beginPath(); x.ellipse(30, 32, 7, 4, -0.6, 0, 7); x.fillStyle = 'rgba(255,255,255,.7)'; x.fill();
+    } else if (kind === 'note') {
+      x.beginPath(); x.ellipse(34, 74, 15, 11, -0.4, 0, 7); x.moveTo(47, 70); x.lineTo(47, 16); x.lineTo(80, 26); x.lineTo(80, 40); x.lineTo(47, 30);
+      x.lineWidth = 22; x.strokeStyle = ink; x.stroke(); x.shadowColor = 'transparent';
+      x.lineWidth = 8; x.strokeStyle = col.z; x.stroke(); x.fillStyle = col.z; x.beginPath(); x.ellipse(34, 74, 15, 11, -0.4, 0, 7); x.fill();
+    } else {       // "!" or "?": a fat letter in the z's colour
+      x.font = '900 88px "Segoe UI", system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+      const t = kind === 'bang' ? '!' : '?';
+      x.lineWidth = 14; x.strokeStyle = ink; x.strokeText(t, 50, 54); x.shadowColor = 'transparent'; x.fillStyle = col.z; x.fillText(t, 50, 54);
+    }
+    return c.toDataURL('image/png');
+  }
   const finish = (c, g) => { const o = canvas(g.cw, g.ch); o.getContext('2d').drawImage(c, 0, 0); return o.toDataURL('image/png'); };       // cut at the paw line
 
   // the size and colours to draw at now
@@ -110,6 +140,9 @@
         out[p] = finish(c, g); out['halo' + p[0].toUpperCase() + p.slice(1)] = finish(halo(c, a, GLOW.awake, k), g);
       }
       out.eyes = finish(await render(PIECES.eyes, g, a), g);
+      out.joy = finish(await render(PIECES.joy, g, a), g);
+      const ew = Math.round(probes.awake.getBoundingClientRect().width * EMOTE_W) || 12;
+      for (const e of EMOTES) out['emote-' + e] = emote(e, ew, k / HEAD, a);
       // asleep nothing moves, so the glow is baked into each picture
       const still = async (piece) => { const c = await render(piece, g, z), o = halo(c, z, GLOW.asleep, k); o.getContext('2d').drawImage(c, 0, 0); return finish(o, g); };
       out.sleep = await still(PIECES.sleep);
@@ -117,9 +150,10 @@
       Object.assign(urls, out);
       // where the images sit, and the pivots, in CSS px of the image (the tail and eyes turn about the same points as before)
       const st = document.documentElement.style, at = (x, y) => `${((x - g.x0) / u).toFixed(2)}px ${((y - g.y0) / u).toFixed(2)}px`;
-      st.setProperty('--cat-pad', PAD + 'px'); st.setProperty('--cat-iw', (cw / k).toFixed(2) + 'px'); st.setProperty('--cat-ih', (ch / k).toFixed(2) + 'px');
+      st.setProperty('--cat-pad', PAD + 'px'); st.setProperty('--cat-iw', (cw / k).toFixed(2) + 'px'); st.setProperty('--cat-ih', (ch / k).toFixed(2) + 'px'); st.setProperty('--cat-ew', ew + 'px');
       st.setProperty('--cat-tail-o', at(...pivots.tail)); st.setProperty('--cat-eyes-o', at(...pivots.eyes));
       document.querySelectorAll('.coCat img[data-l]').forEach((i) => { i.src = urls[i.dataset.l]; });
+      document.querySelectorAll('.coCat img.catEmote[data-e]').forEach((i) => { i.src = urls['emote-' + i.dataset.e]; });
       drawnKey = key; lastDraw = performance.now();
     } catch (e) { console.warn('cats: drawing failed', e); lastDraw = performance.now(); }
     busy = false;
@@ -151,18 +185,24 @@
     make() {
       const c = document.createElement('div'), clip = document.createElement('div');
       c.className = 'coCat'; clip.className = 'catClip'; c.append(clip);
-      for (const l of [...AWAKE, ...ASLEEP]) {
+      for (const l of [...AWAKE, ...MOOD, ...ASLEEP]) {
         const i = document.createElement('img');
-        i.alt = ''; i.draggable = false; i.dataset.l = l; i.className = `cl-${l} ${AWAKE.includes(l) ? 'catAwake' : 'catAsleep'}`;
+        i.alt = ''; i.draggable = false; i.dataset.l = l; i.className = `cl-${l} ${AWAKE.includes(l) ? 'catAwake' : MOOD.includes(l) ? 'catMood' : 'catAsleep'}`;
         if (urls[l]) i.src = urls[l];
         clip.append(i);
       }
+      // the emote above its head, outside the clip (and not turned with the cat when it faces the other way)
+      const e = document.createElement('img');
+      e.alt = ''; e.draggable = false; e.className = 'catEmote';
+      c.append(e);
       return c;
     },
+    // the emote picture for one kind ('heart', 'bang', 'huh', 'note'); app.js sets data-e and src together
+    emote: (kind) => urls['emote-' + kind] || '',
     // for the test (DRIFT_TESTCATS): the whole cat awake at rest drawn as one piece, its glow by CSS's own drop-shadow, the way
     // it was shown before, to hold the stacked layers up against
     async reference() {
-      const { k, g, cols: { awake: a } } = geometry(), c = await render((s) => drop(s, '.catShut, .catZ'), g, a);
+      const { k, g, cols: { awake: a } } = geometry(), c = await render((s) => drop(s, '.catShut, .catJoy, .catZ'), g, a);
       const o = canvas(g.cw, g.chFull), x = o.getContext('2d');
       x.filter = `drop-shadow(0 0 ${GLOW.awake[0] * k}px ${a.glow1}) drop-shadow(0 0 ${GLOW.awake[1] * k}px ${a.glow2})`; x.drawImage(c, 0, 0);
       return finish(o, g);

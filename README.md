@@ -240,7 +240,10 @@ bar (tabs, back, forward, reload, address). Move it to the **bottom edge**, or p
   lays over its video, and it's hidden on that site from then on.
 - **Netflix, Disney+ and other protected video** play (Widevine), at the 720p these services give Chromium browsers.
 - **Show it on every monitor**: the two-screens button in the tab bar, or **Mirror** in Settings, mirrors the page to
-  your other monitors. You can click and type in it from any of them.
+  your other monitors. You can click and type in it from any of them. With **Draw pages on the graphics card** on, each
+  monitor can then pick **a tab of its own** (YouTube on one, a recipe on the other); choosing Surf on another monitor adds it
+  there too, on the same tab. Each tab in the bar shows the numbers of the monitors it's on, and a tab on two monitors is
+  only drawn once.
 - Choosing Scenes or Media puts the browser away **without closing it**: come back and your tabs are exactly as you left
   them, still playing. Close Drift with Surf open and your tabs come back next time, paused.
 - Sign-ins made in Surf are kept apart from your normal browser.
@@ -273,7 +276,8 @@ company or account in between. In a hub you can:
 - **Watch and listen together.** Pick a video or a song while you're in a hub and Drift asks whether to play it just
   for you or share it with the hub. Shared, it plays on everyone's PC in step, streamed straight from yours.
 - **Browse together.** Online in a hub, the Surf tab becomes the hub's **Surf stream**: one browser everyone shares.
-  Anyone can click, scroll and type, and everyone sees each other's pointers.
+  Anyone can click, scroll and type, and everyone on the same tab sees each other's pointers. Each person has their own
+  tab in front, so two friends can read different pages at once.
 - **Share a screen.** The **Share** tab shows a monitor or a single app to the hub, with or without sound. Friends'
   broadcasts appear there as a grid. Click one to watch it full screen.
 
@@ -396,6 +400,11 @@ your PC, not the internet.
   history or sign-ins. It runs alongside the media stream, so one person's video can play while someone else scrolls a
   page.
 - Nobody owns it and there's no vote: anyone online can open pages, click, scroll, type and open or close tabs.
+- **A tab of your own.** The tabs are the same for everyone, but clicking one (or `Ctrl+Tab`, `Ctrl+T`, a link that opens a
+  new tab) changes only yours. Each tab in the bar shows the faces of the people on it; click a face in the hub bar to go
+  to their tab. You see and hear your own tab, and pointers only from people on it. Closing a tab moves everyone on it to
+  the tab beside it, with a note saying who closed it. The host's PC captures each tab someone is on once, however many
+  people watch it.
 - Everyone else gets a live picture of it with sound: 1080p at 30 frames a second, up to about 8 Mbit/s of the host's
   upload per viewer, for up to seven viewers. It's relayed through the hub unless *Connect directly* is on, and it's
   end-to-end encrypted, like voice. Its sound keeps playing at the mixer's Surf level while you're on another tab.
@@ -452,7 +461,8 @@ asks once whether to let Drift through its firewall: allow it.
 - A small window a page opens when you click (sign in with Google, PayPal…) opens over Drift. Pop-ups that open by
   themselves are blocked.
 - With Surf selected, the panel's previous / next buttons go back and forward.
-- The browser lives on one monitor. Choosing Surf on another monitor moves it there.
+- The browser lives on one monitor. Choosing Surf on another monitor moves it there (drawn on the graphics card, it shows
+  on both instead, each on its own tab).
 - While mirrored, the page keeps the layout of the monitor you browse on, stretched slightly toward the shape of your
   other monitors so the black bars are shared out. **Draw pages on the graphics card** in Surf's settings (drift://settings, experimental) sends the
   mirrored page straight from the graphics card instead of as a video stream, for a sharper picture at full frame rate.
@@ -618,7 +628,8 @@ Tests (each starts its own copies of Drift, with their own settings):
 | `node scripts/test-calls.js` | Three copies in a voice room, honestly and with the hub tampering (`DRIFT_HUB_TAMPER=fingerprint\|unsigned\|replay\|swapkey`) |
 | `node scripts/test-mic.js` | The microphone test and noise suppression |
 | `node scripts/test-covers.js` | Song covers, titles and artists from tags |
-| `node scripts/test-surf-stream.js` | Two copies through a hub's Surf stream |
+| `node scripts/test-surf-stream.js` | Two copies through a hub's Surf stream, each person on a tab of their own (about a minute; `timeout 240`) |
+| `node scripts/test-surf-views.js` | Your own Surf on two pretend monitors, drawn on the graphics card: each monitor's own tab, bar, clicks and typing; one tab shown twice draws once; closing a tab moves the monitor on it (seconds) |
 | `node scripts/test-embed.js` | Surf drawn on the graphics card: clicks, typing and scrolling reach embeds from other sites (a video player in an iframe), and an embed inside one |
 | `node scripts/test-browser.js` | Surf as a browser: history and the address bar's suggestions, a bookmark, Find in page, a download into the list and its folder, `drift://downloads`, `history`, `bookmarks` and `settings`, and web pages kept out of them |
 | `node scripts/test-thumbs.js` | The scenes' pictures: every tile and Scene Slots reel filled for the palette, and all redone at once for another; the Games room's tiles in the palette that's on, the closest for your own, fading through Cycle |
