@@ -91,10 +91,16 @@
 
   // watching with a friend who has music on: theirs plays here in place of ours
   const theirs = () => !!S.p2p && S.p2p.role === 'guest' && !!S.p2p.music;
-  let genOn = false, curPreset = null;
+  let genOn = false, curPreset = null, genWired = true, genCut = null;
   function tickMusic() {
     const P = PRESETS[S.music.preset] || PRESETS.pads;
     const on = S.music.playing && S.music.source === 'generative' && !theirs();
+    // Off, once it has faded and the reverb has rung out, the whole generative branch (drone, 5 s reverb, echo) is unplugged:
+    // Chromium only works out nodes something is listening to, and otherwise they ran, silent, all day
+    if (on) {
+      clearTimeout(genCut); genCut = null;
+      if (!genWired) { genBus.connect(ambLvl); genBus.connect(shareBus); genWired = true; }
+    } else if (genWired && !genCut) genCut = setTimeout(() => { genCut = null; if (!genOn && genWired) { genBus.disconnect(); genWired = false; } }, 12000);
     if (on !== genOn || curPreset !== S.music.preset) {
       if (on && (curPreset !== S.music.preset || !genOn)) { chord = 0; nextChord = T() + rand(35, 60); nextNote = T() + 0.3; tuneDrone(P, 0.8); }
       genOn = on; curPreset = S.music.preset;

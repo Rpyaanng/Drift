@@ -9,8 +9,8 @@
 (() => {
   const B = window.driftPachinkoBoard;
   const LAG = 160;       // ms the balls are drawn behind the newest frame, so a late one doesn't make them stutter (main.js PA_LAG)
-  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  const fmt = (n) => Math.round(n).toLocaleString();
+  const { el, fmt, btn, mix, hexA, PARTY } = window.driftKit;       // (renderer/game-kit.js)
+  const CAB = window.driftCabinet;       // (renderer/cabinet-fx.js)
   const roll = window.driftRoll;
   // The reels' symbols (pachinko.js SYMBOLS), drawn flat on a 40 × 40 box. The cat and the seven are the big ones.
   const SYM = {
@@ -81,11 +81,10 @@
     const ctx = canvas.getContext('2d');
     let still = null, scale = 1, aim = null;
     function size() {
-      const r = glass.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
-      if (!r.width) return false;
-      const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
-      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; still = null; }
-      scale = w / B.W;
+      const k = CAB.fit(canvas, glass);
+      if (!k) return false;
+      if (k === 2) still = null;
+      scale = canvas.width / B.W;
       return true;
     }
     // The look: a carnival. The board is two pictures drawn once (the painted face behind, and the chrome, brass and pockets in
@@ -97,7 +96,7 @@
     const boardPath = (c) => { c.beginPath(); c.moveTo(B.ARC.x - B.ARC.r, B.ARC.y); c.arc(B.ARC.x, B.ARC.y, B.ARC.r, Math.PI, 0); c.lineTo(B.LANE.out, B.H); c.lineTo(B.ARC.x - B.ARC.r, B.H); c.closePath(); };
     const roofY = B.roofY;       // (the window's roof, as the board has it)
     let back = null;
-    function layer() { const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height; const x = c.getContext('2d'); x.setTransform(scale, 0, 0, scale, 0, 0); return [c, x]; }
+    const layer = () => CAB.layer(canvas, scale);
     function paintStill() {
       const acc = look['--bjAccent'] || '#22c08a', hi = look['--bjHi'] || '#f6e7b0', dark = look['--bjDark'] || '#101018';
       // ---- behind: the painted face, deep and bright at once ----
@@ -172,25 +171,26 @@
       }
     }
     // confetti, sparks and "+40"s, in board units
-    let bits = [], pops = [], fxT = 0, feverAt = 0, reachAt = 0;
-    const PARTY = ['#ff4f8b', '#ffd84a', '#6fe8ff', '#b98cff', '#7dff9a', '#ff9a3c'];
-    function burst(x, y, n, speed, kind) {
-      if (calm) n = Math.ceil(n / 4);
-      for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, s0 = speed * (0.4 + Math.random() * 0.8); bits.push({ x, y, vx: Math.cos(a) * s0, vy: Math.sin(a) * s0 - speed * 0.5, life: 0, max: 700 + Math.random() * 700, col: PARTY[i % PARTY.length], spin: Math.random() * 6, kind }); }
-      if (bits.length > 600) bits.splice(0, bits.length - 600);
-    }
-    function pop(x, y, text, col) { pops.push({ x, y, text, col, life: 0 }); if (pops.length > 30) pops.shift(); }
+    let fxT = 0, feverAt = 0, reachAt = 0;
+    const { burst, pop, confetti, shoutText, bulbs: bulbRow } = CAB.effects(ctx, { calm, spread: 700, cap: 600, keep: 30, flake: [-3, -1.5, 6, 3],
+      pop: { ms: 1100, rise: 46, grow: 0.5, growK: 4, wobble: true, size: 17, line: 4 }, shout: { inn: 5, bounce: 0.35, line: 12, half: 200 } });
 
     // ---------- the balls: frames from the table, drawn LAG behind the newest, each ball between the two around now ----------
     let frames = [], off = null, raf = 0, lastTs = 0;
+    const okFrame = (f) => Array.isArray(f.b), AT = { a: null, b: null, u: 0 };
     function ink(m) {
       if (!m || !Array.isArray(m.list)) return;
       if (!m.list.length && m.from === 0) { frames = []; return; }
-      for (const f of m.list) if (f && Number.isFinite(f.t) && Array.isArray(f.b) && (!frames.length || f.t > frames[frames.length - 1].t)) frames.push(f);
-      const newest = frames.length ? frames[frames.length - 1].t : 0, cand = newest - performance.now();
-      if (off === null || cand > off || cand < off - 2000) off = cand;
-      if (frames.length > 90) frames.splice(0, frames.length - 90);
+      off = CAB.inkFrames(frames, m, okFrame, 90, off);
       run();
+    }
+    // what happened since the last frame drawn: bursts and "+40"s where the pockets paid
+    function happen(e) {
+      const x = Number.isFinite(e[2]) ? e[2] : null, y = Number.isFinite(e[3]) ? e[3] : null, col = colorFor(e[1]);
+      if (e[0] === 's') { burst(x ?? B.START.x, y ?? B.START.y, 26, 260, 'c'); pop(x ?? B.START.x, (y ?? B.START.y) - 14, `+${v.pays.start}`, col); }
+      else if (e[0] === 'u') { burst(x ?? 300, y ?? 650, 16, 200, 'p'); pop(x ?? 300, (y ?? 650) - 14, `+${v.pays.tulip}`, col); }
+      else if (e[0] === 'g') { burst(x ?? 300, y ?? B.GATE.y, 30, 320, 'c'); pop(x ?? 300, (y ?? B.GATE.y) - 18, `+${v.pays.gate}`, col); }
+      else if (e[0] === 't' && x !== null) burst(x, y + 4, 6, 120, 's');
     }
     function frame(ts) {
       raf = 0;
@@ -214,28 +214,16 @@
       let balls = [];
       if (off !== null && frames.length) {
         const T = now + off - LAG;
-        let i = frames.length - 1;
-        while (i > 0 && frames[i].t > T) i--;
-        const a = frames[i], b = frames[Math.min(frames.length - 1, i + 1)], u = b.t > a.t ? Math.max(0, Math.min(1, (T - a.t) / (b.t - a.t))) : 0;
+        const { a, b, u } = CAB.around(frames, T, AT);
         const next = new Map();
         for (let k = 0; k < b.b.length; k += 4) next.set(b.b[k], k);
         // the trampoline where the table had it then, the mat dipping just after something lands on it
-        const px = Number.isFinite(a.p) ? (a.p + ((Number.isFinite(b.p) ? b.p : a.p) - a.p) * u) / 2 : B.trampAt(T).x;
+        // (past the newest frame, the table has stopped sending them while nothing's in play: the same board works it out here)
+        const px = T > frames[frames.length - 1].t + 100 || !Number.isFinite(a.p) ? B.trampAt(T).x : (a.p + ((Number.isFinite(b.p) ? b.p : a.p) - a.p) * u) / 2;
         let dip = 0;
         for (let k = frames.length - 1; k >= 0 && frames[k].t > T - 160; k--) if (frames[k].t <= T && frames[k].e && frames[k].e.some((e) => e[0] === 't')) { dip = 1 - (T - frames[k].t) / 160; break; }
         trampoline(px, dip, now);
-        // what happened since the last frame drawn: bursts and "+40"s where the pockets paid
-        for (const f of frames) {
-          if (f.t <= fxT || f.t > T) continue;
-          for (const e of f.e || []) {
-            const x = Number.isFinite(e[2]) ? e[2] : null, y = Number.isFinite(e[3]) ? e[3] : null, col = colorFor(e[1]);
-            if (e[0] === 's') { burst(x ?? B.START.x, y ?? B.START.y, 26, 260, 'c'); pop(x ?? B.START.x, (y ?? B.START.y) - 14, `+${v.pays.start}`, col); }
-            else if (e[0] === 'u') { burst(x ?? 300, y ?? 650, 16, 200, 'p'); pop(x ?? 300, (y ?? 650) - 14, `+${v.pays.tulip}`, col); }
-            else if (e[0] === 'g') { burst(x ?? 300, y ?? B.GATE.y, 30, 320, 'c'); pop(x ?? 300, (y ?? B.GATE.y) - 18, `+${v.pays.gate}`, col); }
-            else if (e[0] === 't' && x !== null) burst(x, y + 4, 6, 120, 's');
-          }
-        }
-        fxT = Math.max(fxT, T);
+        fxT = CAB.events(frames, fxT, T, happen);       // (what happened since the last frame drawn)
         for (let k = 0; k < a.b.length; k += 4) {
           let x = a.b[k + 2] / 2, y = a.b[k + 3] / 2;
           const j = next.get(a.b[k]);
@@ -301,40 +289,18 @@
       ctx.restore();
       for (const id of [...tracks.keys()]) if (!seen.has(id)) tracks.delete(id);
     }
-    function confetti(dt) {
-      const s = dt / 1000;
-      for (const q of bits) {
-        q.life += dt; q.vy += 520 * s; q.vx *= 0.985; q.x += q.vx * s; q.y += q.vy * s; q.spin += s * 9;
-        const f = 1 - q.life / q.max; if (f <= 0) continue;
-        ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(q.spin); ctx.globalAlpha = Math.min(1, f * 1.6); ctx.fillStyle = q.col;
-        if (q.kind === 'p') { ctx.beginPath(); ctx.ellipse(0, 0, 4, 2, 0, 0, 7); ctx.fill(); }       // petals
-        else if (q.kind === 's') { ctx.fillRect(-1, -3, 2, 6); ctx.fillRect(-3, -1, 6, 2); }       // sparks
-        else ctx.fillRect(-3, -1.5, 6, 3);       // confetti
-        ctx.restore();
-      }
-      bits = bits.filter((q) => q.life < q.max);
-      for (const p of pops) {
-        p.life += dt; const f = p.life / 1100; if (f >= 1) continue;
-        const y = p.y - 46 * f, sc = 1 + 0.5 * Math.sin(Math.min(1, f * 4) * Math.PI);
-        ctx.save(); ctx.translate(p.x + Math.sin(p.life / 60) * 2, y); ctx.scale(sc, sc); ctx.globalAlpha = f > 0.7 ? (1 - f) / 0.3 : 1;
-        ctx.font = '900 17px "Segoe UI Variable Display", "Segoe UI", system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.lineWidth = 4; ctx.strokeStyle = '#1a1230'; ctx.strokeText(p.text, 0, 0); ctx.fillStyle = p.col; ctx.fillText(p.text, 0, 0);
-        ctx.restore();
-      }
-      pops = pops.filter((p) => p.life < 1100);
-    }
-    // chasing bulbs round the rim and the window's arch (in a fever: every colour, strobing)
+    // chasing bulbs round the rim and the window's arch (in a fever: every colour, strobing); where they go worked out once
+    const RIM = [], ARCH = [];
+    for (let i = 0, n = 46; i <= n; i++) { const a = Math.PI + (i / n) * Math.PI; RIM.push([B.ARC.x + (B.ARC.r - 10) * Math.cos(a), B.ARC.y + (B.ARC.r - 10) * Math.sin(a)]); }
+    for (let i = 0; i <= 14; i++) { const f = i / 14; ARCH.push([B.WIN.x + f * B.WIN.w, roofY(f) - 4]); }
+    let bulbNow = 0, bulbFever = false;
+    const rimCol = (i) => (bulbFever ? `hsl(${(i * 25 + bulbNow / 5) % 360},100%,65%)` : i % 2 ? '#ffd84a' : '#ff6fb5');
+    const archCol = (i) => (bulbFever ? `hsl(${(i * 40 + bulbNow / 4) % 360},100%,65%)` : '#fff3d6');
     function bulbs(now, fever) {
-      const step = Math.floor(now / (fever ? 70 : 220)), n = 46;
-      for (let i = 0; i <= n; i++) {
-        const a = Math.PI + (i / n) * Math.PI, x = B.ARC.x + (B.ARC.r - 10) * Math.cos(a), y = B.ARC.y + (B.ARC.r - 10) * Math.sin(a);
-        bulb(x, y, (i + step) % 3 === 0, fever ? `hsl(${(i * 25 + now / 5) % 360},100%,65%)` : i % 2 ? '#ffd84a' : '#ff6fb5');
-      }
-      for (let i = 0; i <= 14; i++) { const f = i / 14; bulb(B.WIN.x + f * B.WIN.w, roofY(f) - 4, (i + step) % 2 === 0, fever ? `hsl(${(i * 40 + now / 4) % 360},100%,65%)` : '#fff3d6'); }
-    }
-    function bulb(x, y, on, col) {
-      if (on) { ctx.globalAlpha = 0.35; ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
-      ctx.fillStyle = on ? col : 'rgba(255,255,255,.18)'; ctx.beginPath(); ctx.arc(x, y, 2.4, 0, 7); ctx.fill();
+      const step = Math.floor(now / (fever ? 70 : 220));
+      bulbNow = now; bulbFever = fever;
+      bulbRow(RIM, step, 3, rimCol, 6, 2.4, 'rgba(255,255,255,.18)');
+      bulbRow(ARCH, step, 2, archCol, 6, 2.4, 'rgba(255,255,255,.18)');
     }
     // googly eyes in the window's arch: they follow your newest ball (anyone's, if you have none), blink now and then, and
     // spin round in a fever
@@ -360,18 +326,10 @@
     // "REACH!" and "FEVER!!" right across the glass, bouncing in
     function shout(now) {
       const f = feverAt && now - feverAt < 2600 ? (now - feverAt) / 2600 : -1, r = reachAt && now - reachAt < 1600 ? (now - reachAt) / 1600 : -1;
-      const one = (text, t, size, cols, y) => {
-        const inn = Math.min(1, t * 5), bounce = 1 + Math.sin(inn * Math.PI) * 0.35, out = t > 0.8 ? (1 - t) / 0.2 : 1;
-        ctx.save(); ctx.translate(300, y); ctx.rotate(-0.12 + Math.sin(now / 120) * 0.03); ctx.scale(inn * bounce, inn * bounce); ctx.globalAlpha = out;
-        ctx.font = `900 ${size}px "Segoe UI Variable Display", "Segoe UI", system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.lineWidth = 12; ctx.strokeStyle = '#1a1230'; ctx.strokeText(text, 0, 0);
-        const g = ctx.createLinearGradient(-200, 0, 200, 0); cols.forEach((c, i) => g.addColorStop(i / (cols.length - 1), c));
-        ctx.fillStyle = g; ctx.fillText(text, 0, 0);
-        ctx.restore();
-      };
-      if (f >= 0) one('FEVER!!', f, 92, PARTY.map((c, i) => `hsl(${(i * 60 + now / 3) % 360},100%,62%)`), 560);
-      else if (r >= 0) one('REACH!', r, 70, ['#ffd84a', '#ff6fb5', '#ffd84a'], 520);
+      if (f >= 0) shoutText('FEVER!!', f, 300, 560, -0.12 + Math.sin(now / 120) * 0.03, 92, PARTY.map((c, i) => `hsl(${(i * 60 + now / 3) % 360},100%,62%)`));
+      else if (r >= 0) shoutText('REACH!', r, 300, 520, -0.12 + Math.sin(now / 120) * 0.03, 70, REACH);
     }
+    const REACH = ['#ffd84a', '#ff6fb5', '#ffd84a'];
     const run = () => { if (!raf) raf = requestAnimationFrame(frame); };
     // what moves on the board itself: the tulips blooming, the gate's mouth, where your shot will drop
     const tulipOpen = [0, 0];       // 0..1, easing to what the table says
@@ -514,7 +472,6 @@
     function tokens(n) { const t = `${fmt(n)} token${n === 1 ? '' : 's'}`; if (tokEl.textContent !== t) tokEl.textContent = t; }
     function controls() {
       const m = me(), kids = [];
-      const btn = (label, cls, fn, off) => { const b = el('button', 'bjBtn' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.onclick = fn; b.disabled = !!off; return b; };
       let line = '';
       if (!m && v.watching >= 0) { line = `The machine is full. You're next for a place${v.watching ? ` (${v.watching + 1} in line)` : ''}.`; kids.push(btn('Leave the line', 'ghost', () => send({ op: 'stand' }))); }
       else if (!m) { const full = v.seats.every(Boolean); line = full ? 'You\'re watching. The machine is full.' : 'You\'re watching the machine.'; kids.push(btn(full ? 'Get in line' : 'Sit down', 'primary', () => send({ op: 'sit' }))); }
@@ -555,10 +512,6 @@
       clearTimeout(noteTimer); noteTimer = setTimeout(() => noteEl.classList.remove('on'), 3200);
     }
 
-    // colour helpers
-    function hexRgb(h) { h = String(h || '#000').replace('#', ''); if (h.length === 3) h = h.split('').map((c) => c + c).join(''); const n = parseInt(h.slice(0, 6), 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
-    function mix(a, b, t) { const x = hexRgb(a), y = hexRgb(b); return '#' + x.map((v0, i) => Math.round(v0 + (y[i] - v0) * t).toString(16).padStart(2, '0')).join(''); }
-    function hexA(h, a) { const [r, g, b] = hexRgb(h); return `rgba(${r},${g},${b},${a})`; }
     addEventListener('resize', () => { still = null; sprites.clear(); });
 
     let fxTimer = 0;

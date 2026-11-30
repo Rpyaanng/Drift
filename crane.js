@@ -31,15 +31,24 @@ const RULES = {
 const TIMES = { move: 15000, late: 500, close: 650, hold: 250, release: 450, settleMin: 900, settleMax: 3500, idle: 25000 };
 const PHYS = { g: 1500, dt: 1 / 120, e: 0.12, mu: 0.6, frame: 1000 / 30, keep: 45, iters: 3 };       // (mu: how grippy, at a contact)
 
+const { createSeats } = require('./table-seats');
+
 function createTable(opts = {}) {
-  const now = opts.now || (() => Date.now());
-  const rand = opts.rand || ((n) => require('crypto').randomInt(n));
   const T = { ...TIMES, ...(opts.times || {}) }, R = { ...RULES, ...(opts.rules || {}) };
-  const seats = [null];       // one seat
-  const watchers = [];       // the line for it (and anyone just looking on is at the table without being in either)
-  let version = 0, phase = 'idle', idleSince = now();
-  const changed = () => { version++; };
-  const seatOf = (id) => seats.findIndex((s) => s && s.id === id);
+  // ------------------------------------------------------------------ places (table-seats.js): one seat, and the line for it
+  // (anyone just looking on is at the table without being in either). Out of chips isn't remembered here (outs: false), and
+  // the chips aren't refilled on sitting down when they're short of a try: a wallet of 3,000 is still 3,000 at the other tables
+  const places = createSeats(opts, {
+    count: 1, start: R.start, outs: false, unqueue: true,
+    fresh: (s) => Object.assign(s, { left: false, tries: 0, won: 0, since: now() }),
+    seated: () => { if (phase === 'idle') { phase = step; simT = now(); frameAt = simT; lastSent = null; } },
+    leaving: (s) => {
+      if (go && go.id === s.id && !go.done) { s.left = true; if (step === 'move') to('down'); changed(); return false; }       // the claw goes down where it is, and what it wins is still theirs
+      return true;
+    },
+  });
+  const { now, rand, seats, watchers, changed, seatOf, sit, leave, free } = places;
+  let phase = 'idle', idleSince = now();
 
   // the prizes' own random numbers (where a new one comes in, a little shake): quick, seeded from `rand`
   let seed = (rand(2147483646) + 1) >>> 0;
@@ -65,38 +74,6 @@ function createTable(opts = {}) {
   let step = 'ready', stepAt = 0, simT = now(), frameAt = simT, frames = [], seq = 0, events = [], lastSent = null, tries = 0, last = [];
   let go = null;       // the try going on: { n, id, name, at (when the sweep began), until (the clock while it sweeps), plan, item, slipAt, won, kinds, slipped, done }
 
-  // ------------------------------------------------------------------ places
-  function sit(id, name, keep) {
-    id = String(id); name = String(name || '').slice(0, 24);
-    const at = seatOf(id);
-    if (at >= 0) { const s = seats[at]; s.name = name; if (s.left) { s.left = false; changed(); } return { seat: at }; }
-    if (seats[0]) { if (!watchers.some((w) => w.id === id)) { watchers.push({ id, name }); changed(); } return { watching: true }; }
-    const w = watchers.findIndex((x) => x.id === id); if (w >= 0) watchers.splice(w, 1);
-    if (opts.wallet && opts.wallet.owns(id)) keep = opts.wallet.keep(id);       // (the casino's one wallet: wallet.js)
-    // Not refilled here when it's short of a try: a wallet of 3,000 is still 3,000 at the other tables
-    const s = { id, name, chips: keep && Number.isFinite(+keep.chips) ? Math.max(0, Math.floor(+keep.chips)) : R.start, outUntil: keep && +keep.outUntil > now() ? +keep.outUntil : 0,
-      left: false, tries: 0, won: 0, since: now() };
-    if (opts.wallet) opts.wallet.bind(s);
-    seats[0] = s;
-    if (phase === 'idle') { phase = step; simT = now(); frameAt = simT; lastSent = null; }
-    changed();
-    return { seat: 0 };
-  }
-  function leave(id) {
-    id = String(id);
-    const w = watchers.findIndex((x) => x.id === id);
-    if (w >= 0) { watchers.splice(w, 1); changed(); }
-    const at = seatOf(id); if (at < 0) return;
-    const s = seats[at];
-    if (go && go.id === id && !go.done) { s.left = true; if (step === 'move') to('down'); changed(); }       // the claw goes down where it is, and what it wins is still theirs
-    else free();
-  }
-  function free() {
-    seats[0] = null;
-    const w = watchers.shift();
-    if (w) sit(w.id, w.name);
-    changed();
-  }
   // With someone waiting, the seat passes on: to the back of the line with you (still at the machine, still in line)
   function passOn() {
     const s = seats[0]; if (!s || !watchers.length) return;
@@ -466,7 +443,7 @@ function createTable(opts = {}) {
     refill = [];
     to('ready');
     const s = seats[0];
-    if (s && s.id === g.id) { s.since = now(); if (s.left) free(); else if (watchers.length) passOn(); }
+    if (s && s.id === g.id) { s.since = now(); if (s.left) free(0); else if (watchers.length) passOn(); }
   }
 
   function frame() {
@@ -493,8 +470,8 @@ function createTable(opts = {}) {
 
   // ------------------------------------------------------------------ time
   function tick() {
-    const t = now(), v0 = version;
-    if (phase === 'idle') { simT = t; frameAt = t; return version !== v0; }
+    const t = now(), v0 = places.version;
+    if (phase === 'idle') { simT = t; frameAt = t; return places.version !== v0; }
     if (t - simT > 1500) { simT = t - 1500; frameAt = simT; }       // (a long pause: don't work out a minute in one go)
     while (simT + PHYS.dt * 1000 <= t) {
       clawStep();
@@ -506,7 +483,7 @@ function createTable(opts = {}) {
     const s = seats[0];
     if (s && !go && watchers.length && step === 'ready' && t - s.since > T.idle) passOn();       // someone's waiting, and you're not playing
     if (!seats[0] && !go && step === 'ready' && !items.some((q) => Math.hypot(q.vx, q.vy) > 14)) { if (phase !== 'idle') { phase = 'idle'; idleSince = t; changed(); } }
-    return version !== v0;
+    return places.version !== v0;
   }
 
   // ------------------------------------------------------------------ what someone sees
@@ -532,7 +509,7 @@ function createTable(opts = {}) {
     // the claw and the prizes, as frames: ink(from) is every kept frame from number `from` on (all kept, from 0)
     ink: (from) => { const first = seq - frames.length; return frames.slice(Math.max(0, (from || 0) - first)); },
     get inkRev() { return 2; }, get inkLen() { return seq; },
-    get version() { return version; }, get phase() { return phase; }, tickMs: 50,
+    get version() { return places.version; }, get phase() { return phase; }, tickMs: 50,
     seated: () => seats.filter(Boolean).map((x) => x.id),
     _items: () => items, _claw: () => claw, _rules: R, _step: () => step,       // (tests)
     _grip: (kind, big, d, vx, a) => grip({ kind, big, a: a || 0 }, d, vx),       // (tests: the chance of a hold, `d` across off its middle)

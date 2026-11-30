@@ -14,6 +14,8 @@
 // so every way of playing pays back about 95%. A scene token for reaching 30× in one game (once a game; then keep going
 // or cash out as usual). Chasing it at ~20 s a go, the best ways to play get one about every 12 to 15 minutes, most others
 // every 13 to 22 (scripts/test-mines-engine.js measures it); with 1 mine it can't be reached (24 safe tiles make 23.75×).
+const { createSeats } = require('./table-seats');
+
 const TILES = 25;
 const RULES = { start: 1000, back: 500, min: 10, max: 1000, minMines: 1, maxMines: 20, edge: 0.95, tokenAt: 30, seats: 8 };       // min, max: the stake; tokenAt: the multiplier that wins a scene token
 const TIMES = { out: 8000 };       // ms: out of chips, before you're back in with R.back
@@ -27,53 +29,22 @@ function multOf(m, k, edge = RULES.edge) {
 }
 
 function createTable(opts = {}) {
-  const now = opts.now || (() => Date.now());
-  const rand = opts.rand || ((n) => require('crypto').randomInt(n));
   const T = { ...TIMES, ...(opts.times || {}) }, R = { ...RULES, ...(opts.rules || {}) };
-  const seats = new Array(R.seats).fill(null);
-  const watchers = [];       // [{ id, name }] waiting for a place, in order
-  const outs = new Map();       // id -> until: out of chips, remembered across standing up and sitting down again
-  const tokens = new Map();       // id -> scene tokens won at this table (only ever goes up)
-  let version = 0, games = 0;
+  // ------------------------------------------------------------------ places (table-seats.js)
+  const places = createSeats(opts, {
+    count: R.seats, start: R.start, refillBelow: R.min, back: R.back,
+    fresh: (s) => Object.assign(s, { left: false, game: null, stake: 100, count: 3, best: 0 }),
+    leaving: (s) => { if (playing(s)) settleLeaving(s); return true; },       // a game going: the stake back with no tile turned, else cashed out where it stands
+  });
+  const { now, rand, seats, watchers, outs, tokens, changed, seatOf, sit, leave } = places;
+  let games = 0;
 
-  const changed = () => { version++; };
-  const seatOf = (id) => seats.findIndex((s) => s && s.id === id);
   const playing = (s) => !!(s && s.game && s.game.state === 'play');
   const mult = (g) => multOf(g.count, g.picked.length, R.edge);
   const payout = (g) => Math.floor(g.stake * mult(g));
   const phase = () => (seats.some(Boolean) ? 'open' : 'idle');
 
-  // ------------------------------------------------------------------ places
-  function sit(id, name, keep) {       // keep: { chips, outUntil } for a single-player table that carries over
-    id = String(id); name = String(name || '').slice(0, 24);
-    const at = seatOf(id);
-    if (at >= 0) { const s = seats[at]; s.name = name; if (s.left) { s.left = false; changed(); } return { seat: at }; }
-    const free = seats.indexOf(null);
-    if (free < 0) { if (!watchers.some((w) => w.id === id)) { watchers.push({ id, name }); changed(); } return { watching: true }; }
-    if (opts.wallet && opts.wallet.owns(id)) keep = opts.wallet.keep(id);       // (the casino's one wallet: wallet.js)
-    const out = Math.max(outs.get(id) || 0, keep && +keep.outUntil || 0);
-    const s = { id, name, chips: keep && Number.isFinite(+keep.chips) ? Math.max(0, Math.floor(+keep.chips)) : R.start, outUntil: out > now() ? out : 0, left: false,
-      game: null, stake: 100, count: 3, best: 0 };
-    if (s.outUntil) s.chips = 0;
-    else if (s.chips < R.min) s.chips = R.back;
-    if (opts.wallet) opts.wallet.bind(s);
-    seats[free] = s;
-    changed();
-    return { seat: free };
-  }
-  function leave(id) {
-    id = String(id);
-    const w = watchers.findIndex((x) => x.id === id);
-    if (w >= 0) { watchers.splice(w, 1); changed(); }
-    const at = seatOf(id); if (at < 0) return;
-    const s = seats[at];
-    if (playing(s)) settleLeaving(s);       // a game going: the stake back with no tile turned, else cashed out where it stands
-    if (s.outUntil) outs.set(id, s.outUntil);
-    seats[at] = null;
-    const nx = watchers.shift();
-    if (nx) sit(nx.id, nx.name);
-    changed();
-  }
+  // ------------------------------------------------------------------ standing up mid-game
   function settleLeaving(s) {
     const g = s.game;
     if (!g.picked.length) { s.chips += g.stake; s.game = null; return; }
@@ -137,10 +108,10 @@ function createTable(opts = {}) {
 
   // ------------------------------------------------------------------ time
   function tick() {
-    const t = now(), v0 = version;
+    const t = now(), v0 = places.version;
     for (const s of seats) if (s && s.outUntil && t >= s.outUntil) { s.outUntil = 0; s.chips = R.back; outs.delete(s.id); changed(); }       // back in with fresh chips
     for (const [id, until] of outs) if (t >= until) outs.delete(id);
-    return version !== v0;
+    return places.version !== v0;
   }
 
   // ------------------------------------------------------------------ what someone sees
@@ -180,7 +151,7 @@ function createTable(opts = {}) {
 
   return {
     sit, leave, move, tick, view, mine,
-    get version() { return version; }, get phase() { return phase(); },
+    get version() { return places.version; }, get phase() { return phase(); },
     seated: () => seats.filter(Boolean).map((s) => s.id),
   };
 }

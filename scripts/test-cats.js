@@ -33,12 +33,14 @@ const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); i
     ok(r.shared, `${pal}: all ${r.cats} cats share the same images`);
     ok(Object.values(L).every((l) => l.w > 0 && l.h > 0 && l.lit > 0), `${pal}: every layer has something in it (${Object.entries(L).map(([k, l]) => `${k} ${l.w}x${l.h} ${l.lit}`).join(', ')})`);
     ok(['haloBang', 'haloTail', 'haloBody', 'bang', 'tail', 'body', 'eyes'].every((k) => L[k] && L[k].shown) && ['sleep', 'z1', 'z2', 'z3'].every((k) => L[k] && !L[k].shown), `${pal}: awake, the awake layers show and the asleep ones don't`);
-    ok(L.tail && L.tail.anim === 'catTail' && L.haloTail.anim === 'catTail' && L.eyes.anim === 'catBlink' && L.bang.anim === 'catBang' && L.body.anim === 'none',
-      `${pal}: the tail swings, the eyes blink, the glow pulses, the body stays still (${['tail', 'haloTail', 'eyes', 'bang', 'body'].map((k) => k + ' ' + (L[k] || {}).anim).join(', ')})`);
+    // (moved from app.js catMotion on each frame Drift draws, not by CSS animations, which ran at the monitor's refresh rate)
+    ok(L.tail && /^rotate\(/.test(L.tail.tf) && L.haloTail.tf === L.tail.tf && L.eyes.moved && L.bang.op !== '' && L.haloBang.op === L.bang.op && !L.body.moved && !L.body.tf && !L.body.op
+      && Object.values(L).every((l) => l.anim === 'none'),
+      `${pal}: the tail swings, the eyes blink, the glow pulses, the body stays still, with no CSS animations (${['tail', 'haloTail', 'eyes', 'bang', 'body'].map((k) => `${k} ${(L[k] || {}).tf || '-'}/${(L[k] || {}).op || '-'}/${(L[k] || {}).anim}`).join(', ')})`);
     ok(L.tail && L.tail.origin === L.haloTail.origin && !/^50%|center/.test(L.tail.origin), `${pal}: the tail and its glow turn about the same pivot (${L.tail && L.tail.origin}; eyes ${L.eyes && L.eyes.origin}; ${JSON.stringify(r.vars)})`);
     const w = r.wrapper || {};
     ok(w.filter === 'none' && w.clip === 'none', `${pal}: the cat itself has no filter or clip-path any more (${w.filter} / ${w.clip})`);
-    ok(w.anim && w.anim.includes('catBreathe'), `${pal}: the cat breathes (${w.anim})`);
+    ok(/^scale\(/.test(w.tf || '') && !(w.anim || '').includes('catBreathe'), `${pal}: the cat breathes (${w.tf}; animation ${w.anim})`);
     ok(w.imgBox && w.box && Math.abs(w.imgBox[2] - (w.box[2] + 112)) < 2, `${pal}: the images reach 56 px past the cat (cat ${JSON.stringify(w.box)}, clip ${JSON.stringify(w.clipBox)}, image ${JSON.stringify(w.imgBox)})`);
     const d = r.diff || {};
     ok(d.mean < 2 && d.big / (d.px * 4) < .01, `${pal}: stacked, the layers look like the whole drawing (mean difference ${d.mean}/255, ${d.big} of ${d.px} channel values off by more than 40, max ${d.max})`);

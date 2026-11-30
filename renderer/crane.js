@@ -9,15 +9,14 @@
 (() => {
   const B = window.driftCraneBoard;
   const LAG = 110;       // ms the claw and the prizes are drawn behind the newest frame, so a late one doesn't make them stutter
-  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  const fmt = (n) => Math.round(n).toLocaleString();
+  const { el, fmt, btn, typing, mix, hexA, INK, FONT, PARTY } = window.driftKit;       // (renderer/game-kit.js)
+  const CAB = window.driftCabinet;       // (renderer/cabinet-fx.js)
   const roll = window.driftRoll;
   // The plushes are Drift's cat (its outline: #coCat's body in renderer/index.html), round and soft, in a few colours. The
   // first is the cat's own green.
   const CAT = new Path2D('M345 355C340 250 380 150 440 125C510 105 590 160 645 225C710 205 790 205 845 225C900 160 980 105 1050 125C1110 150 1145 250 1140 355C1220 430 1260 560 1245 660C1230 760 1170 820 1080 835C900 860 600 860 420 835C320 820 250 740 240 620C235 520 270 420 345 355Z');
   const CAT_MID = [742, 486], CAT_W = 1005;
   const FURS = [['#22c08a', '#128a62'], ['#ff9a3c', '#c2611a'], ['#ff8fc0', '#c9548a'], ['#b98cff', '#7451c4'], ['#f6e7b0', '#c4a964'], ['#8fb6e0', '#55779e'], ['#4a4458', '#25212f']];
-  const INK = '#1a1230';
 
   window.driftCrane = (holder, send, opts = {}) => {
     holder.innerHTML = '';
@@ -56,7 +55,6 @@
     }
     glass.addEventListener('pointerdown', (e) => { if (e.button === 0 && sweeping()) { e.preventDefault(); drop(); } });
     // The keys are the machine's while the claw is sweeping for you (otherwise they do what they always do)
-    const typing = (t) => t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
     addEventListener('keydown', (e) => {
       if (!holder.classList.contains('on') || !sweeping() || typing(e.target) || document.querySelector('#panel.open.show')) return;
       if (e.key === ' ' || e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) drop(); }
@@ -66,16 +64,14 @@
     const ctx = canvas.getContext('2d');
     let back = null, front = null, scale = 1;
     function size() {
-      const r = glass.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
-      if (!r.width) return false;
-      const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
-      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; back = null; sprites.clear(); }
-      scale = w / B.W;
+      const k = CAB.fit(canvas, glass);
+      if (!k) return false;
+      if (k === 2) { back = null; sprites.clear(); }
+      scale = canvas.width / B.W;
       return true;
     }
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;       // (no turning, shaking or showers)
-    function layer() { const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height; const x = c.getContext('2d'); x.setTransform(scale, 0, 0, scale, 0, 0); return [c, x]; }
-    const FONT = '"Segoe UI Variable Display", "Segoe UI", system-ui';
+    const layer = () => CAB.layer(canvas, scale);
     // The look: the carnival of the Pachinko machine next door. Two pictures drawn once (the back wall behind; the chute's
     // acrylic, the chrome and the glass's shine in front), and each frame between and over them: sunburst rays turning behind
     // the pile, a spotlight from the claw down to where it'll land, the claw on its rail, the plushes (their eyes follow the
@@ -227,26 +223,32 @@
     }
 
     // confetti, sparks and "+1,000"s, in board units
-    let bits = [], pops = [], fxT = 0, shoutAt = 0, shoutText = '', shoutBig = false;
-    const PARTY = ['#ff4f8b', '#ffd84a', '#6fe8ff', '#b98cff', '#7dff9a', '#ff9a3c'];
-    function burst(x, y, n, speed, kind) {
-      if (calm) n = Math.ceil(n / 4);
-      for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, s0 = speed * (0.4 + Math.random() * 0.8); bits.push({ x, y, vx: Math.cos(a) * s0, vy: Math.sin(a) * s0 - speed * 0.5, life: 0, max: 700 + Math.random() * 900, col: PARTY[i % PARTY.length], spin: Math.random() * 6, kind }); }
-      if (bits.length > 600) bits.splice(0, bits.length - 600);
-    }
-    function pop(x, y, text, col) { pops.push({ x, y, text, col, life: 0 }); if (pops.length > 12) pops.shift(); }
+    let fxT = 0, shoutAt = 0, shoutText = '', shoutBig = false;
+    const { burst, pop, confetti, shoutText: shoutLine, bulbs: bulbRow } = CAB.effects(ctx, { calm, spread: 900, cap: 600, keep: 12, flake: [-3.5, -1.8, 7, 3.6],
+      pop: { ms: 1400, rise: 50, grow: 0.5, growK: 4, wobble: true, size: 24, line: 5 }, shout: { inn: 5, bounce: 0.35, line: 11, half: 220 } });
     function shout(text, big) { shoutText = text; shoutBig = big; shoutAt = performance.now(); }
 
     // ---------- the frames: drawn LAG behind the newest, each prize between the two around now ----------
     let frames = [], off = null, raf = 0, lastTs = 0;
+    const okFrame = (f) => Array.isArray(f.i) && Array.isArray(f.c), AT = { a: null, b: null, u: 0 };
     function ink(m) {
       if (!m || !Array.isArray(m.list)) return;
       if (!m.list.length && m.from === 0) { frames = []; return; }
-      for (const f of m.list) if (f && Number.isFinite(f.t) && Array.isArray(f.i) && Array.isArray(f.c) && (!frames.length || f.t > frames[frames.length - 1].t)) frames.push(f);
-      const newest = frames.length ? frames[frames.length - 1].t : 0, cand = newest - performance.now();
-      if (off === null || cand > off || cand < off - 2000) off = cand;
-      if (frames.length > 90) frames.splice(0, frames.length - 90);
+      off = CAB.inkFrames(frames, m, okFrame, 90, off);
       run();
+    }
+    // what happened since the last frame drawn
+    function happen(e) {
+      if (e[0] === 'w') {
+        const big = e[1] === 1, bigPlush = e[1] === 2, who = v.play ? v.play : v.last[0];       // (1 the box, 2 a big plush)
+        burst((B.CHUTE.x1 + B.CHUTE.x2) / 2, B.CHUTE.top + 20, big ? 160 : bigPlush ? 100 : 60, big ? 560 : bigPlush ? 460 : 380, 'c');
+        pop((B.CHUTE.x1 + B.CHUTE.x2) / 2 + 20, B.CHUTE.top - 30, `+${fmt(big ? v.pays.grand : bigPlush ? v.pays.big || v.pays.plush : v.pays.plush)}`, who && who.mine ? selfColor : '#ffd84a');
+        shout(big ? 'GRAND PRIZE!!' : bigPlush ? (who && who.mine ? 'A BIG ONE!' : 'BIG ONE!') : who && who.mine ? 'YOU GOT ONE!' : 'GOT ONE!', big);
+        holder.classList.remove('fWin', 'shake'); void holder.offsetWidth; holder.classList.add('fWin'); if (big && !calm) holder.classList.add('shake');
+        clearTimeout(fxTimer); fxTimer = setTimeout(() => holder.classList.remove('fWin', 'shake'), 2600);
+      } else if (e[0] === 's') { burst(e[2], e[3], 10, 140, 's'); shout('SO CLOSE!', false); }
+      else if (e[0] === 'c') burst(e[1], e[2], 6, 90, 's');
+      else if (e[0] === 'k') { burst(e[1], e[2], 18, 160, 's'); shout('HOOKED IT!', false); }       // (a prong caught on a tipped box's corner)
     }
     function frame(ts) {
       raf = 0;
@@ -260,9 +262,8 @@
       // where everything is: between the two frames around (now - LAG)
       let claw = { x: B.RAIL.home, y: B.CLAW.top, o: 0.55, cx: B.RAIL.home }, prizes = [];
       if (frames.length) {
-        const T = off === null ? Infinity : now + off - LAG;        let i = frames.length - 1;
-        while (i > 0 && frames[i].t > T) i--;
-        const a = frames[i], b = frames[Math.min(frames.length - 1, i + 1)], u = b.t > a.t ? Math.max(0, Math.min(1, (T - a.t) / (b.t - a.t))) : 0;
+        const T = off === null ? Infinity : now + off - LAG;
+        const { a, b, u } = CAB.around(frames, T, AT);
         const lerp = (p, q) => p + (q - p) * u;
         claw = { x: lerp(a.c[0], b.c[0]) / 2, y: lerp(a.c[1], b.c[1]) / 2, o: lerp(a.c[2], b.c[2]) / 100 };
         claw.cx = a.c.length > 3 && b.c.length > 3 ? lerp(a.c[3], b.c[3]) / 2 : claw.x;       // (the carriage: an older machine has none apart from the head)
@@ -275,23 +276,7 @@
           const f = a.i[k + 1];
           prizes.push({ id: a.i[k], kind: f & 1, held: (f & 2) > 0, big: (f & 4) > 0, x, y, a: ang || 0 });
         }
-        // what happened since the last frame drawn
-        for (const f of frames) {
-          if (f.t <= fxT || f.t > T) continue;
-          for (const e of f.e || []) {
-            if (e[0] === 'w') {
-              const big = e[1] === 1, bigPlush = e[1] === 2, who = v.play ? v.play : v.last[0];       // (1 the box, 2 a big plush)
-              burst((B.CHUTE.x1 + B.CHUTE.x2) / 2, B.CHUTE.top + 20, big ? 160 : bigPlush ? 100 : 60, big ? 560 : bigPlush ? 460 : 380, 'c');
-              pop((B.CHUTE.x1 + B.CHUTE.x2) / 2 + 20, B.CHUTE.top - 30, `+${fmt(big ? v.pays.grand : bigPlush ? v.pays.big || v.pays.plush : v.pays.plush)}`, who && who.mine ? selfColor : '#ffd84a');
-              shout(big ? 'GRAND PRIZE!!' : bigPlush ? (who && who.mine ? 'A BIG ONE!' : 'BIG ONE!') : who && who.mine ? 'YOU GOT ONE!' : 'GOT ONE!', big);
-              holder.classList.remove('fWin', 'shake'); void holder.offsetWidth; holder.classList.add('fWin'); if (big && !calm) holder.classList.add('shake');
-              clearTimeout(fxTimer); fxTimer = setTimeout(() => holder.classList.remove('fWin', 'shake'), 2600);
-            } else if (e[0] === 's') { burst(e[2], e[3], 10, 140, 's'); shout('SO CLOSE!', false); }
-            else if (e[0] === 'c') burst(e[1], e[2], 6, 90, 's');
-            else if (e[0] === 'k') { burst(e[1], e[2], 18, 160, 's'); shout('HOOKED IT!', false); }       // (a prong caught on a tipped box's corner)
-          }
-        }
-        fxT = Math.max(fxT, T);
+        fxT = CAB.events(frames, fxT, T, happen);       // (what happened since the last frame drawn)
         if (frames.length > 2 && frames[1].t < T - 1500) frames.shift();
       }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -342,49 +327,24 @@
       g.addColorStop(0, hexA(v.play && v.play.mine ? selfColor : '#fff3d6', 0.26)); g.addColorStop(1, hexA(v.play && v.play.mine ? selfColor : '#fff3d6', 0));
       ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(c.x - 12, c.y + 10); ctx.lineTo(c.x + 12, c.y + 10); ctx.lineTo(c.x + 40, B.FLOOR); ctx.lineTo(c.x - 40, B.FLOOR); ctx.closePath(); ctx.fill();
     }
-    function confetti(dt) {
-      const s = dt / 1000;
-      for (const q of bits) {
-        q.life += dt; q.vy += 520 * s; q.vx *= 0.985; q.x += q.vx * s; q.y += q.vy * s; q.spin += s * 9;
-        const f = 1 - q.life / q.max; if (f <= 0) continue;
-        ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(q.spin); ctx.globalAlpha = Math.min(1, f * 1.6); ctx.fillStyle = q.col;
-        if (q.kind === 's') { ctx.fillRect(-1, -3, 2, 6); ctx.fillRect(-3, -1, 6, 2); } else ctx.fillRect(-3.5, -1.8, 7, 3.6);
-        ctx.restore();
-      }
-      bits = bits.filter((q) => q.life < q.max);
-      for (const p of pops) {
-        p.life += dt; const f = p.life / 1400; if (f >= 1) continue;
-        const y = p.y - 50 * f, sc = 1 + 0.5 * Math.sin(Math.min(1, f * 4) * Math.PI);
-        ctx.save(); ctx.translate(p.x + Math.sin(p.life / 60) * 2, y); ctx.scale(sc, sc); ctx.globalAlpha = f > 0.7 ? (1 - f) / 0.3 : 1;
-        ctx.font = `900 24px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.lineWidth = 5; ctx.strokeStyle = INK; ctx.strokeText(p.text, 0, 0); ctx.fillStyle = p.col; ctx.fillText(p.text, 0, 0);
-        ctx.restore();
-      }
-      pops = pops.filter((p) => p.life < 1400);
-    }
     // chasing bulbs along the top of the glass and down its sides (every colour, strobing, while the claw sweeps)
+    const BULBS = [];
+    for (let i = 0; i <= 22; i++) BULBS.push([10 + i * (B.W - 20) / 22, 10]);
+    for (let i = 1; i <= Math.floor((B.FLOOR - 40) / 48); i++) { BULBS.push([10, 10 + i * 48]); BULBS.push([B.W - 10, 10 + i * 48]); }
+    let bulbNow = 0, bulbHue = false;
+    const bulbCol = (i) => (bulbHue ? `hsl(${(i * 25 + bulbNow / 5) % 360},100%,65%)` : i % 2 ? '#ffd84a' : '#ff6fb5');
     function bulbs(now) {
       const busy = v && v.play, step = Math.floor(now / (busy ? 110 : 260));
-      const pts = [];
-      for (let i = 0; i <= 22; i++) pts.push([10 + i * (B.W - 20) / 22, 10]);
-      for (let i = 1; i <= Math.floor((B.FLOOR - 40) / 48); i++) { pts.push([10, 10 + i * 48]); pts.push([B.W - 10, 10 + i * 48]); }
-      pts.forEach(([x, y], i) => {
-        const on = (i + step) % 3 === 0, col = busy && v.step === 'move' ? `hsl(${(i * 25 + now / 5) % 360},100%,65%)` : i % 2 ? '#ffd84a' : '#ff6fb5';
-        if (on) { ctx.globalAlpha = 0.35; ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, 7, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
-        ctx.fillStyle = on ? col : 'rgba(255,255,255,.2)'; ctx.beginPath(); ctx.arc(x, y, 2.8, 0, 7); ctx.fill();
-      });
+      bulbNow = now; bulbHue = !!(busy && v.step === 'move');
+      bulbRow(BULBS, step, 3, bulbCol, 7, 2.8, 'rgba(255,255,255,.2)');
     }
+    const CLOSE = ['#6fe8ff', '#b98cff', '#6fe8ff'], GOLD = ['#ffd84a', '#ff6fb5', '#ffd84a'];
     function shoutDraw(now) {
       const len = shoutBig ? 3000 : 1700, t = shoutAt && now - shoutAt < len ? (now - shoutAt) / len : -1;
       if (t < 0) return;
-      const inn = Math.min(1, t * 5), bounce = 1 + Math.sin(inn * Math.PI) * 0.35, out = t > 0.8 ? (1 - t) / 0.2 : 1, size = shoutBig ? 70 : shoutText === 'SO CLOSE!' ? 48 : 58;
-      ctx.save(); ctx.translate(B.W / 2, B.H * 0.41); ctx.rotate(-0.1 + Math.sin(now / 120) * 0.03); ctx.scale(inn * bounce, inn * bounce); ctx.globalAlpha = out;
-      ctx.font = `900 ${size}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.lineWidth = 11; ctx.strokeStyle = INK; ctx.strokeText(shoutText, 0, 0);
-      const cols = shoutBig ? PARTY.map((c, i) => `hsl(${(i * 60 + now / 3) % 360},100%,62%)`) : shoutText === 'SO CLOSE!' ? ['#6fe8ff', '#b98cff', '#6fe8ff'] : ['#ffd84a', '#ff6fb5', '#ffd84a'];
-      const g = ctx.createLinearGradient(-220, 0, 220, 0); cols.forEach((c, i) => g.addColorStop(i / (cols.length - 1), c));
-      ctx.fillStyle = g; ctx.fillText(shoutText, 0, 0);
-      ctx.restore();
+      const size = shoutBig ? 70 : shoutText === 'SO CLOSE!' ? 48 : 58;
+      const cols = shoutBig ? PARTY.map((c, i) => `hsl(${(i * 60 + now / 3) % 360},100%,62%)`) : shoutText === 'SO CLOSE!' ? CLOSE : GOLD;
+      shoutLine(shoutText, t, B.W / 2, B.H * 0.41, -0.1 + Math.sin(now / 120) * 0.03, size, cols);
     }
     const run = () => { if (!raf) raf = requestAnimationFrame(frame); };
 
@@ -453,7 +413,6 @@
     function tokens(n) { const t = `${fmt(n)} token${n === 1 ? '' : 's'}`; if (tokEl.textContent !== t) tokEl.textContent = t; }
     function controls() {
       const m = me(), kids = [];
-      const btn = (label, cls, fn, off) => { const b = el('button', 'bjBtn' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.onclick = fn; b.disabled = !!off; return b; };
       let line = '', key = '';
       const playing = v.play && !v.play.mine ? v.play.name : '';
       if (!m && v.watching >= 0) { line = v.watching === 0 ? 'You\'re next for the claw.' : `You're in line for the claw (${v.watching + 1} in line).`; kids.push(btn('Leave the line', 'ghost', () => send({ op: 'stand' }))); }
@@ -491,10 +450,6 @@
       clearTimeout(noteTimer); noteTimer = setTimeout(() => noteEl.classList.remove('on'), 3200);
     }
 
-    // colour helpers
-    function hexRgb(h) { h = String(h || '#000').replace('#', ''); if (h.length === 3) h = h.split('').map((c) => c + c).join(''); const n = parseInt(h.slice(0, 6), 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
-    function mix(a, b, t) { const x = hexRgb(a), y = hexRgb(b); return '#' + x.map((v0, i) => Math.round(v0 + (y[i] - v0) * t).toString(16).padStart(2, '0')).join(''); }
-    function hexA(h, a) { const [r, g, b] = hexRgb(h); return `rgba(${r},${g},${b},${a})`; }
     addEventListener('resize', () => { back = null; sprites.clear(); });
 
     let fxTimer = 0;

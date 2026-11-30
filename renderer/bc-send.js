@@ -183,23 +183,9 @@
     applyRates();
     if (peers.get(id) === p) api.send('signal', { to: id, d: { sdp: { type: 'offer', sdp: pc.localDescription.sdp } } });
   }
-  // The certificate the viewer really used. Over a relay, Chromium's stats now and then never list it, so the DTLS
-  // transport is asked directly too (its DER certificate, hashed as the SDP's fingerprint is: SHA-256).
-  async function remotePrint(pc) {
-    const st = await pc.getStats().catch(() => null);
-    for (const s of st ? st.values() : []) {
-      if (s.type !== 'transport' || !s.remoteCertificateId) continue;
-      const c = st.get(s.remoteCertificateId);
-      if (c) return { alg: c.fingerprintAlgorithm, fp: c.fingerprint };
-    }
-    const tr = ((pc.getSenders()[0] || {}).transport) || (pc.sctp && pc.sctp.transport);
-    const der = tr && tr.state === 'connected' && tr.getRemoteCertificates ? tr.getRemoteCertificates() : [];
-    if (!der.length) return null;
-    const h = new Uint8Array(await crypto.subtle.digest('SHA-256', der[0]));
-    return { alg: 'sha-256', fp: [...h].map((b) => b.toString(16).padStart(2, '0').toUpperCase()).join(':') };
-  }
+  // The certificate the viewer really used (rtc-cert.js)
   async function checkCert(p, tries = 0) {
-    const c = await remotePrint(p.pc);
+    const c = await driftRtc.remotePrint(p.pc);
     if (c) { if (peers.get(p.id) === p) api.send('cert', { peer: p.id, ...c }); return; }
     if (tries < 40 && peers.get(p.id) === p) setTimeout(() => checkCert(p, tries + 1), 250);
   }

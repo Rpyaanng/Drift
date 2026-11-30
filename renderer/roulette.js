@@ -12,8 +12,7 @@
   const CHIPS = [5, 25, 100, 500];
   const STEP = 360 / 37;
   const colorName = (n) => (n === 0 ? 'Green' : REDS.has(n) ? 'Red' : 'Black');
-  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  const fmt = (n) => Math.round(n).toLocaleString();
+  const { el, fmt, btn } = window.driftKit;       // (renderer/game-kit.js)
   const roll = window.driftRoll;       // (roll.js: chip counts and winnings counting up)
   const SVG = 'http://www.w3.org/2000/svg';
   const svg = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v); return e; };
@@ -265,7 +264,6 @@
     // ---------- what you can do ----------
     function controls() {
       const m = me(), kids = [];
-      const btn = (label, cls, fn, off) => { const b = el('button', 'bjBtn' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.onclick = fn; b.disabled = !!off; return b; };
       const mv = (what) => () => send({ op: 'move', m: { do: what } });
       let line = '';
       if (!m && v.watching >= 0) { line = `The table is full. You're next for a place${v.watching ? ` (${v.watching + 1} in line)` : ''}.`; kids.push(btn('Leave the line', 'ghost', () => send({ op: 'stand' }))); }
@@ -304,9 +302,9 @@
     }
     function tickTimers() {
       if (!v) return;
-      const c = status.querySelector('.bjCount'); if (c) c.textContent = String(secs());
+      const c = status.querySelector('.bjCount'), cs = String(secs()); if (c && c.textContent !== cs) c.textContent = cs;       // (written only when it changes)
       const m = me();
-      if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); if (o) o.textContent = String(Math.ceil(ms / 1000)); }
+      if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); const os = String(Math.ceil(ms / 1000)); if (o && o.textContent !== os) o.textContent = os; }
     }
     setInterval(tickTimers, 200);
     function flash() {       // the lamp answers how your spin went

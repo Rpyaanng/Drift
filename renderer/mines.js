@@ -10,8 +10,7 @@
 (() => {
   const TILES = 25, SIDE = 5;
   const STAKES = [10, 25, 50, 100, 250, 500, 1000];
-  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  const fmt = (n) => Math.round(n).toLocaleString();
+  const { el, fmt, btn } = window.driftKit;       // (renderer/game-kit.js)
   const fx = (x) => (x >= 100 ? fmt(Math.floor(x)) :x >= 10 ? x.toFixed(1) : x.toFixed(2)) + '×';
   const roll = window.driftRoll;       // (roll.js: chip counts and winnings counting up)
   // The multiplier after k safe tiles with m mines, as mines.js works it out (same order, same rounding)
@@ -185,7 +184,6 @@
     function tokens(n) { const t = `${fmt(n)} token${n === 1 ? '' : 's'}`; if (tokEl.textContent !== t) tokEl.textContent = t; }
     function controls() {
       const m = me(), kids = [];
-      const btn = (label, cls, fn, off) => { const b = el('button', 'bjBtn' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.onclick = fn; b.disabled = !!off; return b; };
       let line = '';
       if (!m && v.watching >= 0) { line = `The table is full. You're next for a place${v.watching ? ` (${v.watching + 1} in line)` : ''}.`; kids.push(btn('Leave the line', 'ghost', () => send({ op: 'stand' }))); }
       else if (!m) { const full = v.seats.every(Boolean); line = full ? 'You\'re standing. The table is full.' : 'You\'re standing, watching.'; kids.push(btn(full ? 'Get in line' : 'Sit down', 'primary', () => send({ op: 'sit' }))); }

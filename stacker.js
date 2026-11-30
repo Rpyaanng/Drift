@@ -39,53 +39,26 @@ function pos(row, t, cols) {
   return i <= L ? i : 2 * L - i;
 }
 
-function createTable(opts = {}) {
-  const now = opts.now || (() => Date.now());
-  const rand = opts.rand || ((n) => require('crypto').randomInt(n));
-  const T = { ...TIMES, ...(opts.times || {}) }, R = { ...RULES, ...(opts.rules || {}) };
-  const seats = new Array(R.seats).fill(null);
-  const watchers = [];       // [{ id, name }] waiting for a place, in order
-  const outs = new Map();       // id -> until: out of chips, remembered across standing up and sitting down again
-  const tokens = new Map();       // id -> scene tokens won at this table (only ever goes up)
-  let version = 0, goes = 0, cuts = 0, last = [];       // last: the table's latest finished goes, newest first
-  const changed = () => { version++; };
-  const seatOf = (id) => seats.findIndex((s) => s && s.id === id);
+const { createSeats } = require('./table-seats');
 
-  // ------------------------------------------------------------------ places
-  function sit(id, name, keep) {
-    id = String(id); name = String(name || '').slice(0, 24);
-    const at = seatOf(id);
-    if (at >= 0) { const s = seats[at]; s.name = name; if (s.left) { s.left = false; changed(); } return { seat: at }; }
-    const free = seats.indexOf(null);
-    if (free < 0) { if (!watchers.some((w) => w.id === id)) { watchers.push({ id, name }); changed(); } return { watching: true }; }
-    if (opts.wallet && opts.wallet.owns(id)) keep = opts.wallet.keep(id);       // (the casino's one wallet: wallet.js)
-    const out = Math.max(outs.get(id) || 0, keep && +keep.outUntil || 0);
-    const s = { id, name, chips: keep && Number.isFinite(+keep.chips) ? Math.max(0, Math.floor(+keep.chips)) : R.start, outUntil: out > now() ? out : 0,
-      left: false, goes: 0, best: 0, go: null };
-    if (s.outUntil) s.chips = 0;
-    else if (s.chips < R.cost) s.chips = R.back;
-    if (opts.wallet) opts.wallet.bind(s);
-    seats[free] = s;
-    changed();
-    return { seat: free };
-  }
-  function leave(id) {
-    id = String(id);
-    const w = watchers.findIndex((x) => x.id === id);
-    if (w >= 0) { watchers.splice(w, 1); changed(); }
-    const at = seatOf(id); if (at < 0) return;
-    const s = seats[at], g = s.go;
-    if (g && g.state === 'choose') finish(s, 'cash');       // standing up at the line takes the prize
-    else if (g && g.state === 'play') {
-      if (!g.stack.length) { s.chips += R.cost; s.go = null; }       // nothing dropped yet: the go comes back
-      else finish(s, 'quit');
-    }
-    if (s.outUntil) outs.set(id, s.outUntil);
-    seats[at] = null;
-    const nx = watchers.shift();
-    if (nx) sit(nx.id, nx.name);
-    changed();
-  }
+function createTable(opts = {}) {
+  const T = { ...TIMES, ...(opts.times || {}) }, R = { ...RULES, ...(opts.rules || {}) };
+  // ------------------------------------------------------------------ places (table-seats.js)
+  const places = createSeats(opts, {
+    count: R.seats, start: R.start, refillBelow: R.cost, back: R.back,
+    fresh: (s) => Object.assign(s, { left: false, goes: 0, best: 0, go: null }),
+    leaving: (s) => {
+      const g = s.go;
+      if (g && g.state === 'choose') finish(s, 'cash');       // standing up at the line takes the prize
+      else if (g && g.state === 'play') {
+        if (!g.stack.length) { s.chips += R.cost; s.go = null; }       // nothing dropped yet: the go comes back
+        else finish(s, 'quit');
+      }
+      return true;
+    },
+  });
+  const { now, rand, seats, watchers, outs, tokens, changed, seatOf, sit, leave } = places;
+  let goes = 0, cuts = 0, last = [];       // last: the table's latest finished goes, newest first
 
   // ------------------------------------------------------------------ a go
   function newRow(g, n, w) {
@@ -167,7 +140,7 @@ function createTable(opts = {}) {
 
   // ------------------------------------------------------------------ time
   function tick() {
-    const t = now(), v0 = version;
+    const t = now(), v0 = places.version;
     for (const s of seats) {
       if (!s) continue;
       if (s.outUntil && t >= s.outUntil) { s.outUntil = 0; s.chips = R.back; outs.delete(s.id); changed(); }       // back in with fresh chips
@@ -176,7 +149,7 @@ function createTable(opts = {}) {
       else if (g && g.state === 'choose' && t >= g.until) finish(s, 'cash');       // no answer: the prize is taken for you
     }
     for (const [id, until] of outs) if (t >= until) outs.delete(id);
-    return version !== v0;
+    return places.version !== v0;
   }
 
   // ------------------------------------------------------------------ what someone sees
@@ -210,7 +183,7 @@ function createTable(opts = {}) {
 
   return {
     sit, leave, move, tick, view, mine,
-    get version() { return version; }, get phase() { return phase(); },
+    get version() { return places.version; }, get phase() { return phase(); },
     seated: () => seats.filter(Boolean).map((s) => s.id),
     _seat: (id) => seats[seatOf(String(id))], _rules: R,       // (tests)
   };

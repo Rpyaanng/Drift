@@ -368,6 +368,7 @@
   function drawList(stick) {
     const list = $('#chList'), x = hubNow(), c = chanNow(), k = c && keyOf(x.id, c.id), got = k && cache.get(k);
     const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+    listWas = listKey();
     list.replaceChildren();
     if (!x || x.status !== 'connected') { list.append(drawIntro(x)); return; }       // not online in a hub: say what one is
     if (!got) return;
@@ -519,12 +520,18 @@
     const s = Math.min(1, maxW / f.w, maxH / f.h), box = h('div.chPic' + (f.mime === 'image/gif' ? '.gif' : ''), { 'data-f': f.id });
     box.style.width = Math.max(40, Math.round(f.w * s)) + 'px'; box.style.height = Math.max(40, Math.round(f.h * s)) + 'px';
     fillPic(box);
-    if (!picData.has(f.id) && !picWant.has(f.id)) {
+    if (picData.has(f.id)) { const d = picData.get(f.id); picData.delete(f.id); picData.set(f.id, d); }       // (used again: newest, last to go)
+    else if (!picWant.has(f.id)) {
       picWant.add(f.id);
       call('file', x.id, f.id).then((r) => {
         picWant.delete(f.id);
         picData.set(f.id, r.data && PIC_OK.test(r.data) ? r.data : '');
-        while (picData.size > 80) picData.delete(picData.keys().next().value);
+        // Kept to about 80, the longest unused going first, but never one on screen: in a channel with more pictures than that,
+        // each one going let it be fetched from the hub again on the next drawing, pushing out another, round and round
+        for (const k of [...picData.keys()]) {
+          if (picData.size <= 80) break;
+          if (!document.querySelector(`.chPic[data-f="${CSS.escape(k)}"]`)) picData.delete(k);
+        }
         for (const el of document.querySelectorAll(`.chPic[data-f="${CSS.escape(f.id)}"]`)) fillPic(el);       // in the channel and over the video alike
       });
     }
@@ -1399,7 +1406,14 @@
     liveKey = JSON.stringify(info.live && { mic: info.live.mic, peers: info.live.peers });
     keep(); tellHub(); drawSide(); drawBanner(); drawLook(); drawLives(); drawHead(); drawTyping(); drawMe(); drawCall(); drawVote();
     if (x && sel.ch && !cache.has(keyOf(x.id, sel.ch)) && x.status === 'connected') load(x.id, sel.ch);
-    else drawList();
+    else if (listKey() !== listWas) drawList();       // (the hub's news comes often, voice and Surf and the rest: the messages are drawn again only when what they show changed)
+  }
+  // what drawList's picture depends on besides the messages themselves (which draw it again whenever they change): the hub, the
+  // channel, who's in it and how they look, who's blocked, and you
+  let listWas = '';
+  function listKey() {
+    const x = hubNow();
+    return JSON.stringify([sel.hub, sel.ch, info.me, info.blocked, info.canHost, x && [x.name, x.status, x.host, x.mine, x.members, x.channels, x.note]]);
   }
   function onEvent(hub, m) {
     if (m.t === 'ready') {       // (re)connected: whatever is cached may be out of date

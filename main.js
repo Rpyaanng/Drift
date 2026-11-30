@@ -298,7 +298,11 @@ function saveNow() {
   state.surf = web.saved() || surfKept || null;       // (your own tabs, put away while you're online in a hub, count too)
   const hs = hubWeb && hubWeb.saved(true);       // the hub's Surf stream keeps its tabs too, with the hub they belong to
   if (hs) state.hubSurf = { ...state.hubSurf, hub: hubWebId, urls: hs.urls, active: hs.active };
-  try { fs.writeFileSync(settingsFile, JSON.stringify(state, null, 1)); } catch { /* ignore */ }
+  // written beside it and then swapped in, so a crash or power cut mid-write can't leave half a file (which loadSettings would
+  // read as a first run: the wallet, tokens and scenes won gone). If the swap is refused (a virus scanner holding it), straight over it
+  const text = JSON.stringify(state, null, 1), tmp = settingsFile + '.tmp';
+  try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, settingsFile); }
+  catch { try { fs.writeFileSync(settingsFile, text); } catch { /* ignore */ } }
 }
 function saveSoon() {
   clearTimeout(saveTimer);
@@ -461,8 +465,10 @@ function noteProgress(done) {
   const all = state.video.progress, old = all[c.path], dur = videoInfo.dur || (old && old.dur) || 0;
   const pos = done ? dur || vpos() : Math.max(0, vpos());
   if (!old && pos < 10) return;
+  const rec = { pos: Math.round(pos * 10) / 10, dur: Math.round(dur * 10) / 10, done: !!done || (dur > 0 && pos >= endOf(dur)), at: Date.now() };
+  if (old && old.pos === rec.pos && old.dur === rec.dur && old.done === rec.done) return;       // (paused: nothing new to save every 5 s)
   delete all[c.path];       // re-added last: the newest is at the end, and the oldest go first
-  all[c.path] = { pos: Math.round(pos * 10) / 10, dur: Math.round(dur * 10) / 10, done: !!done || (dur > 0 && pos >= endOf(dur)), at: Date.now() };
+  all[c.path] = rec;
   const keys = Object.keys(all); for (let i = 0; i < keys.length - PROGRESS_KEEP; i++) delete all[keys[i]];
   saveSoon();
 }
@@ -765,6 +771,7 @@ public static class DriftNow {
   static T Wait<T, P>(IAsyncOperationWithProgress<T, P> op) { while (op.Status == AsyncStatus.Started) Thread.Sleep(5); return op.GetResults(); }
   static GlobalSystemMediaTransportControlsSessionManager mgr;
   static uint lastArt;
+  static string lastKey = ""; static int artLooks;       // the cover is read for a few looks after the song changes, not every look
   static string B(string s) { return Convert.ToBase64String(Encoding.UTF8.GetBytes(s ?? "")); }
   static bool Mine(GlobalSystemMediaTransportControlsSession s, string self) {
     foreach (var x in (self ?? "").Split(',')) if (x.Length > 0 && s.SourceAppUserModelId.IndexOf(x, StringComparison.OrdinalIgnoreCase) >= 0) return true;
@@ -780,9 +787,15 @@ public static class DriftNow {
       if (pick == null || (cur != null && s.SourceAppUserModelId == cur.SourceAppUserModelId)) pick = s;
     }
     if (pick == null) pick = cur;
-    if (pick == null) { lastArt = 0; return "N|"; }
+    if (pick == null) { lastArt = 0; lastKey = ""; return "N|"; }
     var p = Wait(pick.TryGetMediaPropertiesAsync());
     var line = "S|" + B(pick.SourceAppUserModelId) + "|" + B(p.Title) + "|" + B(p.Artist) + "|" + B(p.AlbumTitle) + "|" + pick.GetPlaybackInfo().PlaybackStatus;
+    // (reading the picture, up to 8 MB, and hashing it every 1.5 s was most of this helper's work: now only for the first
+    // eight looks, about 12 s, after the app or the song changes, as an app can set its cover a moment after its title)
+    var key = pick.SourceAppUserModelId + "|" + p.Title + "|" + p.Artist + "|" + p.AlbumTitle;
+    if (key != lastKey) { lastKey = key; artLooks = 8; }
+    if (artLooks <= 0) return line;
+    artLooks--;
     byte[] bytes = null; string type = "";
     if (p.Thumbnail != null) {
       var st = Wait(p.Thumbnail.OpenReadAsync());
@@ -1250,6 +1263,16 @@ function broadcast(channel, payload, includeAudio = true) {
   if (includeAudio && audioWin && !audioWin.isDestroyed()) audioWin.webContents.send(channel, payload);
 }
 function pushState() { broadcast('state', publicState()); p2p.sync(); syncLive(); sfxTick(); }
+// For what changes in flurries (Surf: a page starting to load, its title, icon and sound, stopping; a title a site animates):
+// the first change goes out at once, and any more within 30 ms after it go together in one, rather than the whole state
+// being built and sent to every window for each.
+let pushSoonAt = 0, pushSoonTimer = null;
+function pushStateSoon() {
+  if (pushSoonTimer) return;
+  const wait = pushSoonAt + 30 - Date.now();
+  if (wait <= 0) { pushSoonAt = Date.now(); pushState(); return; }
+  pushSoonTimer = setTimeout(() => { pushSoonTimer = null; pushSoonAt = Date.now(); pushState(); }, wait);
+}
 
 // ---- the cats (Summon the cats) --------------------------------------------------------------------
 // Where each cat is lives here, so every screen agrees. Now and then a cat wanders to another screen; opening or closing the
@@ -1450,7 +1473,7 @@ const screenFor = (key) => (visWins.some((x) => x.key === key) ? key : (visWins.
 const scaleOf = (x) => screen.getDisplayMatching(x.win.getBounds()).scaleFactor || 1;       // a Drift window's monitor's scale
 const SURF_FIT_MIN = 0.85;      // while mirroring, the least the Surf monitor shrinks the page to make room for other monitors' shapes (pageSize)
 const web = createWeb({
-  changed: () => pushState(),
+  changed: pushStateSoon,       // (a page loading changes in flurries: started, titled, its icon, its sound, stopped)
   video: (m) => surfVideoSeen(m),       // a video playing in a Surf page (surf-frames.js)
   screen: screenFor,
   escape: () => surfEsc(web.info().key),
@@ -1832,7 +1855,8 @@ function ptrSet(id, name, m) {
   }, 40);
 }
 setInterval(() => {       // the host's own mouse over the hub's browser: the page swallows it, so ask Windows where it is
-  const me = chat ? chat.myId() : '', x = me && state.share.cursor && surfMode() === 'hub' && surfShown && ssWin ? visWins.find((y) => y.key === screenFor(surfKey)) : null;
+  // (surfMode builds the whole hub picture (chat.info), so it's asked last, only while the hub's browser is up here)
+  const me = chat ? chat.myId() : '', x = me && state.share.cursor && surfShown && ssWin && surfMode() === 'hub' ? visWins.find((y) => y.key === screenFor(surfKey)) : null;
   if (!x || x.win.isDestroyed()) { if (me && pointers.has(me)) ptrSet(me, '', null); return; }
   if (SHOT_DIR) return;       // dev runs place it by hand
   const c = screen.getCursorScreenPoint(), b = x.win.getContentBounds();
@@ -3961,6 +3985,7 @@ function buildWindows() {
     if (process.env.DRIFT_MUTE) win.webContents.setAudioMuted(true);      // dev: silent runs
     const entry = { win, key: d.key, index: d.index, bounds: d.bounds, hdr: undefined };
     visWins.push(entry);
+    win.on('focus', () => coverSet(entry, false));       // (clicked or switched to: drawn again at once, rather than at the helper's next look)
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return;
       win.setBounds(d.bounds);
@@ -3982,6 +4007,7 @@ function buildWindows() {
   }
   for (const o of old) if (!o.win.isDestroyed()) o.win.destroy();
   catRehome();       // before the new windows ask where the cats are (initFor)
+  coverWatch();       // whether each can be seen, for its scene to rest while it can't
 }
 function rebuildSoon() {
   clearTimeout(rebuildTimer);
@@ -4004,6 +4030,100 @@ function winWatch(win) {
   for (const ev of ['resize', 'move']) win.on(ev, keep);
   for (const ev of ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'focus', 'blur']) win.on(ev, () => { tell(); keep(); });
   win.webContents.on('did-finish-load', tell);
+}
+
+// ---- covered windows ----
+// Drift's windows draw in the background too (backgroundThrottling off, so scenes, videos and the cats stay in step), which
+// means Chromium never learns when one can't be seen and keeps drawing its scene: under a full-screen game, or minimised. So a
+// small helper asks Windows about each window once a second. Minimised, or with what's above it in Windows' stack of windows
+// covering all of it (the taskbar too), it's told 'covered' and its scene rests until it shows again (app.js frame). Windows
+// that let what's behind them show through (layered or click-through: game and recording overlays) and cloaked ones (apps
+// Windows keeps hidden) don't count as covering. A Drift window that gets the focus is shown again at once, not a second later.
+const COVER_WATCH = `
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text; using System.Threading;
+public static class DriftCover {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
+  [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] static extern int DwmGetBounds(IntPtr h, int a, out RECT v, int size);
+  [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
+  [DllImport("gdi32.dll")] static extern int CombineRgn(IntPtr dst, IntPtr a, IntPtr b, int mode);
+  [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+  const uint GW_HWNDPREV = 3;
+  const long SEE_THROUGH = 0x80000 | 0x20;       // WS_EX_LAYERED, WS_EX_TRANSPARENT
+  const int RGN_DIFF = 4, NULLREGION = 1;
+  // where a window is on screen, without its shadow
+  static bool Bounds(IntPtr h, out RECT r) { if (DwmGetBounds(h, 9, out r, 16) == 0) return true; return GetWindowRect(h, out r); }
+  // 0 seen, 1 covered by what's above it, 2 minimised, -1 gone
+  static int State(IntPtr h) {
+    if (!IsWindow(h)) return -1;
+    if (IsIconic(h)) return 2;
+    RECT me; if (!Bounds(h, out me) || me.R <= me.L || me.B <= me.T) return 0;
+    IntPtr left = CreateRectRgn(me.L, me.T, me.R, me.B);
+    int n = 0, got = 0;
+    try {
+      for (IntPtr w = GetWindow(h, GW_HWNDPREV); w != IntPtr.Zero && n < 2000; w = GetWindow(w, GW_HWNDPREV), n++) {
+        if (!IsWindowVisible(w) || IsIconic(w)) continue;
+        int cloaked; if (DwmGetWindowAttribute(w, 14, out cloaked, 4) == 0 && cloaked != 0) continue;
+        if ((GetWindowLongPtr(w, -20).ToInt64() & SEE_THROUGH) != 0) continue;
+        RECT r; if (!Bounds(w, out r) || r.R <= me.L || r.L >= me.R || r.B <= me.T || r.T >= me.B) continue;
+        IntPtr cut = CreateRectRgn(r.L, r.T, r.R, r.B);
+        got = CombineRgn(left, left, cut, RGN_DIFF);
+        DeleteObject(cut);
+        if (got == NULLREGION) return 1;
+      }
+      return 0;
+    } finally { DeleteObject(left); }
+  }
+  static volatile string want = "";
+  public static void Run() {
+    var read = new Thread(() => { string l; while ((l = Console.In.ReadLine()) != null) want = l; Environment.Exit(0); });
+    read.IsBackground = true; read.Start();
+    string said = null;
+    while (true) {
+      var sb = new StringBuilder("C|");
+      foreach (var s in want.Split(',')) { long v; if (s.Length > 0 && long.TryParse(s, out v)) sb.Append(s).Append('=').Append(State(new IntPtr(v))).Append(';'); }
+      var line = sb.ToString();
+      if (line != said) { said = line; Console.Out.WriteLine(line); Console.Out.Flush(); }
+      Thread.Sleep(1000);
+    }
+  }
+}
+'@
+[DriftCover]::Run()`;
+let coverProc = null;
+const hwndOf = (win) => { try { const b = win.getNativeWindowHandle(); return String(b.length >= 8 ? b.readBigUInt64LE(0) : b.readUInt32LE(0)); } catch { return ''; } };
+function coverSet(entry, on) {
+  if (!!entry.covered === on || entry.win.isDestroyed()) return;
+  entry.covered = on;
+  entry.win.webContents.send('cmd', { type: 'covered', on });
+}
+// which windows to look at (again whenever they're made anew)
+function coverWatch() {
+  if (process.platform !== 'win32' || process.env.DRIFT_HIDDEN || FAKE > 1) return;       // (dev runs: hidden windows, or several in one monitor)
+  if (!coverProc) {
+    let buf = '';
+    const p = coverProc = ps(COVER_WATCH, { stdio: ['pipe', 'pipe', 'ignore'] });
+    p.on('error', () => { if (coverProc === p) coverProc = null; });
+    p.on('close', () => { if (coverProc === p) { coverProc = null; for (const v of visWins) coverSet(v, false); } });       // (gone: draw everywhere, as before)
+    p.stdin.on('error', () => {});
+    p.stdout.setEncoding('utf8');
+    p.stdout.on('data', (d) => {
+      buf += d; const lines = buf.split(/\r?\n/); buf = lines.pop();
+      const line = lines.filter((l) => l.startsWith('C|')).pop(); if (!line) return;
+      const said = new Map(line.slice(2).split(';').filter(Boolean).map((x) => x.split('=')));
+      for (const v of visWins) { const s = said.get(v.hwnd); if (s !== undefined) coverSet(v, s === '1' || s === '2'); }
+    });
+  }
+  for (const v of visWins) if (!v.hwnd && !v.win.isDestroyed()) v.hwnd = hwndOf(v.win);
+  try { coverProc.stdin.write(visWins.map((v) => v.hwnd).filter(Boolean).join(',') + '\n'); } catch { /* gone */ }
 }
 
 function createAudioWindow() {
@@ -4084,7 +4204,8 @@ function stepScene(dir, shuffle, auto) {
   } else patch({ scene: next(state.scene) });
 }
 
-function patch(p) {
+// soon: the windows may hear of it up to 30 ms later, with whatever else changed meanwhile (pushStateSoon)
+function patch(p, soon = false) {
   if (remote && p.video && p.video.paused !== undefined) {       // watching with a friend: play / pause is theirs to do (or to allow)
     if (remote.ctrl) p2p.send({ t: 'cmd', a: p.video.paused ? 'pause' : 'play' }); else say(`Only ${p2p.info().host || 'the host'} can play and pause`);
     p = { ...p, video: { ...p.video } }; delete p.video.paused;
@@ -4189,7 +4310,7 @@ function patch(p) {
   // anything that changes what the converted stream looks like, or who needs it, starts a new one
   if (cur() && (pv.hdr !== nv.hdr || pv.tone !== nv.tone || pv.enc !== nv.enc || pv.xq !== nv.xq || prev.share.quality !== state.share.quality
     || (xcActive() && prev.mode !== state.mode && nv.xq === 'auto'))) xcRestart();
-  else pushState();
+  else if (soon) pushStateSoon(); else pushState();
   if (replay) videoJump(0, true);
   saveSoon();
 }
@@ -4225,57 +4346,57 @@ const libFolders = () => state.video.folders;       // one list of folders for v
 const libMatch = (kind) => (kind === 'audio' ? isAudio : kind === 'media' ? (n) => isVideo(n) || isAudio(n) : isVideo);
 const inLib = (kind, p) => { const r = path.resolve(p); return libFolders(kind).some((f) => r === path.resolve(f) || r.startsWith(path.resolve(f) + path.sep)); };
 const inLibrary = (p) => inLib('video', p);
-const fileInfo = (full) => { let size = 0; try { size = fs.statSync(full).size; } catch { /* ignore */ } return { name: path.basename(full), path: full, url: pathToFileURL(full).href, size, kind: isVideo(full) ? 'video' : 'audio' }; };
-function searchLib(kind, root, query) {
-  const q = String(query || '').toLowerCase().trim(), out = [], match = libMatch(kind);
-  if (!q || !root || !inLib(kind, root)) return out;
+// Browsing, searching and adding a folder of music all walk folders. They do it without blocking (fs.promises): done
+// synchronously, a big library or one on a sleeping drive or the network froze every monitor until it was through.
+const readDir = (dir) => fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
+const fileInfo = async (full) => { let size = 0; try { size = (await fs.promises.stat(full)).size; } catch { /* ignore */ } return { name: path.basename(full), path: full, url: pathToFileURL(full).href, size, kind: isVideo(full) ? 'video' : 'audio' }; };
+let searchSeq = 0;       // a newer search stops an older one still walking (the panel only shows the newest anyway)
+async function searchLib(kind, root, query) {
+  const q = String(query || '').toLowerCase().trim(), found = [], match = libMatch(kind), seq = ++searchSeq;
+  if (!q || !root || !inLib(kind, root)) return [];
   const words = q.split(/\s+/);
-  const walk = (dir, depth) => {
-    if (depth > 7 || out.length >= 300) return;
-    let entries = [];
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-    for (const e of entries) {
-      if (out.length >= 300) return;
+  const walk = async (dir, depth) => {
+    if (depth > 7 || found.length >= 300 || seq !== searchSeq) return;
+    for (const e of await readDir(dir)) {
+      if (found.length >= 300 || seq !== searchSeq) return;
       const full = path.join(dir, e.name);
-      if (e.isDirectory()) { if (!e.name.startsWith('.') && !e.name.startsWith('$')) walk(full, depth + 1); }
-      else if (match(e.name)) { const n = e.name.toLowerCase(); if (words.every((w) => n.includes(w))) out.push(fileInfo(full)); }
+      if (e.isDirectory()) { if (!e.name.startsWith('.') && !e.name.startsWith('$')) await walk(full, depth + 1); }
+      else if (match(e.name)) { const n = e.name.toLowerCase(); if (words.every((w) => n.includes(w))) found.push(full); }
     }
   };
-  walk(root, 0);
-  return out;
+  await walk(root, 0);
+  return Promise.all(found.map(fileInfo));
 }
-function hasVideo(dir, depth, budget, isVideo) {
-  let entries = [];
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return false; }
+async function hasVideo(dir, depth, budget, isVideo) {
+  const entries = await readDir(dir);
   if (entries.some((e) => e.isFile() && isVideo(e.name))) return true;
   if (depth <= 0) return false;
   for (const e of entries) {
     if (budget.n-- <= 0) return false;
-    if (e.isDirectory() && !e.name.startsWith('.') && hasVideo(path.join(dir, e.name), depth - 1, budget, isVideo)) return true;
+    if (e.isDirectory() && !e.name.startsWith('.') && await hasVideo(path.join(dir, e.name), depth - 1, budget, isVideo)) return true;
   }
   return false;
 }
-function listDir(dir, kind = 'video') {
+async function listDir(dir, kind = 'video') {
   const isVideo = libMatch(kind);
   if (!dir || !inLib(kind, dir)) return { dir: '', parent: null, dirs: [], videos: [] };
-  let entries = [];
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { /* unreadable */ }
+  const entries = await readDir(dir);
   const cmp = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
-  const budget = { n: 4000 };
-  const dirs = entries.filter((e) => e.isDirectory() && !e.name.startsWith('.') && !e.name.startsWith('$'))
-    .map((e) => ({ name: e.name, path: path.join(dir, e.name) })).filter((d) => hasVideo(d.path, 2, budget, isVideo)).sort(cmp);
-  const videos = entries.filter((e) => e.isFile() && isVideo(e.name)).map((e) => fileInfo(path.join(dir, e.name))).sort(cmp);
+  const budget = { n: 4000 };       // (shared by the folders, looked into side by side: a limit on the work, not an exact count)
+  const subs = entries.filter((e) => e.isDirectory() && !e.name.startsWith('.') && !e.name.startsWith('$')).map((e) => ({ name: e.name, path: path.join(dir, e.name) }));
+  const has = await Promise.all(subs.map((d) => hasVideo(d.path, 2, budget, isVideo)));
+  const dirs = subs.filter((_d, i) => has[i]).sort(cmp);
+  const videos = (await Promise.all(entries.filter((e) => e.isFile() && isVideo(e.name)).map((e) => fileInfo(path.join(dir, e.name))))).sort(cmp);
   const isRoot = libFolders(kind).some((f) => path.resolve(f) === path.resolve(dir));
   return { dir, name: path.basename(dir) || dir, parent: isRoot ? null : path.dirname(dir), dirs, videos };       // (for 'media', videos holds both: each says its kind)
 }
-function scanFolder(dir, out, depth = 0) {
+async function scanFolder(dir, out, depth = 0) {
   if (depth > 6 || out.length > 5000) return;
-  let entries = [];
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  const entries = await readDir(dir);
   entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   for (const e of entries) {
     const full = path.join(dir, e.name);
-    if (e.isDirectory()) scanFolder(full, out, depth + 1);
+    if (e.isDirectory()) await scanFolder(full, out, depth + 1);
     else if (AUDIO_EXT.includes(path.extname(e.name).toLowerCase())) out.push(full);
   }
 }
@@ -4304,7 +4425,7 @@ ipcMain.handle('init', (e) => initFor(e.sender));
 const libKind = (k) => (k === 'audio' || k === 'media' ? k : 'video');
 ipcMain.handle('list-dir', (_e, dir, kind) => listDir(dir, libKind(kind)));
 ipcMain.handle('search-lib', (_e, kind, root, q) => searchLib(libKind(kind), root, q));
-ipcMain.on('patch', (_e, p) => { p = { ...(p || {}) }; delete p.tokens; delete p.unlocked; delete p.stats; patch(p); });       // (scene tokens, what's unlocked and the stats are main's to change: tokenWon, slotsSpin, statCount)
+ipcMain.on('patch', (_e, p) => { p = { ...(p || {}) }; delete p.tokens; delete p.unlocked; delete p.stats; patch(p, true); });       // (true: a slider dragged sends one each move, and the windows hear of them up to every 30 ms)       // (scene tokens, what's unlocked and the stats are main's to change: tokenWon, slotsSpin, statCount)
 ipcMain.on('levels', (_e, l) => broadcast('levels', l, false));
 ipcMain.on('now', (_e, n) => { nowPlaying = n; broadcast('now', n, false); p2p.sync(); syncLive(); });       // friends listening see the title too
 ipcMain.handle('read-file', async (_e, p) => {
@@ -4408,7 +4529,7 @@ ipcMain.on('cmd', async (e, c) => {
     }
     case 'add-folder': {
       const r = await dialog.showOpenDialog(parent, { title: 'Add a music folder', properties: ['openDirectory'], defaultPath: app.getPath('music') });
-      if (!r.canceled) { const out = []; scanFolder(r.filePaths[0], out); if (out.length) await mediaPlay(path.basename(r.filePaths[0]), () => addTracks(out), e.sender); }
+      if (!r.canceled) { const out = []; await scanFolder(r.filePaths[0], out); if (out.length) await mediaPlay(path.basename(r.filePaths[0]), () => addTracks(out), e.sender); }
       break;
     }
     case 'pick-video': {
@@ -4800,8 +4921,9 @@ else {
     if (!SHOT_DIR) notesCheck();       // a new version's first start: What's new
     if (state.surf && !SHOT_DIR) web.restore(state.surf);       // the browser that was open last time, its pages held paused
     applySideEffects(null);
-    spotifyWatch(true);       // Drift follows Spotify by itself: see spotifyLead()
-    appNowWatch(true);       // and what any app is playing, for Media's music screen
+    // Drift follows Spotify by itself (see spotifyLead()), and what any app is playing, for Media's music screen. Started a few
+    // seconds in, so their PowerShell (and the media helper's compiling) doesn't land while the windows are coming up
+    setTimeout(() => { if (quitting) return; spotifyWatch(true); appNowWatch(true); }, SHOT_DIR ? 0 : 4000);
     const onDisplays = () => { if (displaySig() !== lastSig) rebuildSoon(); };   // ignore work-area-only changes
     screen.on('display-added', onDisplays);
     screen.on('display-removed', onDisplays);
@@ -4943,14 +5065,14 @@ async function runShots() {
       await wait(800); await snap('rd-panel-scenes');
       // Media: the library, then a song playing on Media's own screen
       await panelOn('media'); await until(() => pageRun(wc, () => document.querySelectorAll('#vgrid .vt .th.art, #vgrid .vt img').length > 2), 20000); await wait(2000); await keep('media'); await snap('rd-panel-media');
-      const songs = listDir(dir, 'audio').videos.map((v) => v.path);
+      const songs = (await listDir(dir, 'audio')).videos.map((v) => v.path);
       log.push('readme songs: ' + songs.join(', '));
       ipcMain.emit('cmd', { sender: wc }, { type: 'play-tracks', files: songs, index: 0 });
       await until(() => pageRun(wc, () => document.querySelector('#mediaBack').classList.contains('on') && document.querySelector('#mediaBack .mbSleeve').classList.contains('art')), 15000);
       await wait(2500); await keep('media'); await snap('rd-media-panel');
       await hidePanel(); await wait(2500); await snap('rd-media');
       // a paused video, with its name over it
-      const vids = listDir(path.join(dir, 'Films'), 'video').videos.map((v) => v.path);
+      const vids = (await listDir(path.join(dir, 'Films'), 'video')).videos.map((v) => v.path);
       log.push('readme videos: ' + vids.join(', '));
       if (vids.length) {
         ipcMain.emit('cmd', { sender: wc }, { type: 'play-videos', files: vids, index: Math.max(0, vids.findIndex((v) => /Northern/.test(v))) });
@@ -4984,7 +5106,7 @@ async function runShots() {
       tl('outside', await tags(path.join(app.getPath('temp'), 'nope.mp3'), true));
       wc.send('cmd', { type: 'show-panel', tab: 'media' }); await wait(500);
       await pageRun(wc, () => window.appUI.setTab('media'));       // (as clicking the tab: Media's screen too, not just its page)
-      const songs = listDir(dir, 'audio').videos.filter((v) => !/\.wav$/.test(v.path)).length;       // (the WAV has no cover, and there's no picture in its folder)
+      const songs = (await listDir(dir, 'audio')).videos.filter((v) => !/\.wav$/.test(v.path)).length;       // (the WAV has no cover, and there's no picture in its folder)
       tl('tilesArt', await until(() => pageRun(wc, (n) => document.querySelectorAll('#vgrid .vt.song .th.art').length === n, songs), 20000));
       tl('tiles', await pageRun(wc, () => [...document.querySelectorAll('#vgrid .vt.song')].map((t) => {
         const th = t.querySelector('.th'), a = getComputedStyle(th, '::after');
@@ -5054,7 +5176,10 @@ async function runShots() {
       await Promise.all(imgs.map((i) => i.decode().catch(() => {})));
       const alpha = (i) => { const k = document.createElement('canvas'); k.width = i.naturalWidth; k.height = i.naturalHeight; const x = k.getContext('2d'); x.drawImage(i, 0, 0); const d = x.getImageData(0, 0, k.width, k.height).data; let n = 0; for (let p = 3; p < d.length; p += 4) if (d[p] > 8) n++; return n; };
       const layers = {};
-      for (const i of imgs) { const cs = getComputedStyle(i); layers[i.dataset.l] = { w: i.naturalWidth, h: i.naturalHeight, shown: cs.display !== 'none', anim: cs.animationName, origin: cs.transformOrigin, lit: alpha(i) }; }
+      // (the moving pieces are set by app.js catMotion each frame: wait till this one has landed and is breathing, then read them.
+      // Landing waits its turn, up to about 6.5 s with twelve cats, and a cat placed again starts over)
+      for (let t = 0; t < 8000 && !c.style.transform; t += 100) await new Promise((ok) => setTimeout(ok, 100));
+      for (const i of imgs) { const cs = getComputedStyle(i); layers[i.dataset.l] = { w: i.naturalWidth, h: i.naturalHeight, shown: cs.display !== 'none', anim: cs.animationName, tf: i.style.transform, op: i.style.opacity, moved: !!(c.catParts && [...c.catParts.eyes, ...c.catParts.tail, ...c.catParts.bang].includes(i)), origin: cs.transformOrigin, lit: alpha(i) }; }
       const root = getComputedStyle(document.documentElement), wcs = getComputedStyle(c), r = (e) => { return [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight]; };       // (untransformed: the cat may be mid-breath)
       const vars = Object.fromEntries(['--cat-pad', '--cat-iw', '--cat-ih', '--cat-tail-o', '--cat-eyes-o', '--cat-w'].map((n) => [n, root.getPropertyValue(n).trim()]));
       const shared = imgs.every((i) => cats.every((o) => o.querySelector(`img[data-l="${i.dataset.l}"]`).src === i.src));
@@ -5070,7 +5195,7 @@ async function runShots() {
       const o = document.querySelector('#chatOverlay'), was = [o.className, o.dataset.z], asleep = {};
       for (const z of ['0', '1', '3']) { o.classList.add('asleep'); o.dataset.z = z; asleep[z] = imgs.filter((i) => getComputedStyle(i).display !== 'none').map((i) => i.dataset.l); }
       o.className = was[0]; o.dataset.z = was[1] || '';
-      return { cats: cats.length, layers, vars, shared, wrapper: { filter: wcs.filter, clip: wcs.clipPath, anim: wcs.animationName, box: r(c), clipBox: r(c.querySelector('.catClip')), imgBox: r(imgs[0]) },
+      return { cats: cats.length, layers, vars, shared, wrapper: { filter: wcs.filter, clip: wcs.clipPath, anim: wcs.animationName, tf: c.style.transform, box: r(c), clipBox: r(c.querySelector('.catClip')), imgBox: r(imgs[0]) },
         diff: { mean: +(sum / a.length).toFixed(3), max, big, px: W * H }, asleep, body: c.querySelector('.cl-body').src.length, A: A.toDataURL(), B: B.toDataURL(), S: S.toDataURL(), dpr: devicePixelRatio };
     });
     const save = (name, url) => fs.writeFileSync(path.join(SHOT_DIR, name), Buffer.from(url.split(',')[1], 'base64'));
@@ -5162,7 +5287,7 @@ async function runShots() {
   if (process.env.DRIFT_TESTVIDEO) {
     state.video.folders = [path.dirname(process.env.DRIFT_TESTVIDEO)];
     patch({ mode: 'span', video: { fit: 'auto' } });
-    setVideos(listDir(path.dirname(process.env.DRIFT_TESTVIDEO)).videos.map((v) => v.path)); await wait(7000); await snap('video-span');
+    setVideos((await listDir(path.dirname(process.env.DRIFT_TESTVIDEO))).videos.map((v) => v.path)); await wait(7000); await snap('video-span');
     log.push('videoAudio: ' + JSON.stringify(videoAudio));
     await snap('video-spanlayout'); patch({ mode: 'mirror', video: { fit: 'auto', sound: true } }); await wait(1500);
     ipcMain.emit('cmd', { sender: visWins[0].win.webContents }, { type: 'video-jump', pos: 9 }); await wait(1500); await snap('video-each');
@@ -5194,9 +5319,9 @@ async function runShots() {
     const dir = process.env.DRIFT_TESTMUSIC;
     state.video.folders = [dir]; patch({ scene: 'ridges', music: { source: 'files' } });
     visWins[0].win.webContents.send('cmd', { type: 'show-panel', tab: 'media' }); await wait(2500);
-    log.push('listDir: ' + JSON.stringify(listDir(dir, 'media')).slice(0, 300));
-    log.push('search: ' + searchLib('audio', dir, 'deep').map((x) => x.name).join(','));
-    ipcMain.emit('cmd', { sender: visWins[0].win.webContents }, { type: 'play-tracks', files: listDir(dir, 'audio').videos.map((v) => v.path), index: 1 });
+    log.push('listDir: ' + JSON.stringify(await listDir(dir, 'media')).slice(0, 300));
+    log.push('search: ' + (await searchLib('audio', dir, 'deep')).map((x) => x.name).join(','));
+    ipcMain.emit('cmd', { sender: visWins[0].win.webContents }, { type: 'play-tracks', files: (await listDir(dir, 'audio')).videos.map((v) => v.path), index: 1 });
     await wait(2500); await snap('music-lib'); log.push('now=' + JSON.stringify(nowPlaying) + ' levels=' + JSON.stringify(lastLevels));
     log.push('spotify=' + JSON.stringify(spotify) + ' lead=' + spotifyLead());
     {       // choosing another folder moves the highlight with it, straight away
@@ -5416,14 +5541,16 @@ async function runShots() {
     tl('enterHubTab', await enter());
     tl('enterInTextBox', await pageRun(wc, () => { const t = document.querySelector('#chCode'); t.focus(); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return document.activeElement === t; }));
     const fromControl = (sel) => pageRun(wc, (s) => {
-      document.querySelector('.tabs [data-tab="scenes"]').click(); document.querySelector('#panel').classList.add('show', 'open');
-      const el = document.querySelector(s); el.focus(); const had = document.activeElement === el;
+      const el = document.querySelector(s), pane = el.closest('.scPane'), sec = el.closest('section[data-tab]');       // (opened where the control is)
+      document.querySelector(`.tabs [data-tab="${sec ? sec.dataset.tab : 'scenes'}"]`).click(); document.querySelector('#panel').classList.add('show', 'open');
+      if (pane && window.driftScView) window.driftScView(pane.dataset.v);       // (the Scenes tab shows one view at a time: the control's own)
+      el.focus(); const had = document.activeElement === el;
       el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
       const r = { had, quick: document.activeElement === document.querySelector('#coInput') };
       if (window.chatUI) window.chatUI.closeQuick();
       return r;
     }, sel);
-    tl('enterFromSlider', { slider: await fromControl('#speed'), box: await fromControl('#cycleShuffle') });
+    tl('enterFromSlider', { slider: await fromControl('#speed'), box: await fromControl('#ambientYields') });
     await pageRun(wc, () => { const p = document.querySelector('#panel'); p.classList.remove('open', 'show'); document.body.classList.add('surfing'); });
     tl('enterOverSurf', await enter());
     await pageRun(wc, () => { if (window.chatUI) window.chatUI.closeQuick(); });
@@ -6484,10 +6611,11 @@ async function runShots() {
       scene('aurora'); await until(() => bjAt === '', 5000); scene('blackjack');
       tl('standing up and sitting down doesn\'t skip it', await until(() => bjAt === 'local' && !!mine(), 5000) && mine().outMs > 0);
       tl('back in with 500 after the wait', await until(() => mine() && !mine().outMs && mine().chips === 500, 8000));
+      const kept = mine() ? mine().chips : -1;       // (what standing up and sitting down again should leave you with)
       need('Stand up', await until(() => V().phase === 'betting', 8000) && await press('Stand up'));
       tl('standing: no seat, watching, with Sit down', await until(async () => { p = await page(); return V().you === -1 && !p.seats.some(Boolean) && p.btns.includes('Sit down') && /standing/.test(p.bar); }, 5000));
       await press('Sit down');
-      tl('Sit down: back in the seat, chips as they were', await until(() => !!mine() && mine().chips === 1000, 5000));
+      tl('Sit down: back in the seat, chips as they were', await until(() => !!mine() && mine().chips === kept, 5000));
       log.push('bj: sounds ' + bjHeard.join(' '));
       tl('the table\'s sounds: the deal, cards, chips, your turn, each result, out and back in', ['bjDeal', 'bjCard', 'bjChip', 'bjTurn', 'bjLose', 'bjOut', 'bjBack'].every((n) => bjHeard.includes(n))
         && bjHeard.some((n) => ['bjWin', 'bjBlackjack', 'bjPush', 'bjLose'].includes(n)));
@@ -6520,7 +6648,8 @@ async function runShots() {
       need('both seated, side by side', await until(() => V().seats.filter(Boolean).length === 2, 30000));
       p = await page();
       tl('the table says it\'s the hub\'s, with both of us at it', await until(async () => { p = await page(); return p.mode === 'Hub table' && p.seats.filter(Boolean).length === 2 && p.seats.includes('You') && p.seats.includes(role === 'host' ? 'Guesty' : 'Hosty'); }, 5000));
-      tl('fresh chips at the hub', mine().chips === 1000);
+      // one wallet everywhere (1.13.0): you bring your own chips to a hub's table, not a fresh 1,000
+      tl('your own chips at the hub, as alone', mine().chips === state.wallet.chips);
       tl('each seat wears its player\'s picture from the hub (the host\'s), or their initial (the guest has none)', await until(async () => {
         p = await page();
         const at = (n) => p.faces[p.seats.indexOf(n)];
@@ -6676,7 +6805,12 @@ async function runShots() {
       tl('the summon plays through and sits on the scene won, the banner fading', await until(() => pageRun(sw, () => !!document.querySelector('#slTable .slStage.end.show .slBanner.fade')), 40000));       // (a hidden window's timers run late)
       tl('nothing on the scene won: no bar, no Pull, no Go to it', await pageRun(sw, () => !document.querySelector('#slTable .bjBar').children.length && getComputedStyle(document.querySelector('#slTable .bjBar')).display === 'none'));
       await pageRun(sw, () => document.querySelector('#slTable .slStage').click());
-      tl('the reels\' pictures are the ones drawn ahead, turned to the palette', await pageRun(sw, () => /scenes\/\w+\.jpg/.test((document.querySelector('#slTable .slFace .slPic') || {}).style.backgroundImage || '') && /hue-rotate/.test(getComputedStyle(document.querySelector('#slTable .slFace .slPic')).filter)));
+      // (the scene's picture, summed in the palette's colours from what's drawn ahead (scene-pics.js), painted into a canvas in
+      // the card as in the picker's tiles: no longer a .jpg turned with hue-rotate)
+      tl('the reels\' pictures are the ones drawn ahead, in the palette\'s colours', await pageRun(sw, () => {
+        const p = document.querySelector('#slTable .slFace .slPic'), c = p && p.querySelector('canvas.thumb');
+        return !!c && c.width > 0 && c.height > 0 && !p.classList.contains('none');
+      }));
       tl('a click there puts it away: the machine again', await until(() => pageRun(sw, () => !document.querySelector('#slTable .slStage.on')), 3000));
       tl('it\'s saved', (saved().unlocked || []).includes(won) && saved().tokens === 0);
       tl('out of tokens: it says so again', await until(async () => /No scene tokens/.test(await bar()), 3000));
@@ -7471,7 +7605,7 @@ async function runShots() {
     key('Escape'); await wait(300);
   }
   if (process.env.DRIFT_TESTAUTO) {      // a folder of short clips: autoplay off stops at the end and play starts over; on moves to the next
-    const dir = path.resolve(process.env.DRIFT_TESTAUTO); state.video.folders = [dir]; const files = listDir(dir).videos.map((v) => v.path), st = () => `index=${state.video.index} paused=${state.video.paused} ended=${vEnded} pos=${vpos().toFixed(1)}`;
+    const dir = path.resolve(process.env.DRIFT_TESTAUTO); state.video.folders = [dir]; const files = (await listDir(dir)).videos.map((v) => v.path), st = () => `index=${state.video.index} paused=${state.video.paused} ended=${vEnded} pos=${vpos().toFixed(1)}`;
     patch({ video: { autoplay: false } }); setVideos(files); await wait(7000);
     log.push('autoplay off, after the end: ' + st());
     patch({ video: { paused: false } }); await wait(1500);
@@ -7480,7 +7614,7 @@ async function runShots() {
     log.push('autoplay on, after the end: ' + st());
   }
   if (process.env.DRIFT_TESTJOIN) {      // a folder of clips 15 s or longer, with two monitors: a second monitor joins the video where it is, then is turned off from the exit prompt
-    const dir = path.resolve(process.env.DRIFT_TESTJOIN); state.video.folders = [dir]; const files = listDir(dir).videos.map((v) => v.path);
+    const dir = path.resolve(process.env.DRIFT_TESTJOIN); state.video.folders = [dir]; const files = (await listDir(dir)).videos.map((v) => v.path);
     const [a, b] = visWins.map((v) => v.key), send = (w, c) => ipcMain.emit('cmd', { sender: visWins[w].win.webContents }, c);
     patch({ mode: 'mix', perDisplay: { [b]: 'aurora' } }); setVideos(files, a); await wait(6000);
     const before = vpos();

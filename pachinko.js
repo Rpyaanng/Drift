@@ -24,16 +24,24 @@ const SYMBOLS = ['cat', 'moon', 'wave', 'star', 'note', 'bell', 'seven'];
 const BIG = new Set([0, 6]);
 const PHYS = { g: 1000, dt: 1 / 240, vMin: 1190, vMax: 1450, pinE: 0.42, pinF: 0.94, wallE: 0.3, wallF: 0.9985, ballE: 0.55, life: 16000, frame: 1000 / 30, keep: 45 };
 
+const { createSeats } = require('./table-seats');
+
 function createTable(opts = {}) {
-  const now = opts.now || (() => Date.now());
-  const rand = opts.rand || ((n) => require('crypto').randomInt(n));
   const T = { ...TIMES, ...(opts.times || {}) }, R = { ...RULES, ...(opts.rules || {}) };
-  const seats = new Array(R.seats).fill(null);
-  const watchers = [];
-  const outs = new Map();
-  let version = 0, phase = 'idle';
-  const changed = () => { version++; };
-  const seatOf = (id) => seats.findIndex((s) => s && s.id === id);
+  // ------------------------------------------------------------------ places (table-seats.js)
+  const places = createSeats(opts, {
+    count: R.seats, start: R.start, refillBelow: R.cost, back: R.back,
+    fresh: (s) => Object.assign(s, { left: false, holding: false, power: 60, nextAt: 0, fired: 0, won: 0 }),
+    seated: () => { if (phase === 'idle') { phase = 'play'; simT = now(); frameAt = simT; } },
+    leaving: (s, at) => {
+      s.holding = false;
+      if (flying.get(at)) { s.left = true; changed(); return false; }       // their balls still in the air come down and pay; the place goes after (tick)
+      return true;
+    },
+    freed: () => { if (!seats.some(Boolean) && !balls.length && !spin && !fever) { phase = 'idle'; } },
+  });
+  const { now, rand, seats, watchers, outs, changed, seatOf, sit, leave, free } = places;
+  let phase = 'idle';
 
   // the balls' own random numbers: quick, seeded from `rand` (crypto at a hub), so a nudge off a pin isn't a crypto call
   let seed = (rand(2147483646) + 1) >>> 0;
@@ -59,44 +67,6 @@ function createTable(opts = {}) {
   const tulips = B.TULIPS.map(() => ({ open: false }));
   let spins = [], spin = null, fever = null, hot = 0, history = [], lastPays = [], spinN = 0, filled = 0;       // (filled: fever rounds the gate's taken all its balls in, ever)
   // spins: [{ seat id }] waiting; spin: { id, name, reels, reach, fever, big, at }; fever: { id, name, big, round, open, balls, until, gains: Map }
-
-  // ------------------------------------------------------------------ places
-  function sit(id, name, keep) {
-    id = String(id); name = String(name || '').slice(0, 24);
-    const at = seatOf(id);
-    if (at >= 0) { const s = seats[at]; s.name = name; if (s.left) { s.left = false; changed(); } return { seat: at }; }
-    const free = seats.indexOf(null);
-    if (free < 0) { if (!watchers.some((w) => w.id === id)) { watchers.push({ id, name }); changed(); } return { watching: true }; }
-    if (opts.wallet && opts.wallet.owns(id)) keep = opts.wallet.keep(id);       // (the casino's one wallet: wallet.js)
-    const out = Math.max(outs.get(id) || 0, keep && +keep.outUntil || 0);
-    const s = { id, name, chips: keep && Number.isFinite(+keep.chips) ? Math.max(0, Math.floor(+keep.chips)) : R.start, outUntil: out > now() ? out : 0, left: false,
-      holding: false, power: 60, nextAt: 0, fired: 0, won: 0 };
-    if (s.outUntil) s.chips = 0;
-    else if (s.chips < R.cost) s.chips = R.back;
-    if (opts.wallet) opts.wallet.bind(s);
-    seats[free] = s;
-    if (phase === 'idle') { phase = 'play'; simT = now(); frameAt = simT; }
-    changed();
-    return { seat: free };
-  }
-  function leave(id) {
-    id = String(id);
-    const w = watchers.findIndex((x) => x.id === id);
-    if (w >= 0) { watchers.splice(w, 1); changed(); }
-    const at = seatOf(id); if (at < 0) return;
-    const s = seats[at];
-    if (s.outUntil) outs.set(id, s.outUntil);
-    s.holding = false;
-    if (flying.get(at)) { s.left = true; changed(); }       // their balls still in the air come down and pay; the place goes after
-    else free(at);
-  }
-  function free(at) {
-    seats[at] = null;
-    const w = watchers.shift();
-    if (w) sit(w.id, w.name);
-    if (!seats.some(Boolean) && !balls.length && !spin && !fever) { phase = 'idle'; }
-    changed();
-  }
 
   // ------------------------------------------------------------------ moves: the handle
   function move(id, m) {
@@ -232,7 +202,12 @@ function createTable(opts = {}) {
     for (const b of balls) if (b.pinged) { b.pinged = false; if (!events.some((e) => e[0] === 'p' && e[1] === b.at)) events.push(['p', b.at]); }
     if (balls.some((b) => b.gone)) balls = balls.filter((b) => !b.gone);
   }
+  // (with nothing in the air and nothing happening, no frame: one seated and not playing was sent 20 a second showing only the
+  // trampoline, which each screen works out for itself then (renderer/pachinko.js). One empty frame still goes when the last ball does)
+  let busy = false;
   function frame() {
+    if (!balls.length && !events.length && !busy) return;
+    busy = balls.length > 0 || events.length > 0;
     const list = [];
     for (const b of balls) list.push(b.id, b.at, Math.round(b.x * 2), Math.round(b.y * 2));       // (half units: smooth enough, small)
     frames.push({ t: Math.round(simT), b: list, e: events, p: Math.round(B.trampAt(simT).x * 2) });       // p: the trampoline's middle (half units)
@@ -287,14 +262,14 @@ function createTable(opts = {}) {
 
   // ------------------------------------------------------------------ time
   function tick() {
-    const t = now(), v0 = version;
+    const t = now(), v0 = places.version;
     for (let i = 0; i < seats.length; i++) {
       const s = seats[i]; if (!s) continue;
       if (s.outUntil && t >= s.outUntil) { s.outUntil = 0; s.chips = R.back; outs.delete(s.id); changed(); }       // back in with fresh chips
       if (s.left && !flying.get(i)) free(i);
     }
     for (const [id, until] of outs) if (t >= until) outs.delete(id);
-    if (phase === 'idle') { simT = t; frameAt = t; return version !== v0; }
+    if (phase === 'idle') { simT = t; frameAt = t; return places.version !== v0; }
     if (t - simT > 1500) { simT = t - 1500; frameAt = simT; }       // (a long pause: don't work out a minute in one go)
     while (simT + PHYS.dt * 1000 <= t) {
       for (let i = 0; i < seats.length; i++) {       // the handles: one ball every R.every while held, while there are chips
@@ -313,7 +288,7 @@ function createTable(opts = {}) {
       if (s && !s.left && !s.outUntil && s.chips < R.cost && !flying.get(i)) { s.outUntil = t + T.out; outs.set(s.id, s.outUntil); s.holding = false; changed(); }
     }
     if (!seats.some(Boolean) && !balls.length && !spin && !fever && phase !== 'idle') { phase = 'idle'; changed(); }
-    return version !== v0;
+    return places.version !== v0;
   }
 
   // ------------------------------------------------------------------ what someone sees
@@ -345,7 +320,7 @@ function createTable(opts = {}) {
     // made, inkRev changes only when the machine starts over. (The hub and main.js send them on as Sketch & Guess's ink.)
     ink: (from) => { const first = seq - frames.length; return frames.slice(Math.max(0, (from || 0) - first)); },
     get inkRev() { return 1; }, get inkLen() { return seq; },
-    get version() { return version; }, get phase() { return phase; }, tickMs: 50,
+    get version() { return places.version; }, get phase() { return phase; }, tickMs: 50,
     seated: () => seats.filter(Boolean).map((s) => s.id),
     _balls: () => balls, _rules: R,       // (tests)
   };

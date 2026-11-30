@@ -13,8 +13,7 @@
   const FURS = [['#22c08a', '#128a62'], ['#ff9a3c', '#c2611a'], ['#ff8fc0', '#c9548a'], ['#b98cff', '#7451c4'], ['#f6e7b0', '#c4a964'], ['#8fb6e0', '#55779e'], ['#4a4458', '#25212f']];       // (renderer/crane.js)
   const INK = '#1a1230';
   const PLACES = ['1st', '2nd', '3rd', '4th', '5th'];
-  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  const fmt = (n) => Math.round(n).toLocaleString();
+  const { el, fmt, btn } = window.driftKit;       // (renderer/game-kit.js)
   const fx = (x) => (x >= 10 ? String(Math.round(x)) : String(Math.round(x * 100) / 100)) + '×';       // (3.4×, 1.35×, 12×)
   const roll = window.driftRoll;       // (roll.js: chip counts and winnings counting up)
 
@@ -212,15 +211,32 @@
       c.fillStyle = 'rgba(255,236,200,.05)'; c.fillRect(0, 0, W, H);       // (a photo's warmth)
     }
 
-    let raf = 0, cw = 0, ch = 0;
+    let raf = 0, cw = 0, ch = 0, turf = null, turfKey = '';
     function paint() {
       const c = canvas.getContext('2d'); if (!c || !v) return;
-      const r = trackBox.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+      const r = trackBox.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);       // (at most twice: as the other tables)
       const W = Math.max(2, Math.round(r.width * dpr)), H = Math.max(2, Math.round(r.height * dpr));
       if (W !== cw || H !== ch) { canvas.width = cw = W; canvas.height = ch = H; }
       c.clearRect(0, 0, W, H);
       if (cuOn()) { paintCloseup(c, W, H, dpr); return; }
       const top = H * 0.06, laneH = (H * 0.9) / 5, x0 = W * 0.11, x1 = W * 0.88;
+      // the track itself doesn't move: drawn once for this size and these colours, then copied in each frame
+      const key = [W, H, dpr, pal.lane1, pal.lane2].join('|');
+      if (key !== turfKey || !turf) {
+        turfKey = key;
+        if (!turf) turf = document.createElement('canvas');
+        turf.width = W; turf.height = H;
+        paintTurf(turf.getContext('2d'), W, H, dpr, top, laneH, x0, x1);
+      }
+      c.drawImage(turf, 0, 0);
+      const ms = screenMs(), off = !!v.track && ms >= (v.gate || 0);
+      // the gate: stalls at the start, lifted once they're off
+      c.fillStyle = off ? 'rgba(255,255,255,.12)' : pal.gate;
+      for (let i = 0; i <= 5; i++) c.fillRect(x0 - laneH * 0.12, top + i * laneH - dpr * 2, laneH * 0.14, dpr * 4);
+      c.fillRect(x0 + (off ? -laneH * 0.12 : laneH * 0.02), top, laneH * 0.06, laneH * 5);
+      paintCats(c, W, H, dpr, top, laneH, x0, x1, ms);
+    }
+    function paintTurf(c, W, H, dpr, top, laneH, x0, x1) {
       // the turf: five lanes, a shade apart, under the lamp
       for (let i = 0; i < 5; i++) {
         c.fillStyle = i % 2 ? pal.lane2 : pal.lane1; c.fillRect(0, top + i * laneH, W, laneH);
@@ -243,11 +259,8 @@
       }
       const cell = laneH / 4;       // the finish line: a checked strip
       for (let y = 0; y < 20; y++) for (let k = 0; k < 2; k++) { c.fillStyle = (y + k) % 2 ? '#f4f1ea' : '#1a1230'; c.fillRect(x1 + k * cell * 0.5 - cell * 0.5, top + y * cell, cell * 0.5, cell); }
-      const ms = screenMs(), off = !!v.track && ms >= (v.gate || 0);
-      // the gate: stalls at the start, lifted once they're off
-      c.fillStyle = off ? 'rgba(255,255,255,.12)' : pal.gate;
-      for (let i = 0; i <= 5; i++) c.fillRect(x0 - laneH * 0.12, top + i * laneH - dpr * 2, laneH * 0.14, dpr * 4);
-      c.fillRect(x0 + (off ? -laneH * 0.12 : laneH * 0.02), top, laneH * 0.06, laneH * 5);
+    }
+    function paintCats(c, W, H, dpr, top, laneH, x0, x1, ms) {
       // the cats
       const done = v.phase === 'done' && v.order, wall = performance.now();
       for (let i = 0; i < 5; i++) {
@@ -368,7 +381,6 @@
       else pay.push(el('span', 'dim', on ? `Pick the ${PLACES[shown.length]} on the board` : 'Pick five on the board while bets are open'));
       if (res && fc) pay.splice(0, pay.length, el('span', m.fc ? 'hit' : 'dim', m.fc ? (v.dead ? 'It came in, in a dead heat!' : 'It came in!') : 'Not this time'));
       slipPay.replaceChildren(...pay);
-      const btn = (label, cls, fn, off) => { const b = el('button', 'bjBtn' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.onclick = fn; b.disabled = !!off; return b; };
       const kids = [];
       if (on && !fc) {
         kids.push(btn(`Bet ${fmt(chip)}`, 'primary', () => { bet(shown.join('-')); }, !full || chip > m.chips));
@@ -425,7 +437,6 @@
     function tokens(n) { const t = `${fmt(n)} token${n === 1 ? '' : 's'}`; if (tokEl.textContent !== t) tokEl.textContent = t; }
     function controls() {
       const m = me(), kids = [];
-      const btn = (label, cls, fn, off) => { const b = el('button', 'bjBtn' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.onclick = fn; b.disabled = !!off; return b; };
       const mv = (what) => () => send({ op: 'move', m: { do: what } });
       let line = '';
       if (!m && v.watching >= 0) { line = `The table is full. You're next for a place${v.watching ? ` (${v.watching + 1} in line)` : ''}.`; kids.push(btn('Leave the line', 'ghost', () => send({ op: 'stand' }))); }
@@ -458,9 +469,9 @@
     }
     function tickTimers() {
       if (!v) return;
-      const c = stBig.querySelector('.bjCount'); if (c) c.textContent = String(Math.ceil(left() / 1000));
+      const c = stBig.querySelector('.bjCount'), cs = String(Math.ceil(left() / 1000)); if (c && c.textContent !== cs) c.textContent = cs;       // (written only when it changes)
       const m = me();
-      if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); if (o) o.textContent = String(Math.ceil(ms / 1000)); }
+      if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); const os = String(Math.ceil(ms / 1000)); if (o && o.textContent !== os) o.textContent = os; }
     }
     setInterval(tickTimers, 200);
 

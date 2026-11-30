@@ -10,6 +10,7 @@ const net = require('net');
 const dgram = require('dgram');
 const crypto = require('crypto');
 const path = require('path');
+const { StringDecoder } = require('string_decoder');
 
 const TLS = { ciphers: 'ECDHE-PSK-CHACHA20-POLY1305', minVersion: 'TLSv1.2', maxVersion: 'TLSv1.2' };
 const ID = 'drift', MAX_PEERS = 8;
@@ -172,8 +173,11 @@ function wire(sock, head, onMsg, onClose, max = 2e6) {       // max: the longest
     for (let i; (i = buf.indexOf('\n')) >= 0;) { const line = buf.slice(0, i); buf = buf.slice(i + 1); if (line) { let m = null; try { m = JSON.parse(line); } catch { /* skip */ } if (m && typeof m === 'object') onMsg(m); } }
   };
   sock.setNoDelay(true); sock.setTimeout(0);
-  sock.on('data', (d) => feed(d.toString('utf8'))); sock.on('close', end); sock.on('error', end);
-  if (head && head.length) feed(head.toString('utf8'));
+  // (one decoder for the whole connection: a character split between two packets, an emoji or an accented name, is joined up
+  // rather than turned into two "?" marks)
+  const text = new StringDecoder('utf8');
+  if (head && head.length) feed(text.write(head));
+  sock.on('data', (d) => feed(text.write(d))); sock.on('close', end); sock.on('error', end);
   return { send: (m) => { if (!closed && sock.writable) { try { sock.write((typeof m === 'string' ? m : JSON.stringify(m)) + '\n'); } catch { /* gone */ } } }, close: end };
 }
 

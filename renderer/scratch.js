@@ -9,8 +9,7 @@
    to reveal that panel, and the symbol comes back in the view (the hidden ones never leave the table). Names come from the
    hub, so everything a person types is put in with textContent, never as markup. */
 (() => {
-  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  const fmt = (n) => Math.round(n).toLocaleString();
+  const { el, fmt, btn } = window.driftKit;       // (renderer/game-kit.js)
   const roll = window.driftRoll;       // (roll.js: chip counts and winnings counting up)
   const SVG = 'http://www.w3.org/2000/svg';
   const svg = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v); return e; };
@@ -293,7 +292,6 @@
     function tokens(n) { const t = `${fmt(n)} token${n === 1 ? '' : 's'}`; if (tokEl.textContent !== t) tokEl.textContent = t; }
     function controls() {
       const m = me(), c = myCard(), kids = [];
-      const btn = (label, cls, fn, off) => { const b = el('button', 'bjBtn' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.onclick = fn; b.disabled = !!off; return b; };
       const mv = (what) => () => send({ op: 'move', m: { do: what } });
       let line = '';
       if (!m && v.watching >= 0) { line = `The table is full. You're next for a place${v.watching ? ` (${v.watching + 1} in line)` : ''}.`; kids.push(btn('Leave the line', 'ghost', () => send({ op: 'stand' }))); }

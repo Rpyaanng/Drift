@@ -11,8 +11,7 @@
   // where each seat's tag sits, in % of the felt, counting round from the bottom middle (you, when you're sat)
   const AT = [[50, 97], [13, 83], [13, 17], [50, 3], [87, 17], [87, 83]];
   const BET_AT = [[50, 64], [27, 67], [27, 34], [50, 29], [73, 34], [73, 67]];       // and their bets, in front of them towards the middle
-  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  const fmt = (n) => Math.round(n).toLocaleString();
+  const { el, fmt, btn } = window.driftKit;       // (renderer/game-kit.js)
   const roll = window.driftRoll;       // (roll.js: chip counts and winnings counting up)
   const MARK = window.driftMark || '';       // Drift's mark (renderer/blackjack.js): the card backs, and the felt's print
 
@@ -124,7 +123,6 @@
     // ---------- what you can do ----------
     function controls() {
       const m = me(), kids = [];
-      const btn = (label, cls, fn, off) => { const b = el('button', 'bjBtn' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.onclick = fn; b.disabled = !!off; return b; };
       const act = (what, amount) => () => send({ op: 'move', m: { do: what, amount } });
       let line = '';
       if (!m && v.watching >= 0) { line = `The table is full. You're next for a seat${v.watching ? ` (${v.watching + 1} in line)` : ''}.`; kids.push(btn('Leave the line', 'ghost', () => send({ op: 'stand' }))); }
@@ -182,15 +180,15 @@
     }
     function tickTimers() {
       if (!v) return;
-      const c = status.querySelector('.bjCount'); if (c) c.textContent = String(secs());
+      const c = status.querySelector('.bjCount'), cs = String(secs()); if (c && c.textContent !== cs) c.textContent = cs;       // (written only when it changes)
       const m = me();
-      if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); if (o) o.textContent = String(Math.ceil(ms / 1000)); }
+      if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); const os = String(Math.ceil(ms / 1000)); if (o && o.textContent !== os) o.textContent = os; }
       v.seats.forEach((s, i) => {
         const r = seatEls[spot(i)].querySelector('.bjRing'); if (!r || !s) return;
         let f = 0;
         if (s.outMs) f = Math.max(0, s.outMs - (Date.now() - got)) / 20000;
         else if (v.turn === i && !s.bot) f = left() / (v.turnMs || 20000);
-        r.style.setProperty('--f', Math.max(0, Math.min(1, f)).toFixed(3));
+        const fs = Math.max(0, Math.min(1, f)).toFixed(3); if (r.dataset.f !== fs) { r.dataset.f = fs; r.style.setProperty('--f', fs); }
         r.classList.toggle('on', f > 0);
       });
     }

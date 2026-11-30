@@ -94,7 +94,7 @@
       return t;
     };
     const dataTex = mkTex(), specTex = mkTex(), specBytes = new Uint8Array(64 * 2 * 4);
-    let lastSim = null, lastVer = -1;
+    let lastSim = null, lastVer = -1, specSized = false;
     return {
       gl,
       warm: (id) => { if (SCENE_SRC[id]) get(id); },       // (start building a scene now, in the background, to draw it later without a stall: Scene Slots' reveal)
@@ -124,8 +124,15 @@
         // live spectrum + waveform on unit 1
         gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, specTex);
         const sp = o.spec;
-        for (let i = 0; i < 128; i++) { const v = sp ? sp[i] : (i < 64 ? 0 : 128); specBytes[i * 4] = v; specBytes[i * 4 + 1] = i < 64 && o.peak ? o.peak[i] : 0; specBytes[i * 4 + 3] = 255; }
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 64, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, specBytes);
+        // (sent to the graphics card only when a byte of it changed: in silence it settles and stays, frame after frame)
+        let specNew = !specSized;
+        for (let i = 0; i < 128; i++) {
+          const a = specBytes[i * 4], b = specBytes[i * 4 + 1];
+          specBytes[i * 4] = sp ? sp[i] : (i < 64 ? 0 : 128); specBytes[i * 4 + 1] = i < 64 && o.peak ? o.peak[i] : 0; specBytes[i * 4 + 3] = 255;
+          if (specBytes[i * 4] !== a || specBytes[i * 4 + 1] !== b) specNew = true;
+        }
+        if (specNew && specSized) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, 2, gl.RGBA, gl.UNSIGNED_BYTE, specBytes);
+        else if (specNew) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 64, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, specBytes); specSized = true; }
         gl.uniform1i(pr.u.uSpec, 1);
         gl.activeTexture(gl.TEXTURE0);
         gl.uniform1f(pr.u.uReact, o.react || 0);
@@ -142,7 +149,7 @@
   const canvas = $('#c');
   let R = makeRenderer(canvas);
   canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
-  canvas.addEventListener('webglcontextrestored', () => { R = makeRenderer(canvas); });
+  canvas.addEventListener('webglcontextrestored', () => { R = makeRenderer(canvas); stillKey = ''; });       // (a fresh canvas: drawn again even if paused)
 
   const sceneFor = (st) => (st.mode === 'mix' ? (st.perDisplay[me.key] || st.scene) : st.scene);
   let shown = sceneFor(S), fading = false;
@@ -175,7 +182,7 @@
 
   // colours: a fixed palette, or "Cycle" which blends through every palette on the wall clock (same on every monitor)
   const PAL_IDS = Object.keys(PALETTES);
-  const rgb = (id) => PALETTES[id].c.map(hex);
+  const rgbOf = {}, rgb = (id) => rgbOf[id] || (rgbOf[id] = PALETTES[id].c.map(hex));       // (worked out once: it's asked for every frame. Read only)
   // "What's playing" (palette 'content'): the colours of the cover of the song that's on (syncContentPal), eased in from the
   // ones before over 2 s. With no cover, the last ones stay (Aurora before there are any).
   // A page open in Surf, or else a friend's broadcast being watched, comes before the cover: main.js contentTick sends a small
@@ -259,12 +266,16 @@
   // Frames are drawn on a fixed beat of 1000/fps ms. (Waiting "at least that long since the last one" overshoots on a fast monitor:
   // 60 fps on a 144 Hz screen came out at 72, a fifth more GPU work for nothing.) sceneFps: lowered for a while if a video on another
   // screen is being kept waiting (see video-strain).
-  let nextDraw = 0;
+  // covered: this window can't be seen (minimised, or all of it under other windows: main.js coverWatch), so nothing is drawn
+  // till it can. Paused (S.frozen), the same picture isn't drawn again while nothing in it changes (stillKey), but once a second
+  // all the same.
+  let nextDraw = 0, covered = false, stillKey = '', stillAt = 0;
   function frame(now) {
     requestAnimationFrame(frame);
     const iv = 1000 / Math.min(S.fps, S.sceneFps || S.fps);
     if (now < nextDraw - 2) return;
     nextDraw = now - nextDraw > iv ? now + iv : nextDraw + iv;
+    if (covered) return;
     for (let i = 0; i < 3; i++) audio[i] += (audioTarget[i] * S.reactivity * 1.6 - audio[i]) * 0.12;
     for (let i = 0; i < 128; i++) specNow[i] += (specTarget[i] - specNow[i]) * (i < 64 ? 0.35 : 0.5);
     aTime += (aTimeTarget - aTime) * 0.15;
@@ -274,9 +285,17 @@
       const drawId = scenePreview && shown === 'slots' ? scenePreview : shown;
       const vp = viewParams(), t = sceneTime(), sm = simFor(drawId, vp.aspect);
       if (sm) sm.update(t);
-      const now = Date.now(), age = beats.map((b) => (b ? (now - b) / 1000 : 99));
-      R.draw(drawId, { ...vp, time: t, audio, bright: S.brightness, colors: currentColors(), sim: sm, spec: specNow, peak: peakNow, react: S.reactivity * 1.6,
-        beat: Math.exp(-age[0] * 4), beatAge: age, atime: aTime, overlay: { none: 0, bars: 1, wave: 2, halo: 3 }[S.overlay] || 0 });
+      const now = Date.now(), age = beats.map((b) => (b ? (now - b) / 1000 : 99)), colors = currentColors();
+      let still = '';
+      if (S.frozen) {       // (moving to sound, it isn't still: only when it's quiet or the scene doesn't listen)
+        const heard = S.reactivity > 0 && (audio[0] + audio[1] + audio[2] > 0.003 || age.some((a) => a < 3));
+        if (!heard) still = [drawId, t, S.brightness, S.overlay, innerWidth, innerHeight, devicePixelRatio, JSON.stringify(vp), sm ? sm.version : '', colors.join()].join('|');
+      }
+      if (!still || still !== stillKey || now - stillAt > 1000) {
+        const drew = R.draw(drawId, { ...vp, time: t, audio, bright: S.brightness, colors, sim: sm, spec: specNow, peak: peakNow, react: S.reactivity * 1.6,
+          beat: Math.exp(-age[0] * 4), beatAge: age, atime: aTime, overlay: { none: 0, bars: 1, wave: 2, halo: 3 }[S.overlay] || 0 });
+        stillKey = drew === false ? '' : still; stillAt = now;
+      }
       algoCaption(t, sm);
     } else algoCaption(0, null);
     tickOverlays();
@@ -548,7 +567,37 @@
   const clockEl = $('#clockFace'), breathEl = $('#breath'), coEl = $('#chatOverlay'), ring = $('#breath .ring'), breathTxt = $('#breath span');
   // when a cat lands (catIn, 1.1 s in style.css) after waiting d seconds, then starts breathing, each cat out of step with the others
   const CAT_IN = 1.1;
-  function landAt(c, d) { const k = +c.dataset.k || 0; c.style.animationDelay = `${d.toFixed(2)}s, ${(d + CAT_IN + (k * 1.1) % 3.6).toFixed(2)}s`; }
+  function landAt(c, d) {
+    const k = +c.dataset.k || 0;
+    c.style.animationDelay = `${d.toFixed(2)}s`;
+    c.catT0 = performance.now() / 1000; c.catBreath = d + CAT_IN + (k * 1.1) % 3.6;       // (catMotion: its blinking and tail from now, its breathing once it's down)
+  }
+  // 0 → 1 → 0 over one unit of t, easing in and out at both ends (the curve the CSS animations had, near enough)
+  const wave = (t) => 0.5 - 0.5 * Math.cos(2 * Math.PI * t);
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  // An awake cat breathes (3.6 s), blinks (every 5.2 s), swings its tail (2.8 s) and its fringe glows (4.4 s). Set here, on each
+  // frame Drift draws (tickOverlays), rather than as infinite CSS animations: those ran at the monitor's refresh rate and had every
+  // window composited that often, two to five times as often as the scene draws. Asleep, or with reduced motion, it holds still.
+  function catSet(el, prop, v) { if (el.catSet === undefined) el.catSet = {}; if (el.catSet[prop] !== v) { el.catSet[prop] = v; el.style[prop] = v; } }
+  function catMotion(c, still) {
+    const p = c.catParts || (c.catParts = { eyes: c.querySelectorAll('.cl-eyes'), tail: c.querySelectorAll('.cl-tail, .cl-haloTail'), bang: c.querySelectorAll('.cl-bang, .cl-haloBang') });
+    if (still) {
+      catSet(c, 'transform', '');
+      for (const l of [...p.eyes, ...p.tail]) catSet(l, 'transform', '');
+      for (const l of p.bang) catSet(l, 'opacity', '');
+      return;
+    }
+    const t = performance.now() / 1000 - (c.catT0 || 0), tb = t - (c.catBreath || 0);
+    const br = tb > 0 ? wave(tb / 3.6) : 0;
+    catSet(c, 'transform', br ? `scale(${(1 + 0.035 * br).toFixed(4)}, ${(1 - 0.03 * br).toFixed(4)})` : '');
+    const b = (t / 5.2) % 1, shut = b < 0.92 ? 0 : b < 0.95 ? (b - 0.92) / 0.03 : 1 - (b - 0.95) / 0.05;       // shut quickly, open a little slower
+    const eyes = shut > 0 ? `scaleY(${(1 - 0.92 * shut).toFixed(3)})` : '';
+    for (const l of p.eyes) catSet(l, 'transform', eyes);
+    const tail = `rotate(${(-4 + 10 * wave(t / 2.8)).toFixed(2)}deg)`;
+    for (const l of p.tail) catSet(l, 'transform', tail);
+    const bang = (1 - 0.65 * wave(t / 4.4)).toFixed(3);
+    for (const l of p.bang) catSet(l, 'opacity', bang);
+  }
   // the cats: the drawing in index.html is only a template. cats.js draws its pieces once into small images, and each cat is
   // a stack of those (all the cats share them), which CSS only moves. They sit in a row under the chat.
   const catEls = (() => {
@@ -612,6 +661,7 @@
   const ease = (x) => x * x * (3 - 2 * x);
   let lastClock = '', accentAt = 0, pgAt = 0, thumbAt = 0;
   const clockHm = $('#clockFace .hm'), clockAp = $('#clockFace .ap'), clockDate = $('#clockFace .date'), clockRule = $('#clockFace .rule i');
+  const seekBar = $('#seek'), vcurEl = $('#vcur'), vdurEl = $('#vdur');       // (the panel's seek bar, kept up to date each frame by tickOverlays)
   // the clock's format, from Settings (clockOpts): 12 or 24 hours, or Windows' own way; seconds on the big one only
   const fmts = new Map();
   const clockFmt = (secs) => {
@@ -653,6 +703,9 @@
       }
       const rule = `scaleX(${((d.getSeconds() + (mediaPlays ? 0 : d.getMilliseconds() / 1000)) / 60).toFixed(4)})`;      // fills across each minute
       if (clockRule.style.transform !== rule) clockRule.style.transform = rule;
+      // the colon breathes (.9 → .3 → .9 every 2 s), on the wall clock so every monitor's pulses together; held at .6 while media plays
+      const op = mediaPlays ? '0.6' : (0.9 - 0.6 * wave(Date.now() / 2000)).toFixed(2);
+      for (const colon of clockHm.children) if (colon.style.opacity !== op) colon.style.opacity = op;
     }
     breathEl.classList.toggle('on', S.breathing && showHere);
     const catsHere = catEls.map((c, k) => !!S.cat && k < catCount() && catAt[k] === me.index), catKey = catsHere.join();
@@ -674,6 +727,7 @@
     // (window.catForce: DRIFT_CATCOST in main.js holds them 'awake' or 'asleep' to measure what they cost)
     const asleep = coEl.classList.contains('cat') && (window.catForce ? window.catForce === 'asleep' : mediaPlays), zStep = Math.floor(Date.now() / 1100) % 5;
     coEl.classList.toggle('asleep', asleep);
+    for (const c of catEls) if (c.classList.contains('here') && !c.classList.contains('leaving')) catMotion(c, asleep || reduceMotion.matches);
     const z = asleep ? String(zStep > 3 ? 0 : zStep) : '';
     if (coEl.dataset.z !== z) coEl.dataset.z = z;
     if (S.breathing && showHere && !(mediaPlays && performance.now() - ringAt < 100)) {
@@ -697,10 +751,12 @@
     if (panel.classList.contains('show') && (barMusic || (videoOn() && vDur() > 0))) {
       const dur = barMusic ? musicPos.d : vDur();
       const now = barMusic ? musicPos.t + (S.music.playing ? (performance.now() - musicPos.at) / 1000 : 0) : vTime();
-      const sk = $('#seek'), at = Math.min(dur, now);
-      sk.max = dur; sk.title = barMusic ? 'Drag to move through the song' : 'Drag to move through the video';
-      if (!seeking) { sk.value = at; $('#vcur').textContent = clockStr(at); }
-      fill(sk); $('#vdur').textContent = clockStr(dur);
+      // (each frame while the panel is up: only what changed is written)
+      const sk = seekBar, at = Math.min(dur, now), title = barMusic ? 'Drag to move through the song' : 'Drag to move through the video';
+      if (+sk.max !== dur) sk.max = dur;
+      if (sk.title !== title) sk.title = title;
+      if (!seeking) { sk.value = at; const c = clockStr(at); if (vcurEl.textContent !== c) vcurEl.textContent = c; }
+      fill(sk); const d = clockStr(dur); if (vdurEl.textContent !== d) vdurEl.textContent = d;
     }
     if (vtEl.classList.contains('on')) syncPausedTitle(sceneFor(S));       // (moved while paused: where it is now)
     if (tab === 'media' && panel.classList.contains('show') && videoOn() && performance.now() - pgAt > 1000) { pgAt = performance.now(); paintProgress(); }
@@ -2385,21 +2441,7 @@
   let bcOn = false, bcCertP = null, bcFull = '', bcList = [], bcHub = '', bcHost = false;
   const bcInfo = (id) => bcList.find((t) => t.bc === id) || null;
   const bcName = (t) => `${t.who} · ${t.title || (t.kind === 'window' ? 'A window' : 'A screen')}`;
-  // The certificate the other end really used. Over a relay, Chromium's stats now and then never list it, so the DTLS
-  // transport is asked directly too (its DER certificate, hashed as the SDP's fingerprint is: SHA-256).
-  async function remotePrint(pc) {
-    const st = await pc.getStats().catch(() => null);
-    for (const x of st ? st.values() : []) {
-      if (x.type !== 'transport' || !x.remoteCertificateId) continue;
-      const c = st.get(x.remoteCertificateId);
-      if (c) return { alg: c.fingerprintAlgorithm, fp: c.fingerprint };
-    }
-    const t = ((pc.getReceivers()[0] || pc.getSenders()[0] || {}).transport) || (pc.sctp && pc.sctp.transport);
-    const der = t && t.state === 'connected' && t.getRemoteCertificates ? t.getRemoteCertificates() : [];
-    if (!der.length) return null;
-    const h = new Uint8Array(await crypto.subtle.digest('SHA-256', der[0]));
-    return { alg: 'sha-256', fp: [...h].map((b) => b.toString(16).padStart(2, '0').toUpperCase()).join(':') };
-  }
+  const remotePrint = (pc) => window.driftRtc.remotePrint(pc);       // the certificate the other end really used (rtc-cert.js)
   const bcCmd = (bc, d, more) => api.cmd({ type: 'bc', do: d, bc, ...more });
   const bcAct = (op, ...a) => api.chat(op, ...a).then((r) => { if (r && r.error) toast(r.error, 3200); return r || {}; }, (e) => { toast(String(e && e.message || e), 3200); return {}; });
   const bcWatch = (id, full) => bcAct('bcWatch', bcHub, id, me.key, !!full);
@@ -3371,8 +3413,8 @@
     $('#mixRows').append(row);
   }
   function syncMixer() {
-    const v = mixMaster();
-    mixBtn.innerHTML = speaker(v);
+    const v = mixMaster(), ico = speaker(v);
+    if (mixBtn.dataset.ico !== ico) { mixBtn.dataset.ico = ico; mixBtn.innerHTML = ico; }       // (on every state: only built again when it looks different)
     mixBtn.title = S.mixer.mute ? 'Volume mixer (Drift is muted)' : `Volume mixer (Drift ${Math.round(v * 100)}%)`;
     for (const r of MIX) {
       r.row.style.display = !r.show || r.show() ? '' : 'none';
@@ -3738,6 +3780,7 @@
   api.on('now', (n) => { S.nowPlaying = n; syncUI(); });
   api.on('cmd', (c) => {
     if (c.type === 'win-state') { winState(c); return; }
+    if (c.type === 'covered') { covered = !!c.on; return; }       // (main.js coverWatch: drawn again from the next frame on)
     if (c.type === 'show-panel') { tab = c.tab === 'video' || c.tab === 'music' ? 'media' : c.tab; tellTab(); showPanel(true); clearTimeout(hideTimer); syncUI(); }
     else if (c.type === 'toast') { if (isCenter || panel.classList.contains('show')) toast(c.text, Math.max(3200, Math.min(9000, c.text.length * 70))); }     // one screen is enough
     else if (c.type === 'media-ask') askMedia(c);

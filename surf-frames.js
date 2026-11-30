@@ -27,8 +27,16 @@
     v.requestVideoFrameCallback(on);
   }
   const ahead = (v) => { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 0.2 && v.buffered.end(i) >= v.currentTime) return v.buffered.end(i) - v.currentTime; return 0; };
-  setInterval(() => {
-    for (const v of document.querySelectorAll('video')) watch(v);
+  // A video is picked up when it starts playing ('play' doesn't bubble, but a listener on the document catching it on the way
+  // down sees it; this runs before the page's own scripts). The look every 2 s runs only while there's one to look at, rather than
+  // in every frame of every tab, ads included, for as long as it's open.
+  let timer = null;
+  document.addEventListener('play', (e) => {
+    if (!(e.target instanceof HTMLVideoElement)) return;
+    watch(e.target);
+    if (!timer && vids.size) timer = setInterval(look, 2000);
+  }, true);
+  function look() {
     let playing = false;
     for (const rec of vids) {
       const v = rec.ref.deref();
@@ -38,11 +46,12 @@
       playing = true;
       if (!frames && ahead(v) > 1) late += 3;       // meant to be playing, plenty downloaded, and not a frame shown
     }
+    if (!vids.size) { clearInterval(timer); timer = null; }       // all gone from the page: wait for the next 'play'
     if (!playing) { late = 0; cleanAt = performance.now(); return; }
     const now = performance.now(), n = late; late = 0;
     let more;
     if (n >= 3) { more = true; cleanAt = now; } else if (n) cleanAt = now;
     else if (now - cleanAt > 10000) { more = false; cleanAt = now; }       // smooth for a while: the others can try more
     try { ipcRenderer.send('surf-video', { playing: true, more }); } catch { /* the page is on its way out */ }
-  }, 2000);
+  }
 })();

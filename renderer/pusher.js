@@ -14,12 +14,9 @@
 (() => {
   const B = window.driftPusherBoard;
   const LAG = 110;       // ms the discs are drawn behind the newest frame, so a late one doesn't make them stutter
-  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  const fmt = (n) => Math.round(n).toLocaleString();
+  const { el, fmt, btn, typing, mix, hexA, INK, FONT, PARTY } = window.driftKit;       // (renderer/game-kit.js)
+  const CAB = window.driftCabinet;       // (renderer/cabinet-fx.js)
   const roll = window.driftRoll;
-  const INK = '#1a1230';
-  const FONT = '"Segoe UI Variable Display", "Segoe UI", system-ui';
-  const PARTY = ['#ff4f8b', '#ffd84a', '#6fe8ff', '#b98cff', '#7dff9a', '#ff9a3c'];
 
   // ---------- the view through the glass: the shelf (seen from above, B's units) as it looks from a little above and in front ----------
   const CW = 900, CH = 900;       // the glass, in drawing units
@@ -71,7 +68,6 @@
       readyDraw();
     }
     glass.addEventListener('pointerdown', (e) => { if (e.button === 0 && canDrop()) { e.preventDefault(); drop(); } });
-    const typing = (t) => t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
     addEventListener('keydown', (e) => {
       if (!holder.classList.contains('on') || !v || !canDrop() || typing(e.target) || document.querySelector('#panel.open.show')) return;
       if (e.key === ' ' || e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) drop(); }
@@ -82,14 +78,13 @@
     let back = null, front = null, scale = 1;       // (front: the slanted walls, drawn over the lower shelf's chips)
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     function size() {
-      const r = glass.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
-      if (!r.width) return false;
-      const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
-      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; back = null; sprites.clear(); }
-      scale = w / CW;
+      const k = CAB.fit(canvas, glass);
+      if (!k) return false;
+      if (k === 2) { back = null; sprites.clear(); }
+      scale = canvas.width / CW;
       return true;
     }
-    function layer() { const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height; const x = c.getContext('2d'); x.setTransform(scale, 0, 0, scale, 0, 0); return [c, x]; }
+    const layer = () => CAB.layer(canvas, scale);
     const pal = () => ({ acc: look['--bjAccent'] || '#22c08a', hi: look['--bjHi'] || '#f6e7b0', dark: look['--bjDark'] || '#101018', felt: look['--bjFelt'] || '#1d5a45' });
     // The still parts, drawn once: the back wall (deep, a sunburst, polka dots), the dropper's rail, the shelf (brushed metal
     // in the palette), the cabinet's side walls (the lower shelf's slanting in near the front, the dead corners behind them), the lip and the tray under it.
@@ -365,6 +360,7 @@
 
     // ---------- the frames: each made whole as it comes (a whole one, then only what moved), drawn LAG behind the newest ----------
     let frames = [], cur = null, lastN = -1, off = null, raf = 0, lastTs = 0, fxT = 0;
+    const AT = { a: null, b: null, u: 0 };
     function ink(m) {
       if (!m || !Array.isArray(m.list)) return;
       if (!m.list.length && m.from === 0) { frames = []; cur = null; lastN = -1; return; }
@@ -384,13 +380,9 @@
       run();
     }
     // things falling off the lip, confetti, "+100"s, shouts: in glass units
-    let falls = [], bits = [], pops = [], shoutAt = 0, shoutText = '', shoutBig = false;
-    function burst(x, y, n, speed) {
-      if (calm) n = Math.ceil(n / 4);
-      for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, s0 = speed * (0.4 + Math.random() * 0.8); bits.push({ x, y, vx: Math.cos(a) * s0, vy: Math.sin(a) * s0 - speed * 0.5, life: 0, max: 700 + Math.random() * 900, col: PARTY[i % PARTY.length], spin: Math.random() * 6 }); }
-      if (bits.length > 500) bits.splice(0, bits.length - 500);
-    }
-    function pop(x, y, text, col, big) { pops.push({ x, y, text, col, big, life: 0 }); if (pops.length > 14) pops.shift(); }
+    let falls = [], shoutAt = 0, shoutText = '', shoutBig = false;
+    const { burst, pop, confetti, shoutText: shoutLine, bulbs: bulbRow } = CAB.effects(ctx, { calm, spread: 900, cap: 500, keep: 14, flake: [-3.5, -1.8, 7, 3.6],
+      pop: { ms: 1200, rise: 60, grow: 0.4, growK: 5, wobble: false, size: 22, big: 30, line: 5 }, shout: { inn: 6, bounce: 0.3, line: 10, half: 220 } });
     function shout(text, big) { shoutText = text; shoutBig = big; shoutAt = performance.now(); }
     const seatColor = (seat) => (seat === (v && v.you) ? selfColor : v && v.seats[seat] ? colorOf(v.seats[seat].name || '') : '#ffd84a');
     function happen(e) {
@@ -424,13 +416,10 @@
       // the discs between the two frames around T
       let list = [], flying = [];
       if (frames.length) {
-        let i = frames.length - 1;
-        while (i > 0 && frames[i].t > T) i--;
-        const a = frames[i], b = frames[Math.min(frames.length - 1, i + 1)], u = b.t > a.t ? Math.max(0, Math.min(1, (T - a.t) / (b.t - a.t))) : 0;
+        const { a, b, u } = CAB.around(frames, T, AT);
         for (const [id, p] of a.s) { const q = u > 0 ? b.s.get(id) : null; list.push([id, p[0], q ? p[1] + (q[1] - p[1]) * u : p[1], q ? p[2] + (q[2] - p[2]) * u : p[2]]); }
         flying = a.c;
-        for (const f of frames) { if (f.t <= fxT || f.t > T) continue; for (const e of f.e) happen(e); }
-        fxT = Math.max(fxT, T);
+        fxT = CAB.events(frames, fxT, T, happen);
         flyT = a.t;
       }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -487,47 +476,24 @@
       }
       falls = falls.filter((f) => f.life < 380);
     }
-    function confetti(dt) {
-      const s = dt / 1000;
-      for (const q of bits) {
-        q.life += dt; q.vy += 520 * s; q.vx *= 0.985; q.x += q.vx * s; q.y += q.vy * s; q.spin += s * 9;
-        const f = 1 - q.life / q.max; if (f <= 0) continue;
-        ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(q.spin); ctx.globalAlpha = Math.min(1, f * 1.6); ctx.fillStyle = q.col; ctx.fillRect(-3.5, -1.8, 7, 3.6); ctx.restore();
-      }
-      bits = bits.filter((q) => q.life < q.max);
-      for (const p of pops) {
-        p.life += dt; const f = p.life / 1200; if (f >= 1) continue;
-        const sc = 1 + 0.4 * Math.sin(Math.min(1, f * 5) * Math.PI);
-        ctx.save(); ctx.translate(p.x, p.y - 60 * f); ctx.scale(sc, sc); ctx.globalAlpha = f > 0.7 ? (1 - f) / 0.3 : 1;
-        ctx.font = `900 ${p.big ? 30 : 22}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.lineWidth = 5; ctx.strokeStyle = INK; ctx.strokeText(p.text, 0, 0); ctx.fillStyle = p.col; ctx.fillText(p.text, 0, 0);
-        ctx.restore();
-      }
-      pops = pops.filter((p) => p.life < 1200);
-    }
     // chasing bulbs along the top and down the sides (every colour while the prize box is on the shelf)
+    const BULBS = [];
+    for (let i = 0; i <= 22; i++) BULBS.push([12 + i * (CW - 24) / 22, 12]);
+    for (let i = 1; i <= 12; i++) { BULBS.push([12, 12 + i * 52]); BULBS.push([CW - 12, 12 + i * 52]); }
+    let bulbNow = 0, bulbHot = false, bulbAcc = '', bulbHi = '';
+    const bulbCol = (i) => (bulbHot ? `hsl(${(i * 25 + bulbNow / 5) % 360},100%,65%)` : i % 2 ? bulbHi : bulbAcc);
     function bulbs(now) {
-      const hot = v && v.token && v.token.state === 'on', step = Math.floor(now / (hot ? 120 : 260)), pts = [];
-      for (let i = 0; i <= 22; i++) pts.push([12 + i * (CW - 24) / 22, 12]);
-      for (let i = 1; i <= 12; i++) { pts.push([12, 12 + i * 52]); pts.push([CW - 12, 12 + i * 52]); }
+      const hot = v && v.token && v.token.state === 'on', step = Math.floor(now / (hot ? 120 : 260));
       const { acc, hi } = pal();
-      pts.forEach(([x, y], i) => {
-        const on = (i + step) % 3 === 0, col = hot ? `hsl(${(i * 25 + now / 5) % 360},100%,65%)` : i % 2 ? hi : acc;
-        if (on) { ctx.globalAlpha = 0.35; ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, 7, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
-        ctx.fillStyle = on ? col : 'rgba(255,255,255,.2)'; ctx.beginPath(); ctx.arc(x, y, 2.8, 0, 7); ctx.fill();
-      });
+      bulbNow = now; bulbHot = !!hot; bulbAcc = acc; bulbHi = hi;
+      bulbRow(BULBS, step, 3, bulbCol, 7, 2.8, 'rgba(255,255,255,.2)');
     }
+    const CLOSE = ['#6fe8ff', '#b98cff', '#6fe8ff'], GOLD = ['#ffd84a', '#fff3d6', '#ffd84a'];
     function shoutDraw(now) {
       const len = shoutBig ? 3000 : 1500, t = shoutAt && now - shoutAt < len ? (now - shoutAt) / len : -1;
       if (t < 0) return;
-      const inn = Math.min(1, t * 6), bounce = 1 + Math.sin(inn * Math.PI) * 0.3, out = t > 0.8 ? (1 - t) / 0.2 : 1, size = shoutBig ? 66 : 52;
-      ctx.save(); ctx.translate(CW / 2, CH * 0.28); ctx.rotate(-0.08); ctx.scale(inn * bounce, inn * bounce); ctx.globalAlpha = out;
-      ctx.font = `900 ${size}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.lineWidth = 10; ctx.strokeStyle = INK; ctx.strokeText(shoutText, 0, 0);
-      const cols = shoutBig ? PARTY.map((c, i) => `hsl(${(i * 60 + now / 3) % 360},100%,62%)`) : shoutText === 'SO CLOSE…' ? ['#6fe8ff', '#b98cff', '#6fe8ff'] : ['#ffd84a', '#fff3d6', '#ffd84a'];
-      const g = ctx.createLinearGradient(-220, 0, 220, 0); cols.forEach((c, i) => g.addColorStop(i / (cols.length - 1), c));
-      ctx.fillStyle = g; ctx.fillText(shoutText, 0, 0);
-      ctx.restore();
+      const cols = shoutBig ? PARTY.map((c, i) => `hsl(${(i * 60 + now / 3) % 360},100%,62%)`) : shoutText === 'SO CLOSE…' ? CLOSE : GOLD;
+      shoutLine(shoutText, t, CW / 2, CH * 0.28, -0.08, shoutBig ? 66 : 52, cols);
     }
     const run = () => { if (!raf) raf = requestAnimationFrame(frame); };
 
@@ -593,7 +559,6 @@
     function tokens(n) { const t = `${fmt(n)} token${n === 1 ? '' : 's'}`; if (tokEl.textContent !== t) tokEl.textContent = t; }
     function controls() {
       const m = me(), kids = [];
-      const btn = (label, cls, fn, off2) => { const b = el('button', 'bjBtn' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.onclick = fn; b.disabled = !!off2; return b; };
       let line = '', key = '';
       if (!m && v.watching >= 0) { line = `The machine is full. You're next for a place${v.watching ? ` (${v.watching + 1} in line)` : ''}.`; kids.push(btn('Leave the line', 'ghost', () => send({ op: 'stand' }))); key = 'w'; }
       else if (!m) { const full = v.seats.every(Boolean); line = full ? 'You\'re watching. The machine is full.' : 'You\'re watching the machine.'; kids.push(btn(full ? 'Get in line' : 'Sit down', 'primary', () => send({ op: 'sit' }))); key = 'n' + full; }
@@ -649,10 +614,6 @@
       clearTimeout(tokTimer); tokTimer = setTimeout(() => tokBig.classList.remove('on'), 2800);
     }
 
-    // colour helpers
-    function hexRgb(h) { h = String(h || '#000').trim().replace('#', ''); if (h.length === 3) h = h.split('').map((c) => c + c).join(''); const n = parseInt(h.slice(0, 6), 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
-    function mix(a, b, t) { const x = hexRgb(a), y = hexRgb(b); return '#' + x.map((v0, i) => Math.round(v0 + (y[i] - v0) * t).toString(16).padStart(2, '0')).join(''); }
-    function hexA(h, a) { const [r, g, b] = hexRgb(h); return `rgba(${r},${g},${b},${a})`; }
     addEventListener('resize', () => { back = null; sprites.clear(); });
 
     return {

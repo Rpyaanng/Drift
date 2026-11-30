@@ -160,12 +160,8 @@
   }
   // The certificate the other side really used, for chat.js to hold against their signed fingerprint.
   async function checkCert(p, tries = 0) {
-    const st = await p.pc.getStats().catch(() => null);
-    for (const s of st ? st.values() : []) {
-      if (s.type !== 'transport' || !s.remoteCertificateId) continue;
-      const c = st.get(s.remoteCertificateId);
-      if (c) { api.send('cert', { peer: p.id, alg: c.fingerprintAlgorithm, fp: c.fingerprint }); return; }
-    }
+    const c = await driftRtc.remotePrint(p.pc);       // (rtc-cert.js: from the stats, or the connection itself when a relay leaves them out)
+    if (c) { if (peers.get(p.id) === p) api.send('cert', { peer: p.id, ...c }); return; }
     if (tries < 20 && peers.get(p.id) === p) setTimeout(() => checkCert(p, tries + 1), 250);
   }
   function close(id) {

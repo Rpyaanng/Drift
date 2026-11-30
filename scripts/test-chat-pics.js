@@ -76,14 +76,16 @@ const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); i
   const sp = R.startPageAsk || {};
   ok(sp.reset && sp.shown && sp.title === 'Reset the start page?' && sp.focused && sp.gone, `in the hub's browser, the start page's Reset asks in its own box, and Cancel closes it (${JSON.stringify(sp)})`);
   const sl2 = R.startPageLabel || {}, sf = sl2.first || {}, sa = sl2.after || {};
-  ok(sf.logo && sf.logo[1] === 14 && sf.logo[0] > 25 && /^DRIFT ?SURF$/i.test(sf.text), `the start page's label: Drift's logo and "Drift · Surf" (${JSON.stringify(sf)})`);
+  // (the logo's exact size is the page's look, not checked: it grew from 14 to 22 px in 54cc60c)
+  ok(sf.logo && sf.logo[1] > 0 && sf.logo[0] > sf.logo[1] && /^DRIFT ?SURF$/i.test(sf.text), `the start page's label: Drift's logo and "Drift · Surf" (${JSON.stringify(sf)})`);
   ok(sf.accent === (sl2.appFirst || {}).a && sf.hi === (sl2.appFirst || {}).b && /\bdrift\b/.test(sf.firstSwatch) && /\bon\b/.test(sf.firstSwatch), `...its accent is Drift's by default, picked as the first swatch (${JSON.stringify(sl2.appFirst)})`);
   ok(sl2.followed && sl2.surfIsAccent && sa.accent === (sl2.app || {}).a, `...and a new palette in Scenes carries over to it, Surf included (${JSON.stringify({ app: sl2.app, page: sa.accent, surf: sa.surf })})`);
   const tb = R.textBox || {};
   ok(tb.bg === 'rgba(255, 255, 255, 0.07)' && tb.radius === '9px', `Settings' plain text box is styled like the rest (${JSON.stringify(tb)})`);
   ok((R.selectList || {}).opened, `a list opened in the hub's browser opens (Drift draws it there: surf-select.js) (${JSON.stringify(R.selectList)})`);
   const sd = R.ssDocked || {};
-  ok(sd.on && sd.inBar && sd.docked && sd.level && sd.after && sd.rightEdge === 0, `over the hub's Surf stream, whose it is sits at the end of the bar's tabs, level with them (${JSON.stringify(sd)})`);
+  // (rightEdge: the bar's own padding at its end, 8 px since 1.14's browser bar)
+  ok(sd.on && sd.inBar && sd.docked && sd.level && sd.after && sd.rightEdge >= 0 && sd.rightEdge <= 12, `over the hub's Surf stream, whose it is sits at the end of the bar's tabs, level with them (${JSON.stringify(sd)})`);
   ok(/Surf stream · .+ · everyone can control/.test(sd.title || '') && !/Surf stream/.test(sd.text || ''), '...just the hub\'s name, with the rest when the mouse is on it');
   ok(R.gifOff, 'GIF search is off: no GIF button, no GIPHY key in Options');
   const c = R.composer || {}, mid = (x) => x && x[0] + x[1] / 2;

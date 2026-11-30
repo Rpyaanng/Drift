@@ -45,23 +45,10 @@
     };
     return pc;
   }
-  // The certificate the other end really used (as bc-send.js finds it): main.js has chat.js compare it with the signed one.
-  async function remotePrint(pc) {
-    const st = await pc.getStats().catch(() => null);
-    for (const s of st ? st.values() : []) {
-      if (s.type !== 'transport' || !s.remoteCertificateId) continue;
-      const c = st.get(s.remoteCertificateId);
-      if (c) return { alg: c.fingerprintAlgorithm, fp: c.fingerprint };
-    }
-    const tr = pc.sctp && pc.sctp.transport;
-    const der = tr && tr.state === 'connected' && tr.getRemoteCertificates ? tr.getRemoteCertificates() : [];
-    if (!der.length) return null;
-    const h = new Uint8Array(await crypto.subtle.digest('SHA-256', der[0]));
-    return { alg: 'sha-256', fp: [...h].map((b) => b.toString(16).padStart(2, '0').toUpperCase()).join(':') };
-  }
+  // The certificate the other end really used (rtc-cert.js): main.js has chat.js compare it with the signed one.
   async function checkCert(t, tries = 0) {
     if (t.certSent) return;
-    const c = await remotePrint(t.pc);
+    const c = await driftRtc.remotePrint(t.pc);
     if (xs.get(t.x) !== t) return;
     if (c) { t.certSent = true; api.send('cert', { x: t.x, ...c }); return; }
     if (tries < 40) setTimeout(() => checkCert(t, tries + 1), 250);

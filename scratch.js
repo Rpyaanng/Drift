@@ -27,20 +27,22 @@ const WEIGHT_ALL = 30000;
 const RULES = { start: 1000, back: 500, cost: 250, seats: 8, feed: 8, paytable: PAYTABLE, weightAll: WEIGHT_ALL };
 const TIMES = { out: 8000 };       // ms: out of chips, the wait
 
+const { createSeats } = require('./table-seats');
+
 function createTable(opts = {}) {
-  const now = opts.now || (() => Date.now());
-  const rand = opts.rand || ((n) => require('crypto').randomInt(n));
   const T = { ...TIMES, ...(opts.times || {}) }, R = { ...RULES, ...(opts.rules || {}) };
   const table = opts.paytable || R.paytable, all = opts.weightAll || R.weightAll;
-  const seats = new Array(R.seats).fill(null);
-  const watchers = [];       // [{ id, name }] waiting for a place, in order
-  const outs = new Map();       // id -> until: out of chips, remembered across standing up and sitting down again
-  const tokens = new Map();       // id -> scene tokens won here (only goes up)
+  // ------------------------------------------------------------------ places (table-seats.js)
+  const places = createSeats(opts, {
+    count: R.seats, start: R.start, refillBelow: R.cost, back: R.back,
+    renameChanges: true,       // sitting down again under a new name is a change of its own (the seat has no `left`)
+    fresh: (s) => Object.assign(s, { card: null, cards: 0, won: 0 }),
+    leaving: (s) => { if (open(s)) { s.card.shown.fill(true); settle(s); } return true; },       // a card bought is a card played: it's scratched for you
+  });
+  const { now, rand, seats, watchers, outs, tokens, changed, seatOf, sit, leave } = places;
   let feed = [];       // [{ id, name, sym, prize, token, at }] the latest wins, newest first
-  let version = 0, cardNo = 0;
+  let cardNo = 0;
 
-  const changed = () => { version++; };
-  const seatOf = (id) => seats.findIndex((s) => s && s.id === id);
   const open = (s) => !!(s && s.card && !s.card.done);
 
   // ------------------------------------------------------------------ dealing a card
@@ -90,38 +92,6 @@ function createTable(opts = {}) {
     changed();
   }
 
-  // ------------------------------------------------------------------ places
-  function sit(id, name, keep) {       // keep: { chips, outUntil } for a single-player table that carries over
-    id = String(id); name = String(name || '').slice(0, 24);
-    const at = seatOf(id);
-    if (at >= 0) { const s = seats[at]; if (s.name !== name) { s.name = name; changed(); } return { seat: at }; }
-    const free = seats.indexOf(null);
-    if (free < 0) { if (!watchers.some((w) => w.id === id)) { watchers.push({ id, name }); changed(); } return { watching: true }; }
-    if (opts.wallet && opts.wallet.owns(id)) keep = opts.wallet.keep(id);       // (the casino's one wallet: wallet.js)
-    const out = Math.max(outs.get(id) || 0, keep && +keep.outUntil || 0);
-    const s = { id, name, chips: keep && Number.isFinite(+keep.chips) ? Math.max(0, Math.floor(+keep.chips)) : R.start,
-      card: null, cards: 0, won: 0, outUntil: out > now() ? out : 0 };
-    if (s.outUntil) s.chips = 0;
-    else if (s.chips < R.cost) s.chips = R.back;
-    if (opts.wallet) opts.wallet.bind(s);
-    seats[free] = s;
-    changed();
-    return { seat: free };
-  }
-  function leave(id) {
-    id = String(id);
-    const w = watchers.findIndex((x) => x.id === id);
-    if (w >= 0) { watchers.splice(w, 1); changed(); }
-    const at = seatOf(id); if (at < 0) return;
-    const s = seats[at];
-    if (open(s)) { s.card.shown.fill(true); settle(s); }       // a card bought is a card played: it's scratched for you
-    if (s.outUntil) outs.set(id, s.outUntil);
-    seats[at] = null;
-    const nx = watchers.shift();
-    if (nx) sit(nx.id, nx.name);
-    changed();
-  }
-
   // ------------------------------------------------------------------ moves
   function move(id, m) {
     m = m && typeof m === 'object' ? m : {};
@@ -155,14 +125,14 @@ function createTable(opts = {}) {
 
   // ------------------------------------------------------------------ time
   function tick() {
-    const t = now(), v0 = version;
+    const t = now(), v0 = places.version;
     for (const s of seats) {
       if (!s) continue;
       if (s.outUntil && t >= s.outUntil) { s.outUntil = 0; s.chips = R.back; outs.delete(s.id); changed(); }       // back in with fresh chips
       else broke(s);
     }
     for (const [id, until] of outs) if (t >= until) outs.delete(id);
-    return version !== v0;
+    return places.version !== v0;
   }
 
   // ------------------------------------------------------------------ what someone sees
@@ -197,7 +167,7 @@ function createTable(opts = {}) {
 
   return {
     sit, leave, move, tick, view, mine,
-    get version() { return version; },
+    get version() { return places.version; },
     get phase() { return seats.some(Boolean) ? 'open' : 'idle'; },
     seated: () => seats.filter(Boolean).map((s) => s.id),
     _peek: (id) => { const s = seats[seatOf(String(id))]; return s && s.card ? s.card.syms.slice() : null; },       // (tests)

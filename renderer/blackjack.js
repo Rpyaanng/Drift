@@ -26,8 +26,7 @@
   };
   const RESULT = { win: 'Win', blackjack: 'Blackjack', push: 'Push', lose: 'Lose', bust: 'Bust', surrender: 'Surrendered' };
   const ACT = [['hit', 'Hit'], ['stand', 'Stand'], ['double', 'Double'], ['split', 'Split'], ['surrender', 'Surrender']];
-  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  const fmt = (n) => Math.round(n).toLocaleString();
+  const { el, fmt, btn } = window.driftKit;       // (renderer/game-kit.js)
   const roll = window.driftRoll;       // (roll.js: chip counts and winnings counting up)
 
   // ---------- the house's look: Drift's mark, and what's printed on the felt ----------
@@ -172,7 +171,6 @@
     // ---------- what you can do ----------
     function controls() {
       const me = v.you >= 0 ? v.seats[v.you] : null, kids = [];
-      const btn = (label, cls, fn) => { const b = el('button', 'bjBtn' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.onclick = fn; return b; };
       let line = '';
       if (!me && v.watching >= 0) {       // the table is full: in line for the next seat
         line = `The table is full. You're next for a seat${v.watching ? ` (${v.watching + 1} in line)` : ''}.`;
@@ -240,16 +238,16 @@
     }
     function tickTimers() {       // the countdowns, between views
       if (!v) return;
-      const c = status.querySelector('.bjCount'); if (c) c.textContent = String(secs());
+      const c = status.querySelector('.bjCount'), cs = String(secs()); if (c && c.textContent !== cs) c.textContent = cs;       // (written only when it changes)
       const me = v.you >= 0 ? v.seats[v.you] : null;
-      if (me && me.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, me.outMs - (Date.now() - got)); if (o) o.textContent = String(Math.ceil(ms / 1000)); }
+      if (me && me.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, me.outMs - (Date.now() - got)); const os = String(Math.ceil(ms / 1000)); if (o && o.textContent !== os) o.textContent = os; }
       const total = { turns: v.turnMs || 20000, insurance: 8000, betting: 10000 }[v.phase] || 0;
       v.seats.forEach((s, i) => {
         const r = seatEls[i].querySelector('.bjRing'); if (!r || !s) return;
         let f = 0;
         if (s.outMs) f = Math.max(0, s.outMs - (Date.now() - got)) / 20000;
         else if (v.turn && v.turn.seat === i && total) f = left() / total;
-        r.style.setProperty('--f', Math.max(0, Math.min(1, f)).toFixed(3));
+        const fs = Math.max(0, Math.min(1, f)).toFixed(3); if (r.dataset.f !== fs) { r.dataset.f = fs; r.style.setProperty('--f', fs); }
         r.classList.toggle('on', f > 0);
       });
     }

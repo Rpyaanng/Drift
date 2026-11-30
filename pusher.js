@@ -64,17 +64,23 @@ function bakedShelves() {       // the shelves in pusher-shelf.json, if they're 
   return baked;
 }
 
+const { createSeats } = require('./table-seats');
+
 function createTable(opts = {}) {
-  const now = opts.now || (() => Date.now());
-  const rand = opts.rand || ((n) => require('crypto').randomInt(n));
   const T = { ...TIMES, ...(opts.times || {}) }, R = { ...RULES, ...(opts.rules || {}) };
-  const seats = new Array(R.seats).fill(null);
-  const watchers = [];
-  const outs = new Map();       // id -> until: out of chips, remembered across standing up and sitting down again
-  const tokens = new Map();       // id -> scene tokens won at this machine (only ever goes up)
-  let version = 0, phase = 'idle';
-  const changed = () => { version++; };
-  const seatOf = (id) => seats.findIndex((s) => s && s.id === id);
+  // ------------------------------------------------------------------ places (table-seats.js). Standing up doesn't wait for
+  // anything: coins of theirs still falling, or on the shelf, still pay them (pay())
+  const places = createSeats(opts, {
+    count: R.seats, start: R.start, refillBelow: R.cost, back: R.back,
+    unqueue: true,
+    fresh: (s) => Object.assign(s, { left: false, dropped: 0, won: 0, best: 0, readyAt: 0, paidAt: 0, dropAt: 0 }),
+    seated: () => {
+      if (phase === 'idle') { phase = 'play'; simT = now(); frameAt = simT; }
+      forceKey = true;       // (a whole frame, so the newcomer's screen has the shelf)
+    },
+  });
+  const { now, rand, seats, watchers, outs, tokens, changed, seatOf, sit, leave } = places;       // (tokens: won at this machine)
+  let phase = 'idle';
 
   // the shelf's own random numbers (where a disc is laid out, where the prize box and the stacks come in): quick, seeded from `rand`
   let seed = (rand(2147483646) + 1) >>> 0;
@@ -124,40 +130,6 @@ function createTable(opts = {}) {
   if (!shelf) { const baked = bakedShelves(); if (baked) { shelf = baked[rand(baked.length)]; if (rand(2)) shelf = shelf.map(([x, y, k, n, lv]) => [B.W - x, y, k, n, lv]); } }
   if (Array.isArray(shelf)) for (const [x, y, k, n, lv] of shelf) addDisc(k === 1 || k === 3 ? k : 0, +x, +y, 0, -1, undefined, n, 0, null, lv);
   else packed();
-
-  // ------------------------------------------------------------------ places
-  function sit(id, name, keep) {
-    id = String(id); name = String(name || '').slice(0, 24);
-    const at = seatOf(id);
-    if (at >= 0) { const s = seats[at]; s.name = name; if (s.left) { s.left = false; changed(); } return { seat: at }; }
-    const free = seats.indexOf(null);
-    if (free < 0) { if (!watchers.some((w) => w.id === id)) { watchers.push({ id, name }); changed(); } return { watching: true }; }
-    const w = watchers.findIndex((x) => x.id === id); if (w >= 0) watchers.splice(w, 1);
-    if (opts.wallet && opts.wallet.owns(id)) keep = opts.wallet.keep(id);       // (the casino's one wallet: wallet.js)
-    const out = Math.max(outs.get(id) || 0, keep && +keep.outUntil || 0);
-    const s = { id, name, chips: keep && Number.isFinite(+keep.chips) ? Math.max(0, Math.floor(+keep.chips)) : R.start, outUntil: out > now() ? out : 0, left: false,
-      dropped: 0, won: 0, best: 0, readyAt: 0, paidAt: 0, dropAt: 0 };
-    if (s.outUntil) s.chips = 0;
-    else if (s.chips < R.cost) s.chips = R.back;
-    if (opts.wallet) opts.wallet.bind(s);
-    seats[free] = s;
-    if (phase === 'idle') { phase = 'play'; simT = now(); frameAt = simT; }
-    forceKey = true;       // (a whole frame, so the newcomer's screen has the shelf)
-    changed();
-    return { seat: free };
-  }
-  function leave(id) {
-    id = String(id);
-    const w = watchers.findIndex((x) => x.id === id);
-    if (w >= 0) { watchers.splice(w, 1); changed(); }
-    const at = seatOf(id); if (at < 0) return;
-    const s = seats[at];
-    if (s.outUntil) outs.set(id, s.outUntil);
-    seats[at] = null;       // (coins of theirs still falling, or on the shelf, still pay them: pay())
-    const nx = watchers.shift();
-    if (nx) sit(nx.id, nx.name);
-    changed();
-  }
 
   // ------------------------------------------------------------------ moves: drop a coin
   // where the dropper could have been when the screen showed it: no earlier than `late` ago
@@ -463,10 +435,10 @@ function createTable(opts = {}) {
 
   // ------------------------------------------------------------------ time
   function tick() {
-    const t = now(), v0 = version;
+    const t = now(), v0 = places.version;
     for (const s of seats) if (s && s.outUntil && t >= s.outUntil) { s.outUntil = 0; s.chips += R.back; outs.delete(s.id); changed(); }       // back in with fresh chips (and whatever the shelf paid you meanwhile)
     for (const [id, until] of outs) if (t >= until) outs.delete(id);
-    if (phase === 'idle') { simT = t; frameAt = t; return version !== v0; }
+    if (phase === 'idle') { simT = t; frameAt = t; return places.version !== v0; }
     if (t - simT > 1500) { simT = t - 1500; frameAt = simT; }       // (a long pause: don't work out a minute in one go)
     while (simT + PHYS.dt * 1000 <= t) {
       step();
@@ -481,7 +453,7 @@ function createTable(opts = {}) {
     });
     settleCoins(false);
     if (!seats.some(Boolean) && !flights.length && !discs.some((d) => !d.sleep) && phase !== 'idle') { settleCoins(true); phase = 'idle'; changed(); }
-    return version !== v0;
+    return places.version !== v0;
   }
 
   // ------------------------------------------------------------------ what someone sees
@@ -508,7 +480,7 @@ function createTable(opts = {}) {
     // the discs, as frames: ink(from) is every kept frame from number `from` on (all kept, from 0)
     ink: (from) => { const first = seq - frames.length; return frames.slice(Math.max(0, (from || 0) - first)); },
     get inkRev() { return 1; }, get inkLen() { return seq; },
-    get version() { return version; }, get phase() { return phase; }, tickMs: 50,
+    get version() { return places.version; }, get phase() { return phase; }, tickMs: 50,
     seated: () => seats.filter(Boolean).map((x) => x.id),
     _discs: () => discs, _flights: () => flights, _token: () => token, _rules: R, _simT: () => simT,       // (tests)
   };

@@ -121,12 +121,8 @@
     if (peers.get(id) === p) api.send('signal', { to: id, d: { sdp: { type: 'offer', sdp: pc.localDescription.sdp } } });
   }
   async function checkCert(p, tries = 0) {
-    const st = await p.pc.getStats().catch(() => null);
-    for (const s of st ? st.values() : []) {
-      if (s.type !== 'transport' || !s.remoteCertificateId) continue;
-      const c = st.get(s.remoteCertificateId);
-      if (c) { api.send('cert', { peer: p.id, alg: c.fingerprintAlgorithm, fp: c.fingerprint }); return; }
-    }
+    const c = await driftRtc.remotePrint(p.pc);       // (rtc-cert.js: from the stats, or the connection itself when a relay leaves them out)
+    if (c) { if (peers.get(p.id) === p) api.send('cert', { peer: p.id, ...c }); return; }
     if (tries < 20 && peers.get(p.id) === p) setTimeout(() => checkCert(p, tries + 1), 250);
   }
   const sendTo = (p, m) => { if (p.dc && p.dc.readyState === 'open') { try { p.dc.send(JSON.stringify(m)); } catch { /* closing */ } } };

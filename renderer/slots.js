@@ -14,7 +14,7 @@
    sprites made once, a cap on how many, and the drawing stops when nothing's moving. (Drawn circle by circle at twice the
    size, with sparkles that never stopped, it made the whole PC lag.) */
 (() => {
-  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  const { el } = window.driftKit;       // (renderer/game-kit.js)
   const SSR = ['mandala', 'canyon', 'julia', 'menger', 'apollonian'];
   const SR = ['water', 'lava', 'ridges', 'dunes', 'seaside', 'voronoi', 'life', 'tunnel', 'lattice', 'hyperbolic', 'chladni'];
   const rarity = (id) => (SSR.includes(id) ? 2 : SR.includes(id) ? 1 : 0);       // 0 R, 1 SR, 2 SSR

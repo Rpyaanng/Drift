@@ -11,8 +11,7 @@
    here with no frames sent, and a press sends the column this screen showed: the table takes it if the row was there a
    moment ago (the press was on its way). */
 (() => {
-  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  const fmt = (n) => Math.round(n).toLocaleString();
+  const { el, fmt, btn, typing, mix, hexA } = window.driftKit;       // (renderer/game-kit.js)
   const FALL = 200;       // ms a cut-off piece takes to fall away
   // Where a row is (its left column) at table time t: the same sum as stacker.js pos
   function pos(row, t, cols) {
@@ -21,9 +20,6 @@
     const i = (row.k0 + k) % (2 * L);
     return i <= L ? i : 2 * L - i;
   }
-  function hexRgb(h) { h = String(h || '#000').trim().replace('#', ''); if (h.length === 3) h = h.split('').map((c) => c + c).join(''); const n = parseInt(h.slice(0, 6), 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
-  function mix(a, b, t) { const x = hexRgb(a), y = hexRgb(b); return '#' + x.map((v0, i) => Math.round(v0 + (y[i] - v0) * t).toString(16).padStart(2, '0')).join(''); }
-  function hexA(h, a) { const [r, g, b] = hexRgb(h); return `rgba(${r},${g},${b},${a})`; }
 
   window.driftStacker = (holder, send, opts = {}) => {
     holder.innerHTML = '';
@@ -64,7 +60,6 @@
     }
     glass.addEventListener('pointerdown', (e) => { if (e.button === 0 && canDrop()) { e.preventDefault(); drop(); } });
     // The keys are the machine's while your row is moving (otherwise they do what they always do)
-    const typing = (t) => t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
     addEventListener('keydown', (e) => {
       if (!holder.classList.contains('on') || !v || typing(e.target) || document.querySelector('#panel.open.show')) return;
       const g = myGo();
@@ -98,6 +93,20 @@
       g2.fillStyle = gr; g2.fill();
       g2.restore();
       g2.beginPath(); g2.roundRect(x + p * 2, y + p * 1.6, s - 4 * p, s * 0.18, r * 0.6); g2.fillStyle = 'rgba(255,255,255,.35)'; g2.fill();       // (the shine across the top)
+    }
+    // A lit bulb drawn each frame (the waiting wave, the moving row, falling pieces) is copied from a picture of it made once per
+    // colour, glow and size: drawn afresh, each was a blurred shadow and a new gradient, up to twenty-odd every frame.
+    const sprites = new Map();
+    function litBulb(g2, x, y, color, glow) {
+      const s = geo.cell, pad = Math.ceil(s * 1.2), k = `${color}|${glow}|${s}`;
+      let sp = sprites.get(k);
+      if (!sp) {
+        if (sprites.size > 48) sprites.clear();
+        sp = document.createElement('canvas'); sp.width = sp.height = Math.ceil(s) + 2 * pad;
+        bulb(sp.getContext('2d'), pad, pad, color, true, glow);
+        sprites.set(k, sp);
+      }
+      g2.drawImage(sp, x - pad, y - pad);
     }
     function drawBack(g) {
       const key = [canvas.width, canvas.height, look.acc, look.hi, selfColor, g ? JSON.stringify(g.stack) + g.state + g.end : '-'].join('|');
@@ -140,7 +149,7 @@
           const w = Math.sin(ts / 700 - n * 0.45 - Math.abs(c - mid) * 0.3);
           if (w < 0.6) continue;
           ctx.globalAlpha = (w - 0.6) * 0.55;
-          bulb(ctx, cx(c), ry(n), n === geo.rows ? gold : n === v.line ? look.hi : look.acc, true, 0.2);
+          litBulb(ctx, cx(c), ry(n), n === geo.rows ? gold : n === v.line ? look.hi : look.acc, 0.2);
         }
         ctx.globalAlpha = 1;
       }
@@ -151,14 +160,14 @@
       if (g && g.state === 'play' && g.row) {       // the moving row, bright
         const r = g.row, col = frozen && frozen.k === rowKey(g) ? frozen.col : pos(r, tNow(), v.cols);
         const bright = mix(selfColor, '#ffffff', 0.35);
-        for (let c = col; c < col + r.w; c++) bulb(ctx, cx(c), ry(r.n), r.n === geo.rows ? mix(look.hi, '#ffd84a', 0.55) : bright, true, 0.8);
+        for (let c = col; c < col + r.w; c++) litBulb(ctx, cx(c), ry(r.n), r.n === geo.rows ? mix(look.hi, '#ffd84a', 0.55) : bright, 0.8);
       }
       const now = performance.now();
       for (let i = falls.length - 1; i >= 0; i--) {       // cut-off pieces dropping away
         const f = falls[i], p = (now - f.t) / FALL;
         if (p >= 1) { falls.splice(i, 1); continue; }
         ctx.globalAlpha = 1 - p;
-        for (let c = 0; c < f.w; c++) bulb(ctx, cx(f.x + c), ry(f.n) + p * p * s * 1.6, mix(selfColor, '#ff5a6e', 0.35), true, 0.3);
+        for (let c = 0; c < f.w; c++) litBulb(ctx, cx(f.x + c), ry(f.n) + p * p * s * 1.6, mix(selfColor, '#ff5a6e', 0.35), 0.3);
         ctx.globalAlpha = 1;
       }
       minis();
@@ -274,7 +283,6 @@
     const msLeftOf = (ms) => Math.max(0, ms - (Date.now() - got));
     function controls() {
       const m = me(), g = m && m.go, kids = [];
-      const btn = (label, cls, fn, off2) => { const b = el('button', 'bjBtn' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.onclick = fn; b.disabled = !!off2; return b; };
       const mv = (what) => () => send({ op: 'move', m: { do: what } });
       const chipsEl = () => el('span', 'bjAmt ico-chip', `${fmt(m.chips)} chips`);
       let line = '', key = '';
@@ -315,7 +323,7 @@
       const m = me(), c = bar.querySelector('.bjCount');
       if (!m || !c) return;
       const ms = m.outMs ? m.outMs : m.go && m.go.state === 'choose' ? m.go.msLeft : 0;
-      c.textContent = String(Math.ceil(msLeftOf(ms) / 1000));
+      const cs = String(Math.ceil(msLeftOf(ms) / 1000)); if (c.textContent !== cs) c.textContent = cs;       // (written only when it changes)
     }
     setInterval(tickTimers, 200);
 
