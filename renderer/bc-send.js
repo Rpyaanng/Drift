@@ -39,11 +39,10 @@
   }
   function pcm(d) {
     if (!soundOn || !genW || !(d instanceof Uint8Array) || d.length < 4) return;
-    const frames = Math.floor(d.length / 4), s = new Int16Array(frames * 2);
-    new Uint8Array(s.buffer).set(d.subarray(0, frames * 4));
+    const frames = Math.floor(d.length / 4), bytes = d.subarray(0, frames * 4);
     const now = performance.now() * 1000;
     if (!soundAt || Math.abs(soundAt - now) > 200e3) soundAt = now;       // (re)start the clock, or catch up after a gap
-    try { genW.write(new AudioData({ format: 's16', sampleRate: 48000, numberOfChannels: 2, numberOfFrames: frames, timestamp: Math.round(soundAt), data: s })).catch(() => {}); } catch { /* closing */ }
+    try { genW.write(new AudioData({ format: 's16', sampleRate: 48000, numberOfChannels: 2, numberOfFrames: frames, timestamp: Math.round(soundAt), data: bytes })).catch(() => {}); } catch { /* closing */ }
     soundAt += (frames / 48000) * 1e6; soundFrames += frames;
   }
   function setSound(on) {
@@ -151,7 +150,7 @@
   function close(id) {
     const p = peers.get(id);
     if (!p) return;
-    peers.delete(id);
+    peers.delete(id); rate.delete(id);
     try { p.pc.close(); } catch { /* closed */ }
     api.send('peer', { id, state: '' });
     if (ptrs.delete(id)) ptrsChanged();
@@ -231,8 +230,8 @@
   const stalled = () => !paused && !cfg.test && Date.now() - frameAt > 1500;
   async function stats() {
     let frames = 0, bytes = 0, avail = 0;
-    for (const p of peers.values()) {
-      const st = p.pc ? await p.pc.getStats().catch(() => null) : null;
+    const all = await Promise.all([...peers.values()].map((p) => (p.pc ? p.pc.getStats().catch(() => null) : null)));
+    for (const st of all) {
       for (const s of st ? st.values() : []) {
         if (s.type === 'outbound-rtp' && s.kind === 'video') { frames = Math.max(frames, s.framesEncoded || 0); bytes += s.bytesSent || 0; if (s.encoderImplementation) encoder = s.encoderImplementation; }
         if (s.type === 'candidate-pair' && s.nominated && s.availableOutgoingBitrate) avail += s.availableOutgoingBitrate;
@@ -259,24 +258,37 @@
     [200000, [[1600, [0.8, 0.7]], [1280, [0.75, 0.65]], [1024, [0.7, 0.6]], [768, [0.6]]]],
     [14000, [[512, [0.6, 0.45]], [448, [0.45, 0.35]], [384, [0.35, 0.25]], [320, [0.25]]]],
   ];
-  let stillBusy = false;
+  let stillBusy = false, stillCanvas = null, stillCtx = null;
+  const encodeJpeg = (c, q) => new Promise((res) => c.toBlob((blob) => {
+    if (!blob) return res('');
+    const fr = new FileReader();
+    fr.onload = () => res(typeof fr.result === 'string' ? fr.result : '');
+    fr.onerror = () => res('');
+    fr.readAsDataURL(blob);
+  }, 'image/jpeg', q));
   async function still() {
     const t = capNow && capNow.getVideoTracks()[0];
     if (stillBusy || !t || t.readyState !== 'live' || paused || typeof ImageCapture !== 'function') return;
     stillBusy = true;
     try {
       const bmp = await new ImageCapture(t).grabFrame();
-      const c = document.createElement('canvas'), g = c.getContext('2d');
-      const out = STILLS.map(([most, steps]) => {
+      if (!stillCanvas) { stillCanvas = document.createElement('canvas'); stillCtx = stillCanvas.getContext('2d'); }
+      const c = stillCanvas, g = stillCtx, out = [];
+      for (const [most, steps] of STILLS) {
+        let hit = '';
         for (const [w0, qs] of steps) {
           const w = Math.min(w0, bmp.width);       // (never larger than what's sent)
-          c.width = w; c.height = Math.max(1, Math.min(w, Math.round((w * bmp.height) / bmp.width)));
-          g.drawImage(bmp, 0, 0, c.width, c.height);
-          const u = qs.map((q) => c.toDataURL('image/jpeg', q)).find((x) => x.length <= most);
-          if (u) return u;
+          const h = Math.max(1, Math.min(w, Math.round((w * bmp.height) / bmp.width)));
+          if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+          g.drawImage(bmp, 0, 0, w, h);
+          for (const q of qs) {
+            const u = await encodeJpeg(c, q);
+            if (u && u.length <= most) { hit = u; break; }
+          }
+          if (hit) break;
         }
-        return '';
-      });
+        out.push(hit);
+      }
       if (out[1]) api.send('thumb', { big: out[0], small: out[1] });
       bmp.close();
     } catch { /* no frame yet: the next time */ }

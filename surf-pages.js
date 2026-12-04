@@ -33,24 +33,34 @@ const ENGINES = {
   ecosia: { name: 'Ecosia', q: 'https://www.ecosia.org/search?q=' },
   startpage: { name: 'Startpage', q: 'https://www.startpage.com/do/search?q=' },
 };
-const DEFAULTS = { search: 'google', dlDir: '', dlAsk: false, dlPop: true, history: true };
+const DEFAULTS = { search: 'google', dlDir: '', dlAsk: false, dlPop: true, history: true, bmBar: false };
 const MAX_HISTORY = 5000, MAX_BOOKMARKS = 500;
 const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 const isWeb = (u) => /^https?:\/\//i.test(String(u || ''));
 const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
 const clip = (s, n) => String(s || '').replace(/[\x00-\x1f]/g, ' ').slice(0, n);
 
-// a JSON file in Drift's data folder, read once and written a moment after each change
+// a JSON file in Drift's data folder, read once and written asynchronously a moment after each change (sync on quit)
 function store(file, empty) {
-  let v = null, timer = null;
+  let v = null, timer = null, dirty = false;
   const load = () => {
     if (v) return v;
     try { v = JSON.parse(fs.readFileSync(file(), 'utf8')); } catch { v = null; }
     if (!v || typeof v !== 'object') v = empty();
     return v;
   };
-  const flush = () => { clearTimeout(timer); timer = null; if (v) { try { fs.writeFileSync(file(), JSON.stringify(v)); } catch { /* next time */ } } };
-  const save = () => { if (!timer) timer = setTimeout(flush, 1500); };
+  const writeAsync = () => {
+    timer = null;
+    if (!v || !dirty) return;
+    dirty = false;
+    const f = file(), tmp = f + '.tmp', data = JSON.stringify(v);
+    fs.promises.writeFile(tmp, data).then(() => fs.promises.rename(tmp, f)).catch(() => {});
+  };
+  const flush = () => {
+    clearTimeout(timer); timer = null;
+    if (v && dirty) { dirty = false; try { const f = file(); fs.writeFileSync(f + '.tmp', JSON.stringify(v)); fs.renameSync(f + '.tmp', f); } catch { /* next time */ } }
+  };
+  const save = () => { dirty = true; if (!timer) timer = setTimeout(writeAsync, 1500); };
   app.on('before-quit', flush);
   return { get: load, set: (x) => { v = x; save(); }, save, flush };
 }
@@ -84,6 +94,7 @@ module.exports = function createPages(part, hooks) {
     if (typeof p.dlAsk === 'boolean') s.dlAsk = p.dlAsk;
     if (typeof p.dlPop === 'boolean') s.dlPop = p.dlPop;
     if (typeof p.history === 'boolean') s.history = p.history;
+    if (typeof p.bmBar === 'boolean') s.bmBar = p.bmBar;
     if (p.dlDir === '') s.dlDir = '';       // (back to the Downloads folder; a new one only comes from the picker)
     settingsS.set(s);
     if (typeof p.adblock === 'boolean' && hooks.setAdblock) hooks.setAdblock(p.adblock);
@@ -91,8 +102,9 @@ module.exports = function createPages(part, hooks) {
     if (typeof p.surfTheme === 'string') mine.surfTheme = p.surfTheme;
     if (typeof p.surfFit === 'string') mine.surfFit = p.surfFit;
     if (typeof p.surfGpu === 'boolean') mine.surfGpu = p.surfGpu;
+    if (typeof p.surfPin === 'boolean') mine.surfPin = p.surfPin;
     if (Object.keys(mine).length && hooks.setPrefs) hooks.setPrefs(mine);
-    if (was.search !== settings().search && hooks.changed) hooks.changed();
+    if ((was.search !== settings().search || was.bmBar !== settings().bmBar) && hooks.changed) hooks.changed();
   }
   const engine = () => ENGINES[settings().search];
   const searchUrl = (q) => engine().q + encodeURIComponent(String(q || '').trim().slice(0, 2000));
@@ -103,6 +115,9 @@ module.exports = function createPages(part, hooks) {
   };
 
   // ---- history ----
+  let histRev = 0, marksRev = 0, markUrlSet = null, suggestIdx = null;
+  const bumpHist = () => { histRev++; suggestIdx = null; };
+  const bumpMarks = () => { marksRev++; markUrlSet = null; suggestIdx = null; };
   // A page gone to: added, or (the same address again within a few minutes, a reload) its time brought up to date
   function visit(u, title) {
     if (!isWeb(u) || !settings().history) return;
@@ -112,12 +127,13 @@ module.exports = function createPages(part, hooks) {
       h.list.push({ id: h.next++, u: clip(u, 2048), t: clip(title, 300), at: now });
       if (h.list.length > MAX_HISTORY) h.list.splice(0, h.list.length - MAX_HISTORY);
     }
+    bumpHist();
     historyS.save();
   }
   // its title came after it
   function titled(u, title) {
     const h = historyS.get();
-    for (let i = h.list.length - 1; i >= Math.max(0, h.list.length - 5); i--) if (h.list[i].u === u) { if (title && h.list[i].t !== title) { h.list[i].t = clip(title, 300); historyS.save(); } return; }
+    for (let i = h.list.length - 1; i >= Math.max(0, h.list.length - 5); i--) if (h.list[i].u === u) { if (title && h.list[i].t !== title) { h.list[i].t = clip(title, 300); bumpHist(); historyS.save(); } return; }
   }
   function history(q, before, n) {
     const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean), out = [], list = historyS.get().list;
@@ -132,60 +148,81 @@ module.exports = function createPages(part, hooks) {
   function clearHistory(since) {
     const h = historyS.get();
     h.list = since ? h.list.filter((e) => e.at < since) : [];
+    bumpHist();
     historyS.set(h);
   }
 
   // ---- bookmarks ----
   const marks = () => marksS.get().list;
-  const marked = (u) => !!u && marks().some((b) => b.u === u);
+  const marked = (u) => {
+    if (!u) return false;
+    if (!markUrlSet) markUrlSet = new Set(marks().map((b) => b.u));
+    return markUrlSet.has(u);
+  };
   function addMark(u, t, icon) {
     if (!isWeb(u)) return null;
     const m = marksS.get(), had = m.list.find((b) => b.u === u);
     if (had) return had;
     if (m.list.length >= MAX_BOOKMARKS) return null;
     const b = { id: m.next++, u: clip(u, 2048), t: clip(t, 300) || host(u), icon: /^data:image\/png;base64,/.test(icon || '') && icon.length < 12000 ? icon : '', at: Date.now() };
-    m.list.push(b); marksS.set(m);
+    m.list.push(b); bumpMarks(); marksS.set(m);
     if (hooks.changed) hooks.changed();
     return b;
   }
   function removeMark(test) {
     const m = marksS.get(), n = m.list.length;
     m.list = m.list.filter((b) => !test(b));
-    if (m.list.length !== n) { marksS.set(m); if (hooks.changed) hooks.changed(); }
+    if (m.list.length !== n) { bumpMarks(); marksS.set(m); if (hooks.changed) hooks.changed(); }
+  }
+  function toggleBmBar() {
+    const on = !settings().bmBar;
+    setSettings({ bmBar: on });
+    return on;
   }
   // Ctrl+D, or the star in the address bar: bookmarks the page, or takes its bookmark away. Returns whether it's bookmarked now.
   function toggleMark(u, t, icon) {
     if (marked(u)) { removeMark((b) => b.u === u); return false; }
     return !!addMark(u, t, icon);
   }
+  const listMarks = () => marks().map(({ id, u, t, icon }) => ({ id, u, t, icon }));
+  const removeMarkById = (id) => removeMark((b) => b.id === +id);
 
   // ---- what the address bar suggests as it's typed into: bookmarks, then the history, best first ----
-  function suggest(text) {
-    const q = String(text || '').trim().toLowerCase();
-    if (!q) return [];
+  // Pre-normalised index rebuilt only when history or bookmarks change, so keystrokes never call new URL() / regex splits on 3,500 items.
+  function buildSuggestIndex() {
     const strip = (u) => u.replace(/^https?:\/\/(www\.)?/i, '').toLowerCase();
-    const score = (u, t, n) => {
+    const prep = (u, t, n, mark) => {
       const s = strip(u), tl = String(t || '').toLowerCase();
-      if (s.startsWith(q)) return 100 + n;
-      if (host(u).split('.').some((p) => p.startsWith(q))) return 60 + n;
-      if (tl.split(/\W+/).some((w) => w.startsWith(q))) return 30 + n;
-      if (s.includes(q) || tl.includes(q)) return 10 + n;
-      return 0;
+      return { u, t, n, mark, s, hp: host(u).split('.'), tw: tl.split(/\W+/), tl };
     };
-    const seen = new Map();
-    for (const b of marks()) { const sc = score(b.u, b.t, 20); if (sc) seen.set(b.u, { u: b.u, t: b.t, mark: true, sc }); }
+    const seen = new Set(), items = [];
+    for (const b of marks()) { seen.add(b.u); items.push(prep(b.u, b.t, 20, true)); }
     const counts = new Map(), list = historyS.get().list;
     for (let i = list.length - 1; i >= Math.max(0, list.length - 3000); i--) {
-      const e = list[i], c = counts.get(e.u);
+      const e = list[i];
+      if (seen.has(e.u)) continue;
+      const c = counts.get(e.u);
       if (c) { c.n++; continue; }
       counts.set(e.u, { e, n: 1 });
     }
-    for (const { e, n } of counts.values()) {
-      if (seen.has(e.u)) continue;
-      const sc = score(e.u, e.t, Math.min(15, n));
-      if (sc) seen.set(e.u, { u: e.u, t: e.t, sc });
+    for (const { e, n } of counts.values()) items.push(prep(e.u, e.t, Math.min(15, n), false));
+    suggestIdx = { histRev, marksRev, items };
+    return suggestIdx;
+  }
+  function suggest(text) {
+    const q = String(text || '').trim().toLowerCase();
+    if (!q) return [];
+    const idx = suggestIdx && suggestIdx.histRev === histRev && suggestIdx.marksRev === marksRev ? suggestIdx : buildSuggestIndex();
+    const hits = [];
+    for (const x of idx.items) {
+      let sc = 0;
+      if (x.s.startsWith(q)) sc = 100 + x.n;
+      else if (x.hp.some((p) => p.startsWith(q))) sc = 60 + x.n;
+      else if (x.tw.some((w) => w.startsWith(q))) sc = 30 + x.n;
+      else if (x.s.includes(q) || x.tl.includes(q)) sc = 10 + x.n;
+      if (sc) hits.push({ u: x.u, t: x.t, mark: x.mark, sc });
     }
-    return [...seen.values()].sort((a, b) => b.sc - a.sc).slice(0, 6).map(({ u, t, mark }) => ({ u, t, mark: !!mark }));
+    return hits.sort((a, b) => b.sc - a.sc).slice(0, 6).map(({ u, t, mark }) => ({ u, t, mark }));
   }
 
   function forget() { clearHistory(0); }       // (Settings → forget Surf's data: the bookmarks and settings stay)
@@ -218,7 +255,7 @@ module.exports = function createPages(part, hooks) {
       if (what === 'history') return json(history(u.searchParams.get('q'), +u.searchParams.get('before') || 0, Math.max(1, Math.min(500, +u.searchParams.get('n') || 150))));
       if (what === 'history-delete' && post) {
         const ids = new Set((Array.isArray(body.ids) ? body.ids : []).map(Number));
-        const h = historyS.get(); h.list = h.list.filter((e) => !ids.has(e.id)); historyS.set(h);
+        const h = historyS.get(); h.list = h.list.filter((e) => !ids.has(e.id)); bumpHist(); historyS.set(h);
         return json({ ok: true });
       }
       if (what === 'bookmarks') return json(marks().slice().reverse());
@@ -229,7 +266,7 @@ module.exports = function createPages(part, hooks) {
           if (!b) return json({ error: 'gone' }, 404);
           if (typeof body.t === 'string') b.t = clip(body.t, 300);
           if (typeof body.u === 'string') { const to = String(body.u).trim(); if (!isWeb(to)) return json({ error: 'That isn\'t a web address (it should start with https://).' }, 400); b.u = clip(to, 2048); }
-          marksS.set(m); if (hooks.changed) hooks.changed();
+          bumpMarks(); marksS.set(m); if (hooks.changed) hooks.changed();
           return json({ ok: true });
         }
         const b = addMark(String(body.u || '').trim(), body.t);
@@ -245,11 +282,13 @@ module.exports = function createPages(part, hooks) {
       return json({ error: String((e && e.message) || e) }, 500);
     }
   }
+  const htmlCache = new Map();
   async function page(fileName) {
-    const html = (await fs.promises.readFile(fileName, 'utf8')).replace('__DRIFT_PAGE_TOKEN__', TOKEN);
+    let html = htmlCache.get(fileName);
+    if (!html) { html = (await fs.promises.readFile(fileName, 'utf8')).replace('__DRIFT_PAGE_TOKEN__', TOKEN); htmlCache.set(fileName, html); }
     return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
   }
 
-  return { PAGES, api, page, settings, engine, searchUrl, downloadsDir, visit, titled, suggest, marked, toggleMark, forget, flush: () => { historyS.flush(); marksS.flush(); settingsS.flush(); } };
+  return { PAGES, api, page, settings, engine, searchUrl, downloadsDir, visit, titled, suggest, marked, toggleMark, listMarks, removeMarkById, toggleBmBar, forget, flush: () => { historyS.flush(); marksS.flush(); settingsS.flush(); } };
 };
 module.exports.PAGES = PAGES;

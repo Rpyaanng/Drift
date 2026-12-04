@@ -243,13 +243,24 @@ function createTable(opts = {}) {
     events.push(['h', Math.round(f.x), Math.round(f.y) + 1000 * lv, f.kind]);
     if (f.kind === 2) { token.state = 'on'; changed(); }
   }
-  // a disc against the box: [nx, ny, over], the way out from the box to the disc and how far in it is (null: not touching)
+  // a disc against the box: writes (bhNx, bhNy, bhOver) and returns true if touching
+  let bhNx = 0, bhNy = 0, bhOver = 0;
   function boxHit(bx, c) {
     const dx = c.x - bx.x, dy = c.y - bx.y, hw = bx.hw, hh = bx.r;
     const qx = Math.max(-hw, Math.min(hw, dx)), qy = Math.max(-hh, Math.min(hh, dy)), ex = dx - qx, ey = dy - qy, d2 = ex * ex + ey * ey;
-    if (d2 > 0) { if (d2 >= c.r * c.r) return null; const dist = Math.sqrt(d2); return [ex / dist, ey / dist, c.r - dist]; }
+    if (d2 > 0) { if (d2 >= c.r * c.r) return false; const dist = Math.sqrt(d2); bhNx = ex / dist; bhNy = ey / dist; bhOver = c.r - dist; return true; }
     const px = hw - Math.abs(dx), py = hh - Math.abs(dy);       // (its middle inside the box: out by the nearest side)
-    return px < py ? [Math.sign(dx) || 1, 0, px + c.r] : [0, Math.sign(dy) || 1, py + c.r];
+    if (px < py) { bhNx = Math.sign(dx) || 1; bhNy = 0; bhOver = px + c.r; } else { bhNx = 0; bhNy = Math.sign(dy) || 1; bhOver = py + c.r; }
+    return true;
+  }
+  function sortByY() {
+    for (let i = 1, len = discs.length; i < len; i++) {
+      const d = discs[i], y = d.y;
+      let j = i - 1;
+      if (discs[j].y <= y) continue;
+      while (j >= 0 && discs[j].y > y) { discs[j + 1] = discs[j]; j--; }
+      discs[j + 1] = d;
+    }
   }
   // a stack knocked hard: its chips, loose, spilled the way it was going (just landed, so they ease apart: PHYS.soft)
   function topple(d) {
@@ -268,26 +279,36 @@ function createTable(opts = {}) {
   function step() {
     const dt = PHYS.dt, pf0 = B.pusherAt(simT), pf1 = B.upperAt(simT), pfMax = Math.max(pf0, pf1);
     if (flights.length) {
-      const due = flights.filter((f) => simT >= f.land);
-      if (due.length) { flights = flights.filter((f) => simT < f.land); for (const f of due) land(f); }
+      let anyDue = false;
+      for (let i = 0; i < flights.length; i++) if (simT >= flights[i].land) { anyDue = true; break; }
+      if (anyDue) {
+        const due = [], keep = [];
+        for (let i = 0; i < flights.length; i++) { if (simT >= flights[i].land) due.push(flights[i]); else keep.push(flights[i]); }
+        flights = keep;
+        for (let i = 0; i < due.length; i++) land(due[i]);
+      }
     }
-    for (const d of discs) {
+    let anyAwake = false;
+    for (let i = 0; i < discs.length; i++) {
+      const d = discs[i];
       d.pin = false;
       if (d.sleep) continue;
+      anyAwake = true;
       d.px = d.x; d.py = d.y; d.x += d.vx * dt; d.y += d.vy * dt;
     }
     const n = discs.length;
     for (let k = 0; k < PHYS.iters; k++) {
-      discs.sort((a, b) => a.y - b.y);
+      sortByY();
       // each pusher's face, right across its shelf: nothing behind it
       for (let i = 0; i < n; i++) {
         const d = discs[i];
         if (d.y - RMAX > pfMax) break;
         const over = (d.lv ? pf1 : pf0) - (d.y - d.r);
         if (over <= 0) continue;
-        if (d.sleep) { if (over < 0.5) continue; wake(d); }       // (just grazing the back row doesn't wake it)
+        if (d.sleep) { if (over < 0.5) continue; wake(d); anyAwake = true; }       // (just grazing the back row doesn't wake it)
         d.y += over; d.pin = true;
       }
+      if (!anyAwake) break;
       // disc on disc, from the back
       for (let i = 0; i < n; i++) {
         const a = discs[i];
@@ -299,8 +320,8 @@ function createTable(opts = {}) {
           if (dx >= rw || dx <= -rw) continue;
           let nx, ny, over;
           if (a.kind === 2 || b.kind === 2) {       // the box and a disc: its square sides
-            const h = a.kind === 2 ? boxHit(a, b) : boxHit(b, a); if (!h) continue;
-            [nx, ny, over] = a.kind === 2 ? h : [-h[0], -h[1], h[2]];
+            if (!(a.kind === 2 ? boxHit(a, b) : boxHit(b, a))) continue;
+            if (a.kind === 2) { nx = bhNx; ny = bhNy; over = bhOver; } else { nx = -bhNx; ny = -bhNy; over = bhOver; }
           } else {
             const d2 = dx * dx + dy * dy; if (d2 >= rr * rr) continue;
             const dist = Math.sqrt(d2) || 0.001; nx = d2 ? dx / dist : 0; ny = d2 ? dy / dist : 1;
@@ -325,7 +346,8 @@ function createTable(opts = {}) {
         }
       }
       // the sides, and the lower shelf's slanted walls (out along the wall's normal: shoved into one, it slides along it inwards)
-      for (const d of discs) {
+      for (let i = 0; i < n; i++) {
+        const d = discs[i];
         if (d.sleep) continue;
         if (d.x < d.hw) d.x = d.hw; else if (d.x > B.W - d.hw) d.x = B.W - d.hw;
         if (d.lv) continue;
@@ -333,21 +355,24 @@ function createTable(opts = {}) {
         if (over > 0) { d.x += (d.x < B.W / 2 ? 1 : -1) * B.WN.nx * over; d.y += B.WN.ny * over; }
       }
     }
-    let fell = false;
-    const tipped = [];
-    for (const d of discs) {
-      if (d.sleep) continue;
-      const box = d.kind === 2, moved = Math.abs(d.x - d.px) + Math.abs(d.y - d.py);
-      if (!d.pin && moved < (box ? BOXP.stick : PHYS.stick)) { d.x = d.px; d.y = d.py; }       // (static friction: a hair's push doesn't move it, so a jammed shelf doesn't creep)
-      let vx = (d.x - d.px) / dt, vy = (d.y - d.py) / dt;
-      const sp = Math.hypot(vx, vy); if (sp > PHYS.vMax) { vx *= PHYS.vMax / sp; vy *= PHYS.vMax / sp; }
-      d.vx = vx * (box ? BOXP.slide : PHYS.slide); d.vy = vy * (box ? BOXP.slide : PHYS.slide);
-      if (d.lv ? d.y > B.UP.lip : d.y > B.LIP) { if (d.lv) spill(d); else fall(d); fell = true; continue; }
-      if (d.kind === 3 && !d.pin && d.born < simT - PHYS.young && Math.hypot(d.x - d.px, d.y - d.py) > STACK_TIP) { tipped.push(d); continue; }
-      if (Math.abs(d.x - d.px) + Math.abs(d.y - d.py) < PHYS.still && !d.pin) { if (++d.calm >= PHYS.calm) { d.sleep = true; d.vx = 0; d.vy = 0; } } else d.calm = 0;
+    if (anyAwake) {
+      let fell = false;
+      const tipped = [];
+      for (let i = 0; i < discs.length; i++) {
+        const d = discs[i];
+        if (d.sleep) continue;
+        const box = d.kind === 2, moved = Math.abs(d.x - d.px) + Math.abs(d.y - d.py);
+        if (!d.pin && moved < (box ? BOXP.stick : PHYS.stick)) { d.x = d.px; d.y = d.py; }       // (static friction: a hair's push doesn't move it, so a jammed shelf doesn't creep)
+        let vx = (d.x - d.px) / dt, vy = (d.y - d.py) / dt;
+        const sp = Math.hypot(vx, vy); if (sp > PHYS.vMax) { vx *= PHYS.vMax / sp; vy *= PHYS.vMax / sp; }
+        d.vx = vx * (box ? BOXP.slide : PHYS.slide); d.vy = vy * (box ? BOXP.slide : PHYS.slide);
+        if (d.lv ? d.y > B.UP.lip : d.y > B.LIP) { if (d.lv) spill(d); else fall(d); fell = true; continue; }
+        if (d.kind === 3 && !d.pin && d.born < simT - PHYS.young && Math.hypot(d.x - d.px, d.y - d.py) > STACK_TIP) { tipped.push(d); continue; }
+        if (Math.abs(d.x - d.px) + Math.abs(d.y - d.py) < PHYS.still && !d.pin) { if (++d.calm >= PHYS.calm) { d.sleep = true; d.vx = 0; d.vy = 0; } } else d.calm = 0;
+      }
+      for (let i = 0; i < tipped.length; i++) topple(tipped[i]);
+      if (fell || tipped.length) discs = discs.filter((d) => !d.gone);
     }
-    for (const d of tipped) topple(d);
-    if (fell || tipped.length) discs = discs.filter((d) => !d.gone);
     // the prize box: dropped in once enough coins have gone in since the last, and a little while after it went
     if (token.state === 'wait' && token.left <= 0 && simT >= token.waitUntil && !warm) {
       const I = B.BOX_IN, x = I.x1 + rnd() * (I.x2 - I.x1), y = I.y1 + rnd() * (I.y2 - I.y1);

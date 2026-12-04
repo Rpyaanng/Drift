@@ -1,5 +1,6 @@
 // Drift — live video conversion. ffmpeg re-encodes a video the built-in player can't show properly (HDR on an SDR
 // screen, a codec Chromium lacks, or a smaller copy for a slow connection) into a stream it can, while it plays.
+const fs = require('fs');
 const { spawn, execFile } = require('child_process');
 
 // Encoders Drift knows how to drive. speed = flags for real-time work; quality(q, kbps) = flags for a constant-quality
@@ -30,7 +31,7 @@ const TONES = { hable: 'hable', mobius: 'mobius', reinhard: 'reinhard' };
 const REPLAY = 48e6;      // a stream can be joined from its start until this much has gone out
 const AHEAD = 6e6;        // ffmpeg is held back once it is this far ahead of the slowest viewer
 
-module.exports = function createXcoder(ffmpegPath) {
+module.exports = function createXcoder(ffmpegPath, opts = {}) {
   let caps = null, detecting = null;
   const sessions = new Map(), bad = new Set();
   let lastError = '';
@@ -38,20 +39,47 @@ module.exports = function createXcoder(ffmpegPath) {
   const run = (args, ms = 15000) => new Promise((resolve) => {
     execFile(ffmpegPath(), args, { windowsHide: true, timeout: ms, maxBuffer: 8e6 }, (err, out, errOut) => resolve({ ok: !err, out: String(out || ''), err: String(errOut || '') }));
   });
+  async function mapPool(items, limit, fn) {
+    const out = new Array(items.length);
+    let next = 0;
+    const worker = async () => { while (next < items.length) { const i = next++; out[i] = await fn(items[i], i); } };
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+    return out;
+  }
   // Which encoders and filters this copy of ffmpeg has, and which encoders actually start on this PC
-  // (a build can include the NVIDIA encoder on a machine with no NVIDIA card).
+  // (a build can include the NVIDIA encoder on a machine with no NVIDIA card). Cached on disk keyed by ffmpeg size + mtime.
   function detect() {
     if (caps) return Promise.resolve(caps);
-    if (!ffmpegPath()) return Promise.resolve({ encoders: [], filters: new Set(), auto: '' });
+    const bin = ffmpegPath();
+    if (!bin) return Promise.resolve({ encoders: [], filters: new Set(), auto: '' });
     if (!detecting) detecting = (async () => {
+      const cPath = typeof opts.cachePath === 'function' ? opts.cachePath() : opts.cachePath || '';
+      let st = null;
+      if (cPath) {
+        try { st = await fs.promises.stat(bin); } catch {}
+        if (st) {
+          try {
+            const c = JSON.parse(await fs.promises.readFile(cPath, 'utf8'));
+            if (c && c.v === 1 && c.path === bin && c.size === st.size && c.mtimeMs === st.mtimeMs && Array.isArray(c.encoders) && Array.isArray(c.filters)) {
+              const encSet = new Set(c.encoders);
+              const encoders = ENCODERS.filter((x) => encSet.has(x.id));
+              caps = { encoders, filters: new Set(c.filters), auto: (AUTO.map((id) => encoders.find((x) => x.id === id)).find(Boolean) || { id: '' }).id };
+              return caps;
+            }
+          } catch {}
+        }
+      }
       const [e, f] = await Promise.all([run(['-hide_banner', '-encoders']), run(['-hide_banner', '-filters'])]);
       const have = new Set([...e.out.matchAll(/^\s*V[\w.]{5}\s+(\S+)/gm)].map((m) => m[1]));
       const filters = new Set([...f.out.matchAll(/^\s*[\w.|]{2,3}\s+(\S+)\s+\S+->\S+/gm)].map((m) => m[1]));
       const present = ENCODERS.filter((x) => have.has(x.id));
-      const ok = await Promise.all(present.map((x) => run(['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=black:s=640x360:r=30', '-frames:v', '3',
-        '-pix_fmt', 'yuv420p', '-c:v', x.id, '-f', 'null', '-'], 12000).then((r) => r.ok)));
+      const ok = await mapPool(present, 3, (x) => run(['-hide_banner', '-loglevel', 'error', '-threads', '1', '-f', 'lavfi', '-i', 'color=black:s=640x360:r=30', '-frames:v', '3',
+        '-pix_fmt', 'yuv420p', '-c:v', x.id, '-f', 'null', '-'], 12000).then((r) => r.ok));
       const encoders = present.filter((_x, i) => ok[i]);
       caps = { encoders, filters, auto: (AUTO.map((id) => encoders.find((x) => x.id === id)).find(Boolean) || { id: '' }).id };
+      if (cPath && st) {
+        fs.promises.writeFile(cPath, JSON.stringify({ v: 1, path: bin, size: st.size, mtimeMs: st.mtimeMs, encoders: encoders.map((x) => x.id), filters: [...filters] })).catch(() => {});
+      }
       return caps;
     })();
     return detecting;
@@ -120,18 +148,22 @@ module.exports = function createXcoder(ffmpegPath) {
 
   // ---- one ffmpeg per stream, shared by every screen (or friend) that asks for the same thing ----
   function pump(s, c) {
-    while (!c.waiting && c.at < s.base + s.chunks.length) {
-      const ch = s.chunks[c.at - s.base]; c.at++; c.sent += ch.length;
+    while (!c.waiting && c.at < s.offset + s.chunks.length) {
+      const ch = s.chunks[c.at - s.offset]; c.at++; c.sent += ch.length;
       if (!c.head) { c.head = true; c.res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' }); }
       if (!c.res.write(ch)) { c.waiting = true; c.res.once('drain', () => { c.waiting = false; pump(s, c); flow(s); }); }
     }
-    if (s.done && !c.waiting && c.at >= s.base + s.chunks.length && !c.res.writableEnded) { if (!c.head) { c.head = true; c.res.writeHead(s.total ? 200 : 500); } c.res.end(); }
+    if (s.done && !c.waiting && c.at >= s.offset + s.chunks.length && !c.res.writableEnded) { if (!c.head) { c.head = true; c.res.writeHead(s.total ? 200 : 500); } c.res.end(); }
   }
   function flow(s) {
     const cs = [...s.clients];
     if (cs.length && s.total > REPLAY) {      // too much to keep: drop what everyone has already had
       const keep = Math.min(...cs.map((c) => c.at));
-      if (keep > s.base) { s.chunks.splice(0, keep - s.base); s.base = keep; s.intact = false; }
+      if (keep > s.base) {
+        for (let i = s.base; i < keep; i++) s.chunks[i - s.offset] = null;
+        s.base = keep; s.intact = false;
+        if (s.base - s.offset >= 256) { s.chunks = s.chunks.slice(s.base - s.offset); s.offset = s.base; }
+      }
     }
     const behind = s.total - (cs.length ? Math.min(...cs.map((c) => c.sent)) : 0);
     if (s.kid && !s.done) { if (behind > AHEAD) s.kid.stdout.pause(); else s.kid.stdout.resume(); }
@@ -169,7 +201,7 @@ module.exports = function createXcoder(ffmpegPath) {
     if (s && !s.intact) { res.writeHead(409); res.end(); return; }     // too far along to join: the caller asks for a fresh stream
     if (!s) {
       if (sessions.size >= 12) drop([...sessions.values()].find((x) => !x.clients.size) || sessions.values().next().value);
-      s = { key: spec.key, spec, plans: plans(spec), plan: 0, chunks: [], base: 0, total: 0, clients: new Set(), kid: null, done: false, dead: false, intact: true, idle: null };
+      s = { key: spec.key, spec, plans: plans(spec), plan: 0, chunks: [], base: 0, offset: 0, total: 0, clients: new Set(), kid: null, done: false, dead: false, intact: true, idle: null };
       sessions.set(s.key, s); start(s);
     }
     const c = { res, at: 0, sent: 0, waiting: false, head: false };

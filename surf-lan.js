@@ -49,7 +49,32 @@ function split(hostport, defPort) {
   return port > 0 && port < 65536 ? { host: m[1].toLowerCase(), port } : null;
 }
 
-module.exports = function createLanGuard({ allowed = () => [], refused = () => {}, lookup = dns.lookup } = {}) {
+module.exports = function createLanGuard({ allowed = () => [], refused = () => {}, lookup = null } = {}) {
+  const resolver = lookup ? null : new dns.Resolver();
+  const dnsCache = new Map();       // host -> { ips, at } (short 2s TTL to coalesce bursts without weakening rebinding defense)
+  const inflight = new Map();       // host -> Promise<string[]>
+  const lookupIps = (host) => {
+    const now = Date.now(), cached = dnsCache.get(host);
+    if (cached && now - cached.at < 2000) return Promise.resolve(cached.ips);
+    let p = inflight.get(host);
+    if (p) return p;
+    const fn = lookup || dns.lookup;
+    p = (resolver ? Promise.all([
+      new Promise((r) => resolver.resolve4(host, (e, a) => r(e ? [] : a || []))),
+      new Promise((r) => resolver.resolve6(host, (e, a) => r(e ? [] : a || []))),
+    ]).then(([v4, v6]) => {
+      const ips = v4.concat(v6);
+      if (ips.length) return ips;
+      return new Promise((r) => dns.lookup(host, { all: true, verbatim: true }, (e, list) => r(e ? [] : (list || []).map((x) => x.address))));
+    }) : new Promise((r) => fn(host, { all: true, verbatim: true }, (e, list) => r(e ? [] : (list || []).map((x) => x.address)))))
+      .then((ips) => {
+        inflight.delete(host);
+        if (ips.length) { dnsCache.set(host, { ips, at: Date.now() }); if (dnsCache.size > 256) dnsCache.delete(dnsCache.keys().next().value); }
+        return ips;
+      });
+    inflight.set(host, p);
+    return p;
+  };
   const ok = (host, port, ip) => {
     for (const a of allowed() || []) {
       const s = split(String(a).trim(), 0);
@@ -62,17 +87,15 @@ module.exports = function createLanGuard({ allowed = () => [], refused = () => {
   const no = (host) => { if (Date.now() - told > 5000) { told = Date.now(); refused(host); } };
   // Resolves to the address to connect to, or null when the name is (or resolves to anything) local and not allowed.
   function resolve(host, port) {
-    return new Promise((done) => {
-      const pick = (ips) => {
-        if (!ips.length) return done(null);
-        const bad = ips.filter((ip) => isLocal(ip) && !ok(host, port, ip));
-        if (bad.length) { no(host); return done(null); }       // any local answer at all: refused (a mixed answer can't be used to sneak in)
-        done(ips[0]);
-      };
-      if (net.isIP(host)) { pick([host]); return; }
-      if (LOCAL_NAME.test(host) && !ok(host, port, '')) { no(host); done(null); return; }
-      lookup(host, { all: true, verbatim: true }, (e, list) => pick(e ? [] : (list || []).map((x) => x.address)));
-    });
+    const pick = (ips) => {
+      if (!ips.length) return null;
+      const bad = ips.filter((ip) => isLocal(ip) && !ok(host, port, ip));
+      if (bad.length) { no(host); return null; }       // any local answer at all: refused (a mixed answer can't be used to sneak in)
+      return ips[0];
+    };
+    if (net.isIP(host)) return Promise.resolve(pick([host]));
+    if (LOCAL_NAME.test(host) && !ok(host, port, '')) { no(host); return Promise.resolve(null); }
+    return lookupIps(host).then(pick);
   }
   const server = http.createServer(async (req, res) => {       // plain HTTP, as an absolute URL
     let u = null;

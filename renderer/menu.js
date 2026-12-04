@@ -22,6 +22,7 @@
   }
   function uncover() { if (cover) { cover.remove(); cover = null; } }
   function mark(i) {
+    if (at === i) return;
     at = i;
     if (box) for (const el of box.children) el.classList.toggle('on', +el.dataset.i === i);
   }
@@ -73,9 +74,9 @@
       el.setAttribute('role', 'menuitem');
       const t = document.createElement('span'); t.textContent = String(it.label || ''); el.append(t);
       if (it.key) { const k = document.createElement('kbd'); k.textContent = it.key; el.append(k); }
-      el.addEventListener('pointermove', () => { if (!it.off) mark(i); });
       box.append(el);
     });
+    box.addEventListener('pointermove', (e) => { const el = e.target.closest('.dmItem'); if (el && !el.classList.contains('off')) mark(+el.dataset.i); });
     box.addEventListener('pointerdown', (e) => e.preventDefault());       // (the text box keeps its focus and selection: Paste goes where it was clicked)
     box.addEventListener('click', (e) => { const el = e.target.closest('.dmItem'); if (el) pick(+el.dataset.i); });
     box.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); const el = e.target.closest('.dmItem'); if (el) pick(+el.dataset.i); });
@@ -119,7 +120,12 @@
   function menuFor(t, x, y, e) {
     if (!(t instanceof Element)) return;
     const ed = editable(t);
-    if (ed) { if (document.activeElement !== ed) ed.focus(); open(x, y, boxItems(ed)); return; }
+    if (ed) {
+      if (document.activeElement !== ed) ed.focus();
+      const base = boxItems(ed);
+      open(x, y, typeof ed.driftMenu === 'function' ? ed.driftMenu(e, base) || base : base);
+      return;
+    }
     let items = [];
     for (let n = t; n && !items.length; n = n.parentElement) if (typeof n.driftMenu === 'function') items = n.driftMenu(e) || [];
     if (!items.length) for (const [sel, fn] of providers) { const hit = t.closest(sel); if (hit) { items = fn(hit, e) || []; if (items.length) break; } }

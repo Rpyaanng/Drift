@@ -24,10 +24,11 @@
   const MOOD = ['joy'];
   // what a cat "says" in a little picture above its head, drawn once like the rest (catEmote in app.js): EMOTE_W of the cat's width
   const EMOTES = ['heart', 'bang', 'huh', 'note'], EMOTE_W = .62;
-  const POLL = 250, GAP = 1500;       // how often to look for a change, and the least time between two drawings (a cycling palette changes all the time)
+  const GAP = 1800;       // least time between two re-bakes (a cycling palette changes continually)
 
-  let tpl = null, pivots = null, drawnKey = '', lastDraw = 0, busy = false;
+  let tpl = null, pivots = null, drawnKey = '', lastDraw = 0, busy = false, inited = false, syncTimer = 0, pendingSync = false;
   const urls = {}, probes = {};
+  const toBlobUrl = (c) => new Promise((res) => c.toBlob((b) => res(b ? URL.createObjectURL(b) : c.toDataURL('image/png')), 'image/png'));
 
   const probe = (cls) => {
     const d = document.createElement('div'); d.className = cls;
@@ -113,9 +114,10 @@
       const t = kind === 'bang' ? '!' : '?';
       x.lineWidth = 14; x.strokeStyle = ink; x.strokeText(t, 50, 54); x.shadowColor = 'transparent'; x.fillStyle = col.z; x.fillText(t, 50, 54);
     }
-    return c.toDataURL('image/png');
+    return toBlobUrl(c);
   }
-  const finish = (c, g) => { const o = canvas(g.cw, g.ch); o.getContext('2d').drawImage(c, 0, 0); return o.toDataURL('image/png'); };       // cut at the paw line
+  const finish = (c, g) => { const o = canvas(g.cw, g.ch); o.getContext('2d').drawImage(c, 0, 0); return toBlobUrl(o); };       // cut at the paw line
+  const finishData = (c, g) => { const o = canvas(g.cw, g.ch); o.getContext('2d').drawImage(c, 0, 0); return o.toDataURL('image/png'); };
 
   // the size and colours to draw at now
   function geometry() {
@@ -131,56 +133,79 @@
   }
 
   async function draw() {
+    if (!ensureInit()) return;
     busy = true;
     try {
       const { key, k, u, g, cols } = geometry(), { cw, ch } = g;
-      const out = {}, a = cols.awake, z = cols.asleep;
-      for (const p of ['bang', 'tail', 'body']) {
-        const c = await render(PIECES[p], g, a);
-        out[p] = finish(c, g); out['halo' + p[0].toUpperCase() + p.slice(1)] = finish(halo(c, a, GLOW.awake, k), g);
-      }
-      out.eyes = finish(await render(PIECES.eyes, g, a), g);
-      out.joy = finish(await render(PIECES.joy, g, a), g);
+      const a = cols.awake, z = cols.asleep;
       const ew = Math.round(probes.awake.getBoundingClientRect().width * EMOTE_W) || 12;
-      for (const e of EMOTES) out['emote-' + e] = emote(e, ew, k / HEAD, a);
+      const tasks = [];
+      const put = (name, p) => tasks.push(p.then((url) => [name, url]));
+      for (const p of ['bang', 'tail', 'body']) {
+        const rendered = render(PIECES[p], g, a);
+        put(p, rendered.then((c) => finish(c, g)));
+        put('halo' + p[0].toUpperCase() + p.slice(1), rendered.then((c) => finish(halo(c, a, GLOW.awake, k), g)));
+      }
+      put('eyes', render(PIECES.eyes, g, a).then((c) => finish(c, g)));
+      put('joy', render(PIECES.joy, g, a).then((c) => finish(c, g)));
+      for (const e of EMOTES) put('emote-' + e, emote(e, ew, k / HEAD, a));
       // asleep nothing moves, so the glow is baked into each picture
-      const still = async (piece) => { const c = await render(piece, g, z), o = halo(c, z, GLOW.asleep, k); o.getContext('2d').drawImage(c, 0, 0); return finish(o, g); };
-      out.sleep = await still(PIECES.sleep);
-      for (let n = 1; n <= 3; n++) out['z' + n] = await still(PIECES.z(n, z.z));
+      const still = (piece) => render(piece, g, z).then((c) => { const o = halo(c, z, GLOW.asleep, k); o.getContext('2d').drawImage(c, 0, 0); return finish(o, g); });
+      put('sleep', still(PIECES.sleep));
+      for (let n = 1; n <= 3; n++) put('z' + n, still(PIECES.z(n, z.z)));
+      const out = Object.fromEntries(await Promise.all(tasks));
+      const oldUrls = Object.values(urls).filter((v) => typeof v === 'string' && v.startsWith('blob:'));
       Object.assign(urls, out);
       // where the images sit, and the pivots, in CSS px of the image (the tail and eyes turn about the same points as before)
       const st = document.documentElement.style, at = (x, y) => `${((x - g.x0) / u).toFixed(2)}px ${((y - g.y0) / u).toFixed(2)}px`;
       st.setProperty('--cat-pad', PAD + 'px'); st.setProperty('--cat-iw', (cw / k).toFixed(2) + 'px'); st.setProperty('--cat-ih', (ch / k).toFixed(2) + 'px'); st.setProperty('--cat-ew', ew + 'px');
       st.setProperty('--cat-tail-o', at(...pivots.tail)); st.setProperty('--cat-eyes-o', at(...pivots.eyes));
       document.querySelectorAll('.coCat img[data-l]').forEach((i) => { i.src = urls[i.dataset.l]; });
-      document.querySelectorAll('.coCat img.catEmote[data-e]').forEach((i) => { i.src = urls['emote-' + i.dataset.e]; });
+      document.querySelectorAll('.coCat img.catEmote[data-e]').forEach((i) => { const u0 = urls['emote-' + i.dataset.e]; if (u0) i.src = u0; });
+      if (oldUrls.length) setTimeout(() => { for (const u0 of oldUrls) URL.revokeObjectURL(u0); }, 2000);
       drawnKey = key; lastDraw = performance.now();
     } catch (e) { console.warn('cats: drawing failed', e); lastDraw = performance.now(); }
     busy = false;
+    if (pendingSync) { pendingSync = false; sync(false); }
   }
 
-  function tick() {
-    if (busy || performance.now() - lastDraw < GAP) return;
-    if (drawnKey && !document.querySelector('.coCat.here')) return;       // none showing: draw when one is
+  function ensureInit() {
+    if (inited) return true;
+    if (!tpl) return false;
+    inited = true;
+    probes.awake = probe('catPaint'); probes.asleep = probe('catPaint asleep');
+    // the pivots, from the drawing's own boxes (what transform-box: fill-box used): the tail at 13% / 91% of its box, the
+    // eyes about their middle. getBBox needs it laid out, so it's put in the page, hidden, for a moment
+    const hold = document.createElement('div');
+    hold.style.cssText = 'position:fixed;left:-9999px;top:0;width:200px;height:120px;visibility:hidden;pointer-events:none';
+    const s = tpl.cloneNode(true); s.removeAttribute('id'); s.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
+    s.style.cssText = 'width:200px;height:120px'; hold.append(s); document.body.append(hold);
+    const tb = s.querySelector('.catTail').getBBox(), eb = s.querySelector('.catEyes').getBBox();
+    hold.remove();
+    pivots = { tail: [tb.x + tb.width * .13, tb.y + tb.height * .91], eyes: [eb.x + eb.width / 2, eb.y + eb.height / 2] };
+    addEventListener('resize', () => sync(false), { passive: true });
+    return true;
+  }
+
+  function sync(immediate) {
+    if (!tpl) return;
+    const anyHere = !!document.querySelector('.coCat.here');
+    if (!anyHere) return;
+    if (!inited) { ensureInit(); draw(); return; }
+    if (busy) { pendingSync = true; return; }
+    const wait = immediate ? 0 : Math.max(0, GAP - (performance.now() - lastDraw));
+    if (wait > 0) {
+      if (!syncTimer) syncTimer = setTimeout(() => { syncTimer = 0; sync(false); }, wait + 20);
+      return;
+    }
     if (keyNow() !== drawnKey) draw();
   }
 
   window.Cats = {
-    // tpl: the drawing (#coCat), already taken out of the page
-    start(t) {
-      tpl = t;
-      probes.awake = probe('catPaint'); probes.asleep = probe('catPaint asleep');
-      // the pivots, from the drawing's own boxes (what transform-box: fill-box used): the tail at 13% / 91% of its box, the
-      // eyes about their middle. getBBox needs it laid out, so it's put in the page, hidden, for a moment
-      const hold = document.createElement('div');
-      hold.style.cssText = 'position:fixed;left:-9999px;top:0;width:200px;height:120px;visibility:hidden;pointer-events:none';
-      const s = tpl.cloneNode(true); s.removeAttribute('id'); s.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
-      s.style.cssText = 'width:200px;height:120px'; hold.append(s); document.body.append(hold);
-      const tb = s.querySelector('.catTail').getBBox(), eb = s.querySelector('.catEyes').getBBox();
-      hold.remove();
-      pivots = { tail: [tb.x + tb.width * .13, tb.y + tb.height * .91], eyes: [eb.x + eb.width / 2, eb.y + eb.height / 2] };
-      draw(); setInterval(tick, POLL);
-    },
+    // tpl: the drawing (#coCat), already taken out of the page. Rasterisation waits until a cat is actually shown.
+    start(t) { tpl = t; },
+    sync,
+    ensure() { if (!inited && ensureInit()) draw(); else if (inited && busy) pendingSync = true; else if (inited && keyNow() !== drawnKey) draw(); },
     // one cat: a box the size of the drawing, holding the layers (clipped at the paw line)
     make() {
       const c = document.createElement('div'), clip = document.createElement('div');
@@ -202,10 +227,11 @@
     // for the test (DRIFT_TESTCATS): the whole cat awake at rest drawn as one piece, its glow by CSS's own drop-shadow, the way
     // it was shown before, to hold the stacked layers up against
     async reference() {
+      ensureInit();
       const { k, g, cols: { awake: a } } = geometry(), c = await render((s) => drop(s, '.catShut, .catJoy, .catZ'), g, a);
       const o = canvas(g.cw, g.chFull), x = o.getContext('2d');
       x.filter = `drop-shadow(0 0 ${GLOW.awake[0] * k}px ${a.glow1}) drop-shadow(0 0 ${GLOW.awake[1] * k}px ${a.glow2})`; x.drawImage(c, 0, 0);
-      return finish(o, g);
+      return finishData(o, g);
     },
   };
 })();

@@ -92,4 +92,4 @@ chrome.webRequest.onResponseStarted.addListener((d) => {
   const want = [...new Set(String(v.value || '').split(',').map((s) => s.trim().toLowerCase()).filter((s) => HIGH[s]))];
   asked.delete(o);
   if (want.length) { asked.set(o, want); if (asked.size > 500) asked.delete(asked.keys().next().value); }
-}, { urls: URLS }, ['responseHeaders', 'extraHeaders']);
+}, { urls: URLS, types: ['main_frame'] }, ['responseHeaders', 'extraHeaders']);

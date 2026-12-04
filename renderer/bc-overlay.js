@@ -21,34 +21,8 @@
     el.style.setProperty('--fill', `url(#${id})`);
     return svg;
   }
-  const W = () => window.innerWidth, H = () => window.innerHeight;
-  window.bcOverlay.on((m) => {
-    const list = Array.isArray(m.list) ? m.list : [], now = Date.now();
-    if (/^#[0-9a-f]{6}$/i.test(String(m.accent || ''))) accent = m.accent;
-    for (const [id, q] of els) if (!list.some((x) => x.id === id)) { q.el.remove(); els.delete(id); }
-    for (const x of list) {
-      let q = els.get(x.id);
-      if (!q) {
-        const el = document.createElement('div'); el.className = 'ptr';
-        const b = document.createElement('b');
-        el.append(arrow(el), b);
-        document.body.append(el);
-        els.set(x.id, q = { el, x: -1, y: -1, at: now });
-      }
-      q.el.style.setProperty('--c', color(x.name));
-      q.el.lastChild.textContent = String(x.name || '');
-      if (q.x !== x.x || q.y !== x.y) { q.x = x.x; q.y = x.y; q.at = now; }
-      q.el.style.transform = `translate(${(x.x * W()).toFixed(1)}px, ${(x.y * H()).toFixed(1)}px)`;
-      q.el.classList.toggle('idle', now - q.at > 6000);       // only its own movement wakes it, not someone else's
-    }
-    if (m.ping) {       // "look here": a ripple, only a picture
-      const r = document.createElement('div'); r.className = 'ping';
-      r.style.setProperty('--c', color(m.ping.name));
-      r.style.left = (m.ping.x * W()).toFixed(1) + 'px'; r.style.top = (m.ping.y * H()).toFixed(1) + 'px';
-      document.body.append(r);
-      setTimeout(() => r.remove(), 1200);
-    }
-  });
+  let vw = window.innerWidth, vh = window.innerHeight;
+  window.addEventListener('resize', () => { vw = window.innerWidth; vh = window.innerHeight; });
   // Chat from the hub you're broadcasting into, down in the corner as over the video (renderer/chat.js overlayShow). main.js
   // picks which and drops each after a while; everything is set as text.
   const box = document.createElement('div'); box.id = 'msgs'; document.body.append(box);
@@ -56,6 +30,7 @@
   // A message's picture or GIF: a box the size it will be (at most 240 × 160) straight away, filled once main.js has sent
   // the picture (a data: URL of a GIF, PNG, JPEG or WebP, checked again here).
   const pics = new Map(), PIC_OK = /^data:image\/(gif|png|jpeg|webp);base64,/;
+  let msgsKey = '';
   function picBox(p) {
     const s = Math.min(1, 240 / p.w, 160 / p.h), el = document.createElement('div');
     el.className = 'pic' + (p.gif ? ' gif' : ''); el.dataset.f = p.id;
@@ -63,7 +38,7 @@
     return el;
   }
   function fillPics() {
-    for (const el of document.querySelectorAll('.pic:not(.got)')) {
+    for (const el of box.querySelectorAll('.pic:not(.got)')) {
       const d = pics.get(el.dataset.f);
       if (!d) continue;
       const img = document.createElement('img'); img.src = d; img.alt = '';
@@ -71,7 +46,11 @@
     }
   }
   function drawMsgs(msgs) {
-    for (const [id, r] of rows) if (!msgs.some((x) => x.id === id)) { r.remove(); rows.delete(id); }
+    const key = msgs.map((x) => `${x.id}:${x.old ? 1 : 0}`).join('|');
+    if (key === msgsKey) return false;
+    msgsKey = key;
+    const keep = new Set(msgs.map((x) => x.id));
+    for (const [id, r] of rows) if (!keep.has(id)) { r.remove(); rows.delete(id); }
     for (const x of msgs) {
       let r = rows.get(x.id);
       if (!r) {
@@ -89,13 +68,48 @@
       }
       r.classList.toggle('old', !!x.old);
     }
-    for (const id of [...pics.keys()]) if (!msgs.some((x) => x.pic && x.pic.id === id)) pics.delete(id);
+    const wantPics = new Set();
+    for (const x of msgs) if (x.pic && x.pic.id) wantPics.add(x.pic.id);
+    for (const id of [...pics.keys()]) if (!wantPics.has(id)) pics.delete(id);
+    return true;
   }
   window.bcOverlay.on((m) => {
-    for (const [id, d] of Object.entries(m.pics && typeof m.pics === 'object' ? m.pics : {})) if (typeof d === 'string' && PIC_OK.test(d)) pics.set(id, d);
-    drawMsgs(Array.isArray(m.msgs) ? m.msgs : []);
-    fillPics();
+    const list = Array.isArray(m.list) ? m.list : [], now = Date.now();
+    if (/^#[0-9a-f]{6}$/i.test(String(m.accent || ''))) accent = m.accent;
+    const keep = new Set(list.map((x) => x.id));
+    for (const [id, q] of els) if (!keep.has(id)) { q.el.remove(); els.delete(id); }
+    for (const x of list) {
+      let q = els.get(x.id);
+      if (!q) {
+        const el = document.createElement('div'); el.className = 'ptr';
+        const b = document.createElement('b');
+        el.append(arrow(el), b);
+        document.body.append(el);
+        els.set(x.id, q = { el, b, x: -1, y: -1, at: now, name: '', color: '' });
+      }
+      const nm = String(x.name || ''), c = color(nm);
+      if (q.color !== c) { q.color = c; q.el.style.setProperty('--c', c); }
+      if (q.name !== nm) { q.name = nm; q.b.textContent = nm; }
+      if (q.x !== x.x || q.y !== x.y) {
+        q.x = x.x; q.y = x.y; q.at = now;
+        q.el.style.transform = `translate3d(${(x.x * vw).toFixed(1)}px, ${(x.y * vh).toFixed(1)}px, 0)`;
+      }
+      q.el.classList.toggle('idle', now - q.at > 6000);       // only its own movement wakes it, not someone else's
+    }
+    if (m.ping) {       // "look here": a ripple, only a picture
+      const r = document.createElement('div'); r.className = 'ping';
+      r.style.setProperty('--c', color(m.ping.name));
+      r.style.left = (m.ping.x * vw).toFixed(1) + 'px'; r.style.top = (m.ping.y * vh).toFixed(1) + 'px';
+      document.body.append(r);
+      setTimeout(() => r.remove(), 1200);
+    }
+    let addedPic = false;
+    if (m.pics && typeof m.pics === 'object') {
+      for (const [id, d] of Object.entries(m.pics)) if (typeof d === 'string' && PIC_OK.test(d) && pics.get(id) !== d) { pics.set(id, d); addedPic = true; }
+    }
+    const msgsChanged = drawMsgs(Array.isArray(m.msgs) ? m.msgs : []);
+    if (msgsChanged || addedPic) fillPics();
   });
   window.bcOverlayTest = () => [...document.querySelectorAll('#msgs .msg')].map((r) => ({ text: r.querySelector('.body').innerText, pic: (() => { const p = r.querySelector('.pic'); return p && { w: p.style.width, h: p.style.height, img: !!p.querySelector('img'), gif: p.classList.contains('gif') }; })() }));       // (tests)
-  setInterval(() => { for (const q of els.values()) q.el.classList.toggle('idle', Date.now() - q.at > 6000); }, 1000);
+  setInterval(() => { if (!els.size) return; const now = Date.now(); for (const q of els.values()) q.el.classList.toggle('idle', now - q.at > 6000); }, 1000);
 })();

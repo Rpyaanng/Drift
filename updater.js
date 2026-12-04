@@ -31,13 +31,13 @@ module.exports = function createUpdater({ app, net, version, enabled, auto, onCh
   const supported = process.platform === 'win32' && (app.isPackaged || !!process.env.DRIFT_FAKE_VERSION);
   const set = (p) => { info = { ...info, ...p }; onChange(info); };
 
-  // left over from last time: what the copy script said, then the old download is tidied away
+  // left over from last time: what the copy script said, then the old download is tidied away asynchronously
   try {
     const r = JSON.parse(fs.readFileSync(path.join(dir, 'result.json'), 'utf8'));
     if (r.ok && !newer(r.version, version)) log(`update: now on ${version}`);
     else if (!r.ok) info.error = `The update to ${r.version} couldn't be copied in. Download it from the releases page instead.`;
   } catch { /* nothing happened last time */ }
-  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* in use: tried again next start */ }
+  const cleaned = fs.promises.rm(dir, { recursive: true, force: true }).catch(() => { /* in use: tried again next start */ });
 
   // can this copy's folder be written to? (not when it lives somewhere like Program Files)
   function writable() {
@@ -84,6 +84,7 @@ module.exports = function createUpdater({ app, net, version, enabled, auto, onCh
   }
 
   async function fetchAndUnpack(url, size, sha, v) {
+    await cleaned;
     fs.mkdirSync(dir, { recursive: true });
     const zip = path.join(dir, ASSET), out = path.join(dir, 'new');
     const r = await net.fetch(url, { headers: { 'User-Agent': 'Drift-updater' } });

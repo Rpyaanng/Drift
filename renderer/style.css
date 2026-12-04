@@ -20,6 +20,7 @@
 html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: var(--ink);
   font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; user-select: none; -webkit-font-smoothing: antialiased; }
 body.idle { cursor: none; }
+body.covered * { animation-play-state: paused !important; }
 #stage { position: fixed; inset: 0; overflow: hidden; background: #000; transition: opacity .7s ease; }
 /* Media's own screen, while it's picked here with no video up (app.js syncMediaBack): the palette's colours, two slow soft lights
    and a fine grain, with what's playing (or how to start) in the middle and the music's spectrum under it */
@@ -221,9 +222,10 @@ canvas#vbg { position: absolute; display: none; transform: scale(1.12); }       
 #videoName { color: var(--dim); font-size: 12px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- overlays ---------- */
-#clockFace { position: fixed; top: 7vh; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 1.6vh;
-  color: rgba(255,255,255,.86); text-shadow: 0 2px 40px rgba(0,0,0,.4); opacity: 0; transform: translateY(-1vh); transition: opacity 1.2s, transform 1.2s; pointer-events: none; }
+#clockFace { position: fixed; z-index: 21; top: 7vh; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 1.6vh;
+  color: rgba(255,255,255,.86); text-shadow: 0 2px 40px rgba(0,0,0,.4); opacity: 0; transform: translateY(-1vh); transition: opacity .35s ease, transform 1.2s; pointer-events: none; }
 #clockFace.on { opacity: 1; transform: none; }
+#clockFace.hover-hide { opacity: 0 !important; transition: opacity .18s ease, transform .35s ease; }
 #clockFace .time { position: relative; font: 100 clamp(56px, 11vh, 150px)/.9 "Segoe UI Variable Display", "Segoe UI Light", system-ui; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
 #clockFace .hm b { font-weight: 100; display: inline-block; margin: 0 .04em; transform: translateY(-.06em); }   /* the colon, slowly breathing (its opacity set from app.js tickOverlays, at the frame cap) */
 #clockFace .ap { position: absolute; left: 100%; top: .6em; margin-left: .5em; white-space: nowrap;   /* beside the numbers, which stay centred */
@@ -234,12 +236,22 @@ canvas#vbg { position: absolute; display: none; transform: scale(1.12); }       
 #clockFace .date { padding-left: .34em; font: 400 clamp(10px, 1.45vh, 17px)/1 "Segoe UI Variable Text", "Segoe UI", system-ui; letter-spacing: .34em; text-transform: uppercase; color: rgba(255,255,255,.6); }
 /* the clock's Customise options (app.js: p-* where, s-* size, nodate): --ck scales its type */
 #clockFace { --ck: 1; }
+#clockFace.s-xs { --ck: .34; gap: 5px; }
 #clockFace.s-s { --ck: .68; }
 #clockFace.s-l { --ck: 1.4; }
 #clockFace .time { font-size: calc(clamp(56px, 11vh, 150px) * var(--ck)); }
 #clockFace .ap { font-size: calc(clamp(11px, 1.5vh, 18px) * max(var(--ck), .85)); }
 #clockFace .date { font-size: calc(clamp(10px, 1.45vh, 17px) * max(var(--ck), .85)); }
 #clockFace .rule { width: calc(clamp(120px, 18vh, 240px) * var(--ck)); }
+#clockFace.s-xs .time { font-weight: 300; }
+#clockFace.s-xs .hm b { font-weight: 300; }
+#clockFace.s-xs .ap { font-size: clamp(9px, 1.1vh, 12px); letter-spacing: .16em; top: .35em; margin-left: .35em; }
+#clockFace.s-xs .date { font-size: clamp(9px, 1.05vh, 12px); letter-spacing: .2em; }
+#clockFace.s-xs .rule { width: clamp(56px, 8vh, 104px); }
+#clockFace.s-xs.p-tl, #clockFace.s-xs.p-tr { top: 2.8vh; }
+#clockFace.s-xs.p-br { bottom: 2.8vh; }
+#clockFace.s-xs.p-tl { left: 2.8vh; }
+#clockFace.s-xs.p-tr, #clockFace.s-xs.p-br { right: 2.8vh; }
 #clockFace.nodate .date { display: none; }
 #clockFace.p-bottom { top: auto; bottom: 9vh; }
 #clockFace.p-tl, #clockFace.p-tr { top: 5vh; }
@@ -284,10 +296,10 @@ body.web #ptrs { display: block; }
 html.selfPtr, html.selfPtr * { cursor: none !important; }
 #selfPtrBox { position: fixed; inset: 0; pointer-events: none; z-index: 10000; overflow: hidden; }       /* over everything, the picture viewer (.chLight) too */
 .ptr.self { transition: opacity .15s; }       /* (it follows the mouse exactly: no easing like the others') */
-body.idle .ptr.self[data-ctx="ui"] { opacity: 0; }
+body.idle:not(.web):not(.surfing) .ptr.self[data-ctx="ui"] { opacity: 0; }       /* resting over a scene it fades with the panel, as the real one did; never over Surf's bar or page */
 .ptr.self.priv { --c: #8a8f98 !important; }       /* cursor sharing off over a hub's page: a grey pointer saying "Cursor off · view only": nobody else sees it, and the page takes no input from it */
 .ptr.self.priv svg { opacity: .8; }
-.ptr.self.priv b { font-style: italic; font-weight: 600; }       /* resting over the scene it fades with the panel, as the real one did */
+.ptr.self.priv b { font-style: italic; font-weight: 600; }
 /* the Broadcast scene (docs/plans/broadcast.md §5, §6): a black grid of the hub's broadcasts, over the scene and Surf, under the
    chat overlay, hub bar and panel. Tiles are placed by app.js bcLayout; one watched full screen covers the rest. */
 #bcView { position: fixed; inset: 0; z-index: 20; display: none; background: #000; }
@@ -317,6 +329,7 @@ body.bc #bcView { display: block; }
 .bcTFoot { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px; pointer-events: none; transition: opacity .3s ease; }
 .bcTFoot > * { pointer-events: auto; }
 body.idle .bcTile.live:not(:hover) .bcTFoot { opacity: 0; }
+body.idle .bcTile.live:not(:hover) .bcTFoot :is(.bcTWho, .bcBtn) { backdrop-filter: none; }
 .bcTile.full .bcTFoot { display: none; }
 .bcTWho { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; color: var(--ink); cursor: default;
   padding: 6px 14px; border-radius: 999px; background: rgba(10,12,18,.66); backdrop-filter: blur(20px); border: 1px solid var(--line); }
@@ -350,8 +363,8 @@ body.idle .bcTile.live:not(:hover) .bcTFoot { opacity: 0; }
 /* the full-screen view's bar: Back, who, volume, Stop watching (only while one fills the screen) */
 #bcView:not(.full) #bcBar { display: none; }
 #bcBar { position: absolute; left: 50%; top: 14px; transform: translate(-50%, -8px); display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border-radius: 999px; max-width: calc(100vw - 32px); flex-wrap: wrap; justify-content: center;
-  background: rgba(10,12,18,.66); backdrop-filter: blur(24px) saturate(150%); border: 1px solid var(--line); opacity: 0; pointer-events: none; transition: opacity .3s ease, transform .3s ease; }
-#bcBar.show, #bcBar:hover, #bcBar:focus-within { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+  background: rgba(10,12,18,.66); backdrop-filter: none; border: 1px solid var(--line); opacity: 0; pointer-events: none; transition: opacity .3s ease, transform .3s ease; }
+#bcBar.show, #bcBar:hover, #bcBar:focus-within { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); backdrop-filter: blur(24px) saturate(150%); }
 #bcBar .bcWho { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw; }
 #bcBar .bcVol { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
 #bcBar .bcVol input { width: 90px; accent-color: var(--accent); }
@@ -363,10 +376,10 @@ body.idle .bcTile.live:not(:hover) .bcTFoot { opacity: 0; }
 .bcBtn.on { background: color-mix(in srgb, var(--accent) 30%, transparent); border-color: var(--accent); }
 .bcBtn.stop { background: rgba(255,77,77,.18); border-color: rgba(255,77,77,.45); }
 /* a pointer sits on its hotspot; the shape (renderer/cursors.js) is placed around it, the name tag below and to the right */
-.ptr { position: absolute; left: 0; top: 0; width: 0; height: 0; transition: left .09s linear, top .09s linear, opacity .15s;
+.ptr { position: absolute; left: 0; top: 0; width: 0; height: 0; transition: transform .09s linear, opacity .15s; will-change: transform;
   --c-hi: oklch(from var(--c) calc(l + .1) calc(c * .75) calc(h - 12)); --c-lo: oklch(from var(--c) calc(l - .07) calc(c * 1.05) calc(h + 10)); --ink: oklch(from var(--c) .22 calc(c * .45) h); }       /* (--c, the person's colour: app.js ptrColor; lighter and deeper shades of it, and a dark ink of the same hue) */
-.ptr.idle { opacity: 0; transition: left .09s linear, top .09s linear, opacity .8s; }       /* a pointer that has stopped fades away, and comes straight back when it moves */
-.ptr svg { position: absolute; overflow: visible; filter: drop-shadow(0 0 .5px rgba(0,0,0,.5)) drop-shadow(0 2px 4px rgba(0,0,0,.28)) drop-shadow(0 4px 10px oklch(from var(--c) .45 c h / .35)); }       /* a faint dark edge, a soft shadow and a glow of its own colour: clear on white pages and busy pictures */
+.ptr.idle { opacity: 0; transition: transform .09s linear, opacity .8s; }       /* a pointer that has stopped fades away, and comes straight back when it moves */
+.ptr svg { position: absolute; overflow: visible; filter: drop-shadow(0 2px 4px rgba(0,0,0,.45)); }       /* a soft shadow: clear on white pages and busy pictures without stacking three blur passes per pointer */
 .ptr path { fill: var(--fill, var(--c)); stroke: #fff; stroke-width: 2.4; stroke-linejoin: round; paint-order: stroke; }       /* the person's colour, lit from above (app.js ptrShape), with a white edge */
 .ptr path.cut { fill: none; stroke-width: 1.2; stroke-linecap: round; }       /* the cracks between fingers */
 .ptr path.line { fill: none; stroke-width: 2.2; stroke-linecap: round; }       /* white marks on the shape: the + of zoom, the spinner */
@@ -391,7 +404,7 @@ body.idle .bcTile.live:not(:hover) .bcTFoot { opacity: 0; }
   transform: translate(-50%, -14px); opacity: 0; pointer-events: none; transition: opacity .25s ease, transform .3s cubic-bezier(.22, 1, .36, 1); cursor: default; }
 body.surfing #surfEdge { display: block; }
 body.surfing #surfBar { display: flex; }
-body:not(.windowed) #surfBar:not(.show) { backdrop-filter: none; }
+body:not(.windowed) #surfBar:not(.show), body.windowed.surfing.surf-full #surfBar:not(.show) { backdrop-filter: none; }
 #surfBar.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 #surfBar [hidden] { display: none !important; }
 #surfBar button { all: unset; box-sizing: border-box; cursor: pointer; }
@@ -399,9 +412,17 @@ body:not(.windowed) #surfBar:not(.show) { backdrop-filter: none; }
 
 /* -- the tab strip -- */
 #surfBar .sbTop { display: flex; align-items: flex-end; gap: 10px; min-width: 0; height: 40px; padding: 0 8px 0 10px; }
-#sbTabs { flex: 1 1 auto; display: flex; align-items: flex-end; min-width: 0; height: 34px; }
-#surfBar .sbTab { position: relative; flex: 0 1 232px; min-width: 40px; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 7px 0 12px;
-  border-radius: 10px 10px 0 0; color: var(--dim); container-type: inline-size; transition: color .15s; }
+#sbTabs { flex: 1 1 auto; display: flex; align-items: flex-end; min-width: 0; height: 34px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+#sbTabs::-webkit-scrollbar { display: none; }
+#surfBar .sbTab { position: relative; flex: 0 1 232px; min-width: 38px; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 7px 0 12px;
+  border-radius: 10px 10px 0 0; color: var(--dim); container-type: inline-size; transition: color .15s, opacity .15s; }
+#surfBar .sbTab.pinned { flex: 0 0 42px; min-width: 42px; max-width: 42px; justify-content: center; padding: 0; gap: 0; }
+#surfBar .sbTab.pinned .sbTitle, #surfBar .sbTab.pinned > i { display: none; }
+#surfBar .sbTab.pinned .sbAudBtn { position: absolute; right: 2px; top: 2px; width: 15px; height: 15px; background: rgba(14,16,22,.82); }
+#surfBar .sbTab.pinned .sbAudBtn svg { width: 10px; height: 10px; }
+#surfBar .sbTab.dragging { opacity: .45; }
+#surfBar .sbTab.drop-before { box-shadow: inset 2px 0 0 var(--accent); }
+#surfBar .sbTab.drop-after { box-shadow: inset -2px 0 0 var(--accent); }
 #surfBar .sbTab::before { content: ''; position: absolute; left: 3px; right: 3px; top: 4px; bottom: 3px; border-radius: 8px; background: transparent; transition: background .15s; z-index: -1; }
 #surfBar .sbTab:not(.active):hover { color: var(--ink); }
 #surfBar .sbTab:not(.active):hover::before { background: rgba(255,255,255,.055); }
@@ -423,7 +444,10 @@ body:not(.windowed) #surfBar:not(.show) { backdrop-filter: none; }
 #surfBar.show .sbFav.spin::after { animation: sbSpin .8s linear infinite; }       /* (only while the bar is in sight) */
 @keyframes sbSpin { to { transform: rotate(360deg); } }
 #surfBar .sbTab .sbTitle { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; -webkit-mask: linear-gradient(to right, #000 calc(100% - 18px), transparent); }
-#surfBar .sbTab .sbAud { flex: none; width: 15px; height: 15px; color: var(--dim); }
+#surfBar .sbTab .sbAudBtn { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; color: var(--dim); transition: background var(--t-quick), color var(--t-quick); }
+#surfBar .sbTab .sbAudBtn:hover { background: rgba(255,255,255,.14); color: var(--ink); }
+#surfBar .sbTab .sbAudBtn.muted { color: #ff9a9a; }
+#surfBar .sbTab .sbAud { flex: none; width: 14px; height: 14px; pointer-events: none; }
 /* where a tab is showing (each monitor, or each person in a hub, has a tab of its own): monitor numbers, or small faces */
 #surfBar .sbTab .sbHere { flex: none; display: flex; align-items: center; gap: 2px; }
 #surfBar .sbTab .sbHere b { min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box; border-radius: 4px; display: grid; place-items: center;
@@ -435,7 +459,7 @@ body:not(.windowed) #surfBar:not(.show) { backdrop-filter: none; }
 #surfBar .sbTab i { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; color: var(--dim); transition: background var(--t-quick), color var(--t-quick); }
 #surfBar .sbTab i svg { width: 10px; height: 10px; }
 #surfBar .sbTab i:hover { background: rgba(255,255,255,.14); color: var(--ink); }
-@container (max-width: 66px) { #surfBar .sbTab .sbTitle, #surfBar .sbTab .sbAud, #surfBar .sbTab .sbHere { display: none; } }       /* (its content box: the tab less its padding) */
+@container (max-width: 66px) { #surfBar .sbTab:not(.pinned) .sbTitle, #surfBar .sbTab:not(.pinned) .sbAudBtn, #surfBar .sbTab:not(.pinned) .sbHere { display: none; } }       /* (its content box: the tab less its padding) */
 @container (max-width: 40px) { #surfBar .sbTab:not(.active) i { display: none; } }
 #surfBar .sbAdd { flex: none; width: 30px; height: 30px; margin: 0 0 2px 6px; border-radius: 50%; display: grid; place-items: center; color: var(--dim); transition: background var(--t-quick), color var(--t-quick); }
 #surfBar .sbAdd:hover { background: rgba(255,255,255,.08); color: var(--ink); }
@@ -443,6 +467,21 @@ body:not(.windowed) #surfBar:not(.show) { backdrop-filter: none; }
 
 /* -- the toolbar -- */
 #surfBar .sbNav { position: relative; display: flex; align-items: center; gap: 2px; height: 46px; padding: 0 8px; background: var(--sbTool); border-radius: 0 0 var(--sbR) var(--sbR); }
+#surfBar.has-bm .sbNav { border-radius: 0; }
+/* -- optional bookmarks bar (Ctrl+Shift+B) -- */
+#surfBar .sbMarks { display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 10px 2px; box-sizing: border-box; background: var(--sbTool);
+  border-top: 1px solid rgba(255,255,255,.05); border-radius: 0 0 var(--sbR) var(--sbR); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+#surfBar .sbMarks::-webkit-scrollbar { display: none; }
+#surfBar .bmItem { flex: none; max-width: 170px; height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 7px;
+  color: var(--ink); font-size: 12px; white-space: nowrap; transition: background var(--t-quick); }
+#surfBar .bmItem:hover { background: rgba(255,255,255,.09); }
+#surfBar .bmItem:active { background: rgba(255,255,255,.14); }
+#surfBar .bmFav { flex: none; width: 14px; height: 14px; border-radius: 3px; display: grid; place-items: center; overflow: hidden; font: 700 9px/1 inherit; color: #fff; background: oklch(.56 .13 var(--h, 160)); text-transform: uppercase; }
+#surfBar .bmFav img { width: 100%; height: 100%; object-fit: contain; }
+#surfBar .bmItem span { overflow: hidden; text-overflow: ellipsis; }
+#surfBar .bmEmpty { font-size: 11.5px; color: var(--dim); padding: 0 6px; white-space: nowrap; }
+#surfBar .bmManage { flex: none; margin-left: auto; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; color: var(--dim); transition: background var(--t-quick), color var(--t-quick); }
+#surfBar .bmManage:hover { background: rgba(255,255,255,.09); color: var(--ink); }
 #surfBar .sbBtn { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--ink); transition: background .15s, color .15s, opacity .15s; }
 #surfBar .sbBtn:hover { background: rgba(255,255,255,.09); }
 #surfBar .sbBtn:active { background: rgba(255,255,255,.14); }
@@ -458,8 +497,11 @@ body:not(.windowed) #surfBar:not(.show) { backdrop-filter: none; }
   background: rgba(0,0,0,.3); box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); transition: background .15s, box-shadow .15s; }
 #surfBar .sbOmni:hover { background: rgba(0,0,0,.38); }
 #surfBar .sbOmni:focus-within { background: rgba(8,10,14,.92); box-shadow: inset 0 0 0 2px var(--accent); }
-#surfBar .sbChip { flex: none; height: 26px; min-width: 26px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 5px; box-sizing: border-box; border-radius: 13px;
-  color: var(--dim); font-size: 12px; white-space: nowrap; cursor: default; }
+#surfBar .sbChip { flex: none; height: 26px; min-width: 26px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 6px; box-sizing: border-box; border-radius: 13px;
+  color: var(--dim); font-size: 12px; white-space: nowrap; cursor: default; transition: background var(--t-quick), color var(--t-quick); }
+#surfBar .sbChip.can { cursor: pointer; }
+#surfBar .sbChip.can:hover { background: rgba(255,255,255,.09); color: var(--ink); }
+#surfBar .sbChip.lit { background: rgba(255,255,255,.12); color: var(--accent); }
 #surfBar .sbChip svg { flex: none; width: 15px; height: 15px; }
 #surfBar .sbChip.warn { color: #ffb4a8; padding: 0 10px 0 7px; background: rgba(255,120,100,.1); margin-right: 4px; }
 #surfBar .sbChip.ext { color: var(--accent); padding: 0 10px 0 7px; background: color-mix(in srgb, var(--accent) 12%, transparent); margin-right: 4px; }
@@ -475,9 +517,9 @@ body:not(.windowed) #surfBar:not(.show) { backdrop-filter: none; }
 /* a page loading: a thin line along the toolbar's foot */
 #surfBar .sbProg { position: absolute; left: 14px; right: 14px; bottom: 0; height: 2px; border-radius: 2px; overflow: hidden; opacity: 0; transition: opacity .3s; pointer-events: none; }
 #surfBar.loading .sbProg { opacity: 1; }
-#surfBar .sbProg::after { content: ''; position: absolute; top: 0; bottom: 0; width: 30%; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--accent), transparent); }
+#surfBar .sbProg::after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 30%; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--accent), transparent); transform: translateX(-100%); will-change: transform; }
 #surfBar.show.loading .sbProg::after { animation: sbProg 1.1s cubic-bezier(.45, 0, .55, 1) infinite; }
-@keyframes sbProg { from { left: -30%; } to { left: 100%; } }
+@keyframes sbProg { from { transform: translateX(-100%); } to { transform: translateX(334%); } }
 @media (prefers-reduced-motion: reduce) { #surfBar.show .sbFav.spin::after, #surfBar.show.loading .sbProg::after { animation-duration: 3s; } }
 /* -- its styles (Settings → "Surf bar style", state.surfTheme; app.js puts t-<style> on the bar). Glass is the rules above. -- */
 /* Tinted: the same glass, coloured by the accent, so it follows the palette */
@@ -543,8 +585,8 @@ body:not(.windowed) #surfBar:not(.show) { backdrop-filter: none; }
 #surfBar .sbDot { position: absolute; right: 5px; top: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px rgba(14,16,22,.9); display: none; }
 #surfBar .sbDl.done .sbDot { display: block; }
 #surfBar .sbDl.lit { background: rgba(255,255,255,.1); }
-/* -- what drops down from the bar: the address box's suggestions and the downloads list -- */
-#surfBar .sbSuggest, #surfBar .sbDlPop { position: absolute; top: calc(100% + 6px); z-index: 2; box-sizing: border-box; border-radius: 14px; background: rgba(16,18,25,.97); backdrop-filter: blur(24px) saturate(150%);
+/* -- what drops down from the bar: the address box's suggestions, site info and the downloads list -- */
+#surfBar .sbSuggest, #surfBar .sbDlPop, #surfBar .sbSitePop { position: absolute; top: calc(100% + 6px); z-index: 2; box-sizing: border-box; border-radius: 14px; background: rgba(16,18,25,.97); backdrop-filter: blur(24px) saturate(150%);
   box-shadow: 0 0 0 1px rgba(255,255,255,.09), 0 20px 50px -8px rgba(0,0,0,.7); color: var(--ink); font-size: 13px; }
 #surfBar .sbSuggest { padding: 6px; }
 #surfBar .sgRow { display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 12px; border-radius: 9px; cursor: pointer; min-width: 0; }
@@ -555,6 +597,26 @@ body:not(.windowed) #surfBar:not(.show) { backdrop-filter: none; }
 #surfBar .sgRow em { flex: 1 1 0; min-width: 0; font-style: normal; font-size: 12.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #surfBar .sgRow em::before { content: '–  '; }
 #surfBar .sgRow:first-child em { color: var(--accent); }
+#surfBar .sgTag { flex: none; margin-left: auto; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+/* -- site info popover (clicking the lock / Not secure chip in the address bar) -- */
+#surfBar .sbSitePop { width: 310px; max-width: calc(100% - 16px); padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+#surfBar .spHead { display: flex; align-items: center; gap: 10px; padding: 4px 6px 8px; border-bottom: 1px solid rgba(255,255,255,.08); }
+#surfBar .spBadge { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+#surfBar .spBadge.warn { background: rgba(255,120,100,.14); color: #ffb4a8; }
+#surfBar .spBadge svg { width: 16px; height: 16px; }
+#surfBar .spTitle { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+#surfBar .spTitle b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#surfBar .spTitle small { font-size: 11.5px; color: var(--dim); }
+#surfBar .spRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 8px; border-radius: 8px; font-size: 12.5px; }
+#surfBar .spBtn { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; color: var(--ink); transition: background var(--t-quick); }
+#surfBar .spBtn:hover { background: rgba(255,255,255,.08); }
+#surfBar .spBtn.danger { color: #ff9a9a; }
+#surfBar .spBtn svg { width: 15px; height: 15px; color: var(--dim); flex: none; }
+#surfBar .spBtn.danger svg { color: #ff9a9a; }
+#surfBar .spZoom { display: inline-flex; align-items: center; gap: 4px; }
+#surfBar .spZoom button { width: 26px; height: 24px; border-radius: 6px; display: grid; place-items: center; background: rgba(255,255,255,.07); font-size: 13px; color: var(--ink); }
+#surfBar .spZoom button:hover { background: rgba(255,255,255,.14); }
+#surfBar .spZoom span { min-width: 40px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--dim); cursor: pointer; }
 #surfBar .sbDlPop { right: 8px; width: 380px; max-width: calc(100% - 16px); overflow: hidden; }
 #surfBar .dpHead { display: flex; align-items: center; justify-content: space-between; padding: 10px 8px 4px 16px; }
 #surfBar .dpHead button, #surfBar .dpBtns button { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: var(--dim); transition: background var(--t-quick), color var(--t-quick); }
@@ -579,13 +641,17 @@ body:not(.windowed) #surfBar:not(.show) { backdrop-filter: none; }
 #surfBar .dpAll { display: flex; justify-content: space-between; align-items: center; width: 100%; box-sizing: border-box; margin-top: 6px; padding: 12px 16px; border-top: 1px solid rgba(255,255,255,.08); }
 #surfBar .dpAll:hover { background: rgba(255,255,255,.05); }
 #surfBar .dpAll kbd { font: 11.5px/1 inherit; color: var(--dim); }
-#surfBar.t-day .sbSuggest, #surfBar.t-day .sbDlPop { background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.1), 0 20px 50px -8px rgba(0,0,0,.35); }
-#surfBar.t-day .sgRow.on, #surfBar.t-day .dpItem:hover, #surfBar.t-day .dpAll:hover, #surfBar.t-day .sbIn:hover, #surfBar.t-day .dpHead button:hover, #surfBar.t-day .dpBtns button:hover, #surfBar.t-day .sbDl.lit { background: rgba(0,0,0,.06); }
+#surfBar.t-day .sbSuggest, #surfBar.t-day .sbDlPop, #surfBar.t-day .sbSitePop { background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.1), 0 20px 50px -8px rgba(0,0,0,.35); }
+#surfBar.t-day .sgRow.on, #surfBar.t-day .dpItem:hover, #surfBar.t-day .dpAll:hover, #surfBar.t-day .sbIn:hover, #surfBar.t-day .dpHead button:hover, #surfBar.t-day .dpBtns button:hover, #surfBar.t-day .sbDl.lit, #surfBar.t-day .bmItem:hover, #surfBar.t-day .bmManage:hover, #surfBar.t-day .sbChip.can:hover, #surfBar.t-day .spBtn:hover, #surfBar.t-day .sbTab .sbAudBtn:hover { background: rgba(0,0,0,.06); }
+#surfBar.t-day .sbMarks { border-top-color: rgba(0,0,0,.07); }
+#surfBar.t-day .spHead { border-bottom-color: rgba(0,0,0,.08); }
+#surfBar.t-day .spZoom button { background: rgba(0,0,0,.06); }
+#surfBar.t-day .spZoom button:hover { background: rgba(0,0,0,.12); }
 #surfBar.t-day .dpAll { border-top-color: rgba(0,0,0,.08); }
 #surfBar.t-day .sbZoom { background: rgba(0,0,0,.05); }
-#surfBar.t-day #sbStar.lit, #surfBar.t-day .sbDl.going, #surfBar.t-day .sgRow:first-child em { color: #15946b; }
+#surfBar.t-day #sbStar.lit, #surfBar.t-day .sbDl.going, #surfBar.t-day .sgRow:first-child em, #surfBar.t-day .spBadge:not(.warn) { color: #15946b; }
 #surfBar.t-day .dpBar { background: rgba(0,0,0,.08); }
-#surfBar.t-graphite .sbSuggest, #surfBar.t-graphite .sbDlPop { background: #292a2d; backdrop-filter: none; }
+#surfBar.t-graphite .sbSuggest, #surfBar.t-graphite .sbDlPop, #surfBar.t-graphite .sbSitePop { background: #292a2d; backdrop-filter: none; }
 
 /* -- Ctrl+F: the find box (app.js openFind). Under the bar while it's down, at the top while it's away -- */
 #sbFind { position: fixed; top: 104px; right: max(24px, calc((100vw - 1280px) / 2 + 12px)); z-index: 6; display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 6px 0 14px; box-sizing: border-box;
@@ -601,11 +667,23 @@ body:not(.windowed) #surfBar:not(.show) { backdrop-filter: none; }
 #sbFind button:hover { background: rgba(255,255,255,.1); color: var(--ink); }
 #sbFind button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 #sbFind button svg { width: 16px; height: 16px; }
-body.windowed.surfing #sbFind, body.windowed.surfing #surfBar:not(.show) ~ #sbFind { top: calc(2 * var(--wbRow) + 8px); }
+#sbFind .sbFindMc { width: 28px; height: 26px; border-radius: 7px; font-size: 12px; font-weight: 600; margin-left: 4px; }
+#sbFind .sbFindMc.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+body.windowed.surfing:not(.surf-full) #sbFind, body.windowed.surfing:not(.surf-full) #surfBar:not(.show) ~ #sbFind,
+body.surf-pinned.surfing #sbFind, body.surf-pinned.surfing #surfBar:not(.show) ~ #sbFind { top: calc(var(--wbChrome) + 8px); }
+/* -- link hover preview pill (bottom-left like Chrome/Edge/Firefox; shifts to bottom-right when pointer nears it) -- */
+#sbStatus { position: fixed; left: 0; bottom: 0; z-index: 6; max-width: min(540px, 50vw); padding: 4px 10px 4px 8px; border-radius: 0 7px 0 0;
+  background: rgba(18,20,27,.92); border-top: 1px solid rgba(255,255,255,.09); border-right: 1px solid rgba(255,255,255,.09);
+  color: rgba(255,255,255,.84); font: 11.5px/1.3 "Segoe UI Variable Text", "Segoe UI", system-ui; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  pointer-events: none; box-shadow: 0 -2px 12px rgba(0,0,0,.35); }
+#sbStatus.right { left: auto; right: 0; border-radius: 7px 0 0 0; border-right: 0; border-left: 1px solid rgba(255,255,255,.09); }
+#sbStatus[hidden], body:not(.surfing) #sbStatus { display: none; }
+body:has(#surfBar.t-day) #sbStatus { background: rgba(242,244,247,.96); color: #3c4043; border-color: rgba(0,0,0,.1); box-shadow: 0 -2px 10px rgba(0,0,0,.12); }
 @media (prefers-reduced-motion: reduce) { #surfBar.show .sbDl.unknown .sbRing .v, #surfBar .dpBar.unknown i { animation-duration: 3s; } }
 #mShare:empty { display: none; }
 #panel.notab #content { display: none !important; }       /* Surf: the browser is the page, nothing to open in the panel */
-body.web #algo, body.web #clockFace, body.web #breath { display: none; }
+body.web #algo, body.web #breath { display: none; }
+body.web #clockFace { text-shadow: 0 2px 24px rgba(0,0,0,.75), 0 1px 6px rgba(0,0,0,.65); }
 #panel.surf #vbar, #panel.surf.hasvideo #vbar { display: none; }       /* no video progress bar while the Surf tab is the one in use */
 /* the Surf stream (docs/plans/streams.md §9): whose it is and who's watching, along the top of the Surf tab */
 #ssLine { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); z-index: 29; display: none; align-items: center; gap: 6px; padding: 4px 6px 4px 12px; border-radius: 999px;
@@ -621,9 +699,9 @@ body.idle #ssLine.docked { opacity: 1; }
 #ssLine .live { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 /* where the hidden controls are: a quiet line along the bottom, the first few times (edgeHint in app.js) */
 #edgeHint { position: fixed; z-index: 24; left: 50%; bottom: 26px; transform: translate(-50%, 6px); display: flex; gap: 18px; padding: 7px 16px; border-radius: 999px;
-  background: rgba(10,12,18,.5); backdrop-filter: blur(20px); border: 1px solid var(--line); color: var(--dim); font-size: 12px; white-space: nowrap;
+  background: rgba(10,12,18,.5); backdrop-filter: none; border: 1px solid var(--line); color: var(--dim); font-size: 12px; white-space: nowrap;
   opacity: 0; pointer-events: none; transition: opacity .5s ease, transform .5s ease; }
-#edgeHint.on { opacity: 1; transform: translate(-50%, 0); }
+#edgeHint.on { opacity: 1; transform: translate(-50%, 0); backdrop-filter: blur(20px); }
 #edgeHint b { color: var(--ink); font-weight: 600; margin-right: 4px; }
 /* a download on the Surf stream waiting for the host: one row, like the vote card */
 #heldCard { position: fixed; left: 50%; top: 52px; transform: translateX(-50%); z-index: 40; display: flex; flex-direction: column; gap: 6px; max-width: min(640px, calc(100vw - 32px)); }
@@ -631,9 +709,9 @@ body.idle #ssLine.docked { opacity: 1; }
 #heldCard .hdRow { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 14px; background: rgba(10,12,18,.72); backdrop-filter: blur(20px); border: 1px solid rgba(255,255,255,.12); font-size: 13px; }
 #heldCard .hdText { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #heldCard .hdLeft { opacity: .6; font-variant-numeric: tabular-nums; }
-#toast { position: fixed; z-index: 24; left: 50%; top: 4vh; transform: translateX(-50%); padding: 9px 18px; border-radius: 999px; background: rgba(10,12,18,.6); backdrop-filter: blur(20px);
+#toast { position: fixed; z-index: 24; left: 50%; top: 4vh; transform: translateX(-50%); padding: 9px 18px; border-radius: 999px; background: rgba(10,12,18,.6); backdrop-filter: none;
   border: 1px solid var(--line); color: var(--ink); font-size: 13px; opacity: 0; transition: opacity .6s; pointer-events: none; white-space: nowrap; }
-#toast.on { opacity: 1; }
+#toast.on { opacity: 1; backdrop-filter: blur(20px); }
 
 /* ---------- questions: "Close Drift?" and every other "are you sure?" (ask() in app.js) ---------- */
 #confirm { position: fixed; inset: 0; z-index: 26;       /* (over the Broadcast scene, 20, and the panel, 22) */ display: none; place-items: center; background: rgba(0,0,0,.45); backdrop-filter: blur(6px); }
@@ -709,7 +787,8 @@ label output, label .o { float: right; color: var(--ink); font-variant-numeric: 
 /* a locked scene (docs/plans/scene-slots.md): dimmed under a padlock, no rotation tick; a scene token at Scene Slots unlocks it */
 .tile .lock { display: none; }
 .tile.locked { cursor: not-allowed; }
-.tile.locked::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: rgba(8,8,14,.62); backdrop-filter: grayscale(1); pointer-events: none; }
+.tile.locked::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: rgba(8,8,14,.62); pointer-events: none; }
+.tile.locked > canvas.thumb { filter: grayscale(1) brightness(.55); }
 .tile.locked .lock { display: block; position: absolute; left: 50%; top: 42%; width: 18px; height: 13px; margin-left: -9px; border-radius: 3px; background: rgba(255,255,255,.88); z-index: 2; }
 .tile.locked .lock::before { content: ""; position: absolute; left: 3px; top: -9px; width: 7px; height: 9px; border: 2.5px solid rgba(255,255,255,.88); border-bottom: 0; border-radius: 6px 6px 0 0; }
 .tile.locked .lock::after { content: ""; position: absolute; left: 7.5px; top: 4px; width: 3px; height: 5px; border-radius: 2px; background: rgba(8,8,14,.7); }
@@ -893,11 +972,11 @@ input[type=search]::placeholder, input[type=text]::placeholder, input[type=passw
 
 .sw.cyc { color: #fff; font-size: 15px; font-weight: 700; text-shadow: 0 1px 4px rgba(0,0,0,.6); }
 select:disabled { opacity: .4; cursor: default; }
-#algo { position: fixed; left: 3vh; bottom: 3vh; padding: 7px 14px; border-radius: 999px; background: rgba(8,10,16,.45); backdrop-filter: blur(12px);
+#algo { position: fixed; left: 3vh; bottom: 3vh; padding: 7px 14px; border-radius: 999px; background: rgba(8,10,16,.45); backdrop-filter: none;
   border: 1px solid rgba(255,255,255,.08); color: rgba(255,255,255,.8); font: 500 12.5px/1.3 "Cascadia Mono", Consolas, ui-monospace, monospace;
   opacity: 0; transition: opacity .8s; pointer-events: none; font-variant-numeric: tabular-nums; }
-#algo.on { opacity: 1; }
-body:has(#panel.show) #algo { opacity: 0; }
+#algo.on { opacity: 1; backdrop-filter: blur(12px); }
+body:has(#panel.show) #algo { opacity: 0; backdrop-filter: none; }
 
 .sw.cus { color: #fff; font-size: 13px; font-weight: 700; text-shadow: 0 1px 4px rgba(0,0,0,.7); }
 .sw.art { color: #fff; font-size: 14px; font-weight: 700; text-shadow: 0 1px 4px rgba(0,0,0,.7);       /* What's playing: the cover's colours once read (app.js syncUI) */
@@ -1073,6 +1152,31 @@ input.num { width: 46px; text-align: center; padding: 6px 4px; }
 .brSecs { display: flex; gap: 8px; }
 .brSecs label { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10.5px; color: var(--dim); letter-spacing: .04em; }
 .brSecs input { width: 48px; margin: 0; padding: 5px 4px; text-align: center; box-sizing: border-box; }
+/* Information boxes: an understated (i) button beside confusing settings that opens an inline explanation box (app.js .infoBtn) */
+.optTitle { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.infoBtn { all: unset; box-sizing: border-box; flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+  color: var(--dim); opacity: .75; cursor: pointer; transition: background var(--t-quick), color var(--t-quick), opacity var(--t-quick); }
+.infoBtn svg { width: 14px; height: 14px; display: block; }
+.infoBtn:hover, .infoBtn:focus-visible { opacity: 1; color: var(--ink); background: rgba(255,255,255,.1); }
+.infoBtn:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 1px; }
+.infoBtn.on { opacity: 1; color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.infoBox { margin: -2px 0 14px; padding: 11px 14px 11px 15px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
+  background: color-mix(in srgb, var(--accent) 7%, rgba(255,255,255,.03)); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 75%, transparent);
+  font-size: 12px; line-height: 1.55; color: var(--dim); user-select: text; animation: infoIn var(--t-quick) var(--ease); }
+.infoBox[hidden] { display: none; }
+@keyframes infoIn { from { opacity: 0; transform: translateY(-3px); } }
+.infoBox p { margin: 0; }
+.infoBox p + p, .infoBox p + ul, .infoBox ul + p { margin-top: 7px; }
+.infoBox b { color: var(--ink); font-weight: 600; }
+.infoBox ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 5px; }
+.infoBox li { position: relative; padding-left: 12px; }
+.infoBox li::before { content: ""; position: absolute; left: 0; top: .62em; width: 4px; height: 4px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 70%, var(--dim)); }
+.infoBox code { padding: 1px 5px; border-radius: 4px; background: rgba(255,255,255,.08); color: var(--ink); font: 11.5px "Cascadia Mono", Consolas, ui-monospace, monospace; }
+.infoBox kbd { font: 600 10.5px/1.3 "Segoe UI", system-ui; padding: 0 5px; border-radius: 4px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.07); color: var(--ink); }
+.optMore .infoBox { margin: 0 0 10px; }
+[data-tab="media"] .vlib aside .infoBox, [data-tab="scenes"] .infoBox, #shOpts .infoBox { margin: -2px 0 10px; padding: 10px 12px 10px 13px; }
+.sndAmb .sndFoot + .infoBox { margin: 0 0 12px; }
+.sndOpt { display: inline-flex; align-items: center; gap: 6px; }
 .optCard.danger { border-color: rgba(255,110,70,.22); }
 .btn.ghost.dangerBtn:hover { color: #ffb6a3; border-color: rgba(255,110,70,.6); background: rgba(255,90,90,.12); }
 @media (max-width: 760px) { .keyGrid { grid-template-columns: 1fr; } }
@@ -1481,15 +1585,18 @@ input.num { width: 46px; text-align: center; padding: 6px 4px; }
 #callBar .cbBtn.muted { background: rgba(255,90,90,.2); color: #ff9b9b; }
 #callBar .cbBtn.muted:hover { background: rgba(255,90,90,.34); }
 #callBar .cbBtn.leave:hover, #callBar .cbBtn.hang:hover { background: rgba(255,90,90,.42); color: #fff; }
-#callBar .cbBtn.cbRec { background: rgba(229,72,77,.26); color: #ff9b9b; animation: cbRec 2.4s ease-in-out infinite; }       /* you're sending: Stop, gently pulsing */
-@keyframes cbRec { 50% { box-shadow: 0 0 0 3px rgba(229,72,77,.18), 0 0 14px rgba(229,72,77,.35); } }
+#callBar .cbBtn.cbRec { background: rgba(229,72,77,.26); color: #ff9b9b; box-shadow: 0 0 12px rgba(229,72,77,.3); animation: cbRec 2.4s ease-in-out infinite; }       /* you're sending: Stop, gently pulsing */
+@keyframes cbRec { 50% { opacity: .62; } }
+body.idle #callBar:not(.hot):not(:hover):not(:focus-within) .cbBtn.cbRec,
+body.idle #callBar:not(.hot):not(:hover):not(:focus-within) .cbFace.sharing::before,
+body.surfing:not(:has(#surfBar.show)) #callBar:not(:hover):not(:focus-within) :is(.cbBtn.cbRec, .cbFace.sharing::before) { animation-play-state: paused; }
 #callBar .cbBtn[data-n]::after, #callBar .cbWatchBc::after { position: absolute; right: -4px; top: -4px; box-sizing: border-box; border-radius: 8px; border: 2px solid #12141b; background: #e5484d; }
 #callBar .cbBtn[data-n]::after { content: attr(data-n); min-width: 16px; height: 16px; padding: 0 3px; color: #fff; font: 700 9px/12px "Segoe UI", system-ui; text-align: center; }
 #callBar .cbWatchBc::after { content: ''; width: 11px; height: 11px; box-shadow: 0 0 8px #ff5a5f; }       /* someone's live: a red dot on Watch */
 .cbFly { position: absolute; left: calc(100% + 10px); top: -1px; min-width: 220px; max-width: 280px; box-sizing: border-box; padding: 12px 14px 13px; border-radius: 14px; display: flex; flex-direction: column; gap: 7px; overflow: hidden;
-  background: rgba(14,16,23,.95); border: 1px solid var(--line); box-shadow: 0 16px 40px rgba(0,0,0,.5); backdrop-filter: blur(16px);
+  background: rgba(14,16,23,.95); border: 1px solid var(--line); box-shadow: 0 16px 40px rgba(0,0,0,.5); backdrop-filter: none;
   opacity: 0; transform: translateX(-6px); pointer-events: none; transition: opacity .15s, transform .15s; }       /* (opacity, not display: its words stay in the page) */
-#callBar:has(.cbHead:hover, .cbHead:focus-visible) .cbFly, #callBar.flyPin .cbFly { opacity: 1; transform: none; }
+#callBar:has(.cbHead:hover, .cbHead:focus-visible) .cbFly, #callBar.flyPin .cbFly { opacity: 1; transform: none; backdrop-filter: blur(16px); }
 #callBar.flyPin .cbFly { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }       /* kept open by a click */       /* (the hub's card is the badge's: each face has its own) */
 .cbName { display: flex; align-items: center; gap: 6px; font: 600 13px/1.25 "Segoe UI Variable Text", "Segoe UI", system-ui; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cbName .lock { font-size: 11px; }
@@ -1513,7 +1620,7 @@ input.num { width: 46px; text-align: center; padding: 6px 4px; }
 .cbLine.cbLive { color: #ffb0b0; }
 .cbPip { width: 7px; height: 7px; flex: none; border-radius: 50%; background: #ff5a5f; box-shadow: 0 0 7px #ff5a5f; }
 .cbPip.green { background: #1ed760; box-shadow: 0 0 6px #1ed760; }
-#callBar { transition: opacity .8s ease, background-color .8s ease, border-color .8s ease, backdrop-filter .8s ease; }
+#callBar { transition: opacity .8s ease, background-color .8s ease, border-color .8s ease; }
 #callBar .cbBtn { transition: background-color .8s ease; }
 /* no input for a while (the panel has hidden): the bar blends into the scene, still there to see and click; any input brings it back */
 body.idle #callBar:not(.hot):not(:hover):not(:focus-within) { opacity: .32; background-color: transparent; border-color: transparent; backdrop-filter: none; text-shadow: 0 1px 3px rgba(0,0,0,.7); }
@@ -1581,9 +1688,9 @@ body.idle #callBar:not(.hot):not(:hover):not(:focus-within) .cbBtn:not(.off) { b
 /* a person's card (chat.js drawCard): beside the hub bar, level with their face. A strip in their colour, their picture over it,
    their name and their own line, then what they're up to. Words only: it never takes the pointer */
 #cbCard { position: fixed; left: 0; top: 0; z-index: 33; width: 250px; box-sizing: border-box; border-radius: 14px; overflow: hidden; pointer-events: none;
-  background: rgba(14,16,23,.95); border: 1px solid var(--line); box-shadow: 0 16px 40px rgba(0,0,0,.5); backdrop-filter: blur(16px); color: var(--ink);
+  background: rgba(14,16,23,.95); border: 1px solid var(--line); box-shadow: 0 16px 40px rgba(0,0,0,.5); backdrop-filter: none; color: var(--ink);
   font: 12px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui; opacity: 0; transform: translateX(-6px); transition: opacity .12s ease, transform .12s ease; visibility: hidden; }
-#cbCard.on { opacity: 1; transform: none; visibility: visible; }
+#cbCard.on { opacity: 1; transform: none; visibility: visible; backdrop-filter: blur(16px); }
 #cbCard.pinned { pointer-events: auto; border-color: color-mix(in srgb, var(--pc) 50%, var(--line)); }       /* kept open by a click: it takes the pointer, for its buttons */
 .ccFoot.ccActs { flex-wrap: nowrap; gap: 6px; padding: 9px 10px 10px; }
 .ccBtn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; cursor: pointer; font: 600 11.5px/1.2 "Segoe UI", system-ui;
@@ -1653,8 +1760,8 @@ body.idle #callBar:not(.hot):not(:hover):not(:focus-within) .cbBtn:not(.off) { b
 .coVoteBar i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
 .coMsg { display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px 6px 6px; border-radius: 14px; background: rgba(10,12,18,.58); backdrop-filter: blur(14px);
   color: var(--ink); font-size: 13px; line-height: 1.4; text-shadow: 0 1px 2px rgba(0,0,0,.5); transition: opacity .8s; width: fit-content; max-width: 100%; animation: coIn .25s ease-out; }
-.coMsg.old { opacity: 0; }
-#chatOverlay.typing .coMsg.old { opacity: .9; }
+.coMsg.old { opacity: 0; backdrop-filter: none; }
+#chatOverlay.typing .coMsg.old { opacity: .9; backdrop-filter: blur(14px); }
 .coBody { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; padding-top: 3px; }
 .coBody .coName { margin-right: 6px; }
 .coBody .chPic { margin: 4px 0 2px; cursor: default; }
@@ -1671,8 +1778,8 @@ body.idle #callBar:not(.hot):not(:hover):not(:focus-within) .cbBtn:not(.off) { b
 #coBtn:hover { color: var(--ink); border-color: rgba(255,255,255,.25); }
 #chatOverlay.typing #coBtn { color: var(--accent); border-color: var(--accent); }
 /* it fades a few seconds after the mouse stops (body.coAwake, chat.js), on its own (not with Drift's bars), never while the box is open */
-body.surfing.inHub #coBtn { display: grid; opacity: 0; pointer-events: none; transition: opacity .5s; }
-body.surfing.inHub.coAwake #coBtn, body.surfing.inHub #chatOverlay.typing #coBtn { opacity: 1; pointer-events: auto; transition-duration: .15s; }
+body.surfing.inHub #coBtn { display: grid; opacity: 0; pointer-events: none; backdrop-filter: none; transition: opacity .5s; }
+body.surfing.inHub.coAwake #coBtn, body.surfing.inHub #chatOverlay.typing #coBtn { opacity: 1; pointer-events: auto; backdrop-filter: blur(14px); transition-duration: .15s; }
 /* the messages sit right of the button, their last one level with it; opening the box lifts them up above it */
 body.surfing.inHub #coList, body.surfing.inHub #coVote { margin-left: 40px; }
 body.surfing.inHub #coRow { position: relative; padding-left: 40px; height: auto; interpolate-size: allow-keywords; transition: height .25s cubic-bezier(.22, 1, .36, 1), margin-top .25s cubic-bezier(.22, 1, .36, 1); }
@@ -1744,18 +1851,20 @@ body.surfing.inHub #chatOverlay.typing #coBtn { bottom: calc(50% - 17px); }     
 .coCat.joy .cl-eyes { display: none; }
 /* turning to face the other way is a scaleX on the clip (app.js), about the middle of the cat's body, not of its picture (the
    tail makes that lopsided): 43.6% of the way across the drawing */
-.catClip { transform-origin: calc(var(--cat-pad, 56px) + var(--cat-w) * .436) 50%; will-change: transform; }
+.catClip { transform-origin: calc(var(--cat-pad, 56px) + var(--cat-w) * .436) 50%; }
+.coCat.here .catClip { will-change: transform; }
 /* what it says, above its head: shown only while it says it, moved and faded from app.js */
 .catEmote { position: absolute; left: calc(50% - var(--cat-ew, 12px) / 2); bottom: 94%; width: var(--cat-ew, 12px); height: var(--cat-ew, 12px);
-  display: none; pointer-events: none; transform-origin: 50% 100%; will-change: transform, opacity; }
-.catEmote.on { display: block; }
+  display: none; pointer-events: none; transform-origin: 50% 100%; }
+.catEmote.on { display: block; will-change: transform, opacity; }
 /* awake, each moving piece is its own image (and its glow another, behind the whole cat), so the compositor only moves them. The
    pivots (--cat-tail-o, --cat-eyes-o) come from cats.js: the same points the drawing's own boxes gave. The breathing, blinking,
    tail and fringe are set from app.js (catMotion) on each frame Drift draws: as infinite CSS animations they had every window
    composited at the monitor's full refresh rate, past the frame cap */
-.coCat .cl-eyes { transform-origin: var(--cat-eyes-o, center); will-change: transform; }
-.coCat :is(.cl-tail, .cl-haloTail) { transform-origin: var(--cat-tail-o, center); will-change: transform; }
-.coCat :is(.cl-bang, .cl-haloBang) { will-change: opacity; }
+.coCat .cl-eyes { transform-origin: var(--cat-eyes-o, center); }
+.coCat :is(.cl-tail, .cl-haloTail) { transform-origin: var(--cat-tail-o, center); }
+.coCat.here .cl-eyes, .coCat.here :is(.cl-tail, .cl-haloTail) { will-change: transform; }
+.coCat.here :is(.cl-bang, .cl-haloBang) { will-change: opacity; }
 @keyframes catIn { from { opacity: 0; transform: translateY(10px) scale(.9); } 45% { opacity: 1; } }
 @keyframes catOut { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .coCat, .coCat * { animation: none !important; } }
@@ -1874,7 +1983,9 @@ body.surfing.inHub #chatOverlay.typing #coBtn { bottom: calc(50% - 17px); }     
 [data-tab="media"] .vlib aside .optCard:first-child { padding-bottom: 14px; }
 [data-tab="media"] .vlib aside .optRow { gap: 10px; }
 [data-tab="media"] .chk.optRow { display: flex; white-space: normal; margin: 0; font-size: inherit; }
-.fitRow select { flex: none; width: 128px; margin: 0; }
+.fitRow { flex-wrap: wrap; gap: 6px 10px; }
+.fitRow .optText { flex-basis: 100%; }
+.fitRow select { flex: none; width: 100%; margin: 0; }
 .vmain { padding: 14px 16px 6px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255,255,255,.035); }
 .libBar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .libBar #vcrumb { flex: 1 1 auto; min-width: 0; }
@@ -2010,7 +2121,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
   background: rgba(255,255,255,.05); box-shadow: inset 0 0 0 1px rgba(255,255,255,.16), 0 .6cqh 1.6cqh rgba(0,0,0,.35); display: flex; align-items: flex-end; padding: .3cqw; }
 #bjTable .bjDiscard i { display: block; width: 100%; border-radius: .2cqw; transition: height .4s;
   background: repeating-linear-gradient(0deg, color-mix(in srgb, var(--bjDark) 50%, #3a3f55) 0 1px, #f1ece2 1px 2px); box-shadow: inset 0 0 0 1px rgba(0,0,0,.2); }
-#bjTable .bjTray { position: absolute; left: 27cqw; top: 1.2cqh; width: 16cqw; height: 6cqh; display: flex; gap: .3cqw; padding: .35cqw; border-radius: .5cqw;
+#bjTable .bjTray { position: absolute; left: 27cqw; top: 1.2cqh; width: 16cqw; height: 6cqh; z-index: 1; display: flex; gap: .3cqw; padding: .35cqw; border-radius: .5cqw;
   background: linear-gradient(180deg, color-mix(in srgb, var(--bjDark) 55%, #2b2f3d), color-mix(in srgb, var(--bjDark) 80%, #000));
   box-shadow: 0 .6cqh 1.6cqh rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,255,255,.08); }
 #bjTable .bjTray i { flex: 1; border-radius: .35cqw; --chip: #ece8de;       /* a column of chips, seen from above: their edges as stripes */
@@ -2029,7 +2140,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
   background: color-mix(in srgb, var(--bjAccent) 30%, rgba(0,0,0,.4)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--bjAccent) 70%, transparent); font-variant-numeric: tabular-nums; }
 
 /* the dealer and the shoe */
-#bjTable .bjDealer { position: absolute; left: 50%; top: 4cqh; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 1cqh; }
+#bjTable .bjDealer { position: absolute; left: 50%; top: 4cqh; z-index: 2; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 1cqh; }
 #bjTable .bjShoe { position: absolute; right: 4.6cqw; top: 2.5cqh; width: 5cqw; height: 9cqw;       /* (in the corner, clear of the last seat's cards) */ border-radius: .7cqw; transform: rotate(-8deg);
   background: linear-gradient(160deg, color-mix(in srgb, var(--bjDark) 60%, #333), color-mix(in srgb, var(--bjDark) 85%, #000)); box-shadow: 0 1cqh 2cqh rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.08); overflow: hidden; }
 #bjTable .bjShoe i { position: absolute; left: 12%; right: 12%; bottom: 8%; border-radius: .3cqw; transition: height .4s;
@@ -2068,7 +2179,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #bjTable .bjSeat.empty::before { content: ''; width: 5cqw; height: 5cqw; border-radius: 50%; border: 1px dashed rgba(255,255,255,.18); }       /* an open seat: just its place on the felt */
 #bjTable .bjSeat.empty .bjHands, #bjTable .bjSeat.empty .bjStake { display: none; }
 #bjTable .bjSeat.gone, #bjTable .bjSeat.out { opacity: .55; }
-#bjTable .bjHands { position: relative; display: flex; gap: 1.2cqw; align-items: flex-end; min-height: 11cqw; }
+#bjTable .bjHands { position: relative; z-index: 2; display: flex; gap: 1.2cqw; align-items: flex-end; min-height: 11cqw; }
 #bjTable .bjHand { position: relative; display: flex; flex-direction: column; align-items: center; gap: .6cqh; transition: opacity .3s; }
 #bjTable .bjSeat.turn .bjHand:not(.now) { opacity: .6; }
 #bjTable .bjHand.now .bjCards { filter: drop-shadow(0 0 1.2cqh color-mix(in srgb, var(--c) 80%, transparent)); }
@@ -2078,16 +2189,16 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #bjTable .r-blackjack .bjResult { background: linear-gradient(90deg, var(--bjAccent), var(--bjHi)); }
 #bjTable .r-lose, #bjTable .r-bust, #bjTable .r-surrender { opacity: .62; }
 #bjTable .bjHandBet { font: 600 .9cqw/1 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255,255,255,.7); }
-#bjTable .bjStake { position: relative; display: flex; align-items: center; gap: .8cqw; min-height: 3.2cqw; }
+#bjTable .bjStake { position: relative; z-index: 1; display: flex; align-items: center; gap: .8cqw; min-height: 3.2cqw; padding-top: 1.1cqw; }
 #bjTable .bjChips { position: relative; width: 3cqw; height: 3cqw; }
 #bjTable .bjChips::before { content: ''; position: absolute; inset: -.65cqw; border-radius: 50%; pointer-events: none;       /* the betting circle printed on the felt */
   border: .14cqw solid color-mix(in srgb, var(--c) 45%, rgba(255,255,255,.32)); box-shadow: 0 0 1.2cqw color-mix(in srgb, var(--c) 18%, transparent); }
 #bjTable .bjChips.empty::before { border-color: color-mix(in srgb, var(--c) 30%, rgba(255,255,255,.2)); box-shadow: none; }
 #bjTable .bjSeat.me .bjChips.empty::before { border-style: dashed; border-color: color-mix(in srgb, var(--c) 70%, rgba(255,255,255,.4)); }       /* yours, waiting for a bet */
-#bjTable .bjChips i { position: absolute; left: 0; bottom: calc(var(--k) * .32cqw); width: 3cqw; height: 3cqw; }
-#bjTable .bjChips b { position: absolute; left: 3.6cqw; top: 50%; transform: translateY(-50%); font: 700 1.05cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; white-space: nowrap; text-shadow: 0 1px 6px rgba(0,0,0,.6); }
+#bjTable .bjChips i { position: absolute; left: 0; bottom: calc(var(--k) * .22cqw); width: 3cqw; height: 3cqw; }
+#bjTable .bjChips b { position: absolute; left: 3.6cqw; top: 50%; z-index: 2; transform: translateY(-50%); font: 700 1.05cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; white-space: nowrap; text-shadow: 0 1px 6px rgba(0,0,0,.6); }
 #bjTable .bjIns { font-size: .85cqw; color: rgba(255,255,255,.7); margin-left: 4cqw; white-space: nowrap; }
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjTag { position: relative; display: flex; align-items: center; gap: .6cqw; padding: .35cqw .9cqw .35cqw .4cqw; border-radius: 999px; white-space: nowrap; max-width: 15cqw;
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjTag { position: relative; z-index: 2; display: flex; align-items: center; gap: .6cqw; padding: .35cqw .9cqw .35cqw .4cqw; border-radius: 999px; white-space: nowrap; max-width: 15cqw;
   background: rgba(8,10,16,.55); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 45%, transparent); font-size: 1cqw; }
 :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjSeat.empty .bjTag { background: none; box-shadow: none; color: rgba(255,255,255,.35); }
 :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjTag .nm { overflow: hidden; text-overflow: ellipsis; font-weight: 700; color: color-mix(in srgb, var(--c) 70%, #fff); }
@@ -2109,8 +2220,8 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .chip.c500 { --chip: color-mix(in srgb, var(--bjHi) 75%, #000); --edge: #f6e7b0; }
 
 /* your controls, under the table */
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBar { position: absolute; left: 50%; top: calc(9vh + min(44vw, 75vh)); transform: translateX(-50%);       /* under the table, clear of Drift's own bar */ display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 999px;
-  background: rgba(8,10,16,.62); backdrop-filter: blur(16px); box-shadow: 0 10px 34px rgba(0,0,0,.45), inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 28%, rgba(255,255,255,.06)); white-space: nowrap; }
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBar { position: absolute; left: 50%; top: min(calc(9vh + min(44vw, 75vh)), calc(100vh - 80px)); z-index: 4; transform: translateX(-50%);       /* under the table, clear of Drift's own bar */ display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 24px); padding: 10px 14px; border-radius: 999px;
+  background: rgba(8,10,16,.84); box-shadow: 0 10px 34px rgba(0,0,0,.45), inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 28%, rgba(255,255,255,.06)); white-space: nowrap; }
 :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBar:empty { display: none; }
 :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjLine { padding: 0 8px; font-weight: 600; }
 :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBar .bjCount { min-width: 30px; height: 30px; font-size: 15px; }
@@ -2142,9 +2253,18 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjNote.on { opacity: 1; transform: translate(-50%, 0); }
 #bjPtrs { position: fixed; inset: 0; pointer-events: none; z-index: 9998; overflow: hidden; }       /* (with the other pointer layers: see #ptrs) */
 /* the hub's biggest pots: under the table at its left edge, level with the bar */
-:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBoard { position: absolute; left: max(16px, calc(50% - min(44vw, 75vh))); top: calc(9vh + min(44vw, 75vh)); width: 260px; display: none;
-  padding: 10px 12px 8px; border-radius: 14px; background: rgba(8,10,16,.62); backdrop-filter: blur(16px);
+:is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBoard { position: absolute; left: max(16px, calc(50% - min(44vw, 75vh))); top: calc(9vh + min(44vw, 75vh)); z-index: 3; width: 260px; display: none;
+  padding: 10px 12px 8px; border-radius: 14px; background: rgba(8,10,16,.84);
   box-shadow: 0 10px 34px rgba(0,0,0,.45), inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 28%, rgba(255,255,255,.06)); }
+@media (max-width: 1520px) {
+  :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBoard { left: 16px; top: 16px; }
+  body.windowed :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBoard { top: 52px; }
+}
+@media (max-height: 780px) {
+  #bjTable .bjFelt, #rlTable .rlFelt, #pkTable .pkFelt, #skTable .skFelt, #dyTable .dyFelt, #mnTable .mnFelt, #scTable .scFelt { top: 5vh; width: min(88vw, 140vh); }
+  :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBar { top: min(calc(7vh + min(44vw, 70vh)), calc(100vh - 102px)); padding: 7px 12px; gap: 9px; }
+  :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBar .chip { width: 40px; height: 40px; font-size: 12px; }
+}
 :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBoard.on { display: block; }
 :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBHead { margin-bottom: 6px; font: 700 10.5px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .22em; text-transform: uppercase; color: color-mix(in srgb, var(--bjAccent) 60%, #fff); }
 :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBNone { font-size: 12px; color: rgba(255,255,255,.6); padding: 2px 0 4px; }
@@ -2189,13 +2309,11 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #paTable.fever .paTrim { animation: paChase .5s steps(2) infinite; }
 #paTable .paCab::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: .55;       /* candy stripes down the cabinet's sides */
   background: repeating-linear-gradient(115deg, rgba(255,79,139,.22) 0 1.4cqw, transparent 1.4cqw 2.8cqw); }
-#paTable.fever .paCab { animation: paHue 2.4s linear infinite; }
-@keyframes paHue { to { filter: hue-rotate(360deg); } }
-#paTable.shake .paCab { animation: paShake .6s cubic-bezier(.36,.07,.19,.97), paHue 2.4s linear infinite; }
+#paTable.shake .paCab { animation: paShake .6s cubic-bezier(.36,.07,.19,.97); }
 @keyframes paShake { 10%, 90% { transform: translateX(calc(-50% - 2px)) rotate(-.3deg); } 20%, 80% { transform: translateX(calc(-50% + 5px)) rotate(.5deg); }
   30%, 50%, 70% { transform: translateX(calc(-50% - 9px)) rotate(-.8deg); } 40%, 60% { transform: translateX(calc(-50% + 9px)) rotate(.8deg); } }
 #paTable.fever.big .paTrim { animation-duration: .3s; }
-@keyframes paChase { 0% { box-shadow: 0 0 0 .35cqw var(--bjHi), 0 0 5cqw color-mix(in srgb, var(--bjHi) 60%, transparent); } 50% { box-shadow: 0 0 0 .35cqw var(--bjAccent), 0 0 5cqw color-mix(in srgb, var(--bjAccent) 70%, transparent); } }
+@keyframes paChase { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 #paTable .paGlass { position: absolute; left: 50%; top: 2.6cqh; height: 94cqh; aspect-ratio: 600 / 900; transform: translateX(-50%); border-radius: 46cqw 46cqw 1cqw 1cqw / 31cqh 31cqh 1cqh 1cqh;
   overflow: hidden; cursor: grab; touch-action: none; box-shadow: inset 0 0 3cqw rgba(0,0,0,.6); }
 #paTable.holding .paGlass { cursor: grabbing; }
@@ -2219,7 +2337,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #paTable .paReel.spin .paSym { display: block; height: 12.5%; width: 100%; padding: 8% 12%; box-sizing: border-box; }
 #paTable .paSym { width: 78%; height: auto; }
 @keyframes paRoll { from { transform: translateY(-87.5%); } to { transform: translateY(0); } }
-@keyframes paPulse { to { box-shadow: inset 0 0 0 .3cqh var(--bjAccent), 0 0 3.4cqh color-mix(in srgb, var(--bjAccent) 80%, transparent); } }
+@keyframes paPulse { to { opacity: .68; } }
 #paTable .paSym .f { fill: color-mix(in srgb, var(--bjHi) 75%, #fff); }
 #paTable .paSym .s { fill: none; stroke: color-mix(in srgb, var(--bjHi) 75%, #fff); stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
 #paTable .paSym .s.o { opacity: .55; }
@@ -2231,7 +2349,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #paTable .paWinLine { min-height: 2.4cqh; text-align: center; font: 800 2cqh/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .14em; color: color-mix(in srgb, var(--bjHi) 70%, #fff);
   text-shadow: 0 0 1.6cqh color-mix(in srgb, var(--bjAccent) 70%, transparent); }
 #paTable .paWin.reach .paWinLine, #paTable .paWin.won .paWinLine { animation: paPulseText .5s ease-in-out infinite alternate; }
-@keyframes paPulseText { to { color: #fff; text-shadow: 0 0 2.4cqh var(--bjHi); } }
+@keyframes paPulseText { to { opacity: .68; } }
 #paTable .paLights { position: absolute; display: flex; justify-content: center; gap: 1.6%; pointer-events: none; }
 #paTable .paLights i { width: 3.2%; aspect-ratio: 1; border-radius: 50%; background: rgba(255,255,255,.12); }
 #paTable .paLights i.on { background: var(--bjHi); box-shadow: 0 0 1cqh var(--bjHi); }
@@ -2242,7 +2360,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #paTable .paSide .bjSign { position: static; width: auto; }
 #paTable .paSide .bjSign .bjMode { font-size: 12px; }
 #paTable .paSide .bjSign .bjLimits { font-size: 12px; }
-#paTable .paPays, #paTable .paFever, #paTable .paHot { padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.62); backdrop-filter: blur(16px);
+#paTable .paPays, #paTable .paFever, #paTable .paHot { padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.84);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 28%, rgba(255,255,255,.06)); font-size: 13px; }
 #paTable .paHead { margin-bottom: 6px; font: 700 10.5px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .22em; text-transform: uppercase; color: color-mix(in srgb, var(--bjAccent) 60%, #fff); }
 #paTable .paRow { display: flex; justify-content: space-between; gap: 10px; height: 22px; align-items: center; }
@@ -2255,7 +2373,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #paTable .paFever b { font: 800 20px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .16em; color: var(--bjHi); }
 #paTable .paGain { font-weight: 700; color: color-mix(in srgb, var(--bjAccent) 50%, #fff); font-variant-numeric: tabular-nums; }
 #paTable .paGain.dim { font-weight: 600; color: rgba(255,255,255,.6); }
-#paTable .paPlayers { padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.5); backdrop-filter: blur(16px); }
+#paTable .paPlayers { padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.8); }
 #paTable .paTag { max-width: none; }
 #paTable .paTag.playing .ex { color: var(--c); }
 #paTable .paTag.gone { opacity: .5; }
@@ -2278,7 +2396,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #crTable .crTrim { position: absolute; inset: .7cqh; border-radius: inherit; pointer-events: none;
   box-shadow: 0 0 0 .3cqh color-mix(in srgb, var(--bjAccent) 85%, #fff), 0 0 3cqh color-mix(in srgb, var(--bjAccent) 45%, transparent); }
 #crTable.fWin .crTrim { animation: paChase .5s steps(2) 5; }
-#crTable.shake .crCab { animation: paShake .6s cubic-bezier(.36,.07,.19,.97), paHue 2.4s linear 1; }
+#crTable.shake .crCab { animation: paShake .6s cubic-bezier(.36,.07,.19,.97); }
 #crTable .crMarquee { position: absolute; left: 3.5cqh; right: 3.5cqh; top: 1.6cqh; height: 8.4cqh; border-radius: 2.2cqh 2.2cqh .8cqh .8cqh; pointer-events: none;
   display: flex; align-items: center; justify-content: center; gap: 1.2cqh; overflow: hidden;
   background: linear-gradient(180deg, #ff6fa5, #a8225e 70%, #6a0d3a); box-shadow: inset 0 0 0 .3cqh #fff3d6, inset 0 -.8cqh 1.6cqh rgba(0,0,0,.35);
@@ -2308,10 +2426,10 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 /* beside the cabinet: the prizes and the last tries; who's at the claw and in line */
 #crTable .crSide, #crTable .crPlayers { position: absolute; top: 8vh; width: 270px; display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
 #crTable .crSide { right: calc(50% + 30.5vh + 28px); }
-#crTable .crPlayers { left: calc(50% + 30.5vh + 28px); width: 250px; padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.5); backdrop-filter: blur(16px); gap: 6px; }
+#crTable .crPlayers { left: calc(50% + 30.5vh + 28px); width: 250px; padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.8); gap: 6px; }
 #crTable .crSide .bjSign { position: static; width: auto; }
 #crTable .crSide .bjSign :is(.bjMode, .bjLimits) { font-size: 12px; }
-#crTable .crPays, #crTable .crHist { padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.62); backdrop-filter: blur(16px);
+#crTable .crPays, #crTable .crHist { padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.84);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 28%, rgba(255,255,255,.06)); font-size: 13px; }
 #crTable .crHist { display: none; }
 #crTable .crHist.on { display: block; }
@@ -2538,9 +2656,9 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #slTable .slBanner.on { opacity: 1; transform: none; transition: transform .55s cubic-bezier(.15,1.3,.35,1), opacity .2s; }
 #slTable .slBanner.on.fade { opacity: 0; transition: opacity 1.6s ease; }       /* (then it's just the scene, sitting there: a click shows the cards) */
 #slTable .slStage.end { cursor: pointer; }
-#slTable .slBanner::after { content: ''; position: absolute; top: 0; bottom: 0; width: 20%; left: -30%; background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent); transform: skewX(-20deg); }
-#slTable .slBanner.on::after { animation: slShine 1.6s .5s ease-in-out infinite; }
-@keyframes slShine { to { left: 130%; } }
+#slTable .slBanner::after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 20%; background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent); transform: translateX(-150%) skewX(-20deg); will-change: transform; }
+#slTable .slBanner.on:not(.fade)::after { animation: slShine 1.6s .5s ease-in-out infinite; }
+@keyframes slShine { from { transform: translateX(-150%) skewX(-20deg); } to { transform: translateX(650%) skewX(-20deg); } }
 #slTable .slBTag { display: inline-block; padding: .4cqh 1.6cqh; margin-right: 1.6cqh; border-radius: 1cqh; font: 900 4.6cqh/1 "Segoe UI Variable Display", "Segoe UI", system-ui; font-style: italic; color: #fff; background: rgba(0,0,0,.3); box-shadow: inset 0 0 0 .3cqh #fff; vertical-align: middle; }
 #slTable .slBanner.r2 .slBTag { background: linear-gradient(90deg, #ff4f8b, #ffd84a, #6fe8ff, #b98cff); }
 #slTable .slBStars { font-size: 4.6cqh; letter-spacing: .3cqh; color: #ffe9a8; text-shadow: 0 0 1.4cqh #ffd84a; vertical-align: middle; }
@@ -2554,7 +2672,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 @keyframes slSlam { 0% { opacity: 0; transform: translateX(-50%) scale(3.4) rotate(-10deg); } 14% { opacity: 1; transform: translateX(-50%) scale(1) rotate(-6deg); } 70% { opacity: 1; transform: translateX(-50%) scale(1.06) rotate(-6deg); } 100% { opacity: 0; transform: translateX(-50%) scale(1.3) rotate(-6deg); } }
 #slTable .bjBar, #slTable .bjNote { z-index: 6; }
 /* "Your casino": where your scene tokens came from (main.js state.stats), top left, out of the machine's way */
-#slTable .slStats { position: absolute; left: 16px; top: 64px; width: 240px; z-index: 5; padding: 10px 12px 8px; border-radius: 14px; background: rgba(8,10,16,.62); backdrop-filter: blur(16px);
+#slTable .slStats { position: absolute; left: 16px; top: 64px; width: 240px; z-index: 5; padding: 10px 12px 8px; border-radius: 14px; background: rgba(8,10,16,.84);
   box-shadow: 0 10px 34px rgba(0,0,0,.45), inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 28%, rgba(255,255,255,.06)); color: #fff; }
 #slTable .slStatsHead { margin-bottom: 6px; font: 700 10.5px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .22em; text-transform: uppercase; color: color-mix(in srgb, var(--bjAccent) 60%, #fff); }
 #slTable .slStatsNone { font-size: 12px; color: rgba(255,255,255,.6); padding: 2px 0 4px; }
@@ -2592,14 +2710,14 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
   box-shadow: inset 0 0 0 .5cqh color-mix(in srgb, var(--rc) 70%, #fff), 0 0 2.4cqh color-mix(in srgb, var(--rc) 40%, transparent); }
 #slTable .slGBack svg { width: 55%; height: auto; opacity: .8; filter: drop-shadow(0 0 1cqh var(--rc)); }
 #slTable .slG.r0 .slGBack { --rc: #6fb6ff; }
-#slTable .slG.tease .slGBack { animation: slTease .2s ease-in-out infinite alternate; }
-@keyframes slTease { to { box-shadow: inset 0 0 0 .5cqh #fff, 0 0 6cqh var(--rc), 0 0 12cqh var(--rc); transform: scale(1.04); } }
+#slTable .slG.tease .slGBack { box-shadow: inset 0 0 0 .5cqh #fff, 0 0 5cqh var(--rc), 0 0 10cqh var(--rc); animation: slTease .2s ease-in-out infinite alternate; }
+@keyframes slTease { to { transform: scale(1.04); opacity: .82; } }
 #slTable .slGFront { transform: rotateY(180deg); display: flex; flex-direction: column; padding: 1cqh; gap: .6cqh; background: linear-gradient(170deg, #fffdf6, #efe6d2);
   box-shadow: inset 0 0 0 .5cqh var(--rc), 0 0 3cqh color-mix(in srgb, var(--rc) 70%, transparent); }
 #slTable .slG.r2 .slGFront { box-shadow: inset 0 0 0 .5cqh var(--rc), 0 0 5cqh #ffd84a, 0 0 10cqh rgba(255,111,181,.5); }
-#slTable .slG.r2 .slGFront::after { content: ''; position: absolute; inset: 0; pointer-events: none; opacity: .3;       /* the holo foil (no blend mode: that made a layer of its own to mix every frame) */
-  background: linear-gradient(115deg, transparent 20%, rgba(255,80,160,.7) 35%, rgba(255,216,74,.7) 45%, rgba(111,232,255,.7) 55%, rgba(185,140,255,.7) 65%, transparent 80%); background-size: 250% 100%; animation: slHolo 2.4s linear infinite; }
-@keyframes slHolo { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+#slTable .slG.r2 .slGFront::after { content: ''; position: absolute; inset: 0 -75%; pointer-events: none; opacity: .3; will-change: transform;       /* the holo foil (composited transform sweep, no background-position repaint) */
+  background: linear-gradient(115deg, transparent 20%, rgba(255,80,160,.7) 35%, rgba(255,216,74,.7) 45%, rgba(111,232,255,.7) 55%, rgba(185,140,255,.7) 65%, transparent 80%); animation: slHolo 2.4s linear infinite; }
+@keyframes slHolo { from { transform: translateX(35%); } to { transform: translateX(-35%); } }
 #slTable .slGFront .slPic { flex: 1; border-radius: 1cqh; background: #14121c center/cover; }
 #slTable .slGFront .slPic.none { background: radial-gradient(circle at 40% 35%, color-mix(in srgb, var(--rc) 60%, #fff), #1a1230); }
 #slTable .slStars { display: flex; justify-content: center; gap: .3cqh; font-size: calc(var(--w) * .1); line-height: 1; color: var(--rc); text-shadow: 0 0 1cqh var(--rc), 0 .2cqh 0 rgba(0,0,0,.35); }
@@ -2629,8 +2747,10 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #rlTable .w1, #pkTable .w1 { fill: var(--bjAccent); }
 #rlTable .w2, #pkTable .w2 { fill: color-mix(in srgb, var(--bjHi) 85%, #fff); }
 #rlTable .lo, #pkTable .lo { opacity: .72; }
-#rlTable .rlWheel { position: absolute; left: 2.5cqw; top: 10cqh; width: 40cqw; aspect-ratio: 1; filter: drop-shadow(0 2cqh 3cqh rgba(0,0,0,.55)); pointer-events: none; }
+#rlTable .rlWheel { position: absolute; left: 2.5cqw; top: 10cqh; width: 40cqw; aspect-ratio: 1; pointer-events: none; border-radius: 50%; box-shadow: 0 2cqh 3cqh rgba(0,0,0,.55); }
 #rlTable .rlWheelSvg { width: 100%; height: 100%; overflow: visible; }
+#rlTable .rlWheelSvg .rotor { transform-origin: 100px 100px; will-change: transform; }
+#rlTable .rlWheelSvg .ball { fill: #fbfaf5; will-change: transform; }
 #rlTable .rlWheelSvg .rim { fill: color-mix(in srgb, var(--bjDark) 45%, #4a2f1c); stroke: color-mix(in srgb, var(--bjAccent) 70%, #fff); stroke-width: .5; }
 #rlTable .rlWheelSvg .track { fill: color-mix(in srgb, var(--bjDark) 55%, #2a1c12); }
 #rlTable .rlWheelSvg .trackIn { fill: color-mix(in srgb, var(--bjDark) 70%, #140d08); stroke: rgba(230,210,160,.35); stroke-width: .5; }
@@ -2644,14 +2764,14 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #rlTable .rlWheelSvg .coneIn { fill: color-mix(in srgb, var(--bjAccent) 16%, #3a2717); }
 #rlTable .rlWheelSvg .turret { fill: #d8c27f; opacity: .9; }
 #rlTable .rlWheelSvg .hub { fill: #ecd99c; stroke: color-mix(in srgb, var(--bjAccent) 60%, #fff); stroke-width: .8; }
-#rlTable .rlWheelSvg .ball { fill: #fbfaf5; filter: drop-shadow(0 0 1.2px rgba(0,0,0,.8)); }
-#rlTable .rlSign { left: 45cqw; top: 4.5cqh; width: auto; }
-#rlTable .rlStatus { left: 82cqw; top: 6.5cqh; }
+#rlTable .rlWheelSvg .ball { fill: #fbfaf5; }
+#rlTable .rlSign { left: 45cqw; top: 4.5cqh; width: auto; z-index: 4; }
+#rlTable .rlStatus { left: 82cqw; top: 6.5cqh; z-index: 4; }
 #rlTable .rlBig { display: inline-grid; place-items: center; min-width: 4.6cqw; height: 4.6cqw; border-radius: 50%; font: 800 2.3cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; box-shadow: 0 0 2.4cqw rgba(0,0,0,.5), inset 0 0 0 .2cqw rgba(255,255,255,.5); }
 #rlTable .rlBig.red, #rlTable .rlHist .red { background: #a3202f; }
 #rlTable .rlBig.black, #rlTable .rlHist .black { background: #15151c; }
 #rlTable .rlBig.green, #rlTable .rlHist .green { background: color-mix(in srgb, var(--bjAccent) 75%, #000); }
-#rlTable .rlHist { position: absolute; left: 45cqw; top: 15.5cqh; width: 52cqw; height: 6.4cqh; display: flex; align-items: center; gap: .5cqw; }
+#rlTable .rlHist { position: absolute; left: 45cqw; top: 15.5cqh; width: 52cqw; height: 6.4cqh; z-index: 4; display: flex; align-items: center; gap: .5cqw; }
 #rlTable .rlHist .h { display: grid; place-items: center; width: 2.3cqw; height: 2.3cqw; border-radius: 50%; font: 700 1cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; box-shadow: inset 0 0 0 .1cqw rgba(255,255,255,.3); opacity: .8; }
 #rlTable .rlHist .h.last { width: 3.1cqw; height: 3.1cqw; font-size: 1.35cqw; opacity: 1; box-shadow: inset 0 0 0 .15cqw rgba(255,255,255,.7), 0 0 1.4cqw color-mix(in srgb, var(--bjAccent) 50%, transparent); }
 #rlTable .rlHist.empty::before { content: 'Last numbers show here'; font-size: 1cqw; color: rgba(255,255,255,.4); letter-spacing: .06em; }
@@ -2670,7 +2790,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #rlTable .rlCell.o-black .dia { background: #0d0d12; }
 #rlTable .rlCell.hl { box-shadow: inset 0 0 0 100cqw rgba(255,255,255,.16); }
 #rlTable .rlCell.win { z-index: 1; animation: rlLit 1s ease-in-out infinite alternate; box-shadow: inset 0 0 0 .3cqw #fff, 0 0 2.4cqw var(--bjAccent); }
-@keyframes rlLit { from { filter: none; } to { filter: brightness(1.45); } }
+@keyframes rlLit { from { opacity: 1; } to { opacity: .72; } }
 #rlTable .rlChips { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
 #rlTable .rlChip, #rlTable .rlGhost { position: absolute; width: 2.5cqw; height: 2.5cqw; transform: translate(-50%, -50%); display: grid; place-items: center; }
 #rlTable .rlChip { box-shadow: 0 0 0 .22cqw var(--c), 0 .4cqh 1cqh rgba(0,0,0,.6); transition: opacity .6s .5s; }
@@ -2682,7 +2802,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #rlTable .rlGhost.on { display: grid; }
 #rlTable .chip.c5 { --chip: #ece8de; --edge: color-mix(in srgb, var(--bjAccent) 70%, #222); }
 #rlTable .bjBar .chip.sel { transform: translateY(-4px); box-shadow: 0 0 0 3px #fff, 0 0 16px var(--bjAccent); }
-#rlTable .rlPlayers { position: absolute; left: 45cqw; top: 70cqh; width: 52cqw; display: flex; flex-wrap: wrap; gap: .7cqw; }
+#rlTable .rlPlayers { position: absolute; left: 45cqw; top: 70cqh; width: 52cqw; z-index: 4; display: flex; flex-wrap: wrap; gap: .7cqw; }
 #rlTable .rlTag { --c: rgba(255,255,255,.4); }
 #rlTable .rlTag.me { background: color-mix(in srgb, var(--c) 26%, rgba(8,10,16,.7)); }
 #rlTable .rlTag.out, #rlTable .rlTag.gone { opacity: .55; }
@@ -2697,14 +2817,14 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
   font: 600 .9cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .45em; color: color-mix(in srgb, var(--bjHi) 55%, #fff); white-space: nowrap; }
 #pkTable .pkBrand .bjMark { width: 7cqw; }
 #pkTable .pkSign { left: 6cqw; top: 44cqh; width: 13cqw; }
-#pkTable .pkMiddle { position: absolute; left: 50%; top: 33cqh; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 1.4cqh; }
+#pkTable .pkMiddle { position: absolute; left: 50%; top: 33cqh; z-index: 3; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 1.4cqh; }
 #pkTable .pkStatus { position: static; transform: none; font-size: 1.4cqw; min-height: 2.6cqw; }
 #pkTable .pkBoard { display: flex; gap: .7cqw; }
 #pkTable .pkBoard .bjCard + .bjCard { margin-left: 0; }
 #pkTable .pkSlot { width: 5.2cqw; height: 7.4cqw; border-radius: .55cqw; box-sizing: border-box; border: .14cqw dashed rgba(255,255,255,.14); }
 #pkTable .pkPot { display: flex; flex-direction: column; align-items: center; gap: .6cqh; min-height: 2.4cqw; font: 700 1.3cqw/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui; font-variant-numeric: tabular-nums; text-shadow: 0 1px 8px rgba(0,0,0,.5); }
 #pkTable .pkPotWin { padding: .3cqw 1cqw; border-radius: 999px; font-size: 1cqw; white-space: nowrap; background: color-mix(in srgb, var(--bjAccent) 70%, #000); box-shadow: 0 0 2cqw color-mix(in srgb, var(--bjAccent) 45%, transparent); }
-#pkTable .pkSeat { position: absolute; width: 17cqw; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; gap: .7cqh; --c: rgba(255,255,255,.4); }
+#pkTable .pkSeat { position: absolute; z-index: 2; width: 17cqw; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; gap: .7cqh; --c: rgba(255,255,255,.4); }
 #pkTable .pkSeat.top { transform: translate(-50%, 0); flex-direction: column-reverse; }
 #pkTable .pkCards { display: flex; gap: .35cqw; min-height: 5.7cqw; align-items: flex-end; }
 #pkTable .pkSeat .bjCard { width: 4cqw; height: 5.7cqw; }
@@ -2730,12 +2850,12 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 :is(#bjTable, #rlTable, #pkTable) .bjWon { font-weight: 800; color: color-mix(in srgb, var(--bjAccent) 45%, #fff); }
 #pkTable .pkAct.fold span { opacity: .6; }
 #pkTable .bjTag .bot { font: 600 .72cqw/1 "Segoe UI Variable Text", "Segoe UI", system-ui; font-style: normal; padding: .15cqw .4cqw; border-radius: .4cqw; background: rgba(255,255,255,.12); color: rgba(255,255,255,.7); }
-#pkTable .pkBet { position: absolute; transform: translate(-50%, -50%); display: none; --c: rgba(255,255,255,.4); }
+#pkTable .pkBet { position: absolute; z-index: 1; transform: translate(-50%, -50%); display: none; --c: rgba(255,255,255,.4); }
 #pkTable .pkBet.on { display: block; }
 #pkTable .pkChips { position: relative; width: 2.6cqw; height: 2.6cqw; }
-#pkTable .pkChips i { position: absolute; left: 0; bottom: calc(var(--k) * .3cqw); width: 2.6cqw; height: 2.6cqw; }
-#pkTable .pkChips b { position: absolute; left: 3.1cqw; top: 50%; transform: translateY(-50%); font: 700 1cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; white-space: nowrap; text-shadow: 0 1px 6px rgba(0,0,0,.6); }
-#pkTable .pkButton { position: absolute; width: 2.3cqw; height: 2.3cqw; border-radius: 50%; transform: translate(-50%, -50%); display: none; place-items: center; transition: left .5s, top .5s;
+#pkTable .pkChips i { position: absolute; left: 0; bottom: calc(var(--k) * .22cqw); width: 2.6cqw; height: 2.6cqw; }
+#pkTable .pkChips b { position: absolute; left: 3.1cqw; top: 50%; z-index: 2; transform: translateY(-50%); font: 700 1cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; white-space: nowrap; text-shadow: 0 1px 6px rgba(0,0,0,.6); }
+#pkTable .pkButton { position: absolute; z-index: 2; width: 2.3cqw; height: 2.3cqw; border-radius: 50%; transform: translate(-50%, -50%); display: none; place-items: center; transition: left .5s, top .5s;
   background: #f4f1ea; color: #1a1a22; font: 800 1.05cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; box-shadow: 0 .4cqh 1cqh rgba(0,0,0,.5), inset 0 0 0 .2cqw color-mix(in srgb, var(--bjAccent) 60%, #fff); }
 #pkTable .pkButton.on { display: grid; }
 #pkTable .pkRange { width: 140px; accent-color: var(--bjAccent); }
@@ -2933,6 +3053,7 @@ body.windowed:not(.idle) #winBar { opacity: 1; transform: none; pointer-events: 
 #winBar .wbLive { flex: none; align-self: center; display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px 2px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
   color: #fff; background: #e5484d; box-shadow: 0 0 12px rgba(229,72,77,.5); }
 #winBar .wbLive::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: #fff; animation: wbLive 1.6s ease-in-out infinite; }
+body.windowed.idle #winBar .wbLive::before { animation-play-state: paused; }
 @keyframes wbLive { 50% { opacity: .35; } }
 #winBar [hidden] { display: none !important; }       /* (its parts set their own display, which would otherwise show them hidden: the Live tag did, always) */
 #winBar .wbBtns { display: flex; align-items: stretch; -webkit-app-region: no-drag; }
@@ -2977,52 +3098,61 @@ body.windowed:not(.idle) #winBar { opacity: 1; transform: none; pointer-events: 
 #winBar[data-ctx="settings"], #winBar[data-ctx="hub"] { background: rgba(11,13,19,.62); backdrop-filter: blur(30px) saturate(150%); box-shadow: 0 1px 0 var(--line); }
 #winBar[data-ctx="settings"] { --wbTone: #a9b4c8; }
 /* while it shows, what else sits at the top of the window moves down out of its way */
-body.windowed:not(.idle) #surfBar { top: 50px; }       /* (under the tallest of its looks, 44px) */
-body.windowed #callBar { top: 50px; }
-body.windowed #toast { top: max(4vh, 50px); }
-body.windowed #clockFace { top: max(7vh, 56px); }
+body.windowed:not(.idle):not(.surf-full) #surfBar { top: 50px; }       /* (under the tallest of its looks, 44px) */
+body.windowed:not(.surf-full) #callBar { top: 50px; }
+body.windowed:not(.surf-full) #toast { top: max(4vh, 50px); }
+body.windowed:not(.surf-full) #clockFace:not(.p-bottom):not(.p-br) { top: max(7vh, 56px); }
 /* Surf in a window: the window is a browser's. Surf's own bar, in whichever Surf bar style is picked, is pinned across the top as two
    rows, the way browsers have them: the tabs in the title bar, between Drift's logo on the left and the window's buttons on the right
    (#winBar still draws those over its two ends), the tab in front flaring down into the toolbar under it (back, forward, reload, home,
    the address bar and its tools). The title row's empty stretch drags the window, and a double click there maximises it. The page
    starts under both rows (--wbChrome, main.js WIN_SURF_ROW, app.js WB_ROW). All of it is CSS on Surf's own elements, so every shortcut,
    click and tab action works as it does in full screen. */
-body.windowed.surfing { --wbRow: 40px; --wbChrome: 80px; --wbLeft: 64px; --wbRight: 252px; }
-body.windowed.surfing #surfBar, body.windowed.surfing:has(#callBar.on) #surfBar { top: 0; left: 0; width: 100%; transform: none; opacity: 1; pointer-events: auto;
-  border-radius: 0; --sbR: 0px; box-shadow: 0 1px 0 rgba(255,255,255,.07), 0 10px 30px -14px rgba(0,0,0,.7); transition: none; }
-body.windowed.surfing #surfBar.t-aurora { border-width: 0 0 1px; }
+body.windowed.surfing:not(.surf-full) { --wbRow: 40px; --wbChrome: 80px; --wbLeft: 64px; --wbRight: 252px; }
+body.windowed.surfing.surf-bm:not(.surf-full) { --wbChrome: 110px; }
+body.surf-pinned.surfing { --wbRow: 40px; --wbChrome: 80px; }
+body.surf-pinned.surfing.surf-bm { --wbChrome: 110px; }
+body.windowed.idle #winBar { backdrop-filter: none !important; }
+body.windowed.surfing.surf-full #winBar { display: none; }
+body.windowed.surfing:not(.surf-full) #surfBar, body.windowed.surfing:not(.surf-full):has(#callBar.on) #surfBar,
+body.surf-pinned.surfing #surfBar, body.surf-pinned.surfing:has(#callBar.on) #surfBar { top: 0; left: 0; width: 100%; transform: none; opacity: 1; pointer-events: auto;
+  border-radius: 0; --sbR: 0px; backdrop-filter: none; box-shadow: 0 1px 0 rgba(255,255,255,.07), 0 10px 30px -14px rgba(0,0,0,.7); transition: none; }
+body.windowed.surfing:not(.surf-full) #surfBar.t-aurora, body.surf-pinned.surfing #surfBar.t-aurora { border-width: 0 0 1px; }
 /* the title row: the tabs, sitting on its foot */
-body.windowed.surfing #surfBar .sbTop { height: var(--wbRow); padding: 0 var(--wbRight) 0 var(--wbLeft); -webkit-app-region: drag; }
-body.windowed.surfing #surfBar .sbTop button { -webkit-app-region: no-drag; }
-body.windowed.surfing #sbTabs { height: 34px; }
+body.windowed.surfing:not(.surf-full) #surfBar .sbTop { height: var(--wbRow); padding: 0 var(--wbRight) 0 var(--wbLeft); -webkit-app-region: drag; }
+body.surf-pinned.surfing #surfBar .sbTop { height: var(--wbRow); padding: 0 10px; }
+body.windowed.surfing:not(.surf-full) #surfBar .sbTop button { -webkit-app-region: no-drag; }
+body.windowed.surfing:not(.surf-full) #sbTabs, body.surf-pinned.surfing #sbTabs { height: 34px; }
 /* the toolbar: the full width of the window, the address bar taking what's left */
-body.windowed.surfing #surfBar .sbNav { height: var(--wbRow); padding: 0 8px; }
-body.windowed.surfing #surfBar .sbBtn { width: 30px; height: 30px; }
-body.windowed.surfing #surfBar .sbBtn svg { width: 16px; height: 16px; }
-body.windowed.surfing #surfBar .sbOmni { height: 30px; margin: 0 6px; border-radius: 15px; }
-body.windowed.surfing #surfBar .sbUrlView, body.windowed.surfing #sbUrl { font-size: 13px; }
+body.windowed.surfing:not(.surf-full) #surfBar .sbNav, body.surf-pinned.surfing #surfBar .sbNav { height: var(--wbRow); padding: 0 8px; }
+body.windowed.surfing:not(.surf-full) #surfBar .sbBtn, body.surf-pinned.surfing #surfBar .sbBtn { width: 30px; height: 30px; }
+body.windowed.surfing:not(.surf-full) #surfBar .sbBtn svg, body.surf-pinned.surfing #surfBar .sbBtn svg { width: 16px; height: 16px; }
+body.windowed.surfing:not(.surf-full) #surfBar .sbOmni, body.surf-pinned.surfing #surfBar .sbOmni { height: 30px; margin: 0 6px; border-radius: 15px; }
+body.windowed.surfing:not(.surf-full) #surfBar .sbUrlView, body.windowed.surfing:not(.surf-full) #sbUrl, body.surf-pinned.surfing #surfBar .sbUrlView, body.surf-pinned.surfing #sbUrl { font-size: 13px; }
 /* always in sight, so a loading tab's spinner and the loading line run whenever they're wanted (in full screen, only while the bar shows) */
-body.windowed.surfing #surfBar .sbFav.spin::after { animation: sbSpin .8s linear infinite; }
-body.windowed.surfing #surfBar.loading .sbProg::after { animation: sbProg 1.1s cubic-bezier(.45, 0, .55, 1) infinite; }
+body.windowed.surfing:not(.surf-full) #surfBar .sbFav.spin::after, body.surf-pinned.surfing #surfBar .sbFav.spin::after { animation: sbSpin .8s linear infinite; }
+body.windowed.surfing:not(.surf-full) #surfBar.loading .sbProg::after, body.surf-pinned.surfing #surfBar.loading .sbProg::after { animation: sbProg 1.1s cubic-bezier(.45, 0, .55, 1) infinite; }
 /* Drift's own title bar over its two ends: just the logo and the window's buttons, on nothing of its own */
-body.windowed.surfing #winBar, body.windowed.surfing.idle #winBar { height: var(--wbRow); opacity: 1; transform: none; background: none; box-shadow: none; backdrop-filter: none;
+body.windowed.surfing:not(.surf-full) #winBar, body.windowed.surfing.idle:not(.surf-full) #winBar { height: var(--wbRow); opacity: 1; transform: none; background: none; box-shadow: none; backdrop-filter: none;
   pointer-events: none; -webkit-app-region: initial; transition: none; }       /* (no region of its own: a no-drag one, over the whole row, would cancel the toolbar's drag) */
-body.windowed.surfing #winBar .wbId { pointer-events: auto; -webkit-app-region: drag; text-shadow: none; }
-body.windowed.surfing #winBar .wbBtns { pointer-events: auto; }
-body.windowed.surfing #winBar .wbName, body.windowed.surfing #winBar .wbKind, body.windowed.surfing #winBar .wbNow, body.windowed.surfing #winBar .wbCtl, body.windowed.surfing #winBar .wbCtlSep { display: none; }
-body.windowed.surfing #winBar .wbBtn svg { filter: none; }
+body.windowed.surfing:not(.surf-full) #winBar .wbId { pointer-events: auto; -webkit-app-region: drag; text-shadow: none; }
+body.windowed.surfing:not(.surf-full) #winBar .wbBtns { pointer-events: auto; }
+body.windowed.surfing:not(.surf-full) #winBar .wbName, body.windowed.surfing:not(.surf-full) #winBar .wbKind, body.windowed.surfing:not(.surf-full) #winBar .wbNow, body.windowed.surfing:not(.surf-full) #winBar .wbCtl, body.windowed.surfing:not(.surf-full) #winBar .wbCtlSep { display: none; }
+body.windowed.surfing:not(.surf-full) #winBar .wbBtn svg { filter: none; }
 /* the light Surf bar style (Daylight): the logo's row and the buttons in its dark ink */
-body.windowed.surfing:has(#surfBar.t-day) #winBar { color: #1f1f1f; }
-body.windowed.surfing:has(#surfBar.t-day) #winBar .wbBtn:not(.wbClose):hover { background: rgba(0,0,0,.07); }
-body.windowed.surfing:has(#surfBar.t-day) #winBar .wbSep { background: rgba(0,0,0,.12); }
+body.windowed.surfing:not(.surf-full):has(#surfBar.t-day) #winBar { color: #1f1f1f; }
+body.windowed.surfing:not(.surf-full):has(#surfBar.t-day) #winBar .wbBtn:not(.wbClose):hover { background: rgba(0,0,0,.07); }
+body.windowed.surfing:not(.surf-full):has(#surfBar.t-day) #winBar .wbSep { background: rgba(0,0,0,.12); }
 /* for a frame after a resize, no drag areas at all, so they're worked out afresh when they come back (app.js wbRegionsFresh) */
 body.wbRegionsOff #winBar, body.wbRegionsOff #winBar *, body.wbRegionsOff #surfBar .sbTop { -webkit-app-region: no-drag !important; }
 /* the page starts under both rows; the bar is always there, so there's no edge to bring it */
-body.windowed.surfing webview.web, body.windowed.surfing video#webStream, body.windowed.surfing video#webMirror, body.windowed.surfing canvas#webGpu { top: var(--wbChrome); height: calc(100% - var(--wbChrome)); }
-body.windowed.surfing #surfEdge { display: none; }
-body.windowed.surfing #callBar { top: calc(var(--wbChrome) + 12px); }
+body.windowed.surfing:not(.surf-full) webview.web, body.windowed.surfing:not(.surf-full) video#webStream, body.windowed.surfing:not(.surf-full) video#webMirror, body.windowed.surfing:not(.surf-full) canvas#webGpu,
+body.surf-pinned.surfing webview.web, body.surf-pinned.surfing video#webStream, body.surf-pinned.surfing video#webMirror, body.surf-pinned.surfing canvas#webGpu { top: var(--wbChrome); height: calc(100% - var(--wbChrome)); }
+body.windowed.surfing:not(.surf-full) #surfEdge, body.surf-pinned.surfing #surfEdge { display: none; }
+body.windowed.surfing:not(.surf-full) #callBar, body.surf-pinned.surfing #callBar { top: calc(var(--wbChrome) + 12px); }
+body.windowed.surfing:not(.surf-full) #clockFace:not(.p-bottom):not(.p-br), body.surf-pinned.surfing #clockFace:not(.p-bottom):not(.p-br) { top: max(7vh, calc(var(--wbChrome) + 12px)); }
 /* full screen's monitor controls: one window has none of them (Settings shows "Show Drift" alone in their place) */
-body.windowed #monitors, body.windowed .monNote, body.windowed #modeRow, body.windowed #modeHint, body.windowed #sbMirror { display: none !important; }
+body.windowed #monitors, body.windowed .monNote, body.windowed #modeRow, body.windowed #modeHint, body.windowed #sbMirror, body.windowed #sbPin { display: none !important; }
 /* right-click menus in Drift's own windows (menu.js): the panel's glass, small, as the OS's own menus sit. Under your own drawn pointer (#selfPtrBox) */
 #driftMenuCover { position: fixed; inset: 0; z-index: 9999; }
 #driftMenu { position: fixed; left: 0; top: 0; z-index: 9999; min-width: 200px; max-width: min(360px, 90vw); overflow: auto; box-sizing: border-box; padding: 5px;
@@ -3051,3 +3181,107 @@ body.windowed #monitors, body.windowed .monNote, body.windowed #modeRow, body.wi
 #sbFind { --pop-y: -4px; transform-origin: top right; }
 #confirm.on { animation: fadeIn var(--t-pop) ease-out; }
 #confirm .box { --pop-y: 8px; }
+
+/* ---------- System-wide interface styles (Settings → Display → Appearance, state.surfTheme; body.theme-*) ----------
+   Glass (body.theme-glass) is the default above. Each style unifies the panel, menus, mixer, title bar, overlays,
+   Wallpaper Maker studio, game bars, and Surf's bar under one cohesive look. */
+
+/* Tinted: frosted glass coloured by the active palette's accent */
+body.theme-tint #panel { background: color-mix(in srgb, var(--accent) 16%, rgba(11,13,19,.82)); border-color: color-mix(in srgb, var(--accent) 30%, rgba(255,255,255,.1)); }
+body.theme-tint #mixer, body.theme-tint #driftMenu, body.theme-tint #confirm .box, body.theme-tint #chPick {
+  background: color-mix(in srgb, var(--accent) 15%, rgba(12,14,20,.9)); border-color: color-mix(in srgb, var(--accent) 32%, rgba(255,255,255,.1)); }
+body.theme-tint #toast, body.theme-tint #edgeHint, body.theme-tint #algo, body.theme-tint #bcBar, body.theme-tint #sbFind, body.theme-tint #sbStatus, body.theme-tint #ssLine {
+  background: color-mix(in srgb, var(--accent) 16%, rgba(12,14,20,.82)); border-color: color-mix(in srgb, var(--accent) 32%, rgba(255,255,255,.1)); }
+body.theme-tint #callBar { background: color-mix(in srgb, var(--accent) 16%, rgba(12,14,20,.84)); border-color: color-mix(in srgb, var(--accent) 30%, rgba(255,255,255,.1)); }
+body.theme-tint #winBar[data-ctx="surf"], body.theme-tint #winBar[data-ctx="settings"], body.theme-tint #winBar[data-ctx="hub"] {
+  background: color-mix(in srgb, var(--accent) 15%, rgba(12,14,20,.88)); box-shadow: 0 1px 0 color-mix(in srgb, var(--accent) 28%, rgba(255,255,255,.08)); }
+body.theme-tint #wpStudio .wpDrawer, body.theme-tint #wpStudio .wpPill, body.theme-tint #wpStudio .wpEmpty, body.theme-tint #wpStudio .wpDropBox {
+  background: color-mix(in srgb, var(--accent) 15%, rgba(12,14,22,.88)); border-color: color-mix(in srgb, var(--accent) 34%, rgba(255,255,255,.12)); }
+body.theme-tint :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) :is(.bjBar, .bjBoard) {
+  background: color-mix(in srgb, var(--accent) 14%, rgba(8,10,16,.88)); }
+
+/* Graphite: solid flat desktop dark chrome — no backdrop blur, crisp edges */
+body.theme-graphite #panel { background: #202124; backdrop-filter: none !important; border-color: #3c4043; border-radius: 12px; }
+body.theme-graphite #mixer, body.theme-graphite #driftMenu, body.theme-graphite #confirm .box, body.theme-graphite #chPick {
+  background: #202124; backdrop-filter: none !important; border-color: #3c4043; border-radius: 10px; }
+body.theme-graphite #panel .optCard, body.theme-graphite #panel .mixRow.master { background: #292a2d; border-color: #3c4043; }
+body.theme-graphite #panel .seg, body.theme-graphite #panel .tabs .tabGroup { background: #17181b; }
+body.theme-graphite #toast, body.theme-graphite #edgeHint, body.theme-graphite #algo, body.theme-graphite #bcBar, body.theme-graphite #sbFind, body.theme-graphite #sbStatus, body.theme-graphite #ssLine, body.theme-graphite #callBar {
+  background: #202124; backdrop-filter: none !important; border-color: #3c4043; }
+body.theme-graphite #winBar[data-ctx="surf"], body.theme-graphite #winBar[data-ctx="settings"], body.theme-graphite #winBar[data-ctx="hub"] {
+  background: #202124; backdrop-filter: none !important; box-shadow: 0 1px 0 #3c4043; }
+body.theme-graphite #wpStudio .wpDrawer, body.theme-graphite #wpStudio .wpPill, body.theme-graphite #wpStudio .wpEmpty, body.theme-graphite #wpStudio .wpDropBox {
+  background: #202124; backdrop-filter: none !important; border-color: #3c4043; }
+body.theme-graphite :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) :is(.bjBar, .bjBoard) {
+  background: #202124; box-shadow: 0 10px 34px rgba(0,0,0,.55), inset 0 0 0 1px #3c4043; }
+
+/* Daylight: crisp light chrome with dark ink across Drift's UI surfaces */
+body.theme-day :is(#panel, #mixer, #driftMenu, #confirm .box, #toast, #edgeHint, #bcBar, #sbFind, #sbStatus, #ssLine, #callBar, #chPick, #heldCard, #wpStudio .wpDrawer, #wpStudio .wpPill, #wpStudio .wpEmpty, #wpStudio .wpDropBox) {
+  --ink: #1a1d24; --dim: #555b66; --line: rgba(0,0,0,.1); color: #1a1d24; }
+body.theme-day #panel { background: rgba(240,242,247,.93); border-color: rgba(0,0,0,.12); box-shadow: 0 24px 70px rgba(0,0,0,.28), 0 0 0 1px rgba(255,255,255,.55) inset; }
+body.theme-day #mixer, body.theme-day #driftMenu, body.theme-day #confirm .box, body.theme-day #chPick {
+  background: rgba(246,247,250,.96); border-color: rgba(0,0,0,.12); box-shadow: 0 18px 50px rgba(0,0,0,.24); }
+body.theme-day #toast, body.theme-day #edgeHint, body.theme-day #bcBar, body.theme-day #sbFind, body.theme-day #sbStatus, body.theme-day #ssLine, body.theme-day #callBar {
+  background: rgba(242,244,248,.94); border-color: rgba(0,0,0,.12); box-shadow: 0 10px 30px rgba(0,0,0,.18); }
+body.theme-day #wpStudio .wpDrawer, body.theme-day #wpStudio .wpPill, body.theme-day #wpStudio .wpEmpty, body.theme-day #wpStudio .wpDropBox {
+  background: rgba(242,244,248,.93); border-color: rgba(0,0,0,.12); box-shadow: 0 20px 60px rgba(0,0,0,.25); }
+body.theme-day #wpStudio .wpImgCard, body.theme-day #wpStudio .wpFoot { background: rgba(0,0,0,.025); }
+body.theme-day #wpStudio .wpPre, body.theme-day #wpStudio .wpPills button, body.theme-day #wpStudio .wpQuickActs button, body.theme-day #wpStudio .wpLayerRow { background: rgba(0,0,0,.045); border-color: rgba(0,0,0,.1); color: #4a505c; }
+body.theme-day #wpStudio .wpPre:hover, body.theme-day #wpStudio .wpPills button:hover, body.theme-day #wpStudio .wpQuickActs button:hover, body.theme-day #wpStudio .wpLayerRow:hover { background: rgba(0,0,0,.08); color: #1a1d24; border-color: rgba(0,0,0,.2); }
+body.theme-day #wpStudio .wpPre.active, body.theme-day #wpStudio .wpPills button.active, body.theme-day #wpStudio .wpQuickActs button.active, body.theme-day #wpStudio .wpLayerRow.sel { color: #111318; background: color-mix(in srgb, var(--accent) 22%, #fff); }
+body.theme-day #wpStudio .wpQuickBar { background: rgba(244,246,250,.95); border-color: rgba(0,0,0,.14); color: #1a1d24; }
+body.theme-day #wpStudio .wpQuickBar button { color: #1a1d24; }
+body.theme-day #wpStudio .wpQuickBar button:hover:not(:disabled) { background: rgba(0,0,0,.08); }
+body.theme-day #wpStudio .wpClose:hover { background: rgba(0,0,0,.08); color: #1a1d24; }
+body.theme-day #wpStudio .wpEmptyHint { color: rgba(0,0,0,.5); }
+body.theme-day #wpStudio .wpEmptyHint kbd { background: rgba(0,0,0,.06); border-color: rgba(0,0,0,.14); color: #1a1d24; }
+body.theme-day :is(#panel, #mixer, #wpStudio) .optCard, body.theme-day #mixer .mixRow.master { background: rgba(255,255,255,.78); border-color: rgba(0,0,0,.08); }
+body.theme-day :is(#panel, #wpStudio) .seg { background: rgba(0,0,0,.06); }
+body.theme-day :is(#panel, #wpStudio) .seg button.active { background: #fff; color: #1a1d24; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+body.theme-day #panel .tabs .tabGroup { background: rgba(0,0,0,.055); box-shadow: inset 0 0 0 1px rgba(0,0,0,.08); }
+body.theme-day #panel .tabs button.active { background: rgba(255,255,255,.88); color: #1a1d24; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+body.theme-day :is(#panel, #confirm, #wpStudio) .btn { background: rgba(0,0,0,.075); color: #1a1d24; }
+body.theme-day :is(#panel, #confirm, #wpStudio) .btn:hover { background: rgba(0,0,0,.13); }
+body.theme-day :is(#panel, #confirm, #wpStudio) .btn.primary { background: var(--accent); color: #fff; }
+body.theme-day :is(#panel, #confirm, #wpStudio) .btn.ghost { background: transparent; border-color: rgba(0,0,0,.16); color: #464c58; }
+body.theme-day :is(#panel, #confirm, #wpStudio) .btn.ghost:hover { color: #1a1d24; border-color: rgba(0,0,0,.32); }
+body.theme-day :is(#panel, #wpStudio) select {
+  background: rgba(255,255,255,.88) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%231a1d24' stroke-opacity='.65' stroke-width='1.4'/%3E%3C/svg%3E") no-repeat right 12px center;
+  color: #1a1d24; border-color: rgba(0,0,0,.14); }
+body.theme-day :is(#panel, #wpStudio) select option { background: #fff; color: #1a1d24; }
+body.theme-day :is(#panel, #mixer, #wpStudio) input[type=range]::-webkit-slider-runnable-track { background: linear-gradient(to right, var(--accent) var(--fill, 50%), rgba(0,0,0,.14) var(--fill, 50%)); }
+body.theme-day :is(#panel, #mixer, #wpStudio) input[type=range]::-webkit-slider-thumb { background: #fff; box-shadow: 0 1px 5px rgba(0,0,0,.3), 0 0 0 1px rgba(0,0,0,.12); }
+body.theme-day :is(#panel, #wpStudio) .chk i { background: rgba(0,0,0,.18); }
+body.theme-day #panel :is(input[type="text"], input[type="search"], input[type="number"], textarea) { background: rgba(255,255,255,.86); color: #1a1d24; border-color: rgba(0,0,0,.14); }
+body.theme-day #panel .icon:hover, body.theme-day #panel .setNav button:hover, body.theme-day #panel .setNav button.on { background: rgba(0,0,0,.07); }
+body.theme-day #panel .mon, body.theme-day #panel .preset { background: rgba(255,255,255,.72); border-color: rgba(0,0,0,.1); }
+body.theme-day #panel .mon:hover, body.theme-day #panel .preset:hover { background: rgba(255,255,255,.95); }
+body.theme-day #panel .tile { color: #fff; }
+body.theme-day #panel #content::-webkit-scrollbar-thumb { background: rgba(0,0,0,.2); }
+body.theme-day #driftMenu .dmItem:not(.off):hover, body.theme-day #driftMenu .dmItem.on { background: color-mix(in srgb, var(--accent) 22%, rgba(0,0,0,.04)); color: #111318; }
+body.theme-day #driftMenu .dmItem.off { color: rgba(0,0,0,.32); }
+body.theme-day #driftMenu .dmItem.danger { color: #c5221f; }
+body.theme-day #winBar[data-ctx="surf"], body.theme-day #winBar[data-ctx="settings"], body.theme-day #winBar[data-ctx="hub"] {
+  background: rgba(235,238,244,.94); color: #1a1d24; --ink: #1a1d24; --dim: #555b66; box-shadow: 0 1px 0 rgba(0,0,0,.1); }
+body.theme-day #winBar[data-ctx="surf"] .wbBtn:not(.wbClose):hover, body.theme-day #winBar[data-ctx="settings"] .wbBtn:not(.wbClose):hover, body.theme-day #winBar[data-ctx="hub"] .wbBtn:not(.wbClose):hover { background: rgba(0,0,0,.07); }
+body.theme-day #winBar[data-ctx="surf"] .wbSep, body.theme-day #winBar[data-ctx="settings"] .wbSep, body.theme-day #winBar[data-ctx="hub"] .wbSep { background: rgba(0,0,0,.12); }
+
+/* Aurora: dark glass framed in a luminous accent-to-highlight gradient edge */
+body.theme-aurora #panel, body.theme-aurora #mixer, body.theme-aurora #driftMenu, body.theme-aurora #confirm .box, body.theme-aurora #wpStudio .wpDrawer, body.theme-aurora #wpStudio .wpPill, body.theme-aurora #wpStudio .wpEmpty {
+  border: 1px solid transparent;
+  background: linear-gradient(rgba(13,14,20,.9), rgba(13,14,20,.9)) padding-box, linear-gradient(100deg, var(--accent), var(--hi) 55%, #4fb3ff) border-box;
+  box-shadow: 0 0 34px -8px color-mix(in srgb, var(--accent) 44%, transparent), 0 22px 64px rgba(0,0,0,.6); }
+body.theme-aurora #toast, body.theme-aurora #callBar, body.theme-aurora #bcBar, body.theme-aurora #sbFind {
+  border: 1px solid transparent;
+  background: linear-gradient(rgba(13,14,20,.9), rgba(13,14,20,.9)) padding-box, linear-gradient(100deg, color-mix(in srgb, var(--accent) 85%, transparent), color-mix(in srgb, var(--hi) 85%, transparent)) border-box; }
+body.theme-aurora :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable) .bjBar {
+  border: 1px solid transparent;
+  background: linear-gradient(rgba(10,12,18,.9), rgba(10,12,18,.9)) padding-box, linear-gradient(100deg, var(--accent), var(--hi) 60%, #4fb3ff) border-box; }
+
+/* Minimal: whisper-thin translucent chrome with softer lines and reduced visual weight */
+body.theme-min #panel { background: rgba(10,12,18,.52); border-color: rgba(255,255,255,.06); box-shadow: 0 12px 44px rgba(0,0,0,.35); }
+body.theme-min #panel .tabs .tabGroup { background: transparent; box-shadow: none; }
+body.theme-min #panel .optCard { background: rgba(255,255,255,.025); border-color: rgba(255,255,255,.06); }
+body.theme-min #mixer, body.theme-min #driftMenu, body.theme-min #confirm .box, body.theme-min #wpStudio .wpDrawer, body.theme-min #wpStudio .wpPill {
+  background: rgba(10,12,18,.72); border-color: rgba(255,255,255,.07); box-shadow: 0 12px 40px rgba(0,0,0,.38); }
+body.theme-min #toast, body.theme-min #edgeHint, body.theme-min #callBar, body.theme-min #bcBar { background: rgba(10,12,18,.56); border-color: rgba(255,255,255,.06); }

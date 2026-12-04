@@ -45,6 +45,8 @@ const FAKE = parseInt(process.env.DRIFT_FAKE_DISPLAYS || '0', 10); // dev: split
 const SHOT_DIR = process.env.DRIFT_SHOTS || '';                    // dev: write screenshots here
 const AUDIO_EXT = ['.mp3', '.flac', '.wav', '.ogg', '.oga', '.m4a', '.aac', '.opus', '.weba', '.webm'];
 const VIDEO_EXT = ['.mp4', '.m4v', '.webm', '.mkv', '.mov', '.ogv', '.avi'];
+const IMAGE_EXT = ['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.avif'];
+const IMAGE_MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.bmp': 'image/bmp', '.gif': 'image/gif', '.avif': 'image/avif' };
 const MIME = { '.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.oga': 'audio/ogg',
   '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.opus': 'audio/ogg', '.weba': 'audio/webm', '.webm': 'audio/webm' };
 
@@ -70,7 +72,7 @@ const DEFAULTS = {
   fps: 60,
   clock: false,
   // the clock's look (Settings → Show clock → Customise): hours 'auto' (Windows' own), '12' or '24'; the date under it; seconds;
-  // place: 'top', 'bottom', 'tl', 'tr' or 'br' (a corner: bottom left is the algorithm captions'); size 's', 'm' or 'l'
+  // place: 'top', 'bottom', 'tl', 'tr' or 'br' (a corner: bottom left is the algorithm captions'); size 'xs', 's', 'm' or 'l'
   clockOpts: { hours: 'auto', date: true, secs: false, place: 'top', size: 'm' },
   breathing: false,
   // the breathing guide (Settings → Breathing guide → Customise): rhythm, one of BREATH or 'custom' (custom: seconds in, hold,
@@ -88,6 +90,7 @@ const DEFAULTS = {
   surfGpu: false,          // Surf's pages are drawn offscreen and handed to the windows as textures on the graphics card (see web.js)
   surfTheme: 'glass',      // the look of Surf's bar (Settings → "Surf bar style"): 'glass', 'tint', 'graphite', 'day', 'aurora' or 'min' (style.css #surfBar.t-*)
   surfFit: 'own',          // while mirroring, the page's size: 'own' keeps the Surf monitor's, stretched partway to the others' shapes; or 'exact', 'widest', 'sharpest', 'd<n>' (pageSize)
+  surfPin: false,          // keep Surf's bar pinned across the top in full screen too, like a desktop browser (drift://settings)
   // the volume mixer (the toolbar's speaker): master scales all of Drift's own sound (ambient, media, Surf, voices); surf is the
   // browser's pages; the mutes are its icons. Its Ambient level (generated music and nature sounds) is music.volume, its Media
   // level (videos, and music from the Media tab) video.volume.
@@ -141,6 +144,37 @@ const DEFAULTS = {
   hubSurf: { hub: '', urls: [], active: 0, noDownloads: false, allowLan: [], told: false, showSpecs: false, showBrowsing: false },
   // subtitles: on = show them when a video has some; perFile remembers the track and timing chosen for each video
   subs: { on: true, lang: 'en', size: 1, color: '#ffffff', bg: 'outline', lift: 0, perFile: {} },
+  // Wallpaper Maker scene (renderer/wallpaper.js, SCENE_SRC.wallpaper): a user-chosen image with stackable real-time GPU effects
+  wallpaper: {
+    image: '',
+    imageRev: 0,
+    layers: [],            // multi-image layers: [{ id, file, name, x, y, scale, rot, opacity, flipX, flipY, fit, blend, radius, visible }]
+    fit: 'cover',          // cover | contain | stretch
+    zoom: 1,               // 0.5 .. 2.5
+    panX: 0,               // -0.5 .. 0.5
+    panY: 0,               // -0.5 .. 0.5
+    drift: 0.15,           // 0 .. 1 (Ken Burns slow drift + gentle mouse parallax)
+    rain: 0,               // 0 .. 1 (raindrops on glass)
+    particles: 'off',      // off | dust | snow | embers | stars
+    particleAmt: 0.5,      // 0 .. 1
+    ripple: 0,             // 0 .. 1 (water ripple / dream shimmer)
+    rays: 0,               // 0 .. 1 (volumetric sunbeams)
+    aurora: 0,             // 0 .. 1 (palette aurora veil)
+    bloom: 0,              // 0 .. 1 (dreamy highlight glow)
+    blur: 0,               // 0 .. 1 (frosted glass blur)
+    chroma: 0,             // 0 .. 1 (chromatic aberration / RGB split)
+    crt: 0,                // 0 .. 1 (CRT scanlines & curvature)
+    glitch: 0,             // 0 .. 1 (VHS / digital glitch)
+    pixel: 0,              // 0 .. 1 (pixelation / mosaic)
+    vignette: 0.2,         // 0 .. 1 (edge darkening)
+    grain: 0,              // 0 .. 1 (animated film grain)
+    tint: 0,               // 0 .. 1 (Drift palette color grading)
+    sat: 1,                // 0 .. 2
+    contrast: 1,           // 0.5 .. 1.8
+    exposure: 1,           // 0.3 .. 1.6
+    temp: 0,               // -1 .. 1 (cool .. warm)
+    hue: 0,                // -0.5 .. 0.5
+  },
   prevScene: 'aurora',
   frozen: false,           // scene animation paused
   settingsVersion: 7,
@@ -169,6 +203,8 @@ let clock = { base: 0, ref: Date.now() };   // visual time: t = base + (now-ref)
 let saveTimer = null, cycleTimer = null, sleepTimer = null, rebuildTimer = null;
 let blockerId = null;
 let quitting = false;
+// A BrowserWindow's webContents is destroyed (and emits 'destroyed') before the window itself reports isDestroyed().
+const winLive = (w) => !!w && !w.isDestroyed() && !!w.webContents && !w.webContents.isDestroyed();
 let updater = null, updTold = '';
 
 function loadSettings() {
@@ -184,6 +220,7 @@ function loadSettings() {
     state.sfx = cleanSfx({ ...DEFAULTS.sfx, ...(s.sfx && typeof s.sfx === 'object' ? s.sfx : {}) });
     state.clockOpts = cleanClock({ ...DEFAULTS.clockOpts, ...(s.clockOpts && typeof s.clockOpts === 'object' ? s.clockOpts : {}) });
     state.breathOpts = cleanBreath({ ...DEFAULTS.breathOpts, ...(s.breathOpts && typeof s.breathOpts === 'object' ? s.breathOpts : {}) });
+    state.wallpaper = cleanWallpaper({ ...DEFAULTS.wallpaper, ...(s.wallpaper && typeof s.wallpaper === 'object' ? s.wallpaper : {}) });
     state.breathAt = 0;       // (a new session from the first breath: applySideEffects)
     state.keys = cleanKeys(s.keys);
     state.gif = cleanGif(s.gif);
@@ -192,7 +229,11 @@ function loadSettings() {
     if (!state.voice.keepMic) state.voice.talk = false;       // nobody is ever live by surprise: the microphone starts closed
     state.voice.deaf = true;       // and nobody is in a voice room by surprise either: Join voice puts you in
     if (!state.subs.perFile || typeof state.subs.perFile !== 'object' || Array.isArray(state.subs.perFile)) state.subs.perFile = {};
-    state.video.files = (state.video.files || []).filter((p) => { try { return fs.existsSync(p); } catch { return false; } });
+    if (SHOT_DIR) {
+      state.video.files = (state.video.files || []).filter((p) => { try { return fs.existsSync(p); } catch { return false; } });
+    } else {
+      state.video.files = Array.isArray(state.video.files) ? state.video.files.filter((p) => typeof p === 'string' && p.length) : [];
+    }
     state.video.index = Math.min(state.video.index || 0, Math.max(0, state.video.files.length - 1));
     const pr = state.video.progress;
     state.video.progress = pr && typeof pr === 'object' && !Array.isArray(pr) ? Object.fromEntries(Object.entries(pr).filter(([, r]) => r && isFinite(r.pos)).slice(-PROGRESS_KEEP)) : {};
@@ -232,8 +273,13 @@ function loadSettings() {
     state.wallet = cleanBj(state.wallet);
     state.sketch = SKETCH.cleanSettings(state.sketch);
     if (state.palette === 'custom' && !Array.isArray(state.customColors)) state.palette = 'aurora';
-    state.video.folders = (state.video.folders || []).filter((p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } });
-    state.music.playlist = (state.music.playlist || []).filter((p) => { try { return fs.existsSync(p); } catch { return false; } });
+    if (SHOT_DIR) {
+      state.video.folders = (state.video.folders || []).filter((p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } });
+      state.music.playlist = (state.music.playlist || []).filter((p) => { try { return fs.existsSync(p); } catch { return false; } });
+    } else {
+      state.video.folders = Array.isArray(state.video.folders) ? state.video.folders.filter((p) => typeof p === 'string' && p.length) : [];
+      state.music.playlist = Array.isArray(state.music.playlist) ? state.music.playlist.filter((p) => typeof p === 'string' && p.length) : [];
+    }
     if (state.music.source === 'files' && !state.music.playlist.length) state.music.source = state.music.ambientOff ? 'off' : 'generative';
     if (state.music.source === 'files') state.music.playing = false;
     if (!state.surf || typeof state.surf !== 'object' || !Array.isArray(state.surf.urls)) state.surf = null;
@@ -273,7 +319,7 @@ const cleanGif = (q) => ({ key: String((q && q.key) || '').replace(/[^A-Za-z0-9]
 const unitVol = (v, d) => (isFinite(v) && v !== null && v !== '' ? Math.max(0, Math.min(1, +v)) : d);
 const oneOf = (v, list, d) => (list.includes(v) ? v : d);
 const cleanClock = (q) => ({ hours: oneOf(q.hours, ['auto', '12', '24'], 'auto'), date: q.date !== false, secs: !!q.secs,
-  place: oneOf(q.place, ['top', 'bottom', 'tl', 'tr', 'br'], 'top'), size: oneOf(q.size, ['s', 'm', 'l'], 'm') });
+  place: oneOf(q.place, ['top', 'bottom', 'tl', 'tr', 'br'], 'top'), size: oneOf(q.size, ['xs', 's', 'm', 'l'], 'm') });
 // the breathing guide's rhythms, in seconds: in, hold, out, rest (the same table is in app.js, which draws them)
 const BREATH = { relax: [4, 2, 6, 2], box: [4, 4, 4, 4], '478': [4, 7, 8, 0], even: [5, 0, 5, 0] };
 const cleanBreath = (q) => ({ rhythm: oneOf(q.rhythm, [...Object.keys(BREATH), 'custom'], 'relax'),
@@ -289,24 +335,133 @@ const cleanHubSurf = (q) => ({ hub: /^[A-Za-z0-9_-]{20,64}$/.test(String(q.hub |
   active: Math.max(0, q.active | 0), noDownloads: !!q.noDownloads, told: !!q.told, showSpecs: !!q.showSpecs, showBrowsing: !!q.showBrowsing,
   allowLan: (Array.isArray(q.allowLan) ? q.allowLan : String(q.allowLan || '').split(/[\s,]+/)).map((x) => String(x).trim().toLowerCase()).filter((x) => /^[a-z0-9.:[\]-]{1,80}$/.test(x)).slice(0, 20) });
 const cleanBroadcast = (q) => ({ quality: ['auto', 'detail', 'motion'].includes(q.quality) ? q.quality : 'auto', pointers: q.pointers !== false, sound: !!q.sound });
+const clampNum = (v, lo, hi, d) => (isFinite(v) && v !== null && v !== '' ? Math.max(lo, Math.min(hi, +v)) : d);
+function cleanWallpaperLayer(l, i) {
+  l = l && typeof l === 'object' ? l : {};
+  const file = typeof l.file === 'string' ? l.file.slice(0, 1024) : '';
+  if (!file) return null;
+  const id = String(l.id || ('l' + i)).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 28) || ('l' + i);
+  return {
+    id,
+    file,
+    name: String(l.name || path.basename(file) || 'Image').slice(0, 120),
+    x: clampNum(l.x, -1.5, 1.5, 0),
+    y: clampNum(l.y, -1.5, 1.5, 0),
+    scale: clampNum(l.scale, 0.05, 6, 1),
+    rot: clampNum(l.rot, -180, 180, 0),
+    opacity: clampNum(l.opacity, 0, 1, 1),
+    flipX: !!l.flipX,
+    flipY: !!l.flipY,
+    fit: oneOf(l.fit, ['cover', 'contain'], 'contain'),
+    blend: oneOf(l.blend, ['source-over', 'screen', 'multiply', 'overlay', 'lighten', 'darken'], 'source-over'),
+    radius: clampNum(l.radius, 0, 0.5, 0),
+    visible: l.visible !== false,
+  };
+}
+function cleanWallpaper(q) {
+  q = q && typeof q === 'object' ? q : {};
+  const d = DEFAULTS.wallpaper;
+  const rawImg = typeof q.image === 'string' ? q.image.slice(0, 1024) : d.image;
+  let layers = Array.isArray(q.layers) ? q.layers.slice(0, 24).map(cleanWallpaperLayer).filter(Boolean) : null;
+  if (!layers) {
+    // Migrate legacy single-image setting into a layer
+    layers = rawImg ? [cleanWallpaperLayer({ id: 'l0', file: rawImg, name: path.basename(rawImg), fit: q.fit === 'contain' ? 'contain' : 'cover' }, 0)].filter(Boolean) : [];
+  }
+  const primaryImg = layers.length ? layers[0].file : '';
+  return {
+    image: primaryImg,
+    imageRev: Number.isFinite(+q.imageRev) ? Math.max(0, Math.floor(+q.imageRev)) : d.imageRev,
+    layers,
+    fit: oneOf(q.fit, ['cover', 'contain', 'stretch'], d.fit),
+    zoom: clampNum(q.zoom, 0.5, 2.5, d.zoom),
+    panX: clampNum(q.panX, -0.5, 0.5, d.panX),
+    panY: clampNum(q.panY, -0.5, 0.5, d.panY),
+    drift: clampNum(q.drift, 0, 1, d.drift),
+    rain: clampNum(q.rain, 0, 1, d.rain),
+    particles: oneOf(q.particles, ['off', 'dust', 'snow', 'embers', 'stars'], d.particles),
+    particleAmt: clampNum(q.particleAmt, 0, 1, d.particleAmt),
+    ripple: clampNum(q.ripple, 0, 1, d.ripple),
+    rays: clampNum(q.rays, 0, 1, d.rays),
+    aurora: clampNum(q.aurora, 0, 1, d.aurora),
+    bloom: clampNum(q.bloom, 0, 1, d.bloom),
+    blur: clampNum(q.blur, 0, 1, d.blur),
+    chroma: clampNum(q.chroma, 0, 1, d.chroma),
+    crt: clampNum(q.crt, 0, 1, d.crt),
+    glitch: clampNum(q.glitch, 0, 1, d.glitch),
+    pixel: clampNum(q.pixel, 0, 1, d.pixel),
+    vignette: clampNum(q.vignette, 0, 1, d.vignette),
+    grain: clampNum(q.grain, 0, 1, d.grain),
+    tint: clampNum(q.tint, 0, 1, d.tint),
+    sat: clampNum(q.sat, 0, 2, d.sat),
+    contrast: clampNum(q.contrast, 0.5, 1.8, d.contrast),
+    exposure: clampNum(q.exposure, 0.3, 1.6, d.exposure),
+    temp: clampNum(q.temp, -1, 1, d.temp),
+    hue: clampNum(q.hue, -0.5, 0.5, d.hue),
+  };
+}
 function dropVideoScene() {
   if (state.scene === 'video') state.scene = 'aurora';
   for (const k of Object.keys(state.perDisplay)) if (state.perDisplay[k] === 'video') delete state.perDisplay[k];
 }
+async function pruneSettingsPaths() {
+  const exists = (p) => fs.promises.access(p).then(() => true, () => false);
+  const isDir = (p) => fs.promises.stat(p).then((s) => s.isDirectory(), () => false);
+  let changed = false;
+  const vFiles = state.video.files || [];
+  if (vFiles.length) {
+    const ok = await Promise.all(vFiles.map(exists));
+    if (ok.some((x) => !x)) {
+      state.video.files = vFiles.filter((_p, i) => ok[i]);
+      state.video.index = Math.min(state.video.index || 0, Math.max(0, state.video.files.length - 1));
+      if (!state.video.files.length) dropVideoScene();
+      changed = true;
+    }
+  }
+  const vFolders = state.video.folders || [];
+  if (vFolders.length) {
+    const ok = await Promise.all(vFolders.map(isDir));
+    if (ok.some((x) => !x)) { state.video.folders = vFolders.filter((_p, i) => ok[i]); changed = true; }
+  }
+  const mList = state.music.playlist || [];
+  if (mList.length) {
+    const ok = await Promise.all(mList.map(exists));
+    if (ok.some((x) => !x)) {
+      state.music.playlist = mList.filter((_p, i) => ok[i]);
+      if (state.music.source === 'files' && !state.music.playlist.length) state.music.source = state.music.ambientOff ? 'off' : 'generative';
+      changed = true;
+    }
+  }
+  if (changed) { saveSoon(); pushState(); }
+}
 // The browser's tabs are kept with the settings too (only while it is open), so it comes back next time.
-function saveNow() {
+function prepareSettingsText() {
   state.surf = web.saved() || surfKept || null;       // (your own tabs, put away while you're online in a hub, count too)
   const hs = hubWeb && hubWeb.saved(true);       // the hub's Surf stream keeps its tabs too, with the hub they belong to
   if (hs) state.hubSurf = { ...state.hubSurf, hub: hubWebId, urls: hs.urls, active: hs.active };
+  return JSON.stringify(state, null, 1);
+}
+function saveNow() {
+  clearTimeout(saveTimer); saveTimer = null;
   // written beside it and then swapped in, so a crash or power cut mid-write can't leave half a file (which loadSettings would
   // read as a first run: the wallet, tokens and scenes won gone). If the swap is refused (a virus scanner holding it), straight over it
-  const text = JSON.stringify(state, null, 1), tmp = settingsFile + '.tmp';
+  const text = prepareSettingsText(), tmp = settingsFile + '.tmp';
   try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, settingsFile); }
   catch { try { fs.writeFileSync(settingsFile, text); } catch { /* ignore */ } }
 }
+let saveBusy = false, saveAgain = false;
+function saveNowAsync() {
+  if (quitting) return;
+  if (saveBusy) { saveAgain = true; return; }
+  saveBusy = true;
+  const text = prepareSettingsText(), tmp = settingsFile + '.tmp';
+  fs.promises.writeFile(tmp, text)
+    .then(() => fs.promises.rename(tmp, settingsFile))
+    .catch(() => fs.promises.writeFile(settingsFile, text).catch(() => {}))
+    .finally(() => { saveBusy = false; if (saveAgain && !quitting) { saveAgain = false; saveNowAsync(); } });
+}
 function saveSoon() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(saveNow, 400);
+  saveTimer = setTimeout(saveNowAsync, 400);
 }
 
 function allDisplays() {
@@ -328,6 +483,7 @@ function allDisplays() {
 // Span, Mirror and Mix all come out as the plain whole picture in it, and nothing reaches for another monitor.
 const WIN_MIN = { width: 760, height: 480 };       // room for the panel's tabs and a Settings page
 const WIN_SURF_ROW = 80;       // Surf's bar pinned across the window's top, its tabs and its toolbar, in CSS pixels (style.css --wbChrome, app.js WB_ROW): the page is drawn below it
+const WIN_BM_ROW = 30;         // the optional bookmarks bar beneath it (style.css #sbMarks)
 function winBoundsNow() {
   const live = state.windowed && visWins[0] && !visWins[0].win.isDestroyed() ? visWins[0].win.getBounds() : null;
   if (live) return live;
@@ -442,7 +598,7 @@ function probe() {
 
 // ---- converted video: one live stream per video, started again whenever playback jumps ----------------
 let xcLead = 1500;        // ms ffmpeg needs before pictures arrive (measured as it goes); the shared clock waits this long so nothing is skipped
-const xcoder = createXcoder(ffmpegPath);
+const xcoder = createXcoder(ffmpegPath, { cachePath: () => path.join(app.getPath('userData'), 'xcoder-caps.json') });
 let xc = { epoch: 1, start: 0 }, xcTimer = null, xcFails = 0, encFallback = false;
 const vpaused = () => (remote ? !!remote.paused : state.video.paused);
 const vcount = () => (remote ? remote.files.length : state.video.files.length);
@@ -735,7 +891,7 @@ function spotifyWatch(on) {
     if (next.status !== spotify.status || next.title !== spotify.title) {
       const started = next.status === 'playing' && spotify.status !== 'playing';
       spotify = { ...spotify, ...next, had: next.status === 'playing' || (spotify.had && next.status !== 'closed') };
-      spotifyVolWatch(next.status !== 'closed');
+      spotifyVolWatch(spotifyLead());
       pushState();
       if (started) setTimeout(() => spotifyVolSend('?'), 800);   // Spotify's mixer slot appears once it plays
     }
@@ -818,9 +974,10 @@ $cp.GenerateInMemory = $true
 $cp.ReferencedAssemblies.AddRange([string[]]@((Join-Path $fw 'System.Runtime.dll'), "$wm\\Windows.Foundation.winmd", "$wm\\Windows.Media.winmd", "$wm\\Windows.Storage.winmd"))
 $res = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromSource($cp, $src)
 if ($res.Errors.HasErrors) { [Console]::Out.WriteLine('E|' + ($res.Errors | Select-Object -First 1)); exit }
-$poll = $res.CompiledAssembly.GetType('DriftNow').GetMethod('Poll'); $self = [string]$env:DRIFT_SELF
+$poll = $res.CompiledAssembly.GetType('DriftNow').GetMethod('Poll'); $self = [string]$env:DRIFT_SELF; $last = ''
 while ($true) {
-  try { [Console]::Out.WriteLine($poll.Invoke($null, @($self))) } catch { [Console]::Out.WriteLine('N|') }
+  $out = try { $poll.Invoke($null, @($self)) } catch { 'N|' }
+  if ($out -ne $last) { $last = $out; [Console]::Out.WriteLine($out) }
   Start-Sleep -Milliseconds 1500
 }`;
 function appNowWatch(on) {
@@ -1098,14 +1255,18 @@ ipcMain.handle('artist-bio', (_e, artist) => {
 // or of the broadcast (the window watching it sends one: 'content-pic-in'), handed to every window, which each read the same
 // colours from it. A picture not renewed for 9 s has gone (the page put away, the broadcast closed).
 const contentPics = { surf: null, broadcast: null };       // { url: a data: URL, at }
+let lastContentKey = '';
 function contentTick() {
   if (state.palette !== 'content' || allSurf()) return;
   const send = () => {
     const fresh = (k) => (contentPics[k] && Date.now() - contentPics[k].at < 9000 ? contentPics[k] : null);
     const from = fresh('surf') ? 'surf' : fresh('broadcast') ? 'broadcast' : '', url = from ? contentPics[from].url : '';
-    for (const v of visWins) if (!v.win.isDestroyed()) v.win.webContents.send('cmd', { type: 'content-pic', from, url });       // (each window skips a picture it has already)
+    const key = from + '|' + url;
+    if (key === lastContentKey) return;
+    lastContentKey = key;
+    for (const v of visWins) if (winLive(v.win) && !v.covered && !surfCovers(v.key)) v.win.webContents.send('cmd', { type: 'content-pic', from, url });
   };
-  const m = surfMode(), w = m === 'own' ? (web.info().open ? web : null) : m === 'hub' && surfShown ? hubWeb : null, wc = w && w.pageWc();
+  const m = surfModeWas, w = m === 'own' ? (web.isOpen() ? web : null) : m === 'hub' && surfShown ? hubWeb : null, wc = w && w.pageWc();
   if (!wc || wc.isDestroyed()) { send(); return; }
   wc.capturePage().then((img) => { if (!img.isEmpty()) contentPics.surf = { url: img.resize({ width: 32, height: 32, quality: 'good' }).toDataURL(), at: Date.now() }; send(); }).catch(send);
 }
@@ -1141,7 +1302,10 @@ public static class Vol {
     for (int i = 0; i < n; i++) {
       try {
         IAudioSessionControl2 c; en.GetSession(i, out c); uint pid; c.GetProcessId(out pid);
-        if (pid == 0 || Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant() != "spotify") continue;
+        if (pid == 0) continue;
+        string pname;
+        using (var pr = Process.GetProcessById((int)pid)) pname = pr.ProcessName;
+        if (!string.Equals(pname, "spotify", StringComparison.OrdinalIgnoreCase)) continue;
         ISimpleAudioVolume sv = (ISimpleAudioVolume)c; if (set) sv.SetMasterVolume(v, ref g); sv.GetMasterVolume(out cur); hit++;
       } catch { }
     }
@@ -1241,14 +1405,30 @@ function surfVideoSeen(m) {
   else if (m.more === false && ![...surfTabVid.values()].some((v) => v.late)) strainStep(false);
 }
 function surfCovers(key) {
-  const m = surfMode();
+  const m = surfModeWas;
   if (m === 'own') {
     const k = web.openKey();
     return !!k && (k === key || (!state.windowed && state.surfMirror) || surfAlso.has(key));
   }
   return surfShown && screenFor(surfKey) === key;
 }
+const screenOpaque = (key) => surfCovers(key) || (showsVideo(key) && !!cur()) || (!!bcScene && bcSceneKey() === key);
 const allSurf = () => visWins.length > 0 && visWins.every((v) => v.win.isDestroyed() || v.covered || surfCovers(v.key));
+const allOpaque = () => visWins.length > 0 && visWins.every((v) => v.win.isDestroyed() || v.covered || screenOpaque(v.key));
+let lanCache = '', lanAt = 0;
+function cachedLan() {
+  const now = Date.now();
+  if (now - lanAt > 30000) { lanCache = createP2P.localAddrs().find((a) => a.includes('.')) || ''; lanAt = now; }
+  return lanCache;
+}
+function audioStateOf(s) {
+  return {
+    music: s.music, mixer: s.mixer, ambientYields: s.ambientYields, needAudioLevels: s.needAudioLevels, reactivity: s.reactivity,
+    video: { volume: s.video.volume, sound: s.video.sound, paused: s.video.paused }, videoLeader: s.videoLeader,
+    spotify: { lead: !!(s.spotify && s.spotify.lead) }, web: { audible: !!(s.web && s.web.audible) },
+    p2p: { role: s.p2p.role, status: s.p2p.status, music: s.p2p.music }, share: { internet: !!(s.share && s.share.internet) },
+  };
+}
 function sceneFps() {
   const sv = surfVideo();
   const shared = (cur() && !vpaused() && visWins.some((v) => showsVideo(v.key)) && visWins.some((v) => !showsVideo(v.key))) || (!!sv && visWins.some((v) => v.key !== sv));
@@ -1262,26 +1442,32 @@ function publicState() {
   const video = remote ? { ...state.video, files: remote.files.map((f) => f.name), index: remote.index, paused: !!remote.paused } : state.video;
   // (windowed, one window: Span is the whole picture in it, the same as Mirror, and there's nothing to mirror Surf to. The saved setting stays for full screen)
   const one = state.windowed ? { mode: state.mode === 'span' ? 'mirror' : state.mode, surfMirror: false, winBounds: undefined } : {};
-  return { ...state, ...one, locked: lockedScenes(), video, subs: { ...state.subs, perFile: undefined }, subsInfo: subInfo, time: clock, nowPlaying, vclock,
+  return { ...state, ...one, surf: undefined, locked: lockedScenes(), video, subs: { ...state.subs, perFile: undefined }, subsInfo: subInfo, time: clock, nowPlaying, vclock,
     videoUrl: c ? (c.path ? pathToFileURL(c.path).href : c.src) : '', videoName: c ? c.name : '', videoPath: c ? c.path : '', videoLeader: lead && c ? lead.key : '',
-    sceneFps: sceneFps(), surfVideo: surfVideo(), needAudioLevels: !allSurf(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: { ...appNow, show: appNowShown(), app: appName(appNow.id) }, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
+    sceneFps: sceneFps(), surfVideo: surfVideo(), needAudioLevels: !allOpaque(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: { ...appNow, show: appNowShown(), app: appName(appNow.id) }, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
     xc: { ...xc, ...xcWant(), base: xcBase() }, encoders: xcoder.list(), canTonemap: !xcoder.ready() || xcoder.canTonemap(),
-    p2p: { ...p2p.info(), ctrl: !remote || !!remote.ctrl, own: !!(c && c.remote && c.path), viaHost: viaHost(), quality: shareQuality(), waitingFor: heldFor || [], defaultName: shareName(true), file: remote ? remote.file || '' : '', music: remote ? remote.music : null, chatHub: sessionHub(), lan: createP2P.localAddrs().find((a) => a.includes('.')) || '' },
+    p2p: { ...p2p.info(), ctrl: !remote || !!remote.ctrl, own: !!(c && c.remote && c.path), viaHost: viaHost(), quality: shareQuality(), waitingFor: heldFor || [], defaultName: shareName(true), file: remote ? remote.file || '' : '', music: remote ? remote.music : null, chatHub: sessionHub(), lan: cachedLan() },
     mediaSolo: mediaSolo ? mediaSolo.text : '',       // why what this PC plays isn't on the hub's stream (mediaRefused)       // music: a friend's, playing here in place of ours; chatHub: the hub this session is in; lan: this PC's address on its network (Help)
     update: updater ? updater.info() : null,
     // this PC's own browser, or a hub's Surf stream (here on the hub's host; a picture from the host's PC elsewhere)
     web: surfView(), bcView: bcViewInfo(), bcOnAir: !!bcLiveInfo(), hosting: !!(chat && chat.hostedHub()), hubHeld: heldView(), hubSurf: { noDownloads: state.hubSurf.noDownloads, allowLan: state.hubSurf.allowLan.join(', '), showSpecs: state.hubSurf.showSpecs, showBrowsing: state.hubSurf.showBrowsing } };
 }
 function broadcast(channel, payload, includeAudio = true) {
-  for (const v of visWins) if (!v.win.isDestroyed()) v.win.webContents.send(channel, payload);
-  if (includeAudio && audioWin && !audioWin.isDestroyed()) audioWin.webContents.send(channel, payload);
+  for (const v of visWins) if (winLive(v.win)) v.win.webContents.send(channel, payload);
+  if (includeAudio && winLive(audioWin)) audioWin.webContents.send(channel, payload);
 }
 // Each window gets its own monitor's view of your own Surf (its tab in front, its Back and Forward: web.js "views"); the rest is the same for all
 function pushState() {
+  if (quitting) return;
   surfAlsoTidy();
-  const s = publicState(), own = surfMode() === 'own' && visWins.length > 1;
-  for (const v of visWins) if (!v.win.isDestroyed()) v.win.webContents.send('state', own ? { ...s, web: surfView(v.key) } : s);
-  if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('state', s);
+  const s = publicState(), own = surfModeWas === 'own' && visWins.length > 1;
+  for (const v of visWins) {
+    if (!winLive(v.win)) continue;
+    if (v.covered && !screenOpaque(v.key)) { v.stateDirty = true; continue; }
+    v.stateDirty = false;
+    v.win.webContents.send('state', own ? { ...s, web: surfView(v.key) } : s);
+  }
+  if (winLive(audioWin)) audioWin.webContents.send('state', audioStateOf(s));
   p2p.sync(); syncLive(); sfxTick();
 }
 // For what changes in flurries (Surf: a page starting to load, its title, icon and sound, stopping; a title a site animates):
@@ -1289,7 +1475,7 @@ function pushState() {
 // being built and sent to every window for each.
 let pushSoonAt = 0, pushSoonTimer = null;
 function pushStateSoon() {
-  if (pushSoonTimer) return;
+  if (quitting || pushSoonTimer) return;
   const wait = pushSoonAt + 30 - Date.now();
   if (wait <= 0) { pushSoonAt = Date.now(); pushState(); return; }
   pushSoonTimer = setTimeout(() => { pushSoonTimer = null; pushSoonAt = Date.now(); pushState(); }, wait);
@@ -1378,7 +1564,7 @@ function shareSnapshot() {
     file: c ? `${c.index}|${c.name}|${sizeOf(c.path)}` : '', paused: state.video.paused, pos: vclock.pos, startedAt: vclock.startedAt, seq: vclock.seq || 0,
     info: videoInfo, audio: { mode: videoAudio.mode, codec: videoAudio.codec },
     // subtitle tracks are named by a hash so no folder names leave this PC
-    tracks: probing ? null : subInfo.tracks.filter((t) => t.usable && t.kind !== 'shared').map((t) => ({ id: subsLib.hash(t.id), kind: t.kind, lang: t.lang, label: t.label, def: !!t.def, forced: !!t.forced, sdh: !!t.sdh })),
+    tracks: probing ? null : subInfo.tracks.filter((t) => t.usable && t.kind !== 'shared').map((t) => ({ id: t._hash || (t._hash = subsLib.hash(t.id)), kind: t.kind, lang: t.lang, label: t.label, def: !!t.def, forced: !!t.forced, sdh: !!t.sdh })),
     ctrl: state.share.control, cap: state.share.quality, xc: !!ffmpegPath(), music: remote ? null : sharedMusic(on && !!cur()) };       // (Surf isn't on the media stream: it has a stream of its own, docs/plans/streams.md)
 }
 function videoJump(pos, play) {
@@ -1475,7 +1661,7 @@ function guestCmd(m) {
   else if (m.a === 'music') {       // their play / pause / next / previous for our music
     if (!sharedMusic(false)) return;
     if (m.do === 'toggle') patch({ music: { playing: !state.music.playing } });
-    else if ((m.do === 'next' || m.do === 'prev') && state.music.source === 'files' && audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('cmd', { type: m.do });
+    else if ((m.do === 'next' || m.do === 'prev') && state.music.source === 'files' && winLive(audioWin)) audioWin.webContents.send('cmd', { type: m.do });
   }
 }
 // ---- Surf: this PC's own browser, or a hub's Surf stream (docs/plans/streams.md) ----
@@ -1484,10 +1670,10 @@ function guestCmd(m) {
 // own, drawn here straight from its offscreen frames; on everyone else's it's a picture streamed from the host's PC, with
 // their mouse, keyboard and Surf bar sent back. Your own browser is put away meanwhile (surfKept) and comes back, with its
 // tabs, once you disconnect.
-const SURF = ['go', 'home', 'new', 'tab', 'close', 'back', 'fwd', 'reload', 'stop', 'hard', 'reopen', 'step', 'nth', 'zoom'];       // (the last five: keyboard shortcuts)
-// ...and what only this PC's own Surf has (web.js): its own pages (drift://history…), bookmarks, Ctrl+F, the downloads and the
-// address bar's suggestions. Never passed on to a hub's Surf stream.
-const SURF_OWN = ['history', 'downloads', 'bookmarks', 'settings', 'bookmark', 'find', 'dl', 'suggest'];
+const SURF = ['go', 'home', 'new', 'tab', 'close', 'close-others', 'close-right', 'dup', 'pin', 'mute', 'move-tab', 'back', 'fwd', 'nav-to', 'reload', 'stop', 'hard', 'reopen', 'step', 'nth', 'zoom', 'unfull'];
+// ...and what only this PC's own Surf has (web.js): its own pages (drift://history…), bookmarks, Ctrl+F, the downloads,
+// print/save/source/devtools and the address bar's suggestions. Never passed on to a hub's Surf stream.
+const SURF_OWN = ['history', 'downloads', 'bookmarks', 'settings', 'bookmark', 'bm-bar', 'bm-del', 'print', 'save-page', 'source', 'devtools', 'clear-site', 'find', 'dl', 'suggest', 'nav-hist', 'paste-go'];
 const clipText = async () => { try { return String((await clipboard.readText()) || ''); } catch { return ''; } };       // the clipboard's text (Electron 45's readText answers with a promise)
 let appAccent = { a: '#22c08a', b: '#b58cff' };       // Drift's accent and its second colour, as the windows last said ('accent'): the start page's by default
 const screenFor = (key) => (visWins.some((x) => x.key === key) ? key : (visWins.find((x) => (allDisplays().find((d) => d.key === x.key) || {}).primary) || visWins[0] || { key: 'd0' }).key);
@@ -1499,15 +1685,15 @@ const web = createWeb({
   screen: screenFor,
   escape: () => surfEsc(web.info().key),
   unfull: (hostWc) => setTimeout(() => {       // leaving a video's full screen must not take Drift's window out of full screen with it
-    const x = visWins.find((y) => !y.win.isDestroyed() && y.win.webContents === hostWc);
+    const x = visWins.find((y) => winLive(y.win) && y.win.webContents === hostWc);
     if (x && FAKE <= 1 && !process.env.DRIFT_HIDDEN && !state.windowed && !x.win.isFullScreen()) x.win.setFullScreen(true);
   }, 150),
   blockAds: () => state.share.adblock,
   setAdblock: (on) => patch({ share: { adblock: !!on } }),       // (drift://settings' switch: the same as Settings' own)
   // drift://settings → Look and monitors: Drift's own settings for Surf live there, not in Drift's Settings
-  prefs: () => ({ surfTheme: state.surfTheme, surfGpu: !!state.surfGpu, surfFit: state.surfFit, windowed: !!state.windowed,
+  prefs: () => ({ surfTheme: state.surfTheme, surfGpu: !!state.surfGpu, surfFit: state.surfFit, surfPin: !!state.surfPin, windowed: !!state.windowed,
     displays: allDisplays().map((d) => ({ key: d.key, index: d.index, width: d.bounds.width, height: d.bounds.height })) }),
-  setPrefs: (p) => patch(p),       // (patch checks each: surfTheme, surfGpu, surfFit)
+  setPrefs: (p) => patch(p),       // (patch checks each: surfTheme, surfGpu, surfFit, surfPin)
   ublockDir: () => path.join(app.getPath('userData'), 'ublock'),
   say,
   bounds: (key) => { const x = visWins.find((y) => y.key === screenFor(key)); return x && !x.win.isDestroyed() ? x.win.getBounds() : screen.getPrimaryDisplay().bounds; },
@@ -1522,7 +1708,7 @@ const web = createWeb({
   sharing: () => p2p.role() === 'host' && (p2p.info().peers || []).length > 0,
   gain: () => mixGain().surf,
   accent: () => appAccent,
-  win: (key) => { const x = visWins.find((y) => y.key === key); return x && !x.win.isDestroyed() ? x.win : null; },
+  win: (key) => { const x = visWins.find((y) => y.key === key); return x && winLive(x.win) ? x.win : null; },
   display: (key) => { const x = visWins.find((y) => y.key === key); return x && !x.win.isDestroyed() ? screen.getDisplayMatching(x.win.getBounds()) : null; },
   // The size in pixels to draw the page at, with the browser on monitor `key`. Its layout is that monitor's own, at its scale: it's
   // the one the page is used on. While mirroring, a monitor of another shape (an ultrawide, a portrait one) stretches the page toward
@@ -1538,16 +1724,18 @@ const web = createWeb({
   //              off falls back to 'own'
   // `keys`, with the page drawn offscreen: the monitors showing this one tab (each monitor can be on a tab of its own). The page is
   // then fitted to those alone, stretched toward their shapes when there's more than one.
-  pageSize: (key, keys) => {
+  pageSize: (key, keys, full) => {
     const fit = state.surfFit, live = visWins.filter((x) => !x.win.isDestroyed() && x.win.getContentSize().every((n) => n > 0) && (!keys || keys.includes(x.key)));
     const surfMirror = keys ? keys.length > 1 : state.surfMirror;
-    if (state.windowed) {       // one window, nothing to mirror to: the page is the window less Surf's bar across its top (style.css --wbRow), so it fills what's under the bar, no bars beside it
-      const x = live[0];
+    const pinned = !full && (state.windowed || state.surfPin);
+    const topPin = pinned ? WIN_SURF_ROW + (surfMode() === 'own' && web.bmBarOn() ? WIN_BM_ROW : 0) : 0;
+    if (pinned && (state.windowed || !surfMirror)) {       // bar pinned across the top: the page is the window less Surf's bar (and bookmarks bar when on), so it fills what's under it
+      const x = live.find((y) => y.key === key) || live[0];
       if (!x) return null;
       const k = scaleOf(x), [w, h] = x.win.getContentSize();
-      return { w: Math.round(w * k), h: Math.round(Math.max(1, h - WIN_SURF_ROW) * k) };
+      return { w: Math.round(w * k), h: Math.round(Math.max(1, h - topPin) * k) };
     }
-    const px = (x) => { const k = scaleOf(x), [w, h] = x.win.getContentSize(); return { w: Math.round(w * k), h: Math.round(h * k) }; };
+    const px = (x) => { const k = scaleOf(x), [w, h] = x.win.getContentSize(); return { w: Math.round(w * k), h: Math.round(Math.max(1, h - topPin) * k) }; };
     if (surfMirror && (fit === 'widest' || fit === 'sharpest')) {
       let best = null;
       for (const p of live.map(px)) if (!best || (fit === 'widest' ? p.w > best.w || (p.w === best.w && p.h > best.h) : p.w * p.h > best.w * best.h)) best = p;
@@ -1555,15 +1743,15 @@ const web = createWeb({
     }
     const own = live.find((x) => x.key === key);
     if (!own) return null;
-    const k = scaleOf(own), [sw, sh] = own.win.getContentSize();
+    const k = scaleOf(own), [sw, sh0] = own.win.getContentSize(), sh = Math.max(1, sh0 - topPin);
     if (surfMirror && /^d\d+$/.test(fit)) {
       const m = live.find((x) => x.key === fit);
-      if (m) { const [mw, mh] = m.win.getContentSize(); return { w: Math.round(mw * k), h: Math.round(mh * k) }; }
+      if (m) { const [mw, mh0] = m.win.getContentSize(); return { w: Math.round(mw * k), h: Math.round(Math.max(1, mh0 - topPin) * k) }; }
     }
     let w = sw, h = sh;
     if (surfMirror && fit !== 'exact') for (const x of visWins) {
       if (x === own || x.win.isDestroyed() || (keys && !keys.includes(x.key))) continue;
-      const [mw, mh] = x.win.getContentSize();
+      const [mw, mh0] = x.win.getContentSize(), mh = Math.max(1, mh0 - topPin);
       if (!mw || !mh) continue;
       const a = mw / mh;       // (a wider monitor widens the page, a taller one makes it taller)
       w = Math.max(w, Math.min(sh * a, sw / SURF_FIT_MIN));
@@ -1573,7 +1761,7 @@ const web = createWeb({
   },
 });
 let webAway = false;
-function surfEsc(key) { const x = visWins.find((y) => y.key === key); if (x && !x.win.isDestroyed()) { x.win.webContents.focus(); x.win.webContents.send('cmd', { type: 'web-esc' }); } }
+function surfEsc(key) { const x = visWins.find((y) => y.key === key); if (x && winLive(x.win)) { x.win.webContents.focus(); x.win.webContents.send('cmd', { type: 'web-esc' }); } }
 
 // Which browser the Surf tab is: 'own' (this PC's), 'hub' (online in the hub this PC hosts: its Surf stream, here) or
 // 'stream' (online in someone else's hub: their Surf stream, streamed). The hub is your active one, else the first you're online in.
@@ -1643,7 +1831,7 @@ function hubBrowser() {
       chatOk: (who) => { const h = chat && chat.info().hubs.find((x) => x.id === hubWebId); return !!(h && h.channels.length) && (who !== chat.myId() || h.status === 'connected'); },
       chat: (who, from) => {
         if (who !== chat.myId()) { toSs({ t: 'send', to: who, m: { t: 'chat' } }); return; }
-        const x = visWins.find((y) => !y.win.isDestroyed() && y.win.webContents === from);
+        const x = visWins.find((y) => winLive(y.win) && y.win.webContents === from);
         if (x) { x.win.webContents.focus(); x.win.webContents.send('cmd', { type: 'chat-quick' }); }
       },
       note: (what) => { if (what === 'password' && !hubPwTold) { hubPwTold = true; const t = 'Everyone in the hub can use what you sign in to here.'; if (surfMode() === 'hub') say(t); ssNote(t); } },
@@ -1670,10 +1858,12 @@ function hubTitle(i) {
 }
 let hubChangeTimer = null, ssTabsSent = '';
 function hubChanged() {
+  if (quitting) return;
   if (surfMode() === 'hub') pushState();
   if (hubChangeTimer) return;
   hubChangeTimer = setTimeout(() => {       // what the members see of it, and what the hub says it is, at most 5 times a second
     hubChangeTimer = null;
+    if (quitting) return;
     const hw = hubWeb, i = hw && hw.info(), running = !!(hw && hw.running());
     const title = running ? hubTitle(i) : null;
     if (title !== hubTitleSent && chat) {
@@ -1741,7 +1931,7 @@ function ssCapsSet(list) {
 }
 const ssPeers = {};       // watcher -> connection state (tests read it)
 const ssWatchers = () => { const x = chat && chat.info().ss.host; return x ? x.watchers : []; };
-function toSs(m) { if (!ssWin) return; if (ssUp && !ssWin.isDestroyed()) ssWin.webContents.send('surf-stream', m); else ssQueue.push(m); }
+function toSs(m) { if (!ssWin) return; if (ssUp && winLive(ssWin)) ssWin.webContents.send('surf-stream', m); else ssQueue.push(m); }
 function ssWinSync() {
   const need = !!(hubWeb && hubWeb.running() && ssWatchers().length);
   if (need && !ssWin) {
@@ -1762,7 +1952,7 @@ function ssState(force) {
   const ids = ssWatchers();
   if (!ids.length) return;
   const per = {};
-  for (const id of ids) { const i = hubWeb.info(id); per[id] = { url: i.url, title: i.title, active: i.active, back: i.back, fwd: i.fwd }; }
+  for (const id of ids) { const i = hubWeb.info(id); per[id] = { url: i.url, title: i.title, active: i.active, back: i.back, fwd: i.fwd, full: !!i.full }; }
   toSs({ t: 'state', common: { tabs: hubTabs(hubWeb.info().tabs) }, per, force: !!force });
 }
 // The hub's tabs as shown: each says who is on it, of the people whose place is shown (hubHere)
@@ -1787,7 +1977,7 @@ function onSsData(from, m) {
   if (++r[m.t].n > SS_RATE[m.t]) { ssDropped++; return; }       // a flood is slowed: the rest of that second is dropped
   if (m.t === 'in' && m.e && typeof m.e === 'object') hubWeb.input(m.e, false, from, null, from);       // (each watcher is a view of their own: their own tab)
   else if (m.t === 'bar' && m.m && typeof m.m === 'object' && SURF.includes(m.m.do)) {
-    const res = hubWeb.act({ do: m.m.do, text: String(m.m.text || '').slice(0, 2000), id: +m.m.id || 0, n: +m.m.n || 0 }, undefined, from);       // (only web addresses and the start page: web.js address())
+    const res = hubWeb.act({ do: m.m.do, text: String(m.m.text || '').slice(0, 2000), id: +m.m.id || 0, n: +m.m.n || 0, to: +m.m.to || 0, index: typeof m.m.index === 'number' ? m.m.index : undefined, newTab: !!m.m.newTab, behind: !!m.m.behind }, undefined, from);       // (only web addresses and the start page: web.js address())
     if (res.error) toSs({ t: 'send', to: from, m: { t: 'note', text: res.error } });
   } else if (m.t === 'ptr') ptrSet(from, hubName(from), m.x >= 0 ? { x: +m.x, y: +m.y } : null);
   else if (m.t === 'hello') ssState(true);
@@ -1860,14 +2050,16 @@ async function ssStart(again) {
   pushState();
 }
 function ssStop() { if (!ssW) return; ssW = null; chat.ssUnwatch(); toScreen({ type: 'ss-rtc', d: { type: 'bye' } }); ptrClear(); pushState(); }
-const toScreen = (c) => { const x = visWins.find((y) => y.key === screenFor(surfKey)); if (x && !x.win.isDestroyed()) x.win.webContents.send('cmd', c); };
+const toScreen = (c) => { const x = visWins.find((y) => y.key === screenFor(surfKey)); if (x && winLive(x.win)) x.win.webContents.send('cmd', c); };
 const ssOut = (m) => { if (ssW) toScreen({ type: 'ss-out', m }); };       // to the host, over the data channel the screen window holds
-const cleanTabs = (t) => (Array.isArray(t) ? t : []).slice(0, 12).map((x) => {
+const cleanTabs = (t) => (Array.isArray(t) ? t : []).slice(0, 24).map((x) => {
   x = x || {};
   const r = { id: +x.id || 0, title: String(x.title || '').replace(/[\x00-\x1f]/g, '').slice(0, 200) };
   if (x.home) r.home = true;
   if (x.loading) r.loading = true;
   if (x.audible) r.audible = true;
+  if (x.muted) r.muted = true;
+  if (x.pinned) r.pinned = true;
   if (typeof x.icon === 'string' && x.icon.length <= 12000 && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(x.icon)) r.icon = x.icon;       // the site's icon as web.js makes it, and nothing else
   r.here = (Array.isArray(x.here) ? x.here : []).slice(0, 12).map((id) => String(id).slice(0, 16)).filter((id) => /^[\w-]+$/.test(id));       // who is on it (member ids: the bar shows their faces)
   return r;
@@ -1875,7 +2067,7 @@ const cleanTabs = (t) => (Array.isArray(t) ? t : []).slice(0, 12).map((x) => {
 function onSsDc(m) {       // from the host, over the data channel (the screen window passes it on as it is)
   if (!ssW || !m || typeof m !== 'object') return;
   if (m.t === 'state') {
-    ssW.state = { url: String(m.url || '').slice(0, 2000), title: String(m.title || '').replace(/[\x00-\x1f]/g, '').slice(0, 200), tabs: cleanTabs(m.tabs), active: +m.active || 0, back: !!m.back, fwd: !!m.fwd };
+    ssW.state = { url: String(m.url || '').slice(0, 2000), title: String(m.title || '').replace(/[\x00-\x1f]/g, '').slice(0, 200), tabs: cleanTabs(m.tabs), active: +m.active || 0, back: !!m.back, fwd: !!m.fwd, full: !!m.full };
     pushState();
   } else if (m.t === 'ptrs') {
     const blocked = new Set(chat.info().blocked), me = chat.myId();
@@ -1888,7 +2080,7 @@ function onSsDc(m) {       // from the host, over the data channel (the screen w
     if (typeof m.text === 'string' && m.text && Date.now() - ssClickAt < 5000) { ssClickAt = 0; clipboard.writeText(m.text.slice(0, 20000)); say('Copied'); }
   } else if (m.t === 'chat') {       // our Enter wasn't for the page (web.js "Enter"): the chat box, over the stream
     const x = visWins.find((y) => y.key === screenFor(surfKey));
-    if (x && !x.win.isDestroyed()) x.win.webContents.send('cmd', { type: 'chat-quick' });
+    if (x && winLive(x.win)) x.win.webContents.send('cmd', { type: 'chat-quick' });
   }
 }
 const ssCurSeen = new Set();       // (the pointers the host has sent: tests read it)
@@ -1903,7 +2095,7 @@ function surfView(k) {
     return { ...i, tabs: hubTabs(i.tabs), open: surfShown && !!i.open, key: surfShown && i.open ? screenFor(surfKey) : '', has: true, ...hubBits, watchers: x ? x.watchers : [] };
   }
   if (m === 'stream') {
-    const st = (ssW && ssW.state) || { url: '', title: '', tabs: [], active: 0, back: false, fwd: false };
+    const st = (ssW && ssW.state) || { url: '', title: '', tabs: [], active: 0, back: false, fwd: false, full: false };
     const live = !!(ssW && h.surf && h.surf.on);
     return { open: surfShown, has: true, stream: true, key: surfShown ? screenFor(surfKey) : '', parked: !surfShown && ssW ? screenFor(surfKey) : '', sid: ssW ? ssW.sid : '', live, ctrl: true, ...st, ...hubBits,
       watchers: h.surf ? h.surf.watchers : [], waiting: !!ssW && !live, note: (ssW && ssW.err) || '' };
@@ -1930,8 +2122,8 @@ const pointers = new Map();
 let ptrTimer = null;
 const ptrClean = (list) => (Array.isArray(list) ? list : []).slice(0, 12).filter((q) => q && typeof q === 'object' && q.x >= 0 && q.x <= 1 && q.y >= 0 && q.y <= 1)
   .map((q) => ({ id: String(q.id).slice(0, 16), name: String(q.name || '').replace(/[\x00-\x1f<>]/g, '').slice(0, 24), x: +q.x, y: +q.y }));
-function ptrShow(key, list) { const x = visWins.find((y) => y.key === key); if (x && !x.win.isDestroyed()) x.win.webContents.send('cmd', { type: 'ptrs', list }); }
-function ptrClear() { pointers.clear(); for (const v of visWins) if (!v.win.isDestroyed()) v.win.webContents.send('cmd', { type: 'ptrs', list: [] }); }
+function ptrShow(key, list) { const x = visWins.find((y) => y.key === key); if (x && winLive(x.win)) x.win.webContents.send('cmd', { type: 'ptrs', list }); }
+function ptrClear() { pointers.clear(); for (const v of visWins) if (winLive(v.win)) v.win.webContents.send('cmd', { type: 'ptrs', list: [] }); }
 function ptrSet(id, name, m) {
   const ok = m && typeof m === 'object' && m.x >= 0 && m.x <= 1 && m.y >= 0 && m.y <= 1 && !!hubWeb && hubWeb.running();
   if (!ok && !pointers.has(id)) return;
@@ -1943,8 +2135,8 @@ function ptrSet(id, name, m) {
 function ptrFlush() {
   clearTimeout(ptrTimer); ptrTimer = null;
   if (!hubWeb) return;
-  const me = chat ? chat.myId() : '', blocked = new Set(chat ? chat.info().blocked : []), on = ptrsOn();
-  if (surfMode() === 'hub' && surfShown) ptrShow(screenFor(surfKey), on(me).filter((q) => !blocked.has(q.id)));
+  const me = chat ? chat.myId() : '', on = ptrsOn();
+  if (surfModeWas === 'hub' && surfShown) ptrShow(screenFor(surfKey), on(me).filter((q) => !(chat && chat.isBlocked(q.id))));
   toSs({ t: 'ptrs', list: ptrClean([...pointers.values()]).map((q) => ({ ...q, tab: hubWeb.tabOf(q.id) })) });       // (the stream window gives each watcher the others' on their tab)
 }
 // (id) => the pointers person `id` sees: the others' on the same tab
@@ -1953,10 +2145,13 @@ function ptrsOn() {
   return (id) => all.filter((q) => q.id !== id && tab(q.id) === tab(id));
 }
 setInterval(() => {       // the host's own mouse over the hub's browser: the page swallows it, so ask Windows where it is
-  // (surfMode builds the whole hub picture (chat.info), so it's asked last, only while the hub's browser is up here)
-  const me = chat ? chat.myId() : '', x = me && state.share.cursor && surfShown && ssWin && surfMode() === 'hub' ? visWins.find((y) => y.key === screenFor(surfKey)) : null;
-  if (!x || x.win.isDestroyed()) { if (me && pointers.has(me)) ptrSet(me, '', null); return; }
-  if (SHOT_DIR) return;       // dev runs place it by hand
+  if (!surfShown || !ssWin || surfModeWas !== 'hub' || !state.share.cursor || !chat || SHOT_DIR) {
+    const me = chat ? chat.myId() : '';
+    if (me && pointers.has(me)) ptrSet(me, '', null);
+    return;
+  }
+  const me = chat.myId(), x = visWins.find((y) => y.key === screenFor(surfKey));
+  if (!x || x.win.isDestroyed()) { if (pointers.has(me)) ptrSet(me, '', null); return; }
   const c = screen.getCursorScreenPoint(), b = x.win.getContentBounds();
   ptrSet(me, shareName(), { x: (c.x - b.x) / b.width, y: (c.y - b.y) / b.height });
 }, 60);
@@ -1968,7 +2163,7 @@ let vptrTimer = null, vptrShown = false;
 const vptrLive = () => vpaused() && (p2p.role() === 'host' ? p2p.count() > 0 : p2p.connected());
 function vptrShow(list) {
   vptrShown = list.length > 0;
-  for (const v of visWins) if (!v.win.isDestroyed()) v.win.webContents.send('cmd', { type: 'vptrs', list: showsVideo(v.key) ? list : [] });
+  for (const v of visWins) if (winLive(v.win)) v.win.webContents.send('cmd', { type: 'vptrs', list: showsVideo(v.key) ? list : [] });
 }
 function vptrSet(id, name, m) {
   const ok = m && typeof m === 'object' && m.x >= 0 && m.x <= 1 && m.y >= 0 && m.y <= 1 && p2p.role() === 'host' && vptrLive();
@@ -1983,6 +2178,7 @@ function vptrSet(id, name, m) {
   }, 40);
 }
 setInterval(() => {
+  if (!vptrs.size && !vptrShown) return;
   if (vptrLive()) return;
   if (vptrs.size) for (const id of [...vptrs.keys()]) vptrSet(id, '', null);       // (the host's next send is empty: friends' go too)
   else if (vptrShown) vptrShow([]);
@@ -1997,7 +2193,7 @@ const BJ_FAST = process.env.DRIFT_BJ_FAST ? { bet: 6000, insure: 3000, turn: 600
 let bjLocal = null, bjLocalTimer = null, bjLocalSent = -1, bjAt = '', bjLast = null;       // bjAt: '' (not at a table), 'local', or the hub's id
 let bjStanding = false;       // stood up (Stand up): at the table, looking on, without a seat till Sit down. Coming to a table sits you down.
 const bjScreens = new Set();
-function bjSend(m) { for (const v of visWins) if (!v.win.isDestroyed() && bjScreens.has(v.key)) v.win.webContents.send('cmd', { type: 'bj', ...m }); }
+function bjSend(m) { for (const v of visWins) if (winLive(v.win) && bjScreens.has(v.key)) v.win.webContents.send('cmd', { type: 'bj', ...m }); }
 const bjNote = (text) => bjSend({ note: String(text || '').slice(0, 200) });
 function bjHub() {
   const h = chat ? activeHub() : '';
@@ -2051,7 +2247,7 @@ function bjSync() {
   if (want === 'local') bjLocalStart();
   else if (want) chat.bj(want, { t: 'bj-sit' }).then((r) => { if (r && r.error && bjAt === want) bjNote(r.error); });
 }
-setInterval(bjSync, 1000);       // (the hub came or went)
+setInterval(() => { if (bjScreens.size || bjAt) bjSync(); }, 1000);       // (the hub came or went)
 // The casino's one wallet, played alone (wallet.js): Blackjack, Roulette, Hold'em and Pachinko here all play the same chips,
 // kept in the settings (state.wallet). What's saved counts bets still riding as yours (Drift closing mid-hand neither wins nor
 // loses them), and a table closing gives them back. Every table here shows the new count as soon as it changes.
@@ -2105,7 +2301,7 @@ function bjMove(c) {
   if (op === 'here') {
     if (c.on) bjScreens.add(String(c.key || '')); else bjScreens.delete(String(c.key || ''));
     bjSync();
-    if (c.on && bjLast) { const x = visWins.find((v) => v.key === String(c.key || '')); if (x && !x.win.isDestroyed()) x.win.webContents.send('cmd', { type: 'bj', v: bjLast.v, mode: bjLast.mode, hub: bjLast.hub }); }
+    if (c.on && bjLast) { const x = visWins.find((v) => v.key === String(c.key || '')); if (x && winLive(x.win)) x.win.webContents.send('cmd', { type: 'bj', v: bjLast.v, mode: bjLast.mode, hub: bjLast.hub }); }
     return;
   }
   if (op === 'ptr') return;       // no pointers at this table: each player sees it turned so their seat is in the middle, so a pointer wouldn't land where it was aimed
@@ -2161,7 +2357,7 @@ function gmInkTake(g, rev, from, list) {
 }
 const gmOnHub = (x) => !!x.at && x.at !== 'local' && x.at !== 'alone';
 const gmHeard = [];       // (tests: every sound the tables asked for)
-function gmSend(g, m) { for (const v of visWins) if (!v.win.isDestroyed() && gm[g].screens.has(v.key)) v.win.webContents.send('cmd', { type: 'game', g, ...m }); }
+function gmSend(g, m) { for (const v of visWins) if (winLive(v.win) && gm[g].screens.has(v.key)) v.win.webContents.send('cmd', { type: 'game', g, ...m }); }
 const gmNote = (g, text) => gmSend(g, { note: String(text || '').slice(0, 200) });
 function gmShow(g, v, mode) {
   const x = gm[g];
@@ -2260,8 +2456,17 @@ function tokenWon(g, n, hold = 0) {       // (hold: ms to keep the news back, wh
   tokenTell(g, n);
 }
 function tokenTell(g, n) {
-  if (g === 'blackjack') { bjNote(n > 1 ? `You won ${n} scene tokens! Spend them at Scene Slots.` : 'A perfect hand: you won a scene token! Spend it at Scene Slots.'); sfxPlay(['slToken']); if (SHOT_DIR) gmHeard.push('slToken'); return; }
-  gmNote(g, n > 1 ? `You won ${n} scene tokens! Spend them at Scene Slots.` : 'You won a scene token! Spend it at Scene Slots to unlock a scene.');
+  const allOpen = !lockedScenes().length;
+  if (g === 'blackjack') {
+    const msg = allOpen
+      ? (n > 1 ? `You won ${n} scene tokens! Every scene is already unlocked.` : 'A perfect hand: you won a scene token! Every scene is already unlocked.')
+      : (n > 1 ? `You won ${n} scene tokens! Spend them at Scene Slots.` : 'A perfect hand: you won a scene token! Spend it at Scene Slots.');
+    bjNote(msg); sfxPlay(['slToken']); if (SHOT_DIR) gmHeard.push('slToken'); return;
+  }
+  const msg = allOpen
+    ? (n > 1 ? `You won ${n} scene tokens! Every scene is already unlocked.` : 'You won a scene token! Every scene is already unlocked.')
+    : (n > 1 ? `You won ${n} scene tokens! Spend them at Scene Slots.` : 'You won a scene token! Spend it at Scene Slots to unlock a scene.');
+  gmNote(g, msg);
   sfxPlay(['slToken']);
   if (SHOT_DIR) gmHeard.push('slToken');
 }
@@ -2273,10 +2478,10 @@ function slotsSpin(sender, n) {
   const left = lockedScenes();
   if (!left.length) return reply({ error: 'Every scene is unlocked already' });
   if (state.tokens < 1) return reply({ error: 'You need a scene token: every game in the Games room can win you one' });
-  n = 1;       // (one pull, one scene: pulls of ten were taken out, asked for)
+  n = Math.min(1, left.length, state.tokens);       // (one pull, one scene: pulls of ten were taken out, asked for)
   const pool = [...left], won = [];
   for (let i = 0; i < n; i++) won.push(pool.splice(crypto.randomInt(pool.length), 1)[0]);
-  state.tokens -= n; state.unlocked = [...state.unlocked, ...won];
+  state.tokens -= n; state.unlocked = [...new Set([...state.unlocked, ...won])];
   saveNow(); pushState();
   reply({ won, left: pool.length });
 }
@@ -2305,7 +2510,7 @@ function sfxLoops(want) {       // the whole set of loops that should be playing
   const vol = on ? mixGain().master * state.sfx.volume * state.sfx.volume : 0;
   const loops = vol > 0 ? want : {};
   const key = JSON.stringify([Object.entries(loops).map(([n, o]) => [n, o.lvl]), Math.round(vol * 100)]);
-  if (key === gmLoopSent || !audioWin || audioWin.isDestroyed()) return;
+  if (key === gmLoopSent || !winLive(audioWin)) return;
   gmLoopSent = key;
   audioWin.webContents.send('cmd', { type: 'sfxLoop', loops, vol });
   if (SHOT_DIR) sfxSent.push(...Object.keys(loops).map((n) => 'loop:' + n));
@@ -2489,7 +2694,7 @@ function gmSync(g) {
   else if (want === 'local') gmLocalStart(g);
   else if (want) chat.game(want, { t: 'game-sit', g }).then((r) => { if (r && r.error && x.at === want) gmNote(g, r.error); });
 }
-setInterval(() => { for (const g of Object.keys(gm)) gmSync(g); }, 1000);       // (the hub came or went)
+setInterval(() => { for (const g of Object.keys(gm)) if (gm[g].screens.size || gm[g].at) gmSync(g); }, 1000);       // (the hub came or went)
 // Sketch & Guess's clock, ticking through the last ten seconds of a drawing (the views don't come every second: worked
 // out from the last one and when it came)
 let sketchTickAt = 0;
@@ -2510,7 +2715,11 @@ function gmLocalStart(g) {
   x.bot = {};
   x.sent = -1; gmLocalPush(g);
   clearInterval(x.timer);
-  x.timer = setInterval(() => { if (x.local) { x.local.tick(); if (guess) sketchBots(x); gmLocalPush(g); } }, x.local.tickMs || 200);       // (Pachinko's balls: more often)
+  x.timer = setInterval(() => {
+    if (!x.local) return;
+    if (!SHOT_DIR && x.screens.size && [...x.screens].every((k) => { const w = visWins.find((v) => v.key === k); return !w || w.covered; })) return;
+    x.local.tick(); if (guess) sketchBots(x); gmLocalPush(g);
+  }, x.local.tickMs || 200);       // (Pachinko's balls: more often)
 }
 // Guessing practice (DRIFT_SKETCH_SOLO=guess): "Practice" picks a word after a moment, scribbles while you guess (it can't
 // draw: these are only so there's ink), and tells you the word in your feed, so you can try a right guess, a near one, or
@@ -2573,7 +2782,7 @@ function gmMove(c) {
     const key = String(c.key || '');
     if (c.on) x.screens.add(key); else x.screens.delete(key);
     gmSync(g);
-    const w = c.on && visWins.find((v) => v.key === key), to = (m) => { if (w && !w.win.isDestroyed()) w.win.webContents.send('cmd', { type: 'game', g, ...m }); };
+    const w = c.on && visWins.find((v) => v.key === key), to = (m) => { if (w && winLive(w.win)) w.win.webContents.send('cmd', { type: 'game', g, ...m }); };
     if (x.last) to({ v: x.last.v, mode: x.last.mode, hub: x.last.hub });
     else if (x.at === 'alone') to({ v: null, mode: 'alone' });
     if (x.ink.rev >= 0) to({ ink: { rev: x.ink.rev, from: 0, list: x.ink.list } });       // (the drawing so far)
@@ -2631,11 +2840,12 @@ function gmFromHub(hub, m) {
 // web page the window can't see it, and the chat button over Surf (renderer/chat.js coWake) shows while it moves.
 let lastCursor = '';
 setInterval(() => {
-  if (SHOT_DIR || !chat || !visWins.length) return;
+  if (quitting || SHOT_DIR || !chat || !visWins.length) return;
+  if (!visWins.some((x) => winLive(x.win) && !x.covered && surfCovers(x.key))) return;
   const c = screen.getCursorScreenPoint(), k = c.x + ',' + c.y;
   if (k === lastCursor) return;
   lastCursor = k;
-  const v = visWins.find((x) => { if (x.win.isDestroyed() || !x.win.isVisible()) return false; const b = x.win.getContentBounds(); return c.x >= b.x && c.x < b.x + b.width && c.y >= b.y && c.y < b.y + b.height; });
+  const v = visWins.find((x) => { if (!winLive(x.win) || x.covered || !x.win.isVisible() || !surfCovers(x.key)) return false; const b = x.win.getContentBounds(); return c.x >= b.x && c.x < b.x + b.width && c.y >= b.y && c.y < b.y + b.height; });
   if (v) v.win.webContents.send('cmd', { type: 'pointer-moved' });
 }, 200);
 const p2p = createP2P({
@@ -2655,7 +2865,7 @@ const p2p = createP2P({
   ptrs: (list) => { if (remote && vptrLive()) vptrShow(ptrClean(list)); },
   rtc: (id, d) => {       // setting up the stream of the music friends hear: the audio window's
     if (!d || typeof d !== 'object' || (id ? p2p.role() !== 'host' : !remote) || d.ch !== 'music') return;
-    if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('cmd', { type: 'rtc', from: id, d });
+    if (winLive(audioWin)) audioWin.webContents.send('cmd', { type: 'rtc', from: id, d });
   },
   playing: () => !remote && !state.video.paused && !!cur() && visWins.some((v) => showsVideo(v.key)),
   hold: (names) => {       // pause for everyone while a friend loads; carry on when they have caught up
@@ -2732,7 +2942,7 @@ function startChat() {
         if (o && o.game) bcMsgAdd(hub, m.msg);
         else if (o || m.msg.from !== chat.myId()) {
           const f = BrowserWindow.getFocusedWindow(), v = (o && o.win) || visWins.find((x) => x.win === f) || visWins[0];
-          if (v && !v.win.isDestroyed()) v.win.webContents.send('chat', { type: 'notify', hub, msg: m.msg, overlay: !!o });
+          if (v && winLive(v.win)) v.win.webContents.send('chat', { type: 'notify', hub, msg: m.msg, overlay: !!o });
         }
       }
     },
@@ -2769,7 +2979,7 @@ function sfxPlay(names, preview = false) {
   // the breathing guide's tones belong to it (its own switch, breathSchedule) and sit with the ambient music, at its volume
   const breath = names.every((n) => /^br[A-Z]/.test(String(n)));
   const on = breath || (names.every((n) => /^(bj|rl|pk|sk|pa|cr|sl|cp|st|sc|dy|mn)[A-Z]/.test(String(n))) ? state.sfx.table !== false : state.sfx.on);
-  if ((!on && !preview) || !audioWin || audioWin.isDestroyed()) return;
+  if ((!on && !preview) || !winLive(audioWin)) return;
   const vol = breath ? (state.mixer.ambientMute ? 0 : mixGain().master * state.music.volume)
     : state.mixer.sfxMute ? 0 : mixGain().master * state.sfx.volume * state.sfx.volume;       // (squared, like the mixer's sliders: the slider feels even)
   if (vol > 0) { audioWin.webContents.send('cmd', { type: 'sfx', names, vol }); if (SHOT_DIR) sfxSent.push(...names); }
@@ -3167,7 +3377,7 @@ const CHAT_OPS = {
   react: (hub, id, e, on) => chat.react(String(hub), +id, String(e || '').slice(0, 32), !!on),
   // a picture or GIF from this PC (pasted, dropped or picked): its bytes, as the panel read them
   sendFile: (hub, ch, bytes, w, h, text, reply) => chat.sendFile(String(hub), +ch, Buffer.from(bytes instanceof Uint8Array || bytes instanceof ArrayBuffer ? bytes : []), +w || 1, +h || 1, String(text || ''), +reply || undefined),
-  file: async (hub, id) => { const r = await chat.file(String(hub), String(id || '')); return r.error ? r : { data: `data:${r.mime};base64,${r.data.toString('base64')}` }; },
+  file: async (hub, id) => { const r = await chat.file(String(hub), String(id || '')); return r.error ? r : { mime: r.mime, bytes: new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength) }; },
   // files sent straight between PCs (docs/plans/files.md): offered from a path on this PC (dropped, pasted or picked)
   offerFile: (hub, ch, file, text, reply) => ftOffer(String(hub), +ch, String(file || ''), String(text || ''), +reply || undefined),
   offerPick: async (hub, ch, text, reply) => {
@@ -3263,7 +3473,7 @@ async function bcSources() {
     const kind = x.id.startsWith('screen:') ? 'screen' : 'window';
     const i = kind === 'screen' ? displays.findIndex((d) => String(d.id) === String(x.display_id)) : -1;
     const title = kind === 'screen' ? `Screen ${i >= 0 ? i + 1 : out.screens.length + 1}` : x.name.slice(0, 80);
-    const thumb = x.thumbnail.toDataURL();
+    const thumb = 'data:image/jpeg;base64,' + x.thumbnail.toJPEG(75).toString('base64');
     bcListed.set(x.id, { id: x.id, kind, title, display: kind === 'screen' ? String(x.display_id) : '', thumb });
     const item = { id: x.id, title, thumb, icon: x.appIcon && !x.appIcon.isEmpty() ? x.appIcon.resize({ width: 16, height: 16 }).toDataURL() : '' };
     if (kind === 'screen') out.screens.push({ ...item, drift: covered.has(String(x.display_id)) }); else out.apps.push(item);
@@ -3305,7 +3515,7 @@ function bcHide(member, on) { if (on) bcHidden.add(member); else bcHidden.delete
 
 let bcWin = null, bcUp = false, bcQueue = [], bcIce = [], bcStats = null, bcPaused = false, bcPtrs = [], bcPeers = {};
 const bcHidden = new Set();       // viewers whose pointer the broadcaster hid
-const toBc = (m) => { if (!bcWin) return; if (bcUp && !bcWin.isDestroyed()) bcWin.webContents.send('bc-send', m); else bcQueue.push(m); };
+const toBc = (m) => { if (!bcWin) return; if (bcUp && winLive(bcWin)) bcWin.webContents.send('bc-send', m); else bcQueue.push(m); };
 function bcOpen(ice) {
   bcClose();
   bcIce = ice; bcPaused = false; bcStats = null; bcPtrs = []; bcPeers = {}; bcHidden.clear();
@@ -3400,7 +3610,8 @@ function bcSoundSync() {
   me.h = bcSound.start(what, {
     onReady: () => { if (bcSnd !== me) return; me.ready = true; chatLog(`broadcast: sound from ${key[0] === 'w' ? 'the application' : 'the PC, without Drift'}`); toBc({ t: 'sound', on: true }); bcPush(); },
     onPcm: (d) => {
-      if (bcSnd !== me || !bcUp || !bcWin || bcWin.isDestroyed()) return;
+      if (bcSnd !== me || !bcUp || !winLive(bcWin)) return;
+      if (!Object.keys(bcPeers).length && !process.env.DRIFT_TESTBROADCAST) { bcSoundBuf = []; bcSoundLen = 0; return; }
       bcSoundBuf.push(d); bcSoundLen += d.length;
       if (bcSoundLen < 3840) return;       // 20 ms at a time
       const all = Buffer.concat(bcSoundBuf, bcSoundLen); bcSoundBuf = []; bcSoundLen = 0;
@@ -3439,10 +3650,12 @@ const followScript = (hwnd) => [
   '\'@',
   '[D]::SetProcessDpiAwarenessContext([IntPtr]-4) | Out-Null',
   `$h = [IntPtr]${hwnd}`,
+  '$last = \'\'',
   'while ([D]::IsWindow($h)) {',
   '  $r = New-Object D+RECT',
   '  [D]::DwmGetWindowAttribute($h, 9, [ref]$r, 16) | Out-Null',
-  '  [Console]::Out.WriteLine("$($r.L) $($r.T) $($r.R - $r.L) $($r.B - $r.T) $([D]::IsIconic($h))")',
+  '  $line = "$($r.L) $($r.T) $($r.R - $r.L) $($r.B - $r.T) $([D]::IsIconic($h))"',
+  '  if ($line -ne $last) { $last = $line; [Console]::Out.WriteLine($line) }',
   '  Start-Sleep -Milliseconds 100',
   '}'].join('\n');
 function bcFollow() {
@@ -3492,7 +3705,7 @@ function bcOvSync(ping) {
   }
   const b = bcOv.getBounds();
   if (b.x !== r.x || b.y !== r.y || b.width !== r.width || b.height !== r.height) bcOv.setBounds(r);
-  if (bcOvUp) {
+  if (bcOvUp && winLive(bcOv)) {
     const pics = {};       // only the pictures it doesn't have yet: a GIF can be megabytes, and this is sent whenever a pointer moves
     for (const [id, d] of bcPics) if (d && !bcPicsSent.has(id)) { pics[id] = d; bcPicsSent.add(id); }
     bcOv.webContents.send('bc-overlay', { list, ping: pin, msgs, pics, accent: appAccent.a });       // (accent: pointers take the palette's colours)
@@ -3512,7 +3725,7 @@ const bcThumbs = new Map();       // broadcast id -> { img, at }: the latest sti
 let bcPreviewFor = null;       // { wc, until }: the screen window allowed to capture your broadcast's source for Preview (bcPreview)
 const BC_VIEWERS = require('./hub').LIMITS.viewers;
 const bcSceneKey = () => (bcScene ? screenFor(bcScene.key) : '');
-function toBcScene(c) { if (!bcScene) return; const x = visWins.find((y) => y.key === bcSceneKey()); if (x && !x.win.isDestroyed()) x.win.webContents.send('cmd', c); }
+function toBcScene(c) { if (!bcScene) return; const x = visWins.find((y) => y.key === bcSceneKey()); if (x && winLive(x.win)) x.win.webContents.send('cmd', c); }
 const bcBye = (bc) => toBcScene({ type: 'bc-rtc', bc, d: { type: 'bye' } });
 // The Share tab was picked on monitor `key`: the scene comes up there, or moves there with whatever is playing in it
 function bcSceneOpen(hub, key) {
@@ -3663,16 +3876,18 @@ function notesList() {
 ipcMain.handle('notes', () => ({ current: app.getVersion(), seen: state.notesSeen || '', list: notesList() }));
 // The window on the main monitor (or the first one), once it has loaded. since: the version whose notes were last shown.
 function notesShow(since, auto = true, tries = 40) {
+  if (quitting) return;
   const p = screen.getPrimaryDisplay().bounds, cx = p.x + p.width / 2, cy = p.y + p.height / 2;
-  const v = visWins.find((w) => !w.win.isDestroyed() && cx >= w.bounds.x && cx < w.bounds.x + w.bounds.width && cy >= w.bounds.y && cy < w.bounds.y + w.bounds.height) || visWins.find((w) => !w.win.isDestroyed());
+  const v = visWins.find((w) => winLive(w.win) && cx >= w.bounds.x && cx < w.bounds.x + w.bounds.width && cy >= w.bounds.y && cy < w.bounds.y + w.bounds.height) || visWins.find((w) => winLive(w.win));
   if (!v || v.win.webContents.isLoading()) { if (tries > 0) setTimeout(() => notesShow(since, auto, tries - 1), 500); return; }
   v.win.webContents.send('cmd', { type: 'whats-new', auto, since });
 }
 function notesCheck() {
   const now = app.getVersion(), seen = state.notesSeen || '';
-  if (!notesList().some((n) => n.version === now)) return;       // (no notes for this version: nothing to show; check-notes.js stops that being released)
   if (seen && !require('./updater').newer(now, seen)) return;
-  setTimeout(() => notesShow(seen), 1800);       // (after the scene has come up, so it lands on something)
+  fs.promises.access(path.join(NOTES_DIR, `${now}.md`)).then(() => {
+    setTimeout(() => notesShow(seen), 1800);       // (after the scene has come up, so it lands on something)
+  }, () => {});
 }
 
 // ---- files sent straight between members' PCs (docs/plans/files.md) ---------------------------------------------------
@@ -3695,7 +3910,7 @@ function ftOpenWin() {
   w.on('closed', () => { if (ftWin !== w) return; ftWin = null; ftUp = false; ftQueue = []; for (const r of [...ftRuns.values()]) ftDone(r.x, 'The transfer window closed.'); });
   w.loadFile(path.join(__dirname, 'renderer', 'ft.html')).catch(() => {});
 }
-const toFt = (m) => { ftOpenWin(); if (ftUp && !ftWin.isDestroyed()) ftWin.webContents.send('ft', m); else ftQueue.push(m); };
+const toFt = (m) => { ftOpenWin(); if (ftUp && winLive(ftWin)) ftWin.webContents.send('ft', m); else ftQueue.push(m); };
 function ftIdleCheck() {       // the window goes a little after the last transfer ends
   clearTimeout(ftIdle);
   if (ftRuns.size || !ftWin) return;
@@ -3848,9 +4063,11 @@ const ftBack = new Map();       // offer id -> { next (when to try again), n (tr
 const ftTrying = new Set();
 function ftAuto() {
   if (!files || !chat) return;
+  const parts = files.partials();
+  if (!parts.length) return;
   const I = chat.info(), now = Date.now();
-  for (const d of files.downloads()) {
-    if (!d.partial || d.running || d.paused || ftTrying.has(d.offer) || [...ftRuns.values()].some((r) => r.offer === d.offer)) continue;
+  for (const d of parts) {
+    if (ftTrying.has(d.offer) || [...ftRuns.values()].some((r) => r.offer === d.offer)) continue;
     const h = I.hubs.find((x) => x.id === d.hub && x.status === 'connected'), who = h && h.members.find((m) => m.id === d.from);
     if (!who || !who.online) continue;       // (waiting for them: no try is spent)
     const b = ftBack.get(d.offer) || { next: 0, n: 0 };
@@ -3888,7 +4105,7 @@ const chatInfo = () => ({ ...chat.info(), live: voiceLive, voiceNote, bcLive: bc
 const pushVoice = () => broadcast('chat', { type: 'voice', live: voiceLive }, false);
 function toVoice(m) {       // to the room's window; held until it has loaded
   if (!voiceLive) return;
-  if (voiceUp && voiceWin && !voiceWin.isDestroyed()) voiceWin.webContents.send('voice', m); else voiceQueue.push(m);
+  if (voiceUp && winLive(voiceWin)) voiceWin.webContents.send('voice', m); else voiceQueue.push(m);
 }
 // Which hub's room to be in, and how: told to chat.js whenever any of it changes.
 const activeHub = () => (state.voice.pin && chat.info().hubs.some((h) => h.id === state.voice.pin) ? state.voice.pin : voiceSel);
@@ -3989,7 +4206,7 @@ function micLight() {
   const open = !!voiceLive && state.voice.talk;
   const img = open || live ? dotImage(230, 40, 40) : dotImage(140, 140, 140);
   // Clicking it: Talk on or off while in voice; otherwise (only live) the Share tab
-  if (!micTray) { micTray = new Tray(img); micTray.on('click', () => (voiceLive ? toggleTalk() : visWins[0] && visWins[0].win.webContents.send('cmd', { type: 'show-panel', tab: 'broadcast' }))); } else micTray.setImage(img);
+  if (!micTray) { micTray = new Tray(img); micTray.on('click', () => (voiceLive ? toggleTalk() : visWins[0] && winLive(visWins[0].win) && visWins[0].win.webContents.send('cmd', { type: 'show-panel', tab: 'broadcast' }))); } else micTray.setImage(img);
   const hubId = voiceLive ? voiceLive.hub : (chat.info().bc.mine || {}).hub, where = (chat.info().hubs.find((h) => h.id === hubId) || {}).name || 'a hub';
   const mic = !voiceLive ? '' : !open ? `listening in ${where}. Your microphone is closed` : voiceLive.mic === 'none' ? 'no microphone found' : voiceLive.mic === 'open' ? `your microphone is open in ${where}. Hold the key to talk` : `your microphone is on in ${where}: people can hear you`;
   micTray.setToolTip('Drift: ' + [live ? `you're live in ${where} (${bcSource ? bcSource.title : 'broadcasting'})` : '', mic].filter(Boolean).join('. '));
@@ -4000,22 +4217,48 @@ function micLight() {
   ]));
 }
 // Hold-to-talk: Electron's globalShortcut only reports presses, never releases (spike 1), so a small helper watches
-// the key with GetAsyncKeyState, which also sees it while a game or another program has the keyboard.
+// the key with a low-level hook (WH_KEYBOARD_LL / WH_MOUSE_LL, zero polling, no timeBeginPeriod(1)), falling back to
+// GetAsyncKeyState if hooks aren't permitted.
 const pttScript = (vk) => [
   'Add-Type -TypeDefinition @\'',
-  'using System; using System.Runtime.InteropServices;',
+  'using System; using System.Runtime.InteropServices; using System.Threading;',
   'public static class K {',
+  '  public delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);',
+  '  [StructLayout(LayoutKind.Sequential)] public struct MSG { public IntPtr hwnd; public uint msg; public IntPtr wParam; public IntPtr lParam; public uint time; public int x; public int y; }',
+  '  [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr SetWindowsHookEx(int id, HookProc fn, IntPtr hMod, uint tid);',
+  '  [DllImport("user32.dll")] public static extern IntPtr CallNextHookEx(IntPtr h, int nCode, IntPtr wParam, IntPtr lParam);',
+  '  [DllImport("user32.dll")] public static extern int GetMessage(out MSG m, IntPtr h, uint a, uint b);',
   '  [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);',
-  '  [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint ms);',
+  '  static HookProc keep; static bool down = false; static int want = 0;',
+  '  static void Set(bool v) { if (v == down) return; down = v; Console.Out.WriteLine(v ? "D" : "U"); Console.Out.Flush(); }',
+  '  static IntPtr Kb(int code, IntPtr wp, IntPtr lp) {',
+  '    if (code >= 0 && Marshal.ReadInt32(lp) == want) {',
+  '      int m = wp.ToInt32();',
+  '      if (m == 0x0100 || m == 0x0104) Set(true); else if (m == 0x0101 || m == 0x0105) Set(false);',
+  '    }',
+  '    return CallNextHookEx(IntPtr.Zero, code, wp, lp);',
+  '  }',
+  '  static IntPtr Ms(int code, IntPtr wp, IntPtr lp) {',
+  '    if (code >= 0) {',
+  '      int m = wp.ToInt32();',
+  '      if (m == 0x020B || m == 0x020C) {',
+  '        int btn = (Marshal.ReadInt32(lp, 8) >> 16) & 0xFFFF;',
+  '        if ((want == 5 && btn == 1) || (want == 6 && btn == 2)) Set(m == 0x020B);',
+  '      }',
+  '    }',
+  '    return CallNextHookEx(IntPtr.Zero, code, wp, lp);',
+  '  }',
+  '  public static void Run(int vk) {',
+  '    want = vk;',
+  '    bool mouse = (vk == 5 || vk == 6);',
+  '    keep = mouse ? new HookProc(Ms) : new HookProc(Kb);',
+  '    IntPtr h = SetWindowsHookEx(mouse ? 14 : 13, keep, IntPtr.Zero, 0);',
+  '    if (h != IntPtr.Zero) { MSG m; while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) {} return; }',
+  '    while (true) { Set((GetAsyncKeyState(vk) & 0x8000) != 0); Thread.Sleep(15); }',
+  '  }',
   '}',
   '\'@',
-  '[K]::timeBeginPeriod(1) | Out-Null',
-  '$down = $false',
-  'while ($true) {',
-  `  $now = ([K]::GetAsyncKeyState(${vk}) -band 0x8000) -ne 0`,
-  '  if ($now -ne $down) { $down = $now; if ($down) { [Console]::Out.WriteLine(\'D\') } else { [Console]::Out.WriteLine(\'U\') } }',
-  '  Start-Sleep -Milliseconds 5',
-  '}'].join('\n');
+  `[K]::Run(${vk})`].join('\n');
 function pttWatch() {
   if (pttProc) { try { pttProc.kill(); } catch { /* gone */ } pttProc = null; }
   if (!voiceLive || !state.voice.talk || !state.voice.ptt || process.platform !== 'win32') return;
@@ -4099,6 +4342,7 @@ function buildWindows() {
       win.webContents.send('cmd', { type: 'ask-quit' });
     });
     win.on('closed', () => {
+      wpEditing.delete(entry.key);
       if (visWins.includes(entry) && !quitting) { quitting = true; app.quit(); } // closing any live window exits
     });
     win.loadFile(path.join(__dirname, 'renderer', 'index.html')).catch(() => {});       // (a window replaced while it loads)
@@ -4115,14 +4359,17 @@ function rebuildSoon() {
 // (renderer #winBar) is told whether it's maximised or full screen, to show the right buttons.
 function winWatch(win) {
   let t = null;
-  const tell = () => { if (!win.isDestroyed()) win.webContents.send('cmd', { type: 'win-state', max: win.isMaximized(), full: win.isFullScreen(), focus: win.isFocused() }); };
+  const tell = () => { if (winLive(win)) win.webContents.send('cmd', { type: 'win-state', max: win.isMaximized(), full: win.isFullScreen(), focus: win.isFocused() }); };
   const keep = () => {
     clearTimeout(t);
     t = setTimeout(() => {
-      if (win.isDestroyed() || !state.windowed || win.isFullScreen() || win.isMinimized()) return;
-      const b = win.getNormalBounds();
-      state.winBounds = { x: b.x, y: b.y, width: b.width, height: b.height, max: win.isMaximized() };
-      saveSoon(); web.resized();
+      if (win.isDestroyed() || !state.windowed || win.isMinimized()) return;
+      if (!win.isFullScreen()) {
+        const b = win.getNormalBounds();
+        state.winBounds = { x: b.x, y: b.y, width: b.width, height: b.height, max: win.isMaximized() };
+        saveSoon();
+      }
+      web.resized();
     }, 250);
   };
   for (const ev of ['resize', 'move']) win.on(ev, keep);
@@ -4199,13 +4446,18 @@ public static class DriftCover {
 let coverProc = null;
 const hwndOf = (win) => { try { const b = win.getNativeWindowHandle(); return String(b.length >= 8 ? b.readBigUInt64LE(0) : b.readUInt32LE(0)); } catch { return ''; } };
 function coverSet(entry, on) {
-  if (!!entry.covered === on || entry.win.isDestroyed()) return;
-  const wasAll = allSurf();
+  if (!!entry.covered === on || !winLive(entry.win)) return;
+  const wasAll = allOpaque();
   entry.covered = on;
   entry.win.webContents.send('cmd', { type: 'covered', on });
   web.setCovered(entry.win.webContents, on);
   if (hubWeb) hubWeb.setCovered(entry.win.webContents, on);
-  if (allSurf() !== wasAll) pushStateSoon();
+  if (!on && entry.stateDirty) {
+    entry.stateDirty = false;
+    const s = publicState(), own = surfModeWas === 'own' && visWins.length > 1;
+    entry.win.webContents.send('state', own ? { ...s, web: surfView(entry.key) } : s);
+  }
+  if (allOpaque() !== wasAll) pushStateSoon();
 }
 // which windows to look at (again whenever they're made anew)
 function coverWatch() {
@@ -4266,13 +4518,14 @@ function applySideEffects(prev) {
   if (!prev || prev.breathAt !== state.breathAt || prev.breathOpts.mins !== state.breathOpts.mins) breathSchedule();
   // monitors on/off
   if (prev && (prev.windowed !== state.windowed || (!state.windowed && JSON.stringify(prev.displaysOff) !== JSON.stringify(state.displaysOff)))) rebuildSoon();       // (and full screen on every monitor, or one window)
+  spotifyVolWatch(spotifyLead());
 }
 
 const SCENES = ['aurora', 'nebula', 'silk', 'water', 'stars', 'lava', 'ridges', 'ripples', 'mandala', 'bokeh', 'lines',
   'sierpinski', 'sorting', 'life', 'maze', 'julia', 'hilbert', 'voronoi',
   'polyhedra', 'globe', 'tunnel', 'cubes', 'lattice', 'menger',
   'quasi', 'hyperbolic', 'apollonian', 'phyllotaxis', 'rose', 'chladni',
-  'lake', 'pines', 'dunes', 'seaside', 'meadow', 'canyon', 'rain', 'storm', 'snow', 'fog', 'blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'slots'];
+  'lake', 'pines', 'dunes', 'seaside', 'meadow', 'canyon', 'rain', 'storm', 'snow', 'fog', 'wallpaper', 'blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'slots'];
 // The Games room's scenes (docs/plans/blackjack.md §1): picked from their tile only. Neither the automatic changes nor Next /
 // Previous land on one, and an automatic change never takes you away from one (you may be in the middle of a hand).
 const GAMES = ['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'slots'];
@@ -4280,15 +4533,18 @@ const GAMES = ['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 
 // is open to begin with. The rest are unlocked one at a time, at random, by spending a scene token at Scene Slots (slotsSpin);
 // a token comes with the crane machine's grand prize or a Pachinko fever round filled (tokenWon). Test runs open them all
 // (they visit scenes freely), unless one asks for the locks (DRIFT_LOCKS).
-const FREE_SCENES = ['aurora', 'lake', 'rain', 'sierpinski', 'polyhedra', 'quasi'];
+const FREE_SCENES = ['aurora', 'lake', 'rain', 'sierpinski', 'polyhedra', 'quasi', 'wallpaper'];
 const LOCKS_OFF = !!SHOT_DIR && !process.env.DRIFT_LOCKS;
 const sceneOpen = (id) => id === 'video' || GAMES.includes(id) || FREE_SCENES.includes(id) || LOCKS_OFF || state.unlocked.includes(id);
 const lockedScenes = () => SCENES.filter((id) => !sceneOpen(id));
+const wpEditing = new Set();       // display keys with the Wallpaper Maker editor open (auto-cycle / shuffle pauses on them)
+let wpPicking = false;
 function stepScene(dir, shuffle, auto) {
   // automatic changes only pick the scenes ticked for rotation; Next / Previous still go through all of them (but the games)
   const pool = (auto ? SCENES.filter((id) => !state.cycleSkip.includes(id)) : SCENES).filter((id) => !GAMES.includes(id) && sceneOpen(id));       // (never a locked one)
-  const next = (cur) => {
-    if (auto && (cur === 'video' || GAMES.includes(cur))) return cur;   // auto-change never interrupts your video, or a game
+  const editingHere = (key) => wpPicking || (key ? wpEditing.has(key) : wpEditing.size > 0);
+  const next = (cur, key) => {
+    if (auto && (cur === 'video' || GAMES.includes(cur) || (cur === 'wallpaper' && editingHere(key)))) return cur;   // auto-change never interrupts your video, a game, or wallpaper editing
     const others = pool.filter((id) => id !== cur);
     if (!others.length) return cur;
     if (shuffle) return others[Math.floor(Math.random() * others.length)];
@@ -4301,9 +4557,9 @@ function stepScene(dir, shuffle, auto) {
   };
   if (state.mode === 'mix') {
     const pd = { ...state.perDisplay };
-    for (const d of allDisplays()) pd[d.key] = next(pd[d.key] || state.scene);
+    for (const d of allDisplays()) pd[d.key] = next(pd[d.key] || state.scene, d.key);
     patch({ perDisplay: pd });
-  } else patch({ scene: next(state.scene) });
+  } else patch({ scene: next(state.scene, '') });
 }
 
 // soon: the windows may hear of it up to 30 ms later, with whatever else changed meanwhile (pushStateSoon)
@@ -4316,7 +4572,16 @@ function patch(p, soon = false) {
   // a locked scene can't be picked, however it's asked for (its tile, a number key, Next, the rotation, Mix): left as it was
   if ('scene' in p && !sceneOpen(p.scene)) { p = { ...p }; delete p.scene; }
   if (p.perDisplay && typeof p.perDisplay === 'object') p = { ...p, perDisplay: Object.fromEntries(Object.entries(p.perDisplay).filter(([, id]) => sceneOpen(id))) };
-  const prev = JSON.parse(JSON.stringify(state));
+  const prev = {
+    mode: state.mode, scene: state.scene, perDisplay: { ...state.perDisplay }, displaysOff: [...state.displaysOff],
+    windowed: state.windowed, cat: state.cat, catCount: state.catCount, catsUnlocked: state.catsUnlocked,
+    autoUpdate: state.autoUpdate, onTop: state.onTop, autoCycle: state.autoCycle, sleepAt: state.sleepAt,
+    breathing: state.breathing, breathAt: state.breathAt, breathOpts: { ...state.breathOpts },
+    mixer: { ...state.mixer }, surfGpu: state.surfGpu, surfMirror: state.surfMirror, surfFit: state.surfFit, surfPin: state.surfPin,
+    video: { hdr: state.video.hdr, tone: state.video.tone, enc: state.video.enc, xq: state.video.xq },
+    share: { quality: state.share.quality },
+    music: { source: state.music.source, nature: { ...state.music.nature } },
+  };
   if ((p.speed !== undefined && p.speed !== state.speed) || (p.frozen !== undefined && p.frozen !== state.frozen)) {
     const now = Date.now();   // keep visual time continuous when speed changes or the scene is paused / resumed
     clock = { base: state.frozen ? clock.base : clock.base + ((now - clock.ref) / 1000) * state.speed, ref: now };
@@ -4380,9 +4645,26 @@ function patch(p, soon = false) {
     else if (k === 'winBounds') { /* main.js keeps it (winWatch) */ }
     else if (k === 'clockOpts') state.clockOpts = cleanClock({ ...state.clockOpts, ...(p[k] && typeof p[k] === 'object' ? p[k] : {}) });
     else if (k === 'breathOpts') state.breathOpts = cleanBreath({ ...state.breathOpts, ...(p[k] && typeof p[k] === 'object' ? p[k] : {}) });
+    else if (k === 'wallpaper') {
+      const q = p[k] && typeof p[k] === 'object' ? { ...p[k] } : {};
+      // New file paths can only be added through wallpaper-pick / wallpaper-add-files / wallpaper-set-file / wallpaper-set-data.
+      // Patches may clear all images (image === ''), or transform/reorder/duplicate/remove existing layer files.
+      const allowed = new Set((state.wallpaper.layers || []).map((l) => l.file).filter(Boolean));
+      if (state.wallpaper.image) allowed.add(state.wallpaper.image);
+      if ('image' in q && q.image !== '') delete q.image;
+      if (q.image === '') {
+        q.layers = [];
+        q.imageRev = (state.wallpaper.imageRev || 0) + 1;
+      } else {
+        delete q.imageRev;
+        if (Array.isArray(q.layers)) q.layers = q.layers.filter((l) => l && typeof l.file === 'string' && allowed.has(l.file));
+      }
+      state.wallpaper = cleanWallpaper({ ...state.wallpaper, ...q });
+    }
     else if (k === 'breathAt') { /* main.js keeps it (applySideEffects) */ }
     else if (k === 'keys') state.keys = cleanKeys(p[k]);       // (the whole set: app.js sends every changed one)
     else if (k === 'surfGpu') state.surfGpu = !!p[k];
+    else if (k === 'surfPin') state.surfPin = !!p[k];
     else if (k === 'surfTheme') { if (['glass', 'tint', 'graphite', 'day', 'aurora', 'min'].includes(p[k])) state.surfTheme = p[k]; }
     else if (k === 'surfFit') { if (['own', 'exact', 'widest', 'sharpest'].includes(p[k]) || /^d\d+$/.test(p[k])) state.surfFit = p[k]; }
     else if (k in DEFAULTS) state[k] = p[k];
@@ -4406,7 +4688,7 @@ function patch(p, soon = false) {
   applySideEffects(prev);
   if (JSON.stringify(prev.mixer) !== JSON.stringify(state.mixer)) { web.gainChanged(); hubSound(); toVoice({ t: 'master', v: mixGain().master }); }       // (a voice room not open yet takes it as it starts)
   if (prev.surfGpu !== state.surfGpu) web.gpuChanged();       // the browser goes up again the other way
-  else if (prev.surfMirror !== state.surfMirror || prev.surfFit !== state.surfFit) {
+  else if (prev.surfMirror !== state.surfMirror || prev.surfFit !== state.surfFit || prev.surfPin !== state.surfPin) {
     // Mirror is "Surf on every monitor": each monitor it adds starts on the Surf monitor's tab, and can go its own way from there (web.js "views")
     if (!prev.surfMirror && state.surfMirror) web.gather();
     web.resized();       // the page's shape meets the other monitors' partway while mirroring, or takes the widest one's (pageSize)
@@ -4424,7 +4706,7 @@ function patch(p, soon = false) {
 // Mirror was just picked on monitor `key`: the others put up its screen (Scenes or Media), as a pick there would (app.js 'screen-pick')
 function mirrorScreens(tab, key) {
   if (state.mode !== 'mirror') return;
-  for (const x of visWins) if (x.key !== key && !x.win.isDestroyed()) x.win.webContents.send('cmd', { type: 'screen-pick', tab, into: true });       // (into: Mirror has started, even if the new state isn't there yet)
+  for (const x of visWins) if (x.key !== key && winLive(x.win)) x.win.webContents.send('cmd', { type: 'screen-pick', tab, into: true });       // (into: Mirror has started, even if the new state isn't there yet)
 }
 function setVideos(files, key, index = 0) {
   const c = cur(), shows = key && state.mode === 'mix' ? { [key]: 'video' } : null;
@@ -4524,7 +4806,7 @@ function addTracks(paths) {
   const list = [...state.music.playlist];
   for (const p of paths) if (!list.includes(p)) list.push(p);
   patch({ music: { playlist: list, source: 'files', playing: true } });
-  if (!had && audioWin) audioWin.webContents.send('cmd', { type: 'play-index', index: 0 });
+  if (!had && winLive(audioWin)) audioWin.webContents.send('cmd', { type: 'play-index', index: 0 });
 }
 
 ipcMain.handle('init', (e) => initFor(e.sender));
@@ -4533,7 +4815,7 @@ ipcMain.handle('list-dir', (_e, dir, kind) => listDir(dir, libKind(kind)));
 ipcMain.handle('search-lib', (_e, kind, root, q) => searchLib(libKind(kind), root, q));
 ipcMain.on('patch', (_e, p) => { p = { ...(p || {}) }; delete p.tokens; delete p.unlocked; delete p.stats; patch(p, true); });       // (true: a slider dragged sends one each move, and the windows hear of them up to every 30 ms)       // (scene tokens, what's unlocked and the stats are main's to change: tokenWon, slotsSpin, statCount)
 ipcMain.on('levels', (_e, l) => {
-  for (const v of visWins) if (!v.win.isDestroyed() && !v.covered && !surfCovers(v.key)) v.win.webContents.send('levels', l);
+  for (const v of visWins) if (winLive(v.win) && !v.covered && !screenOpaque(v.key)) v.win.webContents.send('levels', l);
 });
 ipcMain.on('now', (_e, n) => { nowPlaying = n; broadcast('now', n, false); p2p.sync(); syncLive(); });       // friends listening see the title too
 ipcMain.handle('read-file', async (_e, p) => {
@@ -4541,29 +4823,173 @@ ipcMain.handle('read-file', async (_e, p) => {
   const buf = await fs.promises.readFile(p);
   return { data: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), mime: MIME[path.extname(p).toLowerCase()] || 'audio/mpeg' };
 });
+// Wallpaper Maker: multi-image pick, drop, paste, read (only files referenced by active wallpaper layers), and export PNG.
+function makeWallpaperLayer(file, name, existingCount) {
+  const isFirst = existingCount === 0;
+  const idx = existingCount;
+  const offset = isFirst ? 0 : (((idx - 1) % 5) - 2) * 0.045;
+  return {
+    id: 'l_' + Date.now().toString(36) + '_' + crypto.randomBytes(3).toString('hex'),
+    file,
+    name: name || path.basename(file) || 'Image',
+    x: isFirst ? 0 : offset,
+    y: isFirst ? 0 : (((idx - 1) % 3) - 1) * 0.04,
+    scale: isFirst ? 1 : 0.55,
+    rot: 0,
+    opacity: 1,
+    flipX: false,
+    flipY: false,
+    fit: isFirst ? 'cover' : 'contain',
+    blend: 'source-over',
+    radius: 0,
+    visible: true,
+  };
+}
+async function addWallpaperFilePaths(files) {
+  const list = (Array.isArray(files) ? files : [files]).map((f) => String(f || '')).filter(Boolean);
+  if (!list.length) return { ok: false, error: 'No image files provided.' };
+  const cur = Array.isArray(state.wallpaper.layers) ? [...state.wallpaper.layers] : [];
+  const added = [];
+  let lastErr = '';
+  for (const file of list) {
+    if (cur.length >= 24) { lastErr = 'Maximum of 24 image layers reached.'; break; }
+    const ext = path.extname(file).toLowerCase();
+    if (!IMAGE_EXT.includes(ext)) { lastErr = 'Unsupported image format.'; continue; }
+    try {
+      const st = await fs.promises.stat(file);
+      if (!st.isFile() || st.size > 50e6) { lastErr = 'Image is too large (max 50 MB).'; continue; }
+    } catch { lastErr = 'Could not read that image.'; continue; }
+    const layer = makeWallpaperLayer(file, path.basename(file), cur.length);
+    cur.push(layer);
+    added.push(layer);
+  }
+  if (!added.length) return { ok: false, error: lastErr || 'Could not open image.' };
+  state.wallpaper = cleanWallpaper({ ...state.wallpaper, layers: cur, imageRev: (state.wallpaper.imageRev || 0) + 1 });
+  pushState(); saveSoon();
+  return { ok: true, added: added.map((l) => l.id), names: added.map((l) => l.name), name: added.length === 1 ? added[0].name : `${added.length} images`, count: added.length };
+}
+ipcMain.handle('wallpaper-pick', async (e) => {
+  const parent = BrowserWindow.fromWebContents(e.sender) || undefined;
+  wpPicking = true;
+  let r;
+  try {
+    r = await dialog.showOpenDialog(parent, {
+      title: 'Add wallpaper image(s)',
+      properties: ['openFile', 'multiSelections'],
+      defaultPath: state.wallpaper.image ? path.dirname(state.wallpaper.image) : app.getPath('pictures'),
+      filters: [{ name: 'Images', extensions: IMAGE_EXT.map((x) => x.slice(1)) }],
+    });
+  } finally {
+    wpPicking = false;
+  }
+  if (r.canceled || !r.filePaths.length) return { canceled: true };
+  return addWallpaperFilePaths(r.filePaths);
+});
+ipcMain.handle('wallpaper-set-file', async (_e, file) => addWallpaperFilePaths([file]));
+ipcMain.handle('wallpaper-add-files', async (_e, files) => addWallpaperFilePaths(files));
+ipcMain.handle('wallpaper-set-data', async (_e, bytes, ext) => {
+  const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || []);
+  if (!buf.length || buf.length > 30e6) return { ok: false, error: 'Image is empty or too large (max 30 MB).' };
+  const cur = Array.isArray(state.wallpaper.layers) ? [...state.wallpaper.layers] : [];
+  if (cur.length >= 24) return { ok: false, error: 'Maximum of 24 image layers reached.' };
+  const safeExt = IMAGE_EXT.includes('.' + String(ext || '').toLowerCase().replace(/^\./, '')) ? '.' + String(ext).toLowerCase().replace(/^\./, '') : '.png';
+  const dir = path.join(app.getPath('userData'), 'wallpaper');
+  const file = path.join(dir, 'layer-' + Date.now().toString(36) + '-' + crypto.randomBytes(3).toString('hex') + safeExt);
+  try {
+    await fs.promises.mkdir(dir, { recursive: true });
+    await fs.promises.writeFile(file, buf);
+  } catch { return { ok: false, error: 'Could not save the pasted image.' }; }
+  const layer = makeWallpaperLayer(file, 'Pasted image', cur.length);
+  cur.push(layer);
+  state.wallpaper = cleanWallpaper({ ...state.wallpaper, layers: cur, imageRev: (state.wallpaper.imageRev || 0) + 1 });
+  pushState(); saveSoon();
+  return { ok: true, added: [layer.id], name: layer.name, count: 1 };
+});
+ipcMain.handle('wallpaper-read', async (_e, reqFile) => {
+  const layers = (state.wallpaper && state.wallpaper.layers) || [];
+  const p = reqFile ? String(reqFile) : (state.wallpaper && state.wallpaper.image);
+  if (!p) return null;
+  const allowed = p === state.wallpaper.image || layers.some((l) => l.file === p);
+  if (!allowed) return null;
+  try {
+    const st = await fs.promises.stat(p);
+    if (!st.isFile() || st.size > 50e6) return null;
+    const buf = await fs.promises.readFile(p);
+    const ext = path.extname(p).toLowerCase();
+    const isPaste = path.dirname(p) === path.join(app.getPath('userData'), 'wallpaper');
+    return {
+      data: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+      mime: IMAGE_MIME[ext] || 'image/png',
+      name: isPaste ? 'Pasted image' : path.basename(p),
+      file: p,
+      rev: state.wallpaper.imageRev || 0,
+    };
+  } catch { return null; }
+});
+ipcMain.handle('wallpaper-export', async (e, bytes) => {
+  const parent = BrowserWindow.fromWebContents(e.sender) || undefined;
+  const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || []);
+  if (!buf.length) return { ok: false, error: 'Nothing to export.' };
+  const first = (state.wallpaper.layers && state.wallpaper.layers[0]) || null;
+  const stem = first && first.file ? path.basename(first.file, path.extname(first.file)) + '-drift.png' : 'drift-wallpaper.png';
+  const r = await dialog.showSaveDialog(parent, {
+    title: 'Save wallpaper as PNG',
+    defaultPath: path.join(app.getPath('pictures'), stem),
+    filters: [{ name: 'PNG Image', extensions: ['png'] }],
+  });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  try {
+    await fs.promises.writeFile(r.filePath, buf);
+    return { ok: true, path: r.filePath, name: path.basename(r.filePath) };
+  } catch { return { ok: false, error: 'Could not save the PNG file.' }; }
+});
 // A song's own title, artist, album and cover (tags.js), for the Media tab's tiles and the record sleeve. With no picture in the
 // file, a cover.jpg / folder.jpg (or the only picture) in its folder stands in. The picture comes back small for a tile, big for
 // the sleeve, as a data: URL. Only songs in the library or the playlist.
 const songCache = new Map();       // `${path}|${px}` -> { mtime, r }: the most recent 600
+const folderCoverCache = new Map();       // `${dir}|${px}` -> { mtime, art }
+const songInflight = new Map();
 const COVER_FILES = ['cover', 'folder', 'front', 'album', 'albumartsmall'];
-async function folderCover(file) {
+let coverBusy = 0;
+const coverQueue = [];
+const runCoverDecode = (fn) => new Promise((res) => {
+  const go = () => {
+    coverBusy++;
+    setImmediate(() => {
+      let out = '';
+      try { out = fn(); } catch { out = ''; }
+      coverBusy--;
+      if (coverQueue.length) coverQueue.shift()();
+      res(out);
+    });
+  };
+  if (coverBusy < 2) go(); else coverQueue.push(go);
+});
+async function folderCoverUrl(file, px) {
+  const dir = path.dirname(file), ckey = dir + '|' + px;
   let names = [];
-  try { names = await fs.promises.readdir(path.dirname(file)); } catch { return null; }
+  try { names = await fs.promises.readdir(dir); } catch { return ''; }
   const imgs = names.filter((n) => /\.(jpe?g|png|webp)$/i.test(n)), stem = (n) => n.replace(/\.[^.]+$/, '').toLowerCase();
   const pick = COVER_FILES.map((c) => imgs.find((n) => stem(n) === c)).find(Boolean)
     || imgs.find((n) => /^albumart_\{.*\}_large$/.test(stem(n))) || (imgs.length === 1 ? imgs[0] : '');
-  if (!pick) return null;
+  if (!pick) return '';
   try {
-    const full = path.join(path.dirname(file), pick);
-    if ((await fs.promises.stat(full)).size > 20e6) return null;
-    return { mime: /\.png$/i.test(pick) ? 'image/png' : /\.webp$/i.test(pick) ? 'image/webp' : 'image/jpeg', data: await fs.promises.readFile(full) };
-  } catch { return null; }
+    const full = path.join(dir, pick), st = await fs.promises.stat(full);
+    if (st.size > 20e6) return '';
+    const hit = folderCoverCache.get(ckey);
+    if (hit && hit.file === pick && hit.mtime === st.mtimeMs) return hit.art;
+    const pic = { mime: /\.png$/i.test(pick) ? 'image/png' : /\.webp$/i.test(pick) ? 'image/webp' : 'image/jpeg', data: await fs.promises.readFile(full) };
+    const art = await runCoverDecode(() => coverUrl(pic, px));
+    folderCoverCache.set(ckey, { file: pick, mtime: st.mtimeMs, art });
+    if (folderCoverCache.size > 200) folderCoverCache.delete(folderCoverCache.keys().next().value);
+    return art;
+  } catch { return ''; }
 }
 function coverUrl(pic, px) {
   let img = nativeImage.createFromBuffer(pic.data);
   if (img.isEmpty()) return pic.data.length < 3e6 ? `data:${pic.mime};base64,${pic.data.toString('base64')}` : '';       // a format nativeImage can't read (WebP, GIF): as it is, if it isn't huge
   const { width, height } = img.getSize();
-  if (Math.max(width, height) > px) img = img.resize(width >= height ? { width: px, quality: 'best' } : { height: px, quality: 'best' });
+  if (Math.max(width, height) > px) img = img.resize(width >= height ? { width: px, quality: px <= 240 ? 'good' : 'best' } : { height: px, quality: px <= 240 ? 'good' : 'best' });
   return 'data:image/jpeg;base64,' + img.toJPEG(88).toString('base64');
 }
 ipcMain.handle('song-tags', async (_e, p, big) => {
@@ -4572,11 +4998,17 @@ ipcMain.handle('song-tags', async (_e, p, big) => {
   let st; try { st = await fs.promises.stat(p); } catch { return null; }
   const px = big ? 900 : 240, key = p + '|' + px, hit = songCache.get(key);
   if (hit && hit.mtime === st.mtimeMs) { songCache.delete(key); songCache.set(key, hit); return hit.r; }
-  const t = await readTags(p), pic = t.pic || await folderCover(p);
-  const r = { title: t.title, artist: t.artist, album: t.album, art: pic ? coverUrl(pic, px) : '' };
-  songCache.set(key, { mtime: st.mtimeMs, r });
-  if (songCache.size > 600) songCache.delete(songCache.keys().next().value);
-  return r;
+  if (songInflight.has(key)) return songInflight.get(key);
+  const work = (async () => {
+    const t = await readTags(p);
+    const art = t.pic ? await runCoverDecode(() => coverUrl(t.pic, px)) : await folderCoverUrl(p, px);
+    const r = { title: t.title, artist: t.artist, album: t.album, art };
+    songCache.set(key, { mtime: st.mtimeMs, r });
+    if (songCache.size > (big ? 600 : 600)) songCache.delete(songCache.keys().next().value);
+    return r;
+  })().finally(() => songInflight.delete(key));
+  songInflight.set(key, work);
+  return work;
 });
 ipcMain.handle('sub-cues', () => ({ seq: subInfo.seq, cues: subCues }));
 // Looks a video up online. Nothing is sent anywhere until the user presses Search: then only the title typed in the box goes out.
@@ -4649,7 +5081,7 @@ ipcMain.on('cmd', async (e, c) => {
       else if (songs.length) await mediaPlay(mediaName(songs[0]), () => {
         showVisualizer();
         patch({ music: { playlist: songs, source: 'files', playing: true } });
-        if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('cmd', { type: 'play-index', index: 0 });
+        if (winLive(audioWin)) audioWin.webContents.send('cmd', { type: 'play-index', index: 0 });
       }, e.sender);
       break;
     }
@@ -4676,10 +5108,19 @@ ipcMain.on('cmd', async (e, c) => {
     case 'surf': {       // the browser: the Surf tab and the bar along the top of a page
       const k = (visWins.find((x) => x.win.webContents === e.sender) || {}).key, d = c.do, mode = surfMode();
       if (SURF_OWN.includes(d)) {       // this PC's own Surf only
-        if (mode !== 'own') { if (d !== 'suggest' && d !== 'find') say('That\'s in your own Surf, not on the hub\'s Surf stream.'); break; }
-        if (d === 'suggest') { e.sender.send('cmd', { type: 'web-suggest', q: String(c.text || '').slice(0, 300), list: web.suggest(String(c.text || '').slice(0, 300)) }); break; }
+        if (mode !== 'own') { if (d !== 'suggest' && d !== 'find' && d !== 'nav-hist') say('That\'s in your own Surf, not on the hub\'s Surf stream.'); break; }
+        if (d === 'suggest') { e.sender.send('cmd', { type: 'web-suggest', q: String(c.text || '').slice(0, 300), list: web.suggest(String(c.text || '').slice(0, 300), k) }); break; }
+        if (d === 'nav-hist') { e.sender.send('cmd', { type: 'web-nav-hist', dir: c.dir === 'fwd' ? 'fwd' : 'back', x: +c.x || 0, y: +c.y || 0, hist: web.navHistory(k) }); break; }
+        if (d === 'paste-go') {
+          const text = (await clipText()).trim().slice(0, 2000);
+          if (!text) break;
+          surfBack();
+          const r = web.act({ do: 'go', text, newTab: !!c.newTab }, web.info().open ? web.info().key : k, k);
+          if (r && r.error) say(r.error);
+          break;
+        }
         surfBack();
-        const r = web.act({ do: d, text: c.text, dir: c.dir, stop: !!c.stop, id: c.id, op: c.op }, web.info().open ? web.info().key : k, k);
+        const r = web.act({ do: d, text: c.text, dir: c.dir, stop: !!c.stop, matchCase: !!c.matchCase, id: c.id, op: c.op, index: c.index, newTab: !!c.newTab, behind: !!c.behind }, web.info().open ? web.info().key : k, k);
         if (r && r.error) say(r.error);
         break;
       }
@@ -4701,7 +5142,7 @@ ipcMain.on('cmd', async (e, c) => {
           if (!ssW || ssW.err || ssW.hub !== (surfHub() || {}).id || surfKey !== was) ssStart();       // (back from being put away on the same screen: the same connection, shown again)
         }
         else if (d === 'want') ssStart(true);       // the screen holding the picture asks again (no picture for a while)
-        else if (SURF.includes(d)) ssOut({ t: 'bar', m: { do: d, text: String(c.text || '').slice(0, 2000), id: +c.id || 0, n: +c.n || 0 } });
+        else if (SURF.includes(d)) ssOut({ t: 'bar', m: { do: d, text: String(c.text || '').slice(0, 2000), id: +c.id || 0, n: +c.n || 0, to: +c.to || 0, index: typeof c.index === 'number' ? c.index : undefined, newTab: !!c.newTab, behind: !!c.behind } });
         pushState();
         break;
       }
@@ -4759,10 +5200,10 @@ ipcMain.on('cmd', async (e, c) => {
       const to = String(c.to || '');
       if (c.local) {       // a mirroring window, to the one holding the page
         const k = (visWins.find((x) => x.win.webContents === e.sender) || {}).key, x = !remote && k && visWins.find((y) => y.key === web.info().key);
-        if (x && x.key !== k && !x.win.isDestroyed()) x.win.webContents.send('cmd', { type: 'rtc', from: 'local:' + k, d: c.d });
+        if (x && x.key !== k && winLive(x.win)) x.win.webContents.send('cmd', { type: 'rtc', from: 'local:' + k, d: c.d });
       } else if (to.startsWith('local:')) {       // ...and back
         const x = visWins.find((y) => y.key === to.slice(6));
-        if (x && !x.win.isDestroyed() && x.win.webContents !== e.sender) x.win.webContents.send('cmd', { type: 'rtc', local: true, d: c.d });
+        if (x && winLive(x.win) && x.win.webContents !== e.sender) x.win.webContents.send('cmd', { type: 'rtc', local: true, d: c.d });
       } else if (c.d.ch === 'music') { if (to) p2p.sendTo(to, { t: 'rtc', d: c.d }); else if (remote) p2p.send({ t: 'rtc', d: c.d }); }       // (the music friends hear)
       break;
     }
@@ -4777,6 +5218,11 @@ ipcMain.on('cmd', async (e, c) => {
       if (c.op === 'spin') slotsSpin(e.sender, c.n);
       else if (c.op === 'sfx' && /^sl[A-Z]\w*$/.test(String(c.name || ''))) sfxPlay([String(c.name)]);
       break;
+    case 'wp-editing': {
+      const k = String(c.key || '');
+      if (c.on) wpEditing.add(k); else wpEditing.delete(k);
+      break;
+    }
     case 'vid-ptr': {       // where this PC's mouse is over the shared video, while it's paused (-1: off it, or cursor sharing is off)
       const at = c.x >= 0 && state.share.cursor ? { x: +c.x, y: +c.y } : null;
       if (p2p.role() === 'host') vptrSet('host', shareName(), at);
@@ -4785,15 +5231,15 @@ ipcMain.on('cmd', async (e, c) => {
     }
     case 'web-input':       // mouse and keyboard over a friend's web page, or over our own page mirrored on another monitor
       if (!c.e || typeof c.e !== 'object') break;
-      if (!state.share.cursor && (surfMode() === 'stream' || surfMode() === 'hub')) {       // cursor sharing off: a hub's page is view-only for us
+      if (!state.share.cursor && (surfModeWas === 'stream' || surfModeWas === 'hub')) {       // cursor sharing off: a hub's page is view-only for us
         if (c.e.k === 'down') say('Cursor sharing is off: turn it on in the hub bar to use the page');
         break;
       }
-      if (surfMode() === 'stream') { if (c.e.k === 'down') ssClickAt = Date.now(); ssOut({ t: 'in', e: c.e }); }       // over another hub's Surf stream: to its host
-      else if (surfMode() === 'hub') { if (hubWeb && visWins.some((x) => x.win.webContents === e.sender)) hubWeb.input(c.e, true, chat.myId(), e.sender); }       // over the hub's own, on this PC
+      if (surfModeWas === 'stream') { if (c.e.k === 'down') ssClickAt = Date.now(); ssOut({ t: 'in', e: c.e }); }       // over another hub's Surf stream: to its host
+      else if (surfModeWas === 'hub') { if (hubWeb && visWins.some((x) => x.win.webContents === e.sender)) hubWeb.input(c.e, true, chat.myId(), e.sender); }       // over the hub's own, on this PC
       else {       // over our own page: the Surf monitor's when it's drawn offscreen, a mirror's, or another monitor's own tab
-        const wi = web.info(), x = visWins.find((y) => y.win.webContents === e.sender);
-        if (x && (x.key !== wi.key ? state.surfMirror || web.shows(x.key) : wi.gpu)) web.input(c.e, true, undefined, e.sender, x.key);
+        const wkey = web.openKey(), x = visWins.find((y) => y.win.webContents === e.sender);
+        if (x && (x.key !== wkey ? state.surfMirror || web.shows(x.key) : web.isGpu())) web.input(c.e, true, undefined, e.sender, x.key);
       }
       break;
     case 'share-join': { mediaPrivate = ''; joinedCode = mediaTried = String(c.code || ''); const r = await p2p.join(c.code, shareName()); if (!r.ok) say(r.error); break; }
@@ -4847,7 +5293,7 @@ ipcMain.on('cmd', async (e, c) => {
       await mediaPlay(mediaName(files[c.index | 0] || files[0]), () => {
         showVisualizer();
         patch({ music: { playlist: files, source: 'files', playing: true } });
-        if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('cmd', { type: 'play-index', index: Math.max(0, Math.min(files.length - 1, c.index | 0)) });
+        if (winLive(audioWin)) audioWin.webContents.send('cmd', { type: 'play-index', index: Math.max(0, Math.min(files.length - 1, c.index | 0)) });
       }, e.sender);
       break;
     }
@@ -4958,7 +5404,7 @@ ipcMain.on('cmd', async (e, c) => {
       break;
     case 'screen-pick': {       // Mirror: Scenes or Media picked on one monitor goes up on every monitor (app.js pickScreen)
       if (state.mode !== 'mirror' || !['scenes', 'media'].includes(c.tab)) break;
-      for (const x of visWins) if (x.win.webContents !== e.sender && !x.win.isDestroyed()) x.win.webContents.send('cmd', { type: 'screen-pick', tab: c.tab });
+      for (const x of visWins) if (winLive(x.win) && x.win.webContents !== e.sender) x.win.webContents.send('cmd', { type: 'screen-pick', tab: c.tab });
       break;
     }
     case 'tab-focus': {       // the panel tab a window is on: kept for a rebuild, and friends see how many are on each
@@ -4978,7 +5424,7 @@ ipcMain.on('cmd', async (e, c) => {
       break;
     }       // the panel tab this PC is looking at: friends see how many are on each
     case 'next': case 'prev': case 'play-index': case 'music-seek':
-      if (audioWin && !audioWin.isDestroyed()) audioWin.webContents.send('cmd', c);
+      if (winLive(audioWin)) audioWin.webContents.send('cmd', c);
       break;
     case 'music-pos':       // from the audio window: where the song is, for the panel's progress bar
       broadcast('cmd', { type: 'music-pos', t: +c.t || 0, d: +c.d || 0, path: String(c.path || '') }, false);
@@ -5039,6 +5485,7 @@ else {
     clock = { base: 0, ref: Date.now() };
     createAudioWindow();
     buildWindows();
+    if (!SHOT_DIR) pruneSettingsPaths();
     if (!SHOT_DIR) notesCheck();       // a new version's first start: What's new
     if (state.surf && !SHOT_DIR) web.restore(state.surf);       // the browser that was open last time, its pages held paused
     applySideEffects(null);
@@ -5067,6 +5514,8 @@ else {
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', (e) => {
     quitting = true;
+    clearTimeout(pushSoonTimer); pushSoonTimer = null;
+    clearTimeout(hubChangeTimer); hubChangeTimer = null;
     if ((p2p.role() !== 'off' || chat) && !goodbye) {       // tell friends, and close the door on the router, before going
       goodbye = true; e.preventDefault();
       Promise.all([p2p.stop().catch(() => {}), chat ? (files ? ftQuit() : Promise.resolve()).catch(() => {}).then(() => chat.stop()).catch(() => {}) : null]).finally(() => app.quit());
@@ -5074,6 +5523,9 @@ else {
     }
     if (updater) updater.install(false);       // a downloaded update goes in once Drift has closed
     if (pttProc) { try { pttProc.kill(); } catch { /* gone */ } }
+    if (bcFollowProc) { try { bcFollowProc.kill(); } catch { /* gone */ } bcFollowProc = null; }
+    if (coverProc) { try { coverProc.kill(); } catch { /* gone */ } coverProc = null; }
+    if (bcSnd) { try { bcSnd.h.stop(); } catch { /* gone */ } bcSnd = null; }
     spotifyWatch(false); spotifyVolWatch(false); appNowWatch(false); xcoder.stopAll(); for (const k of audioKids) { try { k.kill(); } catch { /* gone */ } } noteProgress(); saveNow(); });
 }
 
@@ -5290,7 +5742,7 @@ async function runShots() {
     tl('catsShow', await until(async () => { for (const x of visWins) if (await here(x) > 0) { v = x; return true; } return false; }));
     if (!v) { end(); return; }
     const wc = v.win.webContents;
-    const drawn = () => pageRun(wc, () => [...document.querySelectorAll('.coCat.here img[data-l]')].every((i) => i.src.startsWith('data:image/png')));
+    const drawn = () => pageRun(wc, () => [...document.querySelectorAll('.coCat.here img[data-l]')].every((i) => /^(blob:|data:image\/png)/.test(i.src) && i.complete && i.naturalWidth > 0));
     tl('drawn', await until(drawn));
     const look = () => pageRun(wc, async () => {
       const cats = [...document.querySelectorAll('.coCat.here')], c = cats[0], imgs = [...c.querySelectorAll('img[data-l]')];
@@ -5333,7 +5785,7 @@ async function runShots() {
       const t0 = performance.now();       // (set on the next frame Drift draws: a hidden window draws few)
       while (performance.now() - t0 < 1200 && !(c.classList.contains('joy') && e.classList.contains('on'))) await new Promise((ok) => setTimeout(ok, 40));
       const shown = (sel) => getComputedStyle(c.querySelector(sel)).display !== 'none';
-      return { joy: c.classList.contains('joy'), joyShown: shown('.cl-joy'), eyesHidden: !shown('.cl-eyes'), say: e.classList.contains('on') && e.dataset.e, png: e.src.startsWith('data:image/png'),
+      return { joy: c.classList.contains('joy'), joyShown: shown('.cl-joy'), eyesHidden: !shown('.cl-eyes'), say: e.classList.contains('on') && e.dataset.e, png: /^(blob:|data:image\/png)/.test(e.src) && e.complete && e.naturalWidth > 0,
         sayW: e.offsetWidth, panel: document.querySelector('#panel').classList.contains('show') };
     }));
     // the pictures to look at: the four emotes side by side and the cat pleased, enlarged
@@ -8446,7 +8898,7 @@ async function runShots() {
       // Look and monitors: Drift's own settings for Surf, kept in Drift's state (Drift's Settings no longer has them)
       const was = state.surfTheme;
       if (sp) { await pageRun(sp, () => { const s = document.querySelector('#surfTheme'); s.value = 'day'; s.dispatchEvent(new Event('change')); }); await wait(800); }
-      tl(`settings:look ${st.includes('Look and monitors') && state.surfTheme === 'day'} theme=${state.surfTheme}`);
+      tl(`settings:look ${/look and monitors/i.test(st) && state.surfTheme === 'day'} theme=${state.surfTheme}`);
       patch({ surfTheme: was });
       const tabsNow = web.info().tabs.length;
       web.act({ do: 'downloads' }); await wait(500);       // (its tab is still open: it comes to the front, no new one)
@@ -8458,6 +8910,58 @@ async function runShots() {
       const bar = await pageRun(visWins[0].win.webContents, () => ({ dl: !document.querySelector('#sbDl').hidden, star: !document.querySelector('#sbStar').hidden && document.querySelector('#sbStar').classList.contains('lit'),
         tabs: [...document.querySelectorAll('#sbTabs .sbTab')].map((t) => t.title) }));
       tl(`bar ${JSON.stringify(bar)}`);
+      // new real-browser features: bookmarks bar, tab pin/mute/dup/move/close-right, back/fwd history jump, view-source, surfPin, omnibox drift:// & open-tab suggest, recently closed
+      web.act({ do: 'bm-bar' }); await wait(400);
+      const bmShown = await pageRun(visWins[0].win.webContents, () => !document.querySelector('#sbMarks').hidden && document.querySelector('#sbMarks').innerText.includes('Beta page'));
+      tl(`bmbar:shown ${bmShown}`);
+      const activeId = web.info().active;
+      web.act({ do: 'mute', id: activeId }); await wait(200);
+      tl(`tab:mute ${web.info().muted === true && web.info().tabs.some((t) => t.id === activeId && t.muted)}`);
+      web.act({ do: 'pin', id: activeId }); await wait(200);
+      tl(`tab:pin ${web.info().tabs[0].id === activeId && web.info().tabs[0].pinned === true}`);
+      const beforeDup = web.info().tabs.length;
+      web.act({ do: 'dup', id: activeId }); await wait(400);
+      tl(`tab:dup ${web.info().tabs.length === beforeDup + 1}`);
+      const nh = web.navHistory();
+      tl(`nav:hist ${nh.entries.length >= 1}`);
+      web.act({ do: 'source' }); await wait(500);
+      tl(`tab:source ${web.info().url.startsWith('view-source:')}`);
+      const srcId = web.info().active;
+      web.act({ do: 'close', id: srcId }); await wait(300);
+      tl(`tab:closed-list ${Array.isArray(web.info().closed) && web.info().closed.length >= 1}`);
+      const sugDrift = web.suggest('settings').some((s) => s.u === 'drift://settings/');
+      tl(`suggest:drift ${sugDrift}`);
+      patch({ surfPin: true }); await wait(400);
+      const pinClass = await pageRun(visWins[0].win.webContents, () => document.body.classList.contains('surf-pinned'));
+      tl(`bar:pin ${pinClass}`);
+      const fp = web.pageWc();
+      if (fp) {
+        await pageJs(fp, 'document.documentElement.requestFullscreen()', true);
+        await until(() => web.info().full === true, 3000);
+        await wait(250);
+        const fullState = await pageRun(visWins[0].win.webContents, () => {
+          const el = document.querySelector('#webGpu') || document.querySelector('webview.on');
+          return { full: document.body.classList.contains('surf-full'), pinned: document.body.classList.contains('surf-pinned'),
+            barShow: document.querySelector('#surfBar').classList.contains('show'), top: el ? Math.round(el.getBoundingClientRect().top) : -1 };
+        });
+        tl(`bar:pin-full ${fullState.full && !fullState.pinned && !fullState.barShow && fullState.top === 0}`);
+        await pageRun(visWins[0].win.webContents, () => {
+          const el = document.querySelector('#webGpu') || document.body;
+          el.focus();
+          el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        });
+        await until(() => web.info().full === false, 3000);
+        await wait(250);
+        const backState = await pageRun(visWins[0].win.webContents, () => {
+          const el = document.querySelector('#webGpu') || document.querySelector('webview.on');
+          return { full: document.body.classList.contains('surf-full'), pinned: document.body.classList.contains('surf-pinned'),
+            top: el ? Math.round(el.getBoundingClientRect().top) : -1 };
+        });
+        tl(`bar:pin-esc ${!backState.full && backState.pinned && backState.top > 0}`);
+      }
+      patch({ surfPin: false });
+      web.act({ do: 'close-others', id: activeId }); await wait(300);
+      tl(`tab:close-others ${web.info().tabs.length === 1 && web.info().tabs[0].id === activeId}`);
       web.close(); await wait(800);
     } catch (e) { tl('failed: ' + (e && e.stack || e)); web.close(); }
     if (srv) srv.close();

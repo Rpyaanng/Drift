@@ -90,16 +90,23 @@ public static class DriftLoopback {
     hr = client.Start(); if (hr != 0) Fail("Start 0x" + hr.ToString("x8"));
     Console.Error.WriteLine("READY " + pid); Console.Error.Flush();
     byte[] buf = new byte[48000 * 4];
+    int acc = 0;
+    const int FLUSH_AT = 3840;       // 20 ms at 48 kHz stereo 16-bit
     while (true) {
       ev.WaitOne(200);
       uint n;
       while (cap.GetNextPacketSize(out n) == 0 && n > 0) {
         IntPtr data; uint got, flags; ulong dp, qp;
         if (cap.GetBuffer(out data, out got, out flags, out dp, out qp) != 0) break;
-        int bytes = (int)got * 4; if (bytes > buf.Length) buf = new byte[bytes];
-        if ((flags & 2) != 0) Array.Clear(buf, 0, bytes); else Marshal.Copy(data, buf, 0, bytes);       // AUDCLNT_BUFFERFLAGS_SILENT
+        int bytes = (int)got * 4;
+        if (acc + bytes > buf.Length) { var grown = new byte[Math.Max(buf.Length * 2, acc + bytes)]; Buffer.BlockCopy(buf, 0, grown, 0, acc); buf = grown; }
+        if ((flags & 2) != 0) Array.Clear(buf, acc, bytes); else Marshal.Copy(data, buf, acc, bytes);       // AUDCLNT_BUFFERFLAGS_SILENT
         cap.ReleaseBuffer(got);
-        try { stdout.Write(buf, 0, bytes); stdout.Flush(); } catch { Environment.Exit(0); }
+        acc += bytes;
+        if (acc >= FLUSH_AT) {
+          try { stdout.Write(buf, 0, acc); stdout.Flush(); } catch { Environment.Exit(0); }
+          acc = 0;
+        }
       }
     }
   }

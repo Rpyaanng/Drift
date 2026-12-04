@@ -90,8 +90,10 @@
     rotor.append(svg('circle', { r: 64, class: 'pocketRing' }), svg('circle', { r: 55, class: 'cone' }), svg('circle', { r: 40, class: 'coneIn' }));
     for (let k = 0; k < 4; k++) rotor.append(svg('rect', { x: -2.4, y: -30, width: 4.8, height: 60, rx: 2.4, class: 'turret', transform: `rotate(${k * 45})` }));
     rotor.append(svg('circle', { r: 9, class: 'hub' }));
+    rotor.style.transformOrigin = '0 0';
     root.append(rotor);
-    const ball = svg('circle', { r: 4.1, class: 'ball' });
+    const ball = svg('circle', { r: 4.1, cx: 0, cy: 0, class: 'ball' });
+    ball.style.opacity = '0';
     root.append(ball);
     return { root, rotor, ball };
   }
@@ -155,11 +157,15 @@
     layout.addEventListener('contextmenu', (e) => { e.preventDefault(); if (canBet() && me().staked) send({ op: 'move', m: { do: 'undo' } }); });       // (right-click: take the last chip back)
 
     // ---------- the wheel turning, and the ball ----------
-    let wheelA = 0, wheelV = 10, ballA = 0, ballV = 0, ballR = 0, ballMode = 'none', landFrom = null, raf = 0, lastT = 0;
+    let wheelA = 0, wheelV = 10, ballA = 0, ballV = 0, ballR = 0, ballMode = 'none', landFrom = null, raf = 0, lastT = 0, ballVis = false;
     const pocketOf = (n) => WHEEL.indexOf(n) * STEP;
     function frame(ts) {
       raf = 0;
       if (!holder.classList.contains('on') || !v) return;
+      const df = window.driftFrame;
+      if (df && df.covered()) { lastT = 0; return; }
+      const cap = df ? df.fps() : 0;
+      if (cap > 0 && lastT && ts - lastT < (1000 / cap) - 2) { raf = requestAnimationFrame(frame); return; }
       const dt = Math.min(0.05, lastT ? (ts - lastT) / 1000 : 0); lastT = ts;
       wheelA = (wheelA + wheelV * dt) % 360;
       if (ballMode === 'spin') {
@@ -173,13 +179,17 @@
         if (p >= 1) ballMode = 'rest';
       }
       if (ballMode === 'rest') { ballA = wheelA + pocketOf(landFrom ? landFrom.n : 0); ballR = 69; }
-      W.rotor.setAttribute('transform', `rotate(${wheelA.toFixed(2)})`);
-      const a = (ballA * Math.PI) / 180;
-      W.ball.setAttribute('cx', (ballR * Math.sin(a)).toFixed(2)); W.ball.setAttribute('cy', (-ballR * Math.cos(a)).toFixed(2));
-      W.ball.style.opacity = ballMode === 'none' ? 0 : 1;
+      W.rotor.style.transform = `rotate(${wheelA.toFixed(2)}deg)`;
+      const showBall = ballMode !== 'none';
+      if (showBall !== ballVis) { ballVis = showBall; W.ball.style.opacity = showBall ? '1' : '0'; }
+      if (showBall) {
+        const a = (ballA * Math.PI) / 180;
+        W.ball.style.transform = `translate3d(${(ballR * Math.sin(a)).toFixed(2)}px,${(-ballR * Math.cos(a)).toFixed(2)}px,0)`;
+      }
       raf = requestAnimationFrame(frame);
     }
-    const run = () => { if (!raf) { lastT = 0; raf = requestAnimationFrame(frame); } };
+    const run = () => { if (!raf && !(window.driftFrame && window.driftFrame.covered())) { lastT = 0; raf = requestAnimationFrame(frame); } };
+    if (window.driftFrame) window.driftFrame.onUncover(() => { if (holder.classList.contains('on') && v) run(); });
     function wheelFor(nv, was) {
       if (nv.phase === 'spinning' && (!was || was.phase !== 'spinning')) { ballMode = 'spin'; ballV = -620; ballR = 85.5; wheelV = 48; ballA = wheelA + 180; }
       else if (nv.phase === 'done' && nv.number !== null) {
@@ -301,7 +311,7 @@
       return out;
     }
     function tickTimers() {
-      if (!v) return;
+      if (!v || !holder.classList.contains('on') || (window.driftFrame && window.driftFrame.covered())) return;
       const c = status.querySelector('.bjCount'), cs = String(secs()); if (c && c.textContent !== cs) c.textContent = cs;       // (written only when it changes)
       const m = me();
       if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); const os = String(Math.ceil(ms / 1000)); if (o && o.textContent !== os) o.textContent = os; }

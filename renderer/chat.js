@@ -60,7 +60,13 @@
     const s = x && (x.suspect || []).find((y) => y.id === id);       // someone the hub sent a bad key for: still named, so the warning makes sense
     return s ? s.name : id === info.me.id ? (info.me.name || 'You') : 'Someone who left';
   };
-  const looking = () => $('#panel').classList.contains('open') && $('section[data-tab="hub"]').classList.contains('active') && !$('#chat').classList.contains('opts') && !$('#chat').classList.contains('help') && !$('#chat').classList.contains('look');
+  const hubTabVisible = () => $('#panel').classList.contains('open') && $('section[data-tab="hub"]').classList.contains('active');
+  const looking = () => hubTabVisible() && !$('#chat').classList.contains('opts') && !$('#chat').classList.contains('help') && !$('#chat').classList.contains('look');
+  let hubDirty = false;
+  const syncUnreadDot = () => {
+    const tabBtn = document.querySelector('.tabs button[data-tab="hub"]');
+    if (tabBtn) tabBtn.classList.toggle('unread', [...unread.values()].some((n) => n));
+  };
   let p2p = { role: 'off' }, joined = '';       // watch together as main.js reports it; joined: the code of the share we joined from a card
 
   // ---- faces: a member's picture, or their initial on a colour of their own until it arrives ----
@@ -137,6 +143,8 @@
 
   // ---- the side: hubs, channels, people ----
   function drawSide() {
+    syncUnreadDot();
+    if (!hubTabVisible()) { hubDirty = true; return; }
     const box = $('#chHubs');
     const typing = newChan && document.activeElement === newChan.input, at = typing && newChan.input.selectionStart;
     box.replaceChildren();
@@ -189,8 +197,6 @@
     }
     drawHostBtn();
     if (typing) { newChan.input.focus(); newChan.input.setSelectionRange(at, at); }       // drawn again while typing: carry on where you were
-    const tabBtn = document.querySelector('.tabs button[data-tab="hub"]'), any = [...unread.values()].some((n) => n);
-    if (tabBtn) tabBtn.classList.toggle('unread', any);
   }
 
   // The ⋯ next to the open hub: everything you do to the hub itself, out of the way of the chat.
@@ -245,6 +251,7 @@
     tagEl.textContent = l.tagline;
   }
   function drawBanner() {
+    if (!hubTabVisible()) { hubDirty = true; return; }
     const x = hubNow(), l = lookOf(x), el = $('#chBanner');
     // the style and colour are the open hub's, for its side and its chat (Options and Help stay yours)
     $('#chat').dataset.look = x ? l.style : 'calm';
@@ -353,6 +360,7 @@
 
   // ---- the middle: one channel's messages ----
   function drawHead() {
+    if (!hubTabVisible()) { hubDirty = true; return; }
     const x = hubNow(), c = chanNow();
     $('#chTitle').textContent = c ? '# ' + c.name : x ? x.name : 'Chat';
     $('#chSub').textContent = !x ? 'Join a friend\'s hub with their invite code, or host one of your own.'
@@ -365,7 +373,43 @@
     for (const b of ['#chFileBtn', '#chGifBtn', '#chEmojiBtn']) $(b).disabled = input.disabled;
     if (input.disabled && pickOpen) closePick();
   }
+  function buildMsgRow(x, m, prev, byId) {
+    const mine = m.from === info.me.id, head = !prev || prev.from !== m.from || m.at - prev.at > 5 * 60e3 || m.reply;
+    const row = h('div.chMsg' + (head ? '.head' : '') + (mine ? '.mine' : ''), { 'data-id': m.id });
+    if (m.reply) {
+      const to = byId ? byId.get(m.reply) : null;
+      row.append(h('div.chRe', {}, '↪ ', to ? h('b', {}, nameOf(x, to.from)) : 'a deleted message', to ? ' ' + (to.text || picWord(to)).slice(0, 80) : ''));
+    }
+    if (head) row.append(Object.assign(face(x, m.from, '.msgFace'), { driftMenu: () => personMenu(x, m.from) }), h('div.chBy', {}, Object.assign(h('b', {}, nameOf(x, m.from)), { driftMenu: () => personMenu(x, m.from) }), h('time', { title: new Date(m.at).toLocaleString() }, when(m.at))));
+    if (m.text || m.edited) row.append(h('div.chText', {}, render(m.text), m.edited ? h('span.chEd', { title: 'Edited ' + new Date(m.edited).toLocaleString() }, ' (edited)') : null));
+    if (m.file) row.append(pic(x, m.file));
+    else if (m.offer) row.append(fileCard(x, m));
+    else if (!m.text) row.append(h('div.chText.chGone', {}, 'This picture isn\'t kept on the hub any more.'));
+    if (m.reacts && m.reacts.length) row.append(reactRow(x, m));
+    const tools = h('div.chTools');
+    for (const e of ['👍', '❤️', '😂']) tools.append(h('button.mini.emoMini', { title: `React with ${e}`, onclick: () => toggleReact(x, m, e) }, e));
+    tools.append(h('button.mini', { title: 'React with any emoji', onclick: (ev) => openPick('emoji', m, ev.currentTarget) }, 'React'));
+    tools.append(h('button.mini', { onclick: () => setMode('reply', m) }, 'Reply'));
+    if (mine) tools.append(h('button.mini', { onclick: () => setMode('edit', m) }, 'Edit'));
+    const del = async () => { if (await ask({ title: 'Delete this message?', note: 'It\'s deleted for everyone in the hub.', yes: 'Delete' })) call('delete', x.id, m.id).then((r) => r.error && toast(r.error)); };
+    if (mine || x.host) tools.append(h('button.mini.danger', { onclick: del }, 'Delete'));
+    row.append(tools);
+    // its right-click menu (menu.js): what the buttons over it do, and Copy
+    row.driftMenu = () => [
+      { label: 'Reply', act: () => setMode('reply', m) },
+      mine ? { label: 'Edit', act: () => setMode('edit', m) } : null,
+      { sep: true },
+      ...['👍', '❤️', '😂'].map((e) => ({ label: `React ${e}`, act: () => toggleReact(x, m, e) })),
+      { label: 'React with any emoji…', act: () => openPick('emoji', m, row) },
+      { sep: true },
+      m.text ? { label: 'Copy text', act: () => api.cmd({ type: 'clip', text: m.text }) } : null,
+      mine || x.host ? { sep: true } : null,
+      mine || x.host ? { label: 'Delete message', danger: true, act: del } : null,
+    ];
+    return row;
+  }
   function drawList(stick) {
+    if (!hubTabVisible()) { hubDirty = true; return; }
     const list = $('#chList'), x = hubNow(), c = chanNow(), k = c && keyOf(x.id, c.id), got = k && cache.get(k);
     const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
     listWas = listKey();
@@ -374,41 +418,10 @@
     if (!got) return;
     if (got.more && got.msgs.length) list.append(h('button.btn.ghost.chMore', { onclick: () => older(x.id, c.id) }, got.loading ? 'Loading…' : 'Show older messages'));
     if (!got.msgs.length && !got.loading) list.append(h('p.note', {}, `This is the start of #${c.name}.`));
+    const byId = new Map(got.msgs.map((y) => [y.id, y]));
     let prev = null;
     for (const m of got.msgs) {
-      const mine = m.from === info.me.id, head = !prev || prev.from !== m.from || m.at - prev.at > 5 * 60e3 || m.reply;
-      const row = h('div.chMsg' + (head ? '.head' : '') + (mine ? '.mine' : ''), { 'data-id': m.id });
-      if (m.reply) {
-        const to = got.msgs.find((y) => y.id === m.reply);
-        row.append(h('div.chRe', {}, '↪ ', to ? h('b', {}, nameOf(x, to.from)) : 'a deleted message', to ? ' ' + (to.text || picWord(to)).slice(0, 80) : ''));
-      }
-      if (head) row.append(Object.assign(face(x, m.from, '.msgFace'), { driftMenu: () => personMenu(x, m.from) }), h('div.chBy', {}, Object.assign(h('b', {}, nameOf(x, m.from)), { driftMenu: () => personMenu(x, m.from) }), h('time', { title: new Date(m.at).toLocaleString() }, when(m.at))));
-      if (m.text || m.edited) row.append(h('div.chText', {}, render(m.text), m.edited ? h('span.chEd', { title: 'Edited ' + new Date(m.edited).toLocaleString() }, ' (edited)') : null));
-      if (m.file) row.append(pic(x, m.file));
-      else if (m.offer) row.append(fileCard(x, m));
-      else if (!m.text) row.append(h('div.chText.chGone', {}, 'This picture isn\'t kept on the hub any more.'));
-      if (m.reacts && m.reacts.length) row.append(reactRow(x, m));
-      const tools = h('div.chTools');
-      for (const e of ['👍', '❤️', '😂']) tools.append(h('button.mini.emoMini', { title: `React with ${e}`, onclick: () => toggleReact(x, m, e) }, e));
-      tools.append(h('button.mini', { title: 'React with any emoji', onclick: (ev) => openPick('emoji', m, ev.currentTarget) }, 'React'));
-      tools.append(h('button.mini', { onclick: () => setMode('reply', m) }, 'Reply'));
-      if (mine) tools.append(h('button.mini', { onclick: () => setMode('edit', m) }, 'Edit'));
-      const del = async () => { if (await ask({ title: 'Delete this message?', note: 'It\'s deleted for everyone in the hub.', yes: 'Delete' })) call('delete', x.id, m.id).then((r) => r.error && toast(r.error)); };
-      if (mine || x.host) tools.append(h('button.mini.danger', { onclick: del }, 'Delete'));
-      row.append(tools);
-      // its right-click menu (menu.js): what the buttons over it do, and Copy
-      row.driftMenu = () => [
-        { label: 'Reply', act: () => setMode('reply', m) },
-        mine ? { label: 'Edit', act: () => setMode('edit', m) } : null,
-        { sep: true },
-        ...['👍', '❤️', '😂'].map((e) => ({ label: `React ${e}`, act: () => toggleReact(x, m, e) })),
-        { label: 'React with any emoji…', act: () => openPick('emoji', m, row) },
-        { sep: true },
-        m.text ? { label: 'Copy text', act: () => api.cmd({ type: 'clip', text: m.text }) } : null,
-        mine || x.host ? { sep: true } : null,
-        mine || x.host ? { label: 'Delete message', danger: true, act: del } : null,
-      ];
-      list.append(row);
+      list.append(buildMsgRow(x, m, prev, byId));
       prev = m;
     }
     if (stick || atEnd) list.scrollTop = list.scrollHeight;
@@ -511,10 +524,11 @@
     }
   }
 
-  // ---- pictures and GIFs in messages: fetched from the hub through chat.js once, kept here as data: URLs ----
+  // ---- pictures and GIFs in messages: fetched from the hub through chat.js once, kept here as blob: URLs ----
   // The box is sized from what the sender said the picture measures, so the list doesn't jump when it arrives.
-  const picData = new Map(), picWant = new Set();       // file id -> data: URL ('' when it couldn't be had)
+  const picData = new Map(), picWant = new Set();       // file id -> blob:/data: URL ('' when it couldn't be had)
   const PIC_OK = /^data:image\/(gif|png|jpeg|webp);base64,/;
+  const PIC_MIME = /^image\/(gif|png|jpeg|webp)$/;
   // (maxW × maxH: in the channel 360 × 260; over the video, smaller)
   function pic(x, f, maxW = 360, maxH = 260) {
     const s = Math.min(1, maxW / f.w, maxH / f.h), box = h('div.chPic' + (f.mime === 'image/gif' ? '.gif' : ''), { 'data-f': f.id });
@@ -525,12 +539,19 @@
       picWant.add(f.id);
       call('file', x.id, f.id).then((r) => {
         picWant.delete(f.id);
-        picData.set(f.id, r.data && PIC_OK.test(r.data) ? r.data : '');
+        let url = '';
+        if (r.bytes && PIC_MIME.test(String(r.mime || ''))) url = URL.createObjectURL(new Blob([r.bytes], { type: r.mime }));
+        else if (r.data && PIC_OK.test(r.data)) url = r.data;
+        picData.set(f.id, url);
         // Kept to about 80, the longest unused going first, but never one on screen: in a channel with more pictures than that,
         // each one going let it be fetched from the hub again on the next drawing, pushing out another, round and round
         for (const k of [...picData.keys()]) {
           if (picData.size <= 80) break;
-          if (!document.querySelector(`.chPic[data-f="${CSS.escape(k)}"]`)) picData.delete(k);
+          if (!document.querySelector(`.chPic[data-f="${CSS.escape(k)}"]`)) {
+            const old = picData.get(k);
+            if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
+            picData.delete(k);
+          }
         }
         for (const el of document.querySelectorAll(`.chPic[data-f="${CSS.escape(f.id)}"]`)) fillPic(el);       // in the channel and over the video alike
       });
@@ -592,9 +613,22 @@
     if (e.key === 'Escape') { e.preventDefault(); closePick(); input.focus(); }
     else if (e.key === 'Enter') { const b = first(); if (b) { e.preventDefault(); b.click(); } }
   });
+  let emoBaseCache = null;
+  function getEmoBase() {
+    if (!emoBaseCache) {
+      emoBaseCache = document.createElement('div');
+      for (const g of EMO) {
+        const row = h('div.emoRow');
+        for (const it of g.items) row.append(h('button.emo', { title: it.words, 'data-e': it.e }, it.e));
+        emoBaseCache.append(h('h4', { 'data-g': g.name }, g.name), row);
+      }
+    }
+    return emoBaseCache;
+  }
   function drawEmoji() {
     const q = h('input.pickQ', { type: 'search', placeholder: pickOpen.react ? 'React with…' : 'Find an emoji', spellcheck: 'false', autocomplete: 'off' });
-    const grid = h('div.emoGrid'), cell = (it) => h('button.emo', { title: it.words, onclick: () => pickEmoji(it.e) }, it.e);
+    const grid = h('div.emoGrid'), cell = (it) => h('button.emo', { title: it.words, 'data-e': it.e }, it.e);
+    grid.addEventListener('click', (e) => { const b = e.target.closest('button.emo'); if (b) pickEmoji(b.dataset.e || b.textContent); });
     const fill = () => {
       const t = q.value.trim().toLowerCase();
       grid.replaceChildren(); grid.scrollTop = 0;
@@ -604,7 +638,7 @@
         return;
       }
       if (recent.length) grid.append(h('h4', {}, 'Recently used'), h('div.emoRow', {}, recent.map((e) => cell({ e, words: e }))));
-      for (const g of EMO) grid.append(h('h4', { 'data-g': g.name }, g.name), h('div.emoRow', {}, g.items.map(cell)));
+      grid.append(getEmoBase());
     };
     const tabs = h('div.emoTabs', {}, EMO.map((g) => h('button', { title: g.name, onclick: () => { if (q.value) { q.value = ''; fill(); } const hd = grid.querySelector(`h4[data-g="${g.name}"]`); if (hd) grid.scrollTop = hd.offsetTop; } }, g.tab)));
     q.addEventListener('input', fill);
@@ -699,16 +733,15 @@
     }
     bmp.close();
     if (bytes.length > 4 * 1024 * 1024) { prepFile(f); return; }       // (a big GIF: offered from this PC instead of kept on the hub)
-    let b64 = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    const kind = moving ? f.type : 'image/webp';
-    attach = { bytes, w, h: hh, gif: f.type === 'image/gif' };
-    $('#chAttachPic').replaceChildren(h('img', { src: `data:${kind};base64,${btoa(b64)}`, alt: '' }));
+    if (attach && attach.previewUrl) URL.revokeObjectURL(attach.previewUrl);
+    const kind = moving ? f.type : 'image/webp', previewUrl = URL.createObjectURL(new Blob([bytes], { type: kind }));
+    attach = { bytes, w, h: hh, gif: f.type === 'image/gif', previewUrl };
+    $('#chAttachPic').replaceChildren(h('img', { src: previewUrl, alt: '' }));
     $('#chAttachText').textContent = `${attach.gif ? 'GIF' : 'Picture'} · ${bytes.length < 1024 * 1024 ? Math.max(1, Math.round(bytes.length / 1024)) + ' KB' : (bytes.length / 1024 / 1024).toFixed(1) + ' MB'} · Enter sends it, with anything you write`;
     $('#chAttach').classList.add('on');
     input.focus();
   }
-  function dropAttach() { attach = null; $('#chAttach').classList.remove('on'); $('#chAttachPic').replaceChildren(); }
+  function dropAttach() { if (attach && attach.previewUrl) URL.revokeObjectURL(attach.previewUrl); attach = null; $('#chAttach').classList.remove('on'); $('#chAttachPic').replaceChildren(); }
   $('#chAttachX').addEventListener('click', () => { dropAttach(); input.focus(); });
   $('#chFileBtn').addEventListener('click', () => $('#chFile').click());
   $('#chFile').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; prepPicture(f); });
@@ -754,6 +787,7 @@
   }
   // ---- who is sharing in this hub: a card each, with Join ----
   function drawLives() {
+    if (!hubTabVisible()) { hubDirty = true; return; }
     const box = $('#chLives'), x = hubNow(), lives = (x && x.lives) || [];
     box.replaceChildren();
     // When this PC's own session has a card here, the card's button and watcher list stand in for the ones in the side.
@@ -1119,10 +1153,12 @@
   // ---- the hub bar over the scenes, on every screen while you're online in a hub's voice room or watching together ----
   // Join voice / Disconnect, Mute and Leave hub are always one click away. With no input it fades into the scene (style.css, body.idle),
   // but never while your microphone is open (.hot).
+  let lastCbw = -1;
+  const setCbw = (w) => { if (w !== lastCbw) { lastCbw = w; document.documentElement.style.setProperty('--cbw', w + 'px'); } };
   function drawCall() {
     const bar = $('#callBar'), c = info.call, live = info.live, x = info.hubs.find((y) => y.id === activeHubId() && y.status === 'connected');
     const inRoom = !!(x && x.room && x.room.in), watching = p2p.role === 'host' || p2p.role === 'guest';
-    if (!inRoom && !watching) { pinned = ''; bar.classList.remove('on', 'hot', 'flyPin'); bar.replaceChildren(); document.documentElement.style.setProperty('--cbw', '0px'); seen = null; cardFor = ''; drawCard(); placeBubbles(); return; }
+    if (!inRoom && !watching) { pinned = ''; bar.classList.remove('on', 'hot', 'flyPin'); bar.replaceChildren(); setCbw(0); seen = null; cardFor = ''; drawCard(); placeBubbles(); return; }
     // A rail down the left edge (style.css #callBar): the hub's monogram, who's in voice, then the buttons (icons; each one's
     // title says what it does), then what's being shared. Hovering it opens a card beside it that says it all in words.
     let head;
@@ -1190,8 +1226,8 @@
     bar.replaceChildren(...[head, h('div.cbFly', {}, ...fly.filter(Boolean)), ...acts, tail.length ? h('span.cbSep') : null, ...tail].filter(Boolean));       // (a null here would show as the word "null")
     if (hadKey) { const again = hadKey === 'head' ? bar.querySelector('.cbHead') : bar.querySelector(`.cbFace[data-member="${CSS.escape(hadKey)}"]`); if (again) again.focus({ focusVisible: true }); }
     bar.classList.add('on');
-    document.documentElement.style.setProperty('--cbw', bar.offsetWidth + 'px');       // Surf's bar leaves room for it beside them (style.css)
-    if (!bar.cbwWatch) (bar.cbwWatch = new ResizeObserver(() => { if (bar.classList.contains('on')) document.documentElement.style.setProperty('--cbw', bar.offsetWidth + 'px'); placeBubbles(); })).observe(bar);       // (and again whenever it changes size)
+    setCbw(bar.offsetWidth);       // Surf's bar leaves room for it beside them (style.css)
+    if (!bar.cbwWatch) (bar.cbwWatch = new ResizeObserver(() => { if (bar.classList.contains('on')) setCbw(bar.offsetWidth); placeBubbles(); })).observe(bar);       // (and again whenever it changes size)
     bar.classList.toggle('hot', inRoom && (!!voiceSet.talk || !!(info.bc && info.bc.mine)));       // never faded while your mic is open or you're live
     if (!inRoom) seen = null;
     if (cardFor) drawCard();       // (the faces were drawn again: the card follows, with what's new)
@@ -1413,7 +1449,9 @@
   let listWas = '';
   function listKey() {
     const x = hubNow();
-    return JSON.stringify([sel.hub, sel.ch, info.me, info.blocked, info.canHost, x && [x.name, x.status, x.host, x.mine, x.members, x.channels, x.note]]);
+    // Only fields that actually affect rendered messages: omit volatile online/mic/at/flair so member heartbeats don't rebuild #chList
+    const who = x ? x.members.map((m) => [m.id, m.name, m.av]) : null;
+    return JSON.stringify([sel.hub, sel.ch, info.me.id, info.me.name, info.me.av, info.blocked, info.canHost, x && [x.name, x.status, x.host, x.mine, who, x.channels, x.note]]);
   }
   function onEvent(hub, m) {
     if (m.t === 'ready') {       // (re)connected: whatever is cached may be out of date
@@ -1423,35 +1461,70 @@
     }
     if (m.t === 'msg') {
       const k = keyOf(hub, m.msg.ch), got = cache.get(k);
+      let kind = 'other', prev = null;
       if (got) {
         const i = got.msgs.findIndex((y) => y.id === m.msg.id);
-        if (i >= 0) got.msgs[i] = m.msg; else if (!got.msgs.length || m.msg.id > got.msgs[got.msgs.length - 1].id) got.msgs.push(m.msg);
+        if (i >= 0) { got.msgs[i] = m.msg; prev = i > 0 ? got.msgs[i - 1] : null; kind = 'edit'; }
+        else if (!got.msgs.length || m.msg.id > got.msgs[got.msgs.length - 1].id) { prev = got.msgs[got.msgs.length - 1] || null; got.msgs.push(m.msg); kind = 'append'; }
       }
       const t = typing.get(k); if (t && !m.again) t.delete(m.msg.from);
       const here = hub === sel.hub && m.msg.ch === sel.ch && looking();
-      if (!here && m.msg.from !== info.me.id && !m.msg.edited && !m.again) unread.set(k, (unread.get(k) || 0) + 1);
-      if (hub === sel.hub && m.msg.ch === sel.ch) { drawList(m.msg.from === info.me.id); drawTyping(); }
-      drawSide();
+      let unreadChanged = false;
+      if (!here && m.msg.from !== info.me.id && !m.msg.edited && !m.again) { unread.set(k, (unread.get(k) || 0) + 1); unreadChanged = true; }
+      if (hub === sel.hub && m.msg.ch === sel.ch) {
+        if (!hubTabVisible()) { hubDirty = true; }
+        else {
+          const list = $('#chList'), x = hubNow();
+          const stick = m.msg.from === info.me.id, atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+          if (kind === 'append' && x && x.status === 'connected' && got && got.msgs.length > 1) {
+            const byId = m.msg.reply ? new Map(got.msgs.map((y) => [y.id, y])) : null;
+            list.append(buildMsgRow(x, m.msg, prev, byId));
+            if (stick || atEnd) list.scrollTop = list.scrollHeight;
+          } else if (kind === 'edit' && x && x.status === 'connected' && got) {
+            const oldEl = list.querySelector(`.chMsg[data-id="${m.msg.id}"]`);
+            if (oldEl) {
+              const byId = m.msg.reply ? new Map(got.msgs.map((y) => [y.id, y])) : null;
+              oldEl.replaceWith(buildMsgRow(x, m.msg, prev, byId));
+            } else drawList(stick);
+          } else drawList(stick);
+          drawTyping();
+        }
+      }
+      if (unreadChanged) drawSide(); else syncUnreadDot();
       return;
     }
     if (m.t === 'react') {
       const got = cache.get(keyOf(hub, m.ch)), msg = got && got.msgs.find((y) => y.id === m.id);
       if (msg) msg.reacts = Array.isArray(m.reacts) ? m.reacts : [];
-      if (msg && hub === sel.hub && m.ch === sel.ch) drawList();
+      if (msg && hub === sel.hub && m.ch === sel.ch) {
+        if (!hubTabVisible()) { hubDirty = true; return; }
+        const row = $(`#chList .chMsg[data-id="${m.id}"]`), x = hubNow();
+        if (row && x) {
+          const old = row.querySelector('.chReacts');
+          if (msg.reacts.length) {
+            const fresh = reactRow(x, msg);
+            if (old) old.replaceWith(fresh); else row.insertBefore(fresh, row.querySelector('.chTools'));
+          } else if (old) old.remove();
+        } else drawList();
+      }
       return;
     }
     if (m.t === 'gone') {
       const got = cache.get(keyOf(hub, m.ch));
       if (got) got.msgs = got.msgs.filter((y) => y.id !== m.id);
       if (mode && mode.msg.id === m.id) setMode(null);
-      if (hub === sel.hub && m.ch === sel.ch) drawList();
+      if (hub === sel.hub && m.ch === sel.ch) {
+        if (!hubTabVisible()) { hubDirty = true; return; }
+        const row = $(`#chList .chMsg[data-id="${m.id}"]`);
+        if (row && got && got.msgs.length) row.remove(); else drawList();
+      }
       return;
     }
     if (m.t === 'typing') {
       const k = keyOf(hub, m.ch);
       if (!typing.has(k)) typing.set(k, new Map());
       typing.get(k).set(m.from, Date.now() + 4000);
-      drawTyping(); setTimeout(drawTyping, 4100);
+      if (hubTabVisible()) { drawTyping(); setTimeout(drawTyping, 4100); }
     }
   }
   // A new message, on the one screen main.js picked: a note at the top unless this channel is open right here.
@@ -1580,10 +1653,17 @@
     drawSide(); input.focus();
   }
 
-  // ---- seeing the tab: what's showing counts as read ----
-  const markRead = () => { if (looking() && sel.ch && unread.delete(keyOf(sel.hub, sel.ch))) drawSide(); };
-  new MutationObserver(markRead).observe($('section[data-tab="hub"]'), { attributes: true, attributeFilter: ['class'] });
-  new MutationObserver(markRead).observe($('#panel'), { attributes: true, attributeFilter: ['class'] });
+  // ---- seeing the tab: what's showing counts as read, and flushes any Hub DOM updates deferred while closed ----
+  const onHubVis = () => {
+    if (hubTabVisible() && hubDirty) {
+      hubDirty = false;
+      drawSide(); drawBanner(); drawLook(); drawLives(); drawHead(); drawList(); drawTyping(); drawMe();
+    }
+    if (looking() && sel.ch && unread.delete(keyOf(sel.hub, sel.ch))) drawSide();
+  };
+  const markRead = onHubVis;
+  new MutationObserver(onHubVis).observe($('section[data-tab="hub"]'), { attributes: true, attributeFilter: ['class'] });
+  new MutationObserver(onHubVis).observe($('#panel'), { attributes: true, attributeFilter: ['class'] });
 
   // ---- options (name, control, quality...) take the chat's place while open ----
   // Help (forwarding ports for friends elsewhere) takes it the same way, filled in with this PC's own address and ports
@@ -1635,14 +1715,15 @@
 
   // ---- your picture (Options) ----
   function drawMe() {
-    $('#meFace').replaceChildren(face(null, info.me.id, '.big'));
-    $('#meFaceDrop').style.display = info.me.av ? '' : 'none';
-    if (document.activeElement !== $('#meStatus')) $('#meStatus').value = info.me.status || '';
     if (!info.me.accent && !accentAsked) {       // (the panel says its accent when it changes; one said before chat was up is said again here)
       accentAsked = true;
       const a = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
       if (/^#[0-9a-f]{6}$/i.test(a)) call('flair', { accent: a });
     }
+    if (!hubTabVisible()) { hubDirty = true; return; }
+    $('#meFace').replaceChildren(face(null, info.me.id, '.big'));
+    $('#meFaceDrop').style.display = info.me.av ? '' : 'none';
+    if (document.activeElement !== $('#meStatus')) $('#meStatus').value = info.me.status || '';
   }
   let accentAsked = false;
   // your line on your card in friends' hub bars
@@ -1744,9 +1825,16 @@
   // "Enter"): it keeps Enter while it has a text box selected, and otherwise main.js opens the box with 'chat-quick' (app.js).
   // The chat button over Surf shows while the mouse moves and for 2.5 s after. Over a web page this window doesn't see the mouse,
   // so main.js says when it moves (pointer-moved).
-  let coWakeT = 0;
-  const coWake = () => { document.body.classList.add('coAwake'); clearTimeout(coWakeT); coWakeT = setTimeout(() => document.body.classList.remove('coAwake'), 2500); };
-  addEventListener('mousemove', coWake);
+  let coWakeT = 0, coWakeAt = 0;
+  const coWake = () => {
+    if (!document.body.classList.contains('surfing') || !document.body.classList.contains('inHub')) return;
+    const now = performance.now();
+    if (now - coWakeAt < 250 && document.body.classList.contains('coAwake')) return;
+    coWakeAt = now;
+    document.body.classList.add('coAwake'); clearTimeout(coWakeT);
+    coWakeT = setTimeout(() => document.body.classList.remove('coAwake'), 2500);
+  };
+  addEventListener('mousemove', coWake, { passive: true });
   api.on('cmd', (c) => { if (c && c.type === 'pointer-moved') coWake(); });
   const enterFree = () => {
     const a = document.activeElement;
@@ -1776,14 +1864,22 @@
   });
   // A vote to change what's on (main.js "media stream"; the hub counts it): a card over the video on every screen, for
   // everyone online in the hub, until they vote or it's decided. The asker sees how it's going and can call it off.
-  let voteTick = 0;
+  let voteTick = 0, voteKey = '';
   const voteBox = $('#coVote');
   function drawVote() {
     clearTimeout(voteTick);
     const x = info.hubs.find((y) => y.status === 'connected' && y.vote), v = x && x.vote, me = info.me.id;
-    if (!v) { voteBox.hidden = true; voteBox.replaceChildren(); return; }
+    if (!v) { voteKey = ''; voteBox.hidden = true; voteBox.replaceChildren(); return; }
     const self = v.from === me, said = v.yes.includes(me) ? 'yes' : v.no.includes(me) ? 'no' : '', need = Math.floor(v.voters.length / 2) + 1;
     const left = Math.max(0, Math.ceil((v.at + v.ms - Date.now()) / 1000));
+    const vk = `${x.id}|${v.id}|${v.yes.length}|${need}|${said}|${v.voters.includes(me)}`;
+    if (vk === voteKey && !voteBox.hidden) {
+      const cnt = voteBox.querySelector('.coVoteCount');
+      if (cnt) cnt.textContent = `${v.yes.length}/${need} · ${left}s`;
+      if (left > 0) voteTick = setTimeout(drawVote, 1000);
+      return;
+    }
+    voteKey = vk;
     const vote = (yes) => call('mediaVote', x.id, v.id, yes).then((r) => r.error && toast(r.error));
     voteBox.hidden = false;
     // One row: who wants what, the tally and time left, and the buttons; a thin line along the bottom fills with yes votes.

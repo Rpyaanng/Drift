@@ -216,7 +216,14 @@
     // A chip at its biggest, drawn once a colour: a casino chip from above (edge spots, an inlay ring, the value), and the gold
     // one; squashed into an ellipse when it's drawn. The prize box is drawn fresh each time (it glows).
     const sprites = new Map(), SR = 40;
-    function chipColors() { const { acc, hi, dark, felt } = pal(); return [acc, mix(acc, '#ffffff', 0.35), hi, mix(hi, acc, 0.5), mix(dark, acc, 0.45), mix(felt, '#ffffff', 0.15)]; }
+    let chipColsCache = null, chipRimCache = '';
+    function chipColors() {
+      if (chipColsCache) return chipColsCache;
+      const { acc, hi, dark, felt } = pal();
+      chipColsCache = [acc, mix(acc, '#ffffff', 0.35), hi, mix(hi, acc, 0.5), mix(dark, acc, 0.45), mix(felt, '#ffffff', 0.15)];
+      chipRimCache = mix(acc, '#000000', 0.4);
+      return chipColsCache;
+    }
     function chipSprite(k, gold) {
       const key = gold ? 'g' : 'c' + k; let s = sprites.get(key); if (s) return s;
       const px = Math.ceil(SR * 2 * scale * 1.5) + 4;
@@ -247,7 +254,8 @@
         return;
       }
       if (alpha !== undefined) ctx.globalAlpha = alpha;
-      const th = Math.max(3, rx * 0.2), base = kind === 1 ? '#c98a10' : mix(chipColors()[0], '#000000', 0.4);
+      if (!chipColsCache) chipColors();
+      const th = Math.max(3, rx * 0.2), base = kind === 1 ? '#c98a10' : chipRimCache;
       ctx.fillStyle = base; ctx.beginPath(); ctx.ellipse(sx, sy + th, rx, ry, 0, 0, Math.PI); ctx.lineTo(sx - rx, sy); ctx.ellipse(sx, sy, rx, ry, 0, Math.PI, 0, true); ctx.closePath(); ctx.fill();
       ctx.strokeStyle = INK; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.ellipse(sx, sy + th, rx, ry, 0, 0, Math.PI); ctx.stroke();
       const s = chipSprite(cols % 6, kind === 1);
@@ -363,7 +371,7 @@
     const AT = { a: null, b: null, u: 0 };
     function ink(m) {
       if (!m || !Array.isArray(m.list)) return;
-      if (!m.list.length && m.from === 0) { frames = []; cur = null; lastN = -1; return; }
+      if (!m.list.length && m.from === 0) { frames = []; cur = null; lastN = -1; off = null; fxT = 0; return; }
       for (const f of m.list) {
         if (!f || !Number.isFinite(f.t) || !Array.isArray(f.d)) continue;
         if (frames.length && f.t <= frames[frames.length - 1].t) continue;
@@ -404,9 +412,15 @@
       else if (e[0] === 't') { shout('PRIZE BOX!', false); burst(PX(e[1], e[2]), PY(e[2]) - 80, 30, 260); }
       else if (e[0] === 'h' && e[3] < 2) { burst(PX(e[1], e[2]), PY(e[2]), 4, 60); }
     }
+    const discPool = [];
+    let drawList = [];
     function frame(ts) {
       raf = 0;
       if (!holder.classList.contains('on') || !v) return;
+      const df = window.driftFrame;
+      if (df && df.covered()) { lastTs = 0; return; }
+      const cap = df ? df.fps() : 0;
+      if (cap > 0 && lastTs && ts - lastTs < (1000 / cap) - 2) { raf = requestAnimationFrame(frame); return; }
       if (!size()) { raf = requestAnimationFrame(frame); return; }
       if (!back) paintStill();
       if (lastTs && off !== null) off -= (ts - lastTs) * 0.002;
@@ -414,24 +428,32 @@
       lastTs = ts;
       const now = performance.now(), T = off === null ? 0 : now + off - LAG;
       // the discs between the two frames around T
-      let list = [], flying = [];
+      let listLen = 0, flying = [];
       if (frames.length) {
         const { a, b, u } = CAB.around(frames, T, AT);
-        for (const [id, p] of a.s) { const q = u > 0 ? b.s.get(id) : null; list.push([id, p[0], q ? p[1] + (q[1] - p[1]) * u : p[1], q ? p[2] + (q[2] - p[2]) * u : p[2]]); }
+        for (const [id, p] of a.s) {
+          const q = u > 0 ? b.s.get(id) : null;
+          let item = discPool[listLen];
+          if (!item) { item = { f: 0, x: 0, y: 0 }; discPool[listLen] = item; }
+          item.f = p[0]; item.x = q ? p[1] + (q[1] - p[1]) * u : p[1]; item.y = q ? p[2] + (q[2] - p[2]) * u : p[2];
+          drawList[listLen++] = item;
+        }
+        drawList.length = listLen;
         flying = a.c;
         fxT = CAB.events(frames, fxT, T, happen);
         flyT = a.t;
-      }
+      } else drawList.length = 0;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(back, 0, 0);
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
       // back to front: the upper shelf's pusher and chips, the lower pusher going under the upper shelf's front edge, the lower chips
-      list.sort((p, q) => p[3] - q[3]);
+      drawList.sort((p, q) => p.y - q.y);
       const discsOn = (upper) => {
-        for (const [, f, x, y] of list) {
+        for (let i = 0; i < drawList.length; i++) {
+          const d = drawList[i], y = d.y;
           if (UPPER(y) !== upper) continue;
-          if ((f & 3) === 2) { prizeBox(x, y, now, Math.max(0, (y - (B.LIP - 140)) / 140)); continue; }       // (its glow pulses faster the nearer the lip)
-          chip(PX(x, y), PY(y), B.DISC.r * K * SC(y), RY(y, B.DISC.r), f, now);
+          if ((d.f & 3) === 2) { prizeBox(d.x, y, now, Math.max(0, (y - (B.LIP - 140)) / 140)); continue; }       // (its glow pulses faster the nearer the lip)
+          chip(PX(d.x, y), PY(y), B.DISC.r * K * SC(y), RY(y, B.DISC.r), d.f, now);
         }
       };
       pusherUp(B.upperAt(T));
@@ -495,7 +517,8 @@
       const cols = shoutBig ? PARTY.map((c, i) => `hsl(${(i * 60 + now / 3) % 360},100%,62%)`) : shoutText === 'SO CLOSE…' ? CLOSE : GOLD;
       shoutLine(shoutText, t, CW / 2, CH * 0.28, -0.08, shoutBig ? 66 : 52, cols);
     }
-    const run = () => { if (!raf) raf = requestAnimationFrame(frame); };
+    const run = () => { if (!raf && !(window.driftFrame && window.driftFrame.covered())) raf = requestAnimationFrame(frame); };
+    if (window.driftFrame) window.driftFrame.onUncover(() => { if (holder.classList.contains('on') && v) run(); });
 
     // ---------- the machine's state ----------
     function draw() {
@@ -505,8 +528,12 @@
       if (off === null && Number.isFinite(v.clock)) off = v.clock - performance.now();       // (no frames yet: the pusher and dropper by the table's clock)
       sign.firstChild.textContent = mode === 'hub' ? 'Hub machine' : 'Just you';
       sign.lastChild.textContent = `${fmt(v.cost)} chips a coin`;
-      payList.replaceChildren(el('div', 'cpHead', 'Over the lip'), row('Chip', `+${fmt(v.pays.disc)}`), row('Gold chip', `+${fmt(v.pays.gold)}`), row('Stack', `+${fmt(v.pays.disc)} a chip`), row('Prize box', `+${fmt(v.pays.box || 0)} and a scene token`),
-        el('div', 'cpSmall', `The dropper sweeps across by itself: press Drop (or Space, or the glass) to let a coin go where it is. It lands on the top shelf, whose pusher shoves chips over its edge onto the bottom shelf, and the bottom pusher shoves them on. Slanted walls at the front funnel chips in towards the middle, and whatever goes over the front lip pays. About 1 coin in ${v.goldOdds} comes out gold. Every ${v.stackEvery || 80} coins the machine drops a stack in: get it over whole and every chip pays, but knock it and it topples. The prize box is heavy: it takes a lot of chips to shove it to the lip.${mode === 'hub' ? ' A disc pays whoever\'s coin last touched it.' : ''}`));
+      const payKey = `${mode}:${v.pays.disc}:${v.pays.gold}:${v.pays.box}:${v.goldOdds}:${v.stackEvery}`;
+      if (payList.dataset.k !== payKey) {
+        payList.dataset.k = payKey;
+        payList.replaceChildren(el('div', 'cpHead', 'Over the lip'), row('Chip', `+${fmt(v.pays.disc)}`), row('Gold chip', `+${fmt(v.pays.gold)}`), row('Stack', `+${fmt(v.pays.disc)} a chip`), row('Prize box', `+${fmt(v.pays.box || 0)} and a scene token`),
+          el('div', 'cpSmall', `The dropper sweeps across by itself: press Drop (or Space, or the glass) to let a coin go where it is. It lands on the top shelf, whose pusher shoves chips over its edge onto the bottom shelf, and the bottom pusher shoves them on. Slanted walls at the front funnel chips in towards the middle, and whatever goes over the front lip pays. About 1 coin in ${v.goldOdds} comes out gold. Every ${v.stackEvery || 80} coins the machine drops a stack in: get it over whole and every chip pays, but knock it and it topples. The prize box is heavy: it takes a lot of chips to shove it to the lip.${mode === 'hub' ? ' A disc pays whoever\'s coin last touched it.' : ''}`));
+      }
       tokDraw();
       histDraw();
       playersDraw();
@@ -589,7 +616,7 @@
       d.classList.toggle('wait', performance.now() < readyUntil);
     }
     setInterval(() => {
-      if (!v || !holder.classList.contains('on')) return;
+      if (!v || !holder.classList.contains('on') || (window.driftFrame && window.driftFrame.covered())) return;
       readyDraw();
       const m = me(); if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); if (o) o.textContent = String(Math.ceil(ms / 1000)); }
     }, 150);
@@ -616,22 +643,24 @@
 
     addEventListener('resize', () => { back = null; sprites.clear(); });
 
+    let viewGen = 0;
     return {
       view(nv, m) {
-        const was = v;
+        const gen = nv ? viewGen : ++viewGen;
         // (the view comes LAG ahead of the discs you see: shown when they are, so "+100" and the chips line up)
         const show = () => {
+          if (gen !== viewGen) return;
           v = nv; mode = m || ''; got = Date.now();
-          if (!v) { frames = []; cur = null; lastN = -1; off = null; wonSeen = tokSeen = -1; holder.classList.remove('live'); return; }
+          if (!v) { frames = []; cur = null; lastN = -1; off = null; fxT = 0; wonSeen = tokSeen = -1; holder.classList.remove('live'); return; }
           draw();
         };
-        if (!nv || !was) show(); else setTimeout(show, LAG);
+        if (!nv || !v) show(); else setTimeout(show, LAG);
       },
       ink, note, tokens,
       colors(c) {
         colorOf = c.colorOf || colorOf; selfColor = c.self || selfColor;
         for (const [k, val] of Object.entries(c.vars || {})) { holder.style.setProperty(k, val); look[k] = val; }
-        back = null; sprites.clear();
+        back = null; chipColsCache = null; sprites.clear();
         if (v) draw();
       },
       box() { const r = cab.getBoundingClientRect(); return r.width ? { l: r.left, t: r.top, w: r.width, h: r.height } : null; },

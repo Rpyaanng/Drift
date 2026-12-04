@@ -138,6 +138,9 @@
       this.applied = target;
       const win = Math.max(3, rate * 0.18), n = this.n, d = this.data;
       const sweep = lt > S_SHUF + S_SORT ? ((lt - S_SHUF - S_SORT) / S_CHECK) * n : -1;
+      const doneHold = target === this.total && sweep >= n * 1.6;
+      if (doneHold && this.held) { this.lt = lt; return; }
+      this.held = doneHold;
       for (let i = 0; i < n; i++) {
         const age = target - this.touched[i];
         d[i * 4] = Math.round((this.arr[i] / (n - 1)) * 255);
@@ -146,12 +149,14 @@
         d[i * 4 + 3] = 255;
       }
       this.version++;
-      const name = this.algo[0], moves = name.startsWith('Radix') ? `${fmt(this.writes)} writes` : name.startsWith('Merge') ? `${fmt(this.writes)} writes` : `${fmt(this.swaps)} swaps`;
-      this.text = lt < S_SHUF ? `${name} — shuffling ${n} values`
-        : target < this.total ? `${name} — ${fmt(this.cmp)} ${name.startsWith('Radix') ? 'digit reads' : 'comparisons'} · ${moves}`
+      this.lt = lt;
+    }
+    label() {
+      const name = this.algo[0], moves = name.startsWith('Radix') || name.startsWith('Merge') ? `${fmt(this.writes)} writes` : `${fmt(this.swaps)} swaps`;
+      return this.lt < S_SHUF ? `${name} — shuffling ${this.n} values`
+        : this.applied < this.total ? `${name} — ${fmt(this.cmp)} ${name.startsWith('Radix') ? 'digit reads' : 'comparisons'} · ${moves}`
         : `${name} — sorted ✓  ${fmt(this.cmp)} ${name.startsWith('Radix') ? 'digit reads' : 'comparisons'} · ${moves}`;
     }
-    label() { return this.text; }
   }
 
   // ------------------------------------------------------------------ Conway's Game of Life
@@ -264,11 +269,14 @@
       for (let i = 0; i < P; i++) { const c = this.path[i]; d[px(c) + 2] = 255; if (i > 0) d[link(c, this.path[i - 1]) + 2] = 255; }
       if (lt < M_CARVE) d[px(this.heads[Math.min(s, steps - 1)]) + 3] = 255;
       this.version++;
-      this.text = lt < M_CARVE ? `Maze — carving with depth-first search · ${fmt(carved)} / ${fmt(N)} cells`
-        : lt < M_CARVE + M_FLOOD ? `Solving — breadth-first search · ${fmt(Math.max(0, L))} steps out`
-        : `Shortest path found — ${fmt(this.path.length - 1)} steps`;
+      this.st = { lt, carved, N, L };
     }
-    label() { return this.text; }
+    label() {
+      const { lt = 0, carved = 0, N = 0, L = 0 } = this.st || {};
+      return lt < M_CARVE ? `Maze — carving with depth-first search · ${fmt(carved)} / ${fmt(N)} cells`
+        : lt < M_CARVE + M_FLOOD ? `Solving — breadth-first search · ${fmt(Math.max(0, L))} steps out`
+        : `Shortest path found — ${fmt((this.path ? this.path.length : 1) - 1)} steps`;
+    }
   }
 
   window.SIMS = { sorting: Sorting, life: Life, maze: Maze };

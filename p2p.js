@@ -165,12 +165,26 @@ function reachNote(why, port) {
 
 // ---- newline-separated JSON over a socket ----
 function wire(sock, head, onMsg, onClose, max = 2e6) {       // max: the longest line accepted, in characters
-  let buf = '', closed = false;
+  let chunks = [], bufLen = 0, closed = false;
   const end = () => { if (closed) return; closed = true; try { sock.destroy(); } catch { /* gone */ } onClose(); };
+  const handle = (line) => { if (!line) return; let m = null; try { m = JSON.parse(line); } catch { /* skip */ } if (m && typeof m === 'object') onMsg(m); };
   const feed = (d) => {
-    buf += d;
-    if (buf.length > max) { end(); return; }
-    for (let i; (i = buf.indexOf('\n')) >= 0;) { const line = buf.slice(0, i); buf = buf.slice(i + 1); if (line) { let m = null; try { m = JSON.parse(line); } catch { /* skip */ } if (m && typeof m === 'object') onMsg(m); } }
+    if (!d) return;
+    bufLen += d.length;
+    if (bufLen > max) { end(); return; }
+    let start = 0, nl = d.indexOf('\n');
+    if (nl < 0) { chunks.push(d); return; }
+    while (nl >= 0) {
+      const part = d.slice(start, nl);
+      const line = chunks.length ? (chunks.push(part), chunks.join('')) : part;
+      chunks.length = 0;
+      bufLen -= line.length + 1;
+      handle(line);
+      if (closed) return;
+      start = nl + 1;
+      nl = d.indexOf('\n', start);
+    }
+    if (start < d.length) chunks.push(d.slice(start));
   };
   sock.setNoDelay(true); sock.setTimeout(0);
   // (one decoder for the whole connection: a character split between two packets, an emoji or an accented name, is joined up
@@ -307,9 +321,10 @@ module.exports = function createP2P(hooks) {
     if (u.pathname === '/x') { hooks.convert(req, res, { i, t: Math.max(0, parseFloat(u.searchParams.get('t')) || 0), q: u.searchParams.get('q') || '' }); return; }
     res.writeHead(404); res.end();
   }
-  function sendFile(req, res, file) {
+  async function sendFile(req, res, file) {
     let st = null;
-    try { st = file && fs.statSync(file); } catch { /* gone */ }
+    try { st = file && await fs.promises.stat(file); } catch { /* gone */ }
+    if (res.destroyed || req.destroyed) return;
     if (!st || !st.isFile()) { res.writeHead(404); res.end(); return; }
     const head = { 'Content-Type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
     const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');

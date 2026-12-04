@@ -19,45 +19,98 @@ const BOTS = ['Ada', 'Basil', 'Clover', 'Dot', 'Ember', 'Fig', 'Juniper', 'Moss'
 const STREETS = ['preflop', 'flop', 'turn', 'river'];
 
 // The best five of 5 to 7 cards, as [category, ...what breaks a tie], compared left to right (score() makes it one number)
+const _RLUT = new Int8Array(128), _SLUT = new Int8Array(128);
+for (let i = 0; i < RANKS.length; i++) _RLUT[RANKS.charCodeAt(i)] = i + 2;
+for (let i = 0; i < SUITS.length; i++) _SLUT[SUITS.charCodeAt(i)] = i;
+const _rcnt = new Int8Array(15), _scnt = new Int8Array(4), _smask = new Int32Array(4);
+function _bestStraight(m) {
+  if (m & (1 << 14)) m |= 2;
+  for (let h = 14; h >= 5; h--) if (((m >> (h - 4)) & 31) === 31) return h;
+  return 0;
+}
+function _evalInto(cards, len, out) {
+  _rcnt.fill(0); _scnt.fill(0); _smask.fill(0);
+  let rmask = 0;
+  for (let i = 0; i < len; i++) {
+    const c = cards[i], r = _RLUT[c.charCodeAt(0)], s = _SLUT[c.charCodeAt(1)];
+    _rcnt[r]++; _scnt[s]++; _smask[s] |= (1 << r); rmask |= (1 << r);
+  }
+  let fMask = 0;
+  for (let s = 0; s < 4; s++) if (_scnt[s] >= 5) { fMask = _smask[s]; break; }
+  if (fMask) { const sf = _bestStraight(fMask); if (sf) { out[0] = 8; out[1] = sf; out[2] = 0; out[3] = 0; out[4] = 0; out[5] = 0; return 2; } }
+  let quad = 0, trip1 = 0, trip2 = 0, pair1 = 0, pair2 = 0;
+  for (let r = 14; r >= 2; r--) {
+    const c = _rcnt[r];
+    if (c === 4) quad = r;
+    else if (c === 3) { if (!trip1) trip1 = r; else if (!trip2) trip2 = r; }
+    else if (c === 2) { if (!pair1) pair1 = r; else if (!pair2) pair2 = r; }
+  }
+  if (quad) {
+    let k1 = 0; for (let r = 14; r >= 2; r--) if (r !== quad && _rcnt[r]) { k1 = r; break; }
+    out[0] = 7; out[1] = quad; out[2] = k1; out[3] = 0; out[4] = 0; out[5] = 0; return 3;
+  }
+  const fh2 = trip2 || pair1;
+  if (trip1 && fh2) { out[0] = 6; out[1] = trip1; out[2] = fh2; out[3] = 0; out[4] = 0; out[5] = 0; return 3; }
+  if (fMask) {
+    out[0] = 5; let n = 1;
+    for (let r = 14; r >= 2 && n < 6; r--) if (fMask & (1 << r)) out[n++] = r;
+    while (n < 6) out[n++] = 0;
+    return 6;
+  }
+  const st = _bestStraight(rmask);
+  if (st) { out[0] = 4; out[1] = st; out[2] = 0; out[3] = 0; out[4] = 0; out[5] = 0; return 2; }
+  if (trip1) {
+    out[0] = 3; out[1] = trip1; let n = 2;
+    for (let r = 14; r >= 2 && n < 4; r--) if (r !== trip1 && _rcnt[r]) out[n++] = r;
+    while (n < 6) out[n++] = 0;
+    return 4;
+  }
+  if (pair1 && pair2) {
+    let k1 = 0; for (let r = 14; r >= 2; r--) if (r !== pair1 && r !== pair2 && _rcnt[r]) { k1 = r; break; }
+    out[0] = 2; out[1] = pair1; out[2] = pair2; out[3] = k1; out[4] = 0; out[5] = 0; return 4;
+  }
+  if (pair1) {
+    out[0] = 1; out[1] = pair1; let n = 2;
+    for (let r = 14; r >= 2 && n < 5; r--) if (r !== pair1 && _rcnt[r]) out[n++] = r;
+    while (n < 6) out[n++] = 0;
+    return 5;
+  }
+  out[0] = 0; let n = 1;
+  for (let r = 14; r >= 2 && n < 6; r--) if (_rcnt[r]) out[n++] = r;
+  while (n < 6) out[n++] = 0;
+  return 6;
+}
+const _out = new Int8Array(6);
 function rankOf(cards) {
-  const rs = cards.map((c) => RANKS.indexOf(c[0]) + 2);
-  const count = new Map(), suits = new Map();
-  cards.forEach((c, i) => { count.set(rs[i], (count.get(rs[i]) || 0) + 1); if (!suits.has(c[1])) suits.set(c[1], []); suits.get(c[1]).push(rs[i]); });
-  const high = (list) => {       // the top of the best straight in these ranks (the ace plays low too), or 0
-    const u = new Set(list); if (u.has(14)) u.add(1);
-    for (let h = 14; h >= 5; h--) { let k = 0; while (k < 5 && u.has(h - k)) k++; if (k === 5) return h; }
-    return 0;
-  };
-  let flush = null;
-  for (const l of suits.values()) if (l.length >= 5) flush = l.slice().sort((a, b) => b - a);
-  if (flush) { const sf = high(flush); if (sf) return [8, sf]; }
-  const groups = [...count].sort((a, b) => b[1] - a[1] || b[0] - a[0]);       // [rank, how many], the biggest group first
-  const kick = (skip, n) => [...new Set(rs)].filter((r) => !skip.includes(r)).sort((a, b) => b - a).slice(0, n);
-  const [g0, g1] = groups;
-  if (g0[1] === 4) return [7, g0[0], ...kick([g0[0]], 1)];
-  if (g0[1] === 3 && g1 && g1[1] >= 2) return [6, g0[0], g1[0]];
-  if (flush) return [5, ...flush.slice(0, 5)];
-  const st = high(rs); if (st) return [4, st];
-  if (g0[1] === 3) return [3, g0[0], ...kick([g0[0]], 2)];
-  if (g0[1] === 2 && g1 && g1[1] === 2) return [2, g0[0], g1[0], ...kick([g0[0], g1[0]], 1)];
-  if (g0[1] === 2) return [1, g0[0], ...kick([g0[0]], 3)];
-  return [0, ...kick([], 5)];
+  const n = _evalInto(cards, cards.length, _out);
+  const res = new Array(n);
+  for (let i = 0; i < n; i++) res[i] = _out[i];
+  return res;
 }
 const score = (r) => { let n = 0; for (let i = 0; i < 6; i++) n = n * 15 + (r[i] || 0); return n; };
+function scoreFast(cards, len) {
+  _evalInto(cards, len, _out);
+  return (((((_out[0] * 15 + _out[1]) * 15 + _out[2]) * 15 + _out[3]) * 15 + _out[4]) * 15 + _out[5]);
+}
 const handName = (r) => (r[0] === 8 && r[1] === 14 ? 'Royal flush' : HANDS[r[0]]);
 const fullDeck = () => { const d = []; for (const s of SUITS) for (const r of RANKS) d.push(r + s); return d; };
 
 // How often these two cards win against `opp` random hands, with the board so far and the rest dealt at random
 function equity(cards, board, opp, n = 200, rnd = Math.random) {
   const known = new Set([...cards, ...board]), rest = fullDeck().filter((c) => !known.has(c));
-  const more = 5 - board.length, need = more + 2 * opp;
+  const bLen = board.length, more = 5 - bLen, need = more + 2 * opp;
+  const hand7 = new Array(7);
+  for (let i = 0; i < bLen; i++) hand7[2 + i] = board[i];
   let won = 0;
   for (let k = 0; k < n; k++) {
     for (let j = 0; j < need; j++) { const x = j + Math.floor(rnd() * (rest.length - j)); const c = rest[j]; rest[j] = rest[x]; rest[x] = c; }
-    const b = board.concat(rest.slice(0, more)), mine = score(rankOf(cards.concat(b)));
+    for (let i = 0; i < more; i++) hand7[2 + bLen + i] = rest[i];
+    hand7[0] = cards[0]; hand7[1] = cards[1];
+    const mine = scoreFast(hand7, 7);
     let best = true, ties = 0;
     for (let o = 0; o < opp; o++) {
-      const s = score(rankOf([rest[more + 2 * o], rest[more + 2 * o + 1], ...b]));
+      hand7[0] = rest[more + 2 * o]; hand7[1] = rest[more + 2 * o + 1];
+      const s = scoreFast(hand7, 7);
       if (s > mine) { best = false; break; }
       if (s === mine) ties++;
     }

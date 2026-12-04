@@ -70,13 +70,20 @@
     // ---------- the tower (canvas): the bulbs and the stack drawn once into `back` when they change, the moving row and
     // the falling pieces over it every frame ----------
     const ctx = canvas.getContext('2d');
-    let back = null, backKey = '', geo = null, raf = 0;
+    let back = null, backDirty = true, geo = null, raf = 0, glassW = 0, glassH = 0, lastFrame = 0;
     const falls = [];       // [{ x, y, w, t }] cut-off pieces falling (canvas px), t = when they started
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver((entries) => {
+        const r = entries[0] && entries[0].contentRect;
+        if (r && r.width) { glassW = r.width; glassH = r.height; backDirty = true; }
+      }).observe(glass);
+    }
     function size() {
-      const r = glass.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
-      if (!r.width || !v) return false;
-      const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
-      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; backKey = ''; }
+      if (!v) return false;
+      if (!glassW) { const r = glass.getBoundingClientRect(); if (!r.width) return false; glassW = r.width; glassH = r.height; }
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = Math.round(glassW * dpr), h = Math.round(glassH * dpr);
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; backDirty = true; }
       const cols = v.cols, rows = v.rows, cell = Math.min(w / (cols + 0.9), h / (rows + 0.9));
       geo = { w, h, cols, rows, cell, ox: (w - cols * cell) / 2, oy: (h - rows * cell) / 2 };
       return true;
@@ -109,9 +116,8 @@
       g2.drawImage(sp, x - pad, y - pad);
     }
     function drawBack(g) {
-      const key = [canvas.width, canvas.height, look.acc, look.hi, selfColor, g ? JSON.stringify(g.stack) + g.state + g.end : '-'].join('|');
-      if (key === backKey && back) return;
-      backKey = key;
+      if (!backDirty && back) return;
+      backDirty = false;
       if (!back) back = document.createElement('canvas');
       back.width = canvas.width; back.height = canvas.height;
       const b = back.getContext('2d'), s = geo.cell, gold = mix(look.hi, '#ffd84a', 0.55);
@@ -138,7 +144,13 @@
     }
     function frame(ts) {
       raf = 0;
-      if (!holder.classList.contains('on') || !v || !size()) return;
+      if (!holder.classList.contains('on') || !v) return;
+      const df = window.driftFrame;
+      if (df && df.covered()) { lastFrame = 0; return; }
+      const cap = df ? df.fps() : 0;
+      if (cap > 0 && lastFrame && ts - lastFrame < (1000 / cap) - 2) { raf = requestAnimationFrame(frame); return; }
+      lastFrame = ts;
+      if (!size()) { raf = requestAnimationFrame(frame); return; }
       const g = myGo(), s = geo.cell;
       drawBack(g);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -173,9 +185,10 @@
       minis();
       raf = requestAnimationFrame(frame);
     }
-    const run = () => { if (!raf) raf = requestAnimationFrame(frame); };
+    const run = () => { if (!raf && !(window.driftFrame && window.driftFrame.covered())) raf = requestAnimationFrame(frame); };
+    if (window.driftFrame) window.driftFrame.onUncover(() => { if (holder.classList.contains('on') && v) run(); });
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    addEventListener('resize', () => { backKey = ''; });
+    addEventListener('resize', () => { backDirty = true; });
 
     // ---------- the others' towers, small and live, in the players' list ----------
     const miniOf = new Map();       // seat id -> canvas
@@ -190,9 +203,13 @@
       v.seats.forEach((s, i) => {
         if (!s || i === v.you) return;
         const c = miniOf.get(s.id); if (!c || !c.isConnected) return;
-        const cols = v.cols, rows = v.rows, q = 7;
+        const cols = v.cols, rows = v.rows, q = 7, g = s.go;
+        const active = !!(g && g.state === 'play' && g.row);
+        const stKey = active ? '' : `${cols}:${rows}:${look.hi}:${colorFor(i)}:${g ? g.n + ':' + g.state + ':' + g.end + ':' + g.stack.length : '-'}`;
+        if (!active && c._stKey === stKey) return;
+        c._stKey = stKey;
         if (c.width !== cols * q || c.height !== rows * q) { c.width = cols * q; c.height = rows * q; }
-        const m = c.getContext('2d'), color = colorFor(i), g = s.go;
+        const m = c.getContext('2d'), color = colorFor(i);
         m.clearRect(0, 0, c.width, c.height);
         m.fillStyle = hexA(color, 0.08);
         for (let n = 1; n <= rows; n++) for (let k = 0; k < cols; k++) m.fillRect(k * q + 1, (rows - n) * q + 1, q - 2, q - 2);
@@ -201,7 +218,7 @@
         if (!g) return;
         m.fillStyle = g.state === 'over' && g.end === 'miss' ? hexA(color, 0.45) : color;
         g.stack.forEach(([l, w], n) => m.fillRect(l * q + 1, (rows - n - 1) * q + 1, w * q - 2, q - 2));
-        if (g.state === 'play' && g.row) { const col = pos(g.row, t, cols); m.fillStyle = mix(color, '#ffffff', 0.45); m.fillRect(col * q + 1, (rows - g.row.n) * q + 1, g.row.w * q - 2, q - 2); }
+        if (active) { const col = pos(g.row, t, cols); m.fillStyle = mix(color, '#ffffff', 0.45); m.fillRect(col * q + 1, (rows - g.row.n) * q + 1, g.row.w * q - 2, q - 2); }
       });
     }
 
@@ -219,6 +236,9 @@
       run();
     }
     function paysDraw() {
+      const k = `${v.rows}:${v.line}:${v.linePay}:${v.topPay}`;
+      if (payList.dataset.k === k) return;
+      payList.dataset.k = k;
       const row = (label, amt, cls) => { const r = el('div', 'stRow' + (cls ? ' ' + cls : '')); r.append(el('span', '', label), el('b', '', amt)); return r; };
       payList.replaceChildren(el('div', 'stHead', 'Prizes'),
         row(`Row ${v.rows}: the top`, `◆ + ${fmt(v.linePay + v.topPay)}`, 'top'),
@@ -319,7 +339,7 @@
       bar.replaceChildren(...(line ? [el('span', 'bjLine', line)] : []), ...kids);
     }
     function tickTimers() {
-      if (!v || !holder.classList.contains('on')) return;
+      if (!v || !holder.classList.contains('on') || (window.driftFrame && window.driftFrame.covered())) return;
       const m = me(), c = bar.querySelector('.bjCount');
       if (!m || !c) return;
       const ms = m.outMs ? m.outMs : m.go && m.go.state === 'choose' ? m.go.msLeft : 0;
@@ -372,6 +392,7 @@
       view(nv, m) {
         const was = v;
         v = nv; mode = m || ''; got = Date.now();
+        backDirty = true;
         if (!v) { seen = null; frozen = null; dropped = ''; falls.length = 0; hideBig(); draw(); return; }
         if (typeof v.now === 'number') off = v.now - got;
         const g = myGo();
@@ -382,10 +403,11 @@
       note, tokens,
       colors(c) {
         colorOf = c.colorOf || colorOf; selfColor = c.self || selfColor;
-        for (const [k, val] of Object.entries(c.vars || {})) holder.style.setProperty(k, val);
-        const cs = getComputedStyle(holder), get = (k, d) => (cs.getPropertyValue(k) || '').trim() || d;
+        const vars = c.vars || {};
+        for (const [k, val] of Object.entries(vars)) holder.style.setProperty(k, val);
+        const get = (k, d) => String(vars[k] || '').trim() || d;
         look = { acc: get('--bjAccent', look.acc), hi: get('--bjHi', look.hi), lamp: get('--bjLamp', look.lamp), dark: get('--bjDark', look.dark) };
-        backKey = '';
+        backDirty = true;
         if (v) draw();
       },
       box() { const r = cab.getBoundingClientRect(); return r.width ? { l: r.left, t: r.top, w: r.width, h: r.height } : null; },

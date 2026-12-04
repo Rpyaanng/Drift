@@ -59,7 +59,7 @@
 @keyframes dyIn { from { opacity: 0; transform: translateX(-50%) scale(.85); } }
 /* the result, over the middle of the track once they're home */
 #dyTable .dyResult { position: absolute; left: 38%; top: 50%; transform: translate(-50%, -50%); display: none; flex-direction: column; gap: 1cqh; padding: 2.2cqh 2.4cqw; border-radius: 2.4cqh; pointer-events: none;
-  background: rgba(8,10,16,.72); backdrop-filter: blur(6px); box-shadow: 0 1cqh 4cqh rgba(0,0,0,.5), inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 35%, rgba(255,255,255,.08)); }
+  background: rgba(8,10,16,.84); box-shadow: 0 1cqh 4cqh rgba(0,0,0,.5), inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 35%, rgba(255,255,255,.08)); }
 #dyTable .dyResult.on { display: flex; animation: dyRes .18s ease-out both; }
 @keyframes dyRes { from { opacity: 0; transform: translate(-50%, -46%); } }
 #dyTable .dyRes { display: flex; align-items: center; gap: .8cqw; font: 700 1.2cqw/1 "Segoe UI Variable Display", "Segoe UI", system-ui; color: rgba(255,255,255,.85); }

@@ -170,6 +170,10 @@
     function draw(now) {
       raf = 0;
       if (!stage.classList.contains('on')) { ctx.clearRect(0, 0, W, H); return; }
+      const df = window.driftFrame;
+      if (df && df.covered()) { last = 0; return; }
+      const cap = df ? df.fps() : 0;
+      if (cap > 0 && last && now - last < (1000 / cap) - 2) { raf = requestAnimationFrame(draw); return; }
       const dt = Math.min(50, last ? now - last : 16); last = now;
       ctx.clearRect(0, 0, W, H);
       ctx.globalCompositeOperation = 'lighter';
@@ -201,7 +205,8 @@
       if (orb || parts.length || rings.length || now < sparkleUntil) raf = requestAnimationFrame(draw);       // (nothing moving: stop drawing)
       else { ctx.clearRect(0, 0, W, H); last = 0; }
     }
-    const fxOn = () => { if (!raf && !calm) { last = 0; raf = requestAnimationFrame(draw); } };
+    const fxOn = () => { if (!raf && !calm && !(window.driftFrame && window.driftFrame.covered())) { last = 0; raf = requestAnimationFrame(draw); } };
+    if (window.driftFrame) window.driftFrame.onUncover(() => { if (stage.classList.contains('on') && (orb || parts.length || rings.length || performance.now() < sparkleUntil)) fxOn(); });
     function burst(best) {
       orb = null;
       const n = [90, 150, 220][best];
@@ -216,12 +221,18 @@
       ledScV.textContent = `${v.total - v.locked.length}/${v.total}`;
     }
     function controls() {
-      const k = [v.tokens, v.locked.length, spinning, ended].join(',');
+      const allOpen = !v.locked.length;
+      const k = [v.tokens, v.locked.length, spinning, ended, backing].join(',');
       if (k === bar.dataset.k) return;
       bar.dataset.k = k;
+      holder.classList.toggle('allOpen', allOpen);
+      const tWant = allOpen
+        ? '★ ALL SCENES UNLOCKED ★ EVERY SCENE IS IN YOUR SCENES TAB ★ '
+        : '★ SSR JACKPOT ★ FIVE SHOWPIECE SCENES ★ ONE TOKEN · ONE SCENE ★ ';
+      if (tickerText.dataset.t !== tWant) { tickerText.dataset.t = tWant; tickerText.textContent = tWant + tWant; }
       // the deck's Pull, lit when it would pull
-      const can = !spinning && v.tokens > 0 && v.locked.length > 0;
-      btn1.firstChild.textContent = 'Pull'; btn1.disabled = !can;
+      const can = !spinning && !backing && v.tokens > 0 && !allOpen;
+      btn1.firstChild.textContent = allOpen ? 'All Unlocked' : 'Pull'; btn1.disabled = !can;
       deck.classList.toggle('ready', can);
       // (on the scene won, nothing at all: it's there to look at, and a click goes back to the machine. Asked for: no way to
       // switch to the scene from here; it's in the Scenes tab now, like the rest)
@@ -229,9 +240,9 @@
       const kids = [];
       const btn = (text, cls, fn, off) => { const b = el('button', 'bjBtn ' + cls, text); b.disabled = !!off; b.addEventListener('click', fn); return b; };
       if (spinning) kids.push(el('span', 'bjLine', 'Summoning… (click to skip)'));
-      else if (!v.locked.length) kids.push(el('span', 'bjLine', 'Every scene is unlocked. Nothing left to summon.'));
+      else if (allOpen) kids.push(el('span', 'bjLine', 'Every scene is unlocked. Nothing left to summon.'));
       else if (!v.tokens) kids.push(el('span', 'bjLine', 'No scene tokens. Every game in the Games room can win you one.'));
-      else kids.push(btn('Pull', 'primary slPull', () => pull()));
+      else kids.push(btn('Pull', 'primary slPull', () => pull(), backing));
       kids.push(el('span', 'bjAmt ico-tok', `${v.tokens} token${v.tokens === 1 ? '' : 's'}`));
       bar.replaceChildren(...kids);
     }
@@ -245,7 +256,7 @@
       shake.classList.remove('rumble1', 'rumble2', 'jolt', 'hop'); cam('idle');
     }
     function pull() {
-      if (spinning || !v.tokens || !v.locked.length) return;
+      if (spinning || backing || !v.tokens || !v.locked.length) return;
       reset(); spinning = true; shown = []; holder.classList.add('busy');
       sfx('slCoin'); sfx('slLever'); sfx('slPower'); slot.classList.add('in'); setTimeout(() => slot.classList.remove('in'), 600);
       lever.classList.remove('pull'); void lever.offsetWidth; lever.classList.add('pull');       // (the lever yanked down)
@@ -257,6 +268,9 @@
       if (!m) return;
       if (m.error) { spinning = false; holder.classList.remove('busy'); note(m.error); controls(); return; }
       const ids = (Array.isArray(m.won) ? m.won : [m.won]).map(String).filter(Boolean); if (!ids.length) return;
+      // Reflect unlocked scenes immediately so the client cannot re-pull if that was the final locked scene
+      v = { ...v, locked: m.left === 0 ? [] : (v.locked || []).filter((id) => !ids.includes(id)) };
+      info0();
       summon(ids);
     }
     function slamIt(r) {       // the rarity, huge, slammed across the screen
@@ -332,7 +346,7 @@
     function back() {       // from the scene won to the machine: down to dark (0.35 s), the scene let go, the dark fading off the machine (0.4 s)
       if (backing) return; backing = true;
       stage.classList.add('out');
-      setTimeout(() => { preview(''); banner.className = 'slBanner'; stage.classList.remove('show', 'end', 'on'); ended = false; controls(); setTimeout(() => { reset(); controls(); backing = false; }, 450); }, 380);
+      setTimeout(() => { preview(''); banner.className = 'slBanner'; stage.classList.remove('show', 'end', 'on'); ended = false; controls(); setTimeout(() => { reset(); backing = false; controls(); }, 450); }, 380);
     }
     stage.addEventListener('click', () => {
       if (spinning && finish) finish();
@@ -340,7 +354,7 @@
     });
 
     function view(n) {
-      if (!n) { reset(); spinning = false; shown = []; cancelAnimationFrame(raf); raf = 0; return; }
+      if (!n) { reset(); spinning = false; backing = false; shown = []; cancelAnimationFrame(raf); raf = 0; return; }
       v = n;
       const k = [v.tokens, v.locked.length, v.total].join(',');
       if (k !== key) { key = k; info0(); }
@@ -358,7 +372,7 @@
       if (e.key !== ' ' && e.key !== 'Enter') return;
       if (spinning && finish) { e.preventDefault(); e.stopImmediatePropagation(); finish(); }
       else if (ended) { e.preventDefault(); e.stopImmediatePropagation(); back(); }       // (on the scene won: back to the machine, not another pull)
-      else if (!spinning && v.tokens && v.locked.length) { e.preventDefault(); e.stopImmediatePropagation(); pull(); }
+      else if (!spinning && !backing && v.tokens && v.locked.length) { e.preventDefault(); e.stopImmediatePropagation(); pull(); }
     }, true);
     return { view, result, colors, pull, state: () => ({ spinning, shown }) };
   };

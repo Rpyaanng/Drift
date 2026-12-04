@@ -4,7 +4,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 .ptr { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; transition: transform .09s linear, opacity .15s;
   --c-hi: oklch(from var(--c) calc(l + .1) calc(c * .75) calc(h - 12)); --c-lo: oklch(from var(--c) calc(l - .07) calc(c * 1.05) calc(h + 10)); --ink: oklch(from var(--c) .22 calc(c * .45) h); }
 .ptr.idle { opacity: 0; transition: transform .09s linear, opacity .8s; }
-.ptr svg { position: absolute; left: -3px; top: -3px; overflow: visible; filter: drop-shadow(0 0 .5px rgba(0,0,0,.5)) drop-shadow(0 2px 4px rgba(0,0,0,.28)) drop-shadow(0 4px 10px oklch(from var(--c) .45 c h / .35)); }
+.ptr svg { position: absolute; left: -3px; top: -3px; overflow: visible; filter: drop-shadow(0 2px 4px rgba(0,0,0,.45)); }
 .ptr path { fill: var(--fill, var(--c)); stroke: #fff; stroke-width: 2.4; stroke-linejoin: round; paint-order: stroke; }
 .ptr b { position: absolute; left: 12px; top: 18px; padding: 2.5px 8px 3.5px; border-radius: 4px 11px 11px 11px; white-space: nowrap;
   background: linear-gradient(170deg, var(--c-hi), var(--c) 55%, var(--c-lo)); color: var(--ink); font: 650 11px/1.25 "Segoe UI Variable Text", "Segoe UI", system-ui; letter-spacing: .015em;

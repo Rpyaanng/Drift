@@ -111,10 +111,10 @@ module.exports = function createTurn({ secret, realm = 'drift', relayHost = '127
   // ---- what file transfers may send through here (see the top) ----
   const fileMax = { rate: 2 << 20, rateAll: 4 << 20, max: 550e6, day: 5e9, ...files };
   const fileUse = new Map();       // tag -> { tokens, at, bytes }
-  const fileAll = { tokens: 0, at: 0, day: '', dayBytes: 0 };
+  const fileAll = { tokens: 0, at: 0, day: -1, dayBytes: 0 };
   const isFile = (tag) => tag.startsWith('f.');
   function fileOk(tag, n) {
-    const now = Date.now(), today = new Date(now).toISOString().slice(0, 10);
+    const now = Date.now(), today = Math.floor(now / 86400000);
     if (fileAll.day !== today) { fileAll.day = today; fileAll.dayBytes = 0; }
     let u = fileUse.get(tag);
     if (!u) { u = { tokens: fileMax.rate / 2, at: now, bytes: 0 }; fileUse.set(tag, u); }
@@ -124,6 +124,7 @@ module.exports = function createTurn({ secret, realm = 'drift', relayHost = '127
     u.tokens -= n; fileAll.tokens -= n; u.bytes += n; fileAll.dayBytes += n; stats.fileBytes += n;
     return true;
   }
+  const REALM_BUF = Buffer.from(realm);
   const password = (user) => crypto.createHmac('sha1', secret).update(user).digest('base64');
   const keyFor = (user) => crypto.createHash('md5').update(`${user}:${realm}:${password(user)}`).digest();
   const send = (buf, port, address) => sock.send(buf, port, address);
@@ -132,15 +133,15 @@ module.exports = function createTurn({ secret, realm = 'drift', relayHost = '127
 
   // Long-term credentials: an unsigned request gets a 401 with a realm and nonce; a signed one must use a username
   // that hasn't expired and a fresh nonce. Returns the key to sign the response with, or null after answering.
+  const challenge = () => [[A.realm, REALM_BUF], [A.nonce, Buffer.from(makeNonce())]];
   function auth(msg, from) {
     const user = msg.attrs.get(A.username), nonce = msg.attrs.get(A.nonce);
-    const challenge = [[A.realm, Buffer.from(realm)], [A.nonce, Buffer.from(makeNonce())]];
-    if (!user || !nonce || !msg.attrs.has(A.integrity)) { fail(msg, from, 401, null, challenge); return null; }
+    if (!user || !nonce || !msg.attrs.has(A.integrity)) { fail(msg, from, 401, null, challenge()); return null; }
     const name = user.toString(), exp = parseInt(name.split(':')[0], 10), key = keyFor(name);
-    if (!integrityOk(msg, key) || !(exp > Date.now() / 1000)) { fail(msg, from, 401, null, challenge); return null; }
+    if (!integrityOk(msg, key) || !(exp > Date.now() / 1000)) { fail(msg, from, 401, null, challenge()); return null; }
     if (!allowed(memberOf(name), tagOf(name))) { fail(msg, from, 403, key); return null; }       // not in the call (any more), or the transfer is over
     const ns = nonceState(nonce.toString());
-    if (ns !== 'ok') { fail(msg, from, 438, null, challenge); return null; }
+    if (ns !== 'ok') { fail(msg, from, 438, null, challenge()); return null; }
     return { key, user: name };
   }
 
@@ -173,7 +174,7 @@ module.exports = function createTurn({ secret, realm = 'drift', relayHost = '127
     while (byRelay.has(port)) port = port >= 65535 ? 49152 : port + 1;
     nextPort = port >= 65535 ? 49152 : port + 1;
     const want = msg.attrs.get(A.lifetime);
-    const a = { id, client: from, user: who.user, tag: tagOf(who.user), key: who.key, tx: Buffer.from(msg.tx), port, perms: new Map(), chans: new Map(), chanOf: new Map(), lifetime: Math.min(MAX_S, Math.max(DEFAULT_S, want ? want.readUInt32BE(0) : DEFAULT_S)), timer: null };
+    const a = { id, client: from, user: who.user, tag: tagOf(who.user), key: who.key, tx: Buffer.from(msg.tx), port, perms: new Map(), chans: new Map(), chanOf: new Map(), chanByPort: new Map(), lifetime: Math.min(MAX_S, Math.max(DEFAULT_S, want ? want.readUInt32BE(0) : DEFAULT_S)), timer: null };
     allocs.set(id, a); byRelay.set(port, a); stats.allocations++;
     touch(a, a.lifetime);
     log(`allocation ${id} for ${who.user} relays on ${relayHost}:${port}`);
@@ -185,7 +186,7 @@ module.exports = function createTurn({ secret, realm = 'drift', relayHost = '127
     if (!b) { stats.dropped++; return; }
     if ((isFile(a.tag) || isFile(b.tag)) && !fileOk(a.tag || b.tag, data.length)) return;       // (a file's allocations only reach each other, but either end's tag counts)
     stats.packetsIn++; stats.bytesIn += data.length;
-    fromPeer(b, data, { address: relayHost, port: a.port });
+    fromPeer(b, data, relayHost, a.port);
   }
 
   // A request on an existing allocation must be signed by the same user that made it.
@@ -238,6 +239,7 @@ module.exports = function createTurn({ secret, realm = 'drift', relayHost = '127
       const cv = msg.attrs.get(A.channel), peer = xaddr(msg.attrs.get(A.peer), msg.tx), ch = cv && cv.readUInt16BE(0), pk = peer && `${peer.address}:${peer.port}`;
       if (!peer || !(ch >= 0x4000 && ch <= 0x4fff) || (a.chans.has(ch) && `${a.chans.get(ch).address}:${a.chans.get(ch).port}` !== pk) || (a.chanOf.has(pk) && a.chanOf.get(pk) !== ch)) return fail(msg, from, 400, a.key);
       a.chans.set(ch, peer); a.chanOf.set(pk, ch);
+      if (peer.address === relayHost) a.chanByPort.set(peer.port, ch);
       a.perms.set(peer.address, Date.now() + Math.max(PERMISSION_S, CHANNEL_S) * 1000);
       return reply(msg, from, [], a.key);
     }
@@ -245,14 +247,14 @@ module.exports = function createTurn({ secret, realm = 'drift', relayHost = '127
   }
 
   // Something arrived at a's relay address from a peer: forward it to a's member if they asked to hear from that peer.
-  function fromPeer(a, data, peer) {
-    if (!permitted(a, peer.address)) return;
+  function fromPeer(a, data, peerAddr, peerPort) {
+    if (!permitted(a, peerAddr)) return;
     stats.packetsOut++; stats.bytesOut += data.length;
-    const ch = a.chanOf.get(`${peer.address}:${peer.port}`);
+    const ch = peerAddr === relayHost ? a.chanByPort.get(peerPort) : a.chanOf.get(`${peerAddr}:${peerPort}`);
     if (ch) {
-      const h = Buffer.alloc(4); h.writeUInt16BE(ch); h.writeUInt16BE(data.length, 2);
-      send(Buffer.concat([h, data]), a.client.port, a.client.address);
-    } else send(build(M.data, C.indication, crypto.randomBytes(12), [[A.peer, xaddrBytes(peer.address, peer.port)], [A.data, data]]), a.client.port, a.client.address);
+      const h = Buffer.allocUnsafe(4); h.writeUInt16BE(ch, 0); h.writeUInt16BE(data.length, 2);
+      sock.send([h, data], a.client.port, a.client.address);
+    } else send(build(M.data, C.indication, crypto.randomBytes(12), [[A.peer, xaddrBytes(peerAddr, peerPort)], [A.data, data]]), a.client.port, a.client.address);
   }
 
   sock.on('message', (buf, from) => { try { fromClient(buf, from); } catch (e) { log('bad packet: ' + e.message); } });

@@ -54,6 +54,7 @@ window.SCENES = [
   { id: 'storm',   name: 'Thunderstorm',  group: 'weather' },
   { id: 'snow',    name: 'Snowfall',      group: 'weather' },
   { id: 'fog',     name: 'Valley Fog',    group: 'weather' },
+  { id: 'wallpaper', name: 'Wallpaper Maker', group: 'studio' },
   { id: 'blackjack', name: 'Blackjack', group: 'games', game: true },       // the Games room: never in the rotation (main.js GAMES)
   { id: 'roulette', name: 'Roulette', group: 'games', game: true },
   { id: 'poker', name: "Texas Hold'em", group: 'games', game: true },
@@ -98,7 +99,12 @@ float fbm(vec2 p){
   for (int i = 0; i < 5; i++){ v += a * noise(p); p = m * p * 2.03 + 11.7; a *= 0.5; }
   return v;
 }
-float spec(float x){ return texture2D(uSpec, vec2(clamp(x, 0.0, 1.0) * (63.0 / 64.0) + 0.5 / 64.0, 0.25)).r * uReact; }
+float fbm3(vec2 p){
+  float v = 0.0, a = 0.5; mat2 m = mat2(0.8, -0.6, 0.6, 0.8);
+  for (int i = 0; i < 3; i++){ v += a * noise(p); p = m * p * 2.03 + 11.7; a *= 0.5; }
+  return v;
+}
+float spec(float x){ if (uReact < 0.001) return 0.0; return texture2D(uSpec, vec2(clamp(x, 0.0, 1.0) * (63.0 / 64.0) + 0.5 / 64.0, 0.25)).r * uReact; }
 float wave(float x){ return (texture2D(uSpec, vec2(clamp(x, 0.0, 1.0) * (63.0 / 64.0) + 0.5 / 64.0, 0.75)).r - 0.5) * 2.0; }
 float beatRings(vec2 p, vec2 c, float speed){      // a soft ring expands from c on every beat
   float r = length(p - c), s = 0.0;
@@ -267,8 +273,8 @@ vec3 scene(vec2 uv, vec2 p){
 nebula: `
 vec3 scene(vec2 uv, vec2 p){
   vec2 q = p * 0.85; float t = uTime * 0.025;
-  vec2 w = vec2(fbm(q + vec2(t, -t)), fbm(q + vec2(5.2, 1.3) - t));
-  vec2 r = vec2(fbm(q + 2.0 * w + vec2(1.7, 9.2) + t * 0.7), fbm(q + 2.0 * w + vec2(8.3, 2.8) - t * 0.5));
+  vec2 w = vec2(fbm3(q + vec2(t, -t)), fbm3(q + vec2(5.2, 1.3) - t));
+  vec2 r = vec2(fbm3(q + 2.0 * w + vec2(1.7, 9.2) + t * 0.7), fbm3(q + 2.0 * w + vec2(8.3, 2.8) - t * 0.5));
   float f = fbm(q + 2.4 * r);
   vec3 col = pal(f * f * 1.7 + 0.2 * length(r) - 0.06);
   col *= 0.1 + 1.9 * f * f * (1.0 + 0.6 * uAudio.x) + 0.6 * spec(f * 0.8) * f;
@@ -531,8 +537,9 @@ vec3 scene(vec2 uv, vec2 p){
   float it = 0.0, trap = 10.0;
   for (int i = 0; i < 120; i++){
     z = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
-    trap = min(trap, abs(length(z) - 0.6));
-    if (dot(z, z) > 256.0) break;
+    float r2 = dot(z, z);
+    if (r2 > 256.0) break;
+    trap = min(trap, abs(sqrt(r2) - 0.6));
     it += 1.0;
   }
   if (it > 119.0) return pal(0.38 + 0.5 * (0.5 + 0.5 * cos(trap * 18.0 - uTime * 0.4))) * (0.5 + 0.25 * exp(-trap * 4.0) + 0.7 * uAudio.y);   // inside: contour bands
@@ -811,7 +818,9 @@ float lnode(vec3 p){ vec3 id = floor(p + 0.5); return spec(hash21(id.xy + id.z *
 float lmap(vec3 p){
   vec3 q = mod(p + 0.5, 1.0) - 0.5;
   float rods = min(length(q.xy), min(length(q.yz), length(q.zx))) - 0.022 - 0.012 * uAudio.x * uReact;
-  return min(rods, length(q) - 0.085 - 0.09 * lnode(p));
+  float d2 = dot(q, q);
+  float nd = d2 < 0.09 ? sqrt(d2) - 0.085 - 0.09 * lnode(p) : sqrt(d2) - 0.175;
+  return min(rods, nd);
 }
 vec3 scene(vec2 uv, vec2 p){
   float z = uTime * 0.3 + uATime * 0.15;
@@ -960,17 +969,18 @@ vec3 scene(vec2 uv, vec2 p){
   z = z * rot(uTime * 0.02);
   // Four mutually tangent circles (one outer, three inner). Inverting in the four circles through their
   // touching points maps the packing onto itself, so repeating it carries any point back into one of the first four.
+  vec2 c0 = vec2(0.0, -2.0), c1 = vec2(1.7320508, 1.0), c2 = vec2(-1.7320508, 1.0);
   float n = 0.0;
   for (int i = 0; i < 30; i++){
     float d2 = dot(z, z);
     if (d2 < 0.0717968){ float k = 0.0717968 / d2; z *= k; sc *= k; n += 1.0; continue; }
-    bool moved = false;
-    for (int j = 0; j < 3; j++){
-      float an = -1.5707963 + 2.0943951 * float(j);
-      vec2 c = 2.0 * vec2(cos(an), sin(an)), dz = z - c; float e2 = dot(dz, dz);
-      if (e2 < 3.0){ float k = 3.0 / e2; z = c + dz * k; sc *= k; n += 1.0; moved = true; break; }
-    }
-    if (!moved) break;
+    vec2 dz = z - c0; float e2 = dot(dz, dz);
+    if (e2 < 3.0){ float k = 3.0 / e2; z = c0 + dz * k; sc *= k; n += 1.0; continue; }
+    dz = z - c1; e2 = dot(dz, dz);
+    if (e2 < 3.0){ float k = 3.0 / e2; z = c1 + dz * k; sc *= k; n += 1.0; continue; }
+    dz = z - c2; e2 = dot(dz, dz);
+    if (e2 < 3.0){ float k = 3.0 / e2; z = c2 + dz * k; sc *= k; n += 1.0; continue; }
+    break;
   }
   float d = abs(length(z) - 1.0), which = 0.0;
   for (int j = 0; j < 3; j++){
@@ -996,9 +1006,15 @@ vec3 scene(vec2 uv, vec2 p){
   vec2 q = lp * rot(-uTime * 0.02 - uATime * 0.05);
   float r = length(q);
   vec3 col = pal(0.04) * (0.45 + 0.35 * uv.y) + pal(0.3) * exp(-r * 5.0) * 0.12;
+  if (r > 0.515) return col + pal(0.9) * beatRings(lp, vec2(0.0), 0.5) * 0.25;
   float best = 1e3, bn = 0.0;
-  for (int i = 1; i <= 260; i++){
-    float n = float(i), f = sqrt(n / 260.0), rn = 0.47 * f, size = 0.0055 + 0.0135 * f;
+  float rLo = max(0.0, r - 0.045), rHi = min(0.47, r + 0.045);
+  float nMin = max(1.0, floor(260.0 * (rLo / 0.47) * (rLo / 0.47)));
+  float nMax = min(260.0, ceil(260.0 * (rHi / 0.47) * (rHi / 0.47)));
+  for (int k = 0; k < 56; k++){
+    float n = nMin + float(k);
+    if (n > nMax) break;
+    float f = sqrt(n / 260.0), rn = 0.47 * f, size = 0.0055 + 0.0135 * f;
     if (abs(rn - r) > size * 2.2) continue;
     float th = n * ang;
     float d = length(q - rn * vec2(cos(th), sin(th))) / size;
@@ -1127,8 +1143,11 @@ vec3 scene(vec2 uv, vec2 p){
       rays = smoothstep(0.35, 0.8, rays) * smoothstep(1.5, 0.2, abs(a)) * smoothstep(0.02, 0.3, r);
       col += pal(0.88) * rays * exp(-r * 1.3) * 0.3 * (1.0 + 1.5 * uAudio.y);
     }
-    float mist = fbm(vec2(p.x * 1.2 - t * (1.0 + fi * 0.4), p.y * 3.5 + fi * 4.0));
-    col += fog * mist * exp(-max(p.y - g, 0.0) * 5.0) * (1.0 - near) * 0.22 * (1.0 + 1.5 * spec(0.2 + 0.15 * fi));
+    float mistW = exp(-max(p.y - g, 0.0) * 5.0) * (1.0 - near);
+    if (mistW > 0.005){
+      float mist = fbm3(vec2(p.x * 1.2 - t * (1.0 + fi * 0.4), p.y * 3.5 + fi * 4.0));
+      col += fog * mist * mistW * 0.22 * (1.0 + 1.5 * spec(0.2 + 0.15 * fi));
+    }
   }
   for (int i = 0; i < 12; i++){                                       // fireflies
     float fi = float(i);
@@ -1156,14 +1175,16 @@ vec3 scene(vec2 uv, vec2 p){
     float x = p.x * (0.9 + fi * 0.28) + t * (0.6 + fi * 0.8);
     float h = 0.03 - near * 0.5 + dnH(x, fi) * (0.12 + near * 0.1);
     float m = smoothstep(h + 0.002, h - 0.002, p.y), below = h - p.y;
-    float xs = x + max(below, 0.0) * 1.2;                              // the shadow edge runs down the dune at a slant
-    float sl = (dnH(xs + 0.08, fi) - dnH(xs - 0.08, fi)) * 4.5;       // slope: one side of every dune catches the light
-    vec3 lc = mix(pal(0.28), pal(0.66), mix(smoothstep(-0.7, 0.7, sl), 0.5, smoothstep(0.0, 0.3, below)));
-    lc *= 1.0 + 0.07 * near * sin(below * (480.0 - 230.0 * near) + noise(vec2(x * 6.0, fi)) * 12.0);   // wind ripples in the sand
-    lc = mix(mix(sky, lc, 0.45), lc, near) * mix(1.0, 0.75, near);
-    lc += pal(0.9) * exp(-below * 60.0) * 0.18 * (1.0 + 2.5 * spec(uv.x * 0.8 + 0.1));
-    col = mix(col, lc, m);
-    col += pal(0.85) * noise(vec2(x * 3.0 - uTime * 0.12, p.y * 20.0 + fi * 3.0)) * exp(-abs(below) * 28.0) * 0.1 * (1.0 + 2.0 * uAudio.y);   // sand blowing off the crest
+    if (m > 0.0){
+      float xs = x + max(below, 0.0) * 1.2;                              // the shadow edge runs down the dune at a slant
+      float sl = (dnH(xs + 0.08, fi) - dnH(xs - 0.08, fi)) * 4.5;       // slope: one side of every dune catches the light
+      vec3 lc = mix(pal(0.28), pal(0.66), mix(smoothstep(-0.7, 0.7, sl), 0.5, smoothstep(0.0, 0.3, below)));
+      lc *= 1.0 + 0.07 * near * sin(below * (480.0 - 230.0 * near) + noise(vec2(x * 6.0, fi)) * 12.0);   // wind ripples in the sand
+      lc = mix(mix(sky, lc, 0.45), lc, near) * mix(1.0, 0.75, near);
+      lc += pal(0.9) * exp(-below * 60.0) * 0.18 * (1.0 + 2.5 * spec(uv.x * 0.8 + 0.1));
+      col = mix(col, lc, m);
+    }
+    if (abs(below) < 0.22) col += pal(0.85) * noise(vec2(x * 3.0 - uTime * 0.12, p.y * 20.0 + fi * 3.0)) * exp(-abs(below) * 28.0) * 0.1 * (1.0 + 2.0 * uAudio.y);   // sand blowing off the crest
   }
   return col + pal(0.85) * beatRings(p, vec2(0.0, 0.12), 0.5) * 0.2;
 }`,
@@ -1250,12 +1271,14 @@ vec3 scene(vec2 uv, vec2 p){
       h += tip * (0.02 + 0.045 * hash21(vec2(floor(gx + lean), fi))) * near * near;
     }
     float m = smoothstep(h + 0.002, h - 0.002, p.y), below = h - p.y;
-    float shade = noise(vec2(x * 1.3 - t * 2.0, fi * 7.0 + below * 6.0));          // cloud shadows crossing the hills
-    vec3 lc = pal(mix(0.5, 0.36, near) + 0.16 * shade);
-    lc *= 0.9 + 0.2 * noise(vec2(x * 8.0 - uTime * 0.25, below * 40.0));          // wind moving through the grass
-    lc = mix(sky, lc, 0.4 + 0.6 * near) * mix(1.0, 0.55, near * near);
-    lc += pal(0.85) * exp(-below * 30.0) * 0.12 * (1.0 + 2.0 * spec(uv.x * 0.8 + 0.1));
-    col = mix(col, lc, m);
+    if (m > 0.0){
+      float shade = noise(vec2(x * 1.3 - t * 2.0, fi * 7.0 + below * 6.0));          // cloud shadows crossing the hills
+      vec3 lc = pal(mix(0.5, 0.36, near) + 0.16 * shade);
+      lc *= 0.9 + 0.2 * noise(vec2(x * 8.0 - uTime * 0.25, below * 40.0));          // wind moving through the grass
+      lc = mix(sky, lc, 0.4 + 0.6 * near) * mix(1.0, 0.55, near * near);
+      lc += pal(0.85) * exp(-below * 30.0) * 0.12 * (1.0 + 2.0 * spec(uv.x * 0.8 + 0.1));
+      col = mix(col, lc, m);
+    }
   }
   for (int i = 0; i < 10; i++){                                         // drifting seeds catching the light
     float fi = float(i);
@@ -1286,13 +1309,15 @@ vec3 scene(vec2 uv, vec2 p){
     float x = p.x * (0.8 + fi * 0.35) + t * (0.5 + fi) + fi * 11.0;
     float h = -0.02 - near * 0.4 + cyMesa(x, fi) * (0.34 - near * 0.1);
     float m = smoothstep(h + 0.002, h - 0.002, p.y), below = h - p.y;
-    float lit = mix(smoothstep(-0.2, 0.2, cyMesa(x + 0.02, fi) - cyMesa(x - 0.02, fi)), 0.5, smoothstep(0.0, 0.2, below));
-    float sn = noise(vec2((p.y + 0.012 * noise(vec2(x * 3.0, fi))) * 90.0 + fi * 9.0, fi)) * 5.0;
-    float strata = (floor(sn) + smoothstep(0.35, 0.65, fract(sn))) / 5.0;                             // layers of rock
-    vec3 lc = pal(mix(0.5, 0.3, near) + 0.16 * (strata - 0.5)) * (0.85 + 0.3 * lit);
-    lc = mix(sky, lc, 0.3 + 0.7 * near) * mix(1.0, 0.45, near * near);
-    lc += pal(0.9) * exp(-below * 70.0) * 0.14 * (1.0 + 2.0 * spec(uv.x * 0.8 + 0.1));
-    col = mix(col, lc + sky * exp(-below * 7.0) * (1.0 - near) * 0.3, m);
+    if (m > 0.0){
+      float lit = mix(smoothstep(-0.2, 0.2, cyMesa(x + 0.02, fi) - cyMesa(x - 0.02, fi)), 0.5, smoothstep(0.0, 0.2, below));
+      float sn = noise(vec2((p.y + 0.012 * noise(vec2(x * 3.0, fi))) * 90.0 + fi * 9.0, fi)) * 5.0;
+      float strata = (floor(sn) + smoothstep(0.35, 0.65, fract(sn))) / 5.0;                             // layers of rock
+      vec3 lc = pal(mix(0.5, 0.3, near) + 0.16 * (strata - 0.5)) * (0.85 + 0.3 * lit);
+      lc = mix(sky, lc, 0.3 + 0.7 * near) * mix(1.0, 0.45, near * near);
+      lc += pal(0.9) * exp(-below * 70.0) * 0.14 * (1.0 + 2.0 * spec(uv.x * 0.8 + 0.1));
+      col = mix(col, lc + sky * exp(-below * 7.0) * (1.0 - near) * 0.3, m);
+    }
   }
   return col + pal(0.85) * beatRings(p, vec2(0.0, 0.3), 0.5) * 0.2;
 }`,
@@ -1345,7 +1370,7 @@ vec3 rnCars(vec2 p, float blur, float lane, float dir, float seed, vec3 lc){   /
       float R = blur * (0.85 + 0.3 * h) + 0.002;
       col += lc * rnDisc(p - c, R) * 2.6 * rnGain(R) * wc;
       float dy = lane - p.y, sw = 0.003 + blur * 0.45;       // its reflection: a streak down the wet road, broken by the rain on it
-      col += lc * wc * smoothstep(0.0, 0.01, dy) * exp(-abs(p.x - c.x) / sw) * exp(-dy * 7.0) * 0.16
+      if (dy > 0.0) col += lc * wc * smoothstep(0.0, 0.01, dy) * exp(-abs(p.x - c.x) / sw) * exp(-dy * 7.0) * 0.16
            * (0.55 + 0.45 * noise(vec2(p.x * 50.0, p.y * 120.0 + uTime * 2.0)));
     }
   }
@@ -1481,10 +1506,10 @@ void rnBeads(vec2 p, float t, float cell, float seed, out vec2 q, out float m, o
   q = dw / r;
   float on = smoothstep(0.43, 0.47, hash21(id + seed + 0.77)) * smoothstep(0.27, 0.33, noise((id + 0.5) * cell * 7.0 + seed));     // in patches, as rain hits a window
   float edge = smoothstep(0.0, rnPx() * 1.5, (0.5 - max(abs(f.x), abs(f.y))) * cell);   // (fading out a pixel before the cell's edge)
-  float keep = on * edge;
-  if (keep > 0.0){ vec2 cw = (id + 0.5 + c) * cell; keep *= 1.0 - rnSwept(cw, r, cw.x, t); }   // a running drop takes it in whole as it reaches it
+  float keep = on * edge, ql = length(q);
+  if (keep > 0.0 && ql < 2.6){ vec2 cw = (id + 0.5 + c) * cell; keep *= 1.0 - rnSwept(cw, r, cw.x, t); }   // a running drop takes it in whole as it reaches it
   m = rnDot(length(dw), r) * keep;
-  clr = smoothstep(2.6, 1.0, length(q)) * 0.3 * keep; rad = r;
+  clr = smoothstep(2.6, 1.0, ql) * 0.3 * keep; rad = r;
 }
 vec3 rnLens(vec3 city, vec2 q, float e){            // a drop: a lens, the street in it (city) small, sharp and upside down
   vec3 thru = city * 1.25 * (1.0 - 0.65 * smoothstep(0.7, 1.0, e));   // dark at the rim, where the light bends away
@@ -1587,8 +1612,9 @@ vec3 stShafts(vec3 col, vec2 p, float t, float flash){       // shafts of rain h
     if (p.y > top || p.y < bot) continue;
     float yy = (p.y - ST_YH) * z;                    // height above the sea, in the shaft's own units
     float xs = (p.x - xc) * z - (ST_DECK - yy) * 0.9;            // leaning: the wind carries the rain as it falls
-    float edge = fbm(vec2(xs * 1.2, yy * 2.0 - t * 2.0) + fi * 7.0);
     float hw = 0.25 + 0.35 * hash21(vec2(fi, 8.0));
+    if (abs(xs) > hw + 1.1) continue;
+    float edge = fbm3(vec2(xs * 1.2, yy * 2.0 - t * 2.0) + fi * 7.0);
     float dens = smoothstep(hw + 0.3, hw - 0.3, abs(xs) + (edge - 0.5) * 1.6);
     dens *= smoothstep(bot, ST_YH + 0.002, p.y) * smoothstep(top, mix(ST_YH, top, 0.4), p.y);   // up top it goes into the cloud
     dens *= 0.7 + 0.3 * noise(vec2(xs * 14.0 + yy * 2.0, yy * 1.5 + t * 6.0));   // streaks in it
@@ -2086,7 +2112,7 @@ vec3 fgSky(vec2 p){                                  // the sky, and the colour 
 float fgFog(vec2 p, float za, float zb, float t){
   float k = p.y - FG_Y0, H = 0.2;
   float zs = k < -1e-3 ? clamp((0.15 - FG_CAM) / k, za, zb) : za;
-  float n = fbm(vec2(p.x * zs * 0.3 - t * 6.0, zs * 0.6 + t * 2.0));
+  float n = fbm3(vec2(p.x * zs * 0.3 - t * 6.0, zs * 0.6 + t * 2.0));
   float floorH = 0.12 + 0.6 * (n - 0.5) + 0.1 * uAudio.x;
   float base = exp(-(FG_CAM - floorH) / H) * (0.5 + n);
   float tau = abs(k) < 1e-4 ? base * (zb - za) : base * H / k * (exp(min(-k * za / H, 60.0)) - exp(min(-k * zb / H, 60.0)));
@@ -2108,20 +2134,27 @@ vec3 scene(vec2 uv, vec2 p){
     col = mix(col, fogc, fogA);
     if (i < 0) break;
     zb = z;
+    // quick vertical bound: above the tallest possible crest + canopy + trees, this ridge cannot cover p.y
+    float yMax = -0.21 + 0.06 * fi + (0.1 + 0.025 * fi) + (fi < 2.5 ? 0.13 / z : 0.0) + px * 2.0;
+    if (p.y > yMax) continue;
     // its line here; its slope over a pixel either side; then how far below the line we are, square to it (so steep crests
     // are smooth too); and its slope over a wider span, for the light on its face (which spreads further down it)
     float ys = 0.0, sl = 0.0, sw = 0.0, dd = 0.0, e = px, ga = 0.0;
     for (int k = 0; k < 5; k++){
       float o = k == 0 ? 0.0 : (k == 1 || k == 3 ? e : -e);
       float g = fgGround(p.x + o, fi);
-      if (k == 0) ys = g;
-      else if (k == 1 || k == 3) ga = g;
+      if (k == 0){
+        ys = g;
+        if (p.y > ys + 0.04) break;
+      } else if (k == 1 || k == 3) ga = g;
       else if (k == 2){
         sl = (ga - g) / (2.0 * e);
         dd = (ys - p.y) / sqrt(1.0 + sl * sl);
+        if (dd < -px * 0.6) break;
         e = px + max(dd, 0.0) * 0.6;
       } else sw = (ga - g) / (2.0 * e);
     }
+    if (p.y > ys + 0.04) dd = ys - p.y;
     float cov = smoothstep(-px * 0.6, px * 0.6, dd), din = dd;
     if (fi < 2.5){
       float tdin, tc = fgTrees(p, fi, px, tdin);
@@ -2138,16 +2171,453 @@ vec3 scene(vec2 uv, vec2 p){
     col = mix(col, rc, cov);
   }
   // shafts of sunlight through the trees on the near ridges, out through the haze towards us
-  float lit = 0.0, j0 = hash21(p * 517.0 + fract(uTime));
-  for (int j = 0; j < 16; j++){
-    vec2 q = mix(p, fgSun(), (float(j) + j0) / 16.0);
-    float open = 1.0;
-    for (int i = 0; i < 3; i++) open *= step(fgYs(q.x, float(i)), q.y);   // (a loop: see the ridges above)
-    lit += open;
+  float svLen = length(sv);
+  if (svLen < 1.35){
+    float lit = 0.0, j0 = hash21(p * 517.0 + fract(uTime));
+    for (int j = 0; j < 8; j++){
+      vec2 q = mix(p, fgSun(), (float(j) + j0) / 8.0);
+      float open = 1.0;
+      for (int i = 0; i < 3; i++) open *= step(fgYs(q.x, float(i)), q.y);   // (a loop: see the ridges above)
+      lit += open;
+    }
+    float rays = lit / 8.0;
+    col += fgSunCol() * rays * exp(-svLen * 2.2) * 0.35 * (0.5 + 0.7 * fogA) * (1.0 + 0.6 * uAudio.y);
   }
-  float rays = lit / 16.0;
-  col += fgSunCol() * rays * exp(-length(sv) * 2.2) * 0.35 * (0.5 + 0.7 * fogA) * (1.0 + 0.6 * uAudio.y);
   return col + pal(0.85) * beatRings(p, fgSun(), 0.5) * 0.12;
+}`,
+
+// Wallpaper Maker: user-uploaded image (uWpTex) with stackable real-time GPU effects (raindrops, particles, ripples,
+// sunbeams, aurora veil, bloom, blur, RGB split, CRT, VHS glitch, pixelate, palette tint, color grading, vignette, grain).
+// When no image is set (or during thumbnail baking where uWp6.x == 0), draws a layered palette-affine studio backdrop.
+wallpaper: `
+uniform sampler2D uWpTex;
+uniform vec4 uWp0;      // (imgOn, imgAspect, fitMode: 0=cover 1=contain 2=stretch, zoom)
+uniform vec4 uWp1;      // (panX, panY, drift, rain)
+uniform vec4 uWp2;      // (particleMode: 0=off 1=dust 2=snow 3=embers 4=stars, particleAmt, ripple, rays)
+uniform vec4 uWp3;      // (aurora, bloom, blur, chroma)
+uniform vec4 uWp4;      // (crt, glitch, pixel, vignette)
+uniform vec4 uWp5;      // (grain, tint, sat, contrast)
+uniform vec4 uWp6;      // (exposure, temp, hue, 0)
+uniform vec2 uWpMouse;  // (-1..1 normalized pointer for subtle parallax when drift > 0)
+
+vec2 wpHash22(vec2 p){
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+// Default studio backdrop: strictly affine in uC0..uC3 so scripts/scene-pics.js bakes cleanly in every palette
+vec3 wpBackdrop(vec2 uv, vec2 p, float t){
+  float grad = clamp(uv.y * 0.82 + uv.x * 0.18 + 0.04 * sin(t * 0.12), 0.0, 1.0);
+  vec3 col = mix(pal(0.08), pal(0.46), grad);
+  // Soft glowing studio sun / moon orb with atmospheric rings
+  vec2 c = vec2(0.16 * sin(t * 0.07), 0.11 + 0.02 * cos(t * 0.1));
+  float d = length(p - c);
+  col += pal(0.74) * exp(-d * 2.5) * 0.34;
+  col += pal(0.95) * exp(-d * 7.5) * 0.42;
+  col += pal(0.98) * smoothstep(0.105, 0.095, d) * 0.62;
+  // Subtle concentric framing arcs
+  float ring1 = exp(-pow(abs(d - 0.24) * 58.0, 2.0)) * 0.14;
+  float ring2 = exp(-pow(abs(d - 0.39) * 44.0, 2.0)) * 0.08;
+  col += pal(0.86) * (ring1 + ring2);
+  // Soft twilight stars in the upper sky
+  col += pal(0.96) * stars(p + vec2(t * 0.002, 0.0), 17.0) * smoothstep(0.0, 0.45, uv.y) * 0.55;
+  // Three sweeping layered horizon waves with delicate rim light
+  float w1 = -0.10 + 0.055 * sin(p.x * 2.6 + t * 0.09) + 0.025 * cos(p.x * 5.3 - t * 0.06);
+  float w2 = -0.21 + 0.048 * sin(p.x * 3.4 - t * 0.11 + 1.4) + 0.02 * sin(p.x * 6.8);
+  float w3 = -0.32 + 0.036 * sin(p.x * 2.2 + t * 0.07 + 2.8) + 0.015 * cos(p.x * 4.9);
+  float px = max(uView.w / max(uRes.y, 1.0), 0.0015);
+  float m1 = smoothstep(px * 2.0, -px * 2.0, p.y - w1);
+  float m2 = smoothstep(px * 2.0, -px * 2.0, p.y - w2);
+  float m3 = smoothstep(px * 2.0, -px * 2.0, p.y - w3);
+  vec3 l1 = pal(0.32) * (0.68 + 0.32 * smoothstep(-0.35, 0.05, p.y));
+  vec3 l2 = pal(0.18) * (0.72 + 0.28 * smoothstep(-0.45, -0.1, p.y));
+  vec3 l3 = pal(0.06) * 0.85;
+  col = mix(col, l1, m1) + pal(0.82) * exp(-abs(p.y - w1) * 42.0) * 0.16;
+  col = mix(col, l2, m2) + pal(0.75) * exp(-abs(p.y - w2) * 48.0) * 0.13;
+  col = mix(col, l3, m3) + pal(0.66) * exp(-abs(p.y - w3) * 52.0) * 0.10;
+  return col;
+}
+
+// Compute image-space UV with cover/contain/stretch, zoom, pan, Ken Burns drift, and bass breathe
+vec2 wpMapUv(vec2 uv, float fit, float t){
+  float imgAsp = max(uWp0.y, 0.05);
+  float zoom = max(uWp0.w, 0.2);
+  float drift = uWp1.z;
+  float r = uAspect / imgAsp;
+  vec2 scale = vec2(1.0);
+  if (fit < 0.5) scale = r > 1.0 ? vec2(1.0, 1.0 / r) : vec2(r, 1.0);        // cover
+  else if (fit < 1.5) scale = r > 1.0 ? vec2(r, 1.0) : vec2(1.0, 1.0 / r);   // contain
+  float dZoom = 1.0 + drift * (0.065 + 0.045 * sin(t * 0.15)) + uAudio.x * 0.022;
+  vec2 dPan = vec2(sin(t * 0.11), cos(t * 0.085)) * 0.028 * drift + uWpMouse * 0.022 * drift;
+  return (uv - 0.5) * scale / (zoom * dZoom) + 0.5 - uWp1.xy - dPan;
+}
+
+// Sample image (or backdrop) at screen uv with optional blur and chromatic aberration
+vec3 wpFetchRaw(vec2 uv, float t, float extraBlur){
+  if (uWp0.x < 0.5) return wpBackdrop(uv, (uv - 0.5) * vec2(uAspect, 1.0), t);
+  float fit = uWp0.z;
+  vec2 iuv = wpMapUv(uv, fit, t);
+  bool inBox = iuv.x >= 0.0 && iuv.x <= 1.0 && iuv.y >= 0.0 && iuv.y <= 1.0;
+  if (!inBox){
+    // Soft ambient blurred backdrop behind contained or zoomed-out image
+    vec2 buv = clamp(wpMapUv(uv, 0.0, t), 0.002, 0.998);
+    vec3 bg = vec3(0.0);
+    float rad = 0.022 + extraBlur * 0.02;
+    for (int i = 0; i < 8; i++){
+      float a = float(i) * 0.78539816;
+      vec2 o = vec2(cos(a), sin(a)) * rad * vec2(1.0 / max(uWp0.y, 0.2), 1.0);
+      bg += texture2D(uWpTex, clamp(buv + o, 0.002, 0.998)).rgb;
+    }
+    return (bg / 8.0) * 0.42;
+  }
+  vec4 tex = texture2D(uWpTex, clamp(iuv, 0.001, 0.999));
+  if (tex.a < 0.999) {
+    vec3 bg = wpBackdrop(uv, (uv - 0.5) * vec2(uAspect, 1.0), t);
+    return mix(bg, tex.rgb, tex.a);
+  }
+  return tex.rgb;
+}
+
+vec3 wpSample(vec2 uv, float t, float blurAmt, float chromaAmt){
+  float cAmt = chromaAmt * (0.026 + 0.014 * uBeat * uReact);
+  vec2 dir = (uv - 0.5) * cAmt;
+  if (blurAmt < 0.004){
+    if (cAmt < 0.0002) return wpFetchRaw(uv, t, 0.0);
+    float r = wpFetchRaw(uv + dir, t, 0.0).r;
+    float g = wpFetchRaw(uv, t, 0.0).g;
+    float b = wpFetchRaw(uv - dir, t, 0.0).b;
+    return vec3(r, g, b);
+  }
+  // 12-tap dual-ring circular bokeh blur
+  float rad = blurAmt * 0.036;
+  vec2 asp = vec2(1.0 / max(uAspect, 0.2), 1.0);
+  vec3 acc = wpFetchRaw(uv, t, blurAmt) * 1.4;
+  float wSum = 1.4;
+  for (int i = 0; i < 12; i++){
+    float fi = float(i);
+    float ring = fi < 5.0 ? 0.52 : 1.0;
+    float ang = fi * 2.3999632;       // golden angle
+    vec2 off = vec2(cos(ang), sin(ang)) * rad * ring * asp;
+    float w = fi < 5.0 ? 1.0 : 0.72;
+    if (cAmt < 0.0002){
+      acc += wpFetchRaw(uv + off, t, blurAmt) * w;
+    } else {
+      vec3 s;
+      s.r = wpFetchRaw(uv + off + dir, t, blurAmt).r;
+      s.g = wpFetchRaw(uv + off, t, blurAmt).g;
+      s.b = wpFetchRaw(uv + off - dir, t, blurAmt).b;
+      acc += s * w;
+    }
+    wSum += w;
+  }
+  return acc / wSum;
+}
+
+// Raindrops sliding down glass: returns (refrX, refrY, trailClear)
+vec3 wpRainLayer(vec2 uv, float t, float scale){
+  vec2 asp = vec2(2.0 * uAspect, 1.0);
+  vec2 st = uv * scale * asp;
+  st.y += t * 0.22;
+  vec2 id = floor(st), gv = fract(st) - 0.5;
+  float n = hash21(id);
+  float tt = t * (0.45 + 0.35 * n) + n * 6.28318;
+  float w = uv.y * 10.0;
+  float x = (n - 0.5) * 0.72 + (0.4 - abs((n - 0.5) * 0.72)) * sin(3.0 * w) * pow(sin(w), 6.0) * 0.35;
+  float y = -sin(tt + sin(tt + sin(tt) * 0.5)) * 0.42;
+  y -= (gv.x - x) * (gv.x - x);
+  vec2 dropPos = (gv - vec2(x, y)) / vec2(2.0, 1.0);
+  float drop = smoothstep(0.085, 0.032, length(dropPos));
+  vec2 trailPos = (gv - vec2(x, t * 0.22)) / vec2(2.0, 1.0);
+  trailPos.y = (fract(trailPos.y * 8.0) - 0.5) / 8.0;
+  float trail = smoothstep(0.042, 0.014, length(trailPos));
+  float fogTrail = smoothstep(-0.05, 0.05, dropPos.y);
+  fogTrail *= smoothstep(0.5, y, gv.y);
+  trail *= fogTrail;
+  fogTrail *= smoothstep(0.075, 0.03, abs(dropPos.x));
+  vec2 offs = drop * dropPos + trail * trailPos * 0.6;
+  return vec3(offs, clamp(fogTrail * 0.75 + drop, 0.0, 1.0));
+}
+
+// Static condensation micro-droplets on glass
+vec2 wpMicroDrops(vec2 uv, float t){
+  vec2 st = uv * vec2(22.0 * uAspect, 22.0);
+  vec2 id = floor(st), gv = fract(st) - 0.5;
+  vec2 h = wpHash22(id);
+  float life = fract(t * 0.04 + h.x);
+  float fade = smoothstep(0.0, 0.15, life) * smoothstep(1.0, 0.8, life);
+  vec2 p = gv - (h - 0.5) * 0.65;
+  float r = 0.08 + 0.14 * h.y;
+  float d = smoothstep(r, r * 0.35, length(p)) * fade * step(0.35, h.y);
+  return p * d;
+}
+
+// Hue rotation around the (1, 1, 1) luminance axis
+vec3 wpHueShift(vec3 col, float angle){
+  float c = cos(angle), s = sin(angle);
+  vec3 k = vec3(0.57735027);
+  return col * c + cross(k, col) * s + k * dot(k, col) * (1.0 - c);
+}
+
+// Multi-layer animated particles: 1=dust, 2=snow, 3=embers, 4=stars
+vec3 wpParticles(vec2 p, float t, float mode, float amt){
+  vec3 outCol = vec3(0.0);
+  if (mode < 0.5 || amt < 0.005) return outCol;
+  if (mode < 1.5){
+    // Dust motes: warm luminous bokeh drifting gently
+    for (int L = 0; L < 3; L++){
+      float fl = float(L), sc = 5.5 + fl * 4.5;
+      vec2 q = p * sc + vec2(t * (0.14 + fl * 0.05) + sin(t * 0.25 + fl) * 0.5, -t * (0.08 + fl * 0.03));
+      vec2 id = floor(q), gv = fract(q) - 0.5;
+      vec2 h = wpHash22(id + fl * 31.7);
+      if (h.x > 1.0 - amt * 0.58){
+        vec2 pos = (h - 0.5) * 0.55 + vec2(sin(t * 0.7 + h.y * 19.0), cos(t * 0.6 + h.x * 17.0)) * 0.16;
+        float rad = (0.045 + 0.085 * h.y) * (1.25 - fl * 0.22);
+        float d = length(gv - pos);
+        float tw = 0.55 + 0.45 * sin(t * (1.2 + h.y * 2.0) + h.x * 40.0);
+        float glow = smoothstep(rad, rad * 0.12, d) * 0.7 + exp(-d / max(rad, 0.01) * 2.4) * 0.35;
+        vec3 pc = mix(vec3(1.0, 0.94, 0.8), pal(0.82), 0.38);
+        outCol += pc * glow * tw * (0.45 - fl * 0.09);
+      }
+    }
+  } else if (mode < 2.5){
+    // Snowfall: layered flakes with wind drift & depth-of-field softness
+    for (int L = 0; L < 3; L++){
+      float fl = float(L), sc = 6.5 + fl * 5.0;
+      float fall = t * (0.55 + (2.0 - fl) * 0.22);
+      float sway = sin(t * 0.45 + p.y * 2.2 + fl * 2.1) * 0.35;
+      vec2 q = p * sc + vec2(sway + t * 0.12, fall);
+      vec2 id = floor(q), gv = fract(q) - 0.5;
+      vec2 h = wpHash22(id + fl * 47.3);
+      if (h.x > 1.0 - amt * 0.65){
+        vec2 pos = (h - 0.5) * 0.55 + vec2(sin(t * 1.4 + h.y * 23.0) * 0.12, 0.0);
+        float rad = (0.04 + 0.065 * h.y) * (1.2 - fl * 0.18);
+        float d = length(gv - pos);
+        float flake = smoothstep(rad, rad * (0.2 + fl * 0.2), d);
+        outCol += vec3(0.92, 0.96, 1.0) * flake * (0.78 - fl * 0.16);
+      }
+    }
+  } else if (mode < 3.5){
+    // Embers: fiery glowing sparks rising with turbulent swirl
+    for (int L = 0; L < 3; L++){
+      float fl = float(L), sc = 6.0 + fl * 4.5;
+      float rise = -t * (0.65 + fl * 0.25);
+      float swirl = sin(t * 0.9 + p.y * 4.5 + fl * 1.7) * 0.4;
+      vec2 q = p * sc + vec2(swirl, rise);
+      vec2 id = floor(q), gv = fract(q) - 0.5;
+      vec2 h = wpHash22(id + fl * 63.1);
+      if (h.x > 1.0 - amt * 0.58){
+        vec2 pos = (h - 0.5) * 0.5 + vec2(sin(t * 2.4 + h.y * 31.0) * 0.15, 0.0);
+        float d = length((gv - pos) * vec2(1.3, 0.85));
+        float flick = 0.55 + 0.45 * sin(t * (5.0 + h.y * 7.0) + h.x * 50.0);
+        float spark = smoothstep(0.075, 0.01, d) + exp(-d * 24.0) * 0.65;
+        vec3 ec = mix(vec3(1.0, 0.34, 0.06), vec3(1.0, 0.88, 0.42), h.y);
+        float heightFade = smoothstep(0.65, -0.35, p.y);
+        outCol += ec * spark * flick * (0.55 + 0.65 * heightFade) * (0.85 - fl * 0.18);
+      }
+    }
+  } else {
+    // Twinkling stars + occasional gliding shooting star
+    for (int L = 0; L < 2; L++){
+      float fl = float(L), sc = 11.0 + fl * 12.0;
+      vec2 q = p * sc + vec2(t * 0.015 * (1.0 + fl), 0.0);
+      vec2 id = floor(q), gv = fract(q) - 0.5;
+      vec2 h = wpHash22(id + fl * 89.2);
+      if (h.x > 1.0 - amt * 0.55){
+        vec2 dp = gv - (h - 0.5) * 0.65;
+        float d = length(dp);
+        float tw = 0.45 + 0.55 * sin(t * (1.5 + h.y * 3.5) + h.x * 60.0);
+        float core = exp(-d * (38.0 + fl * 18.0));
+        float crossF = exp(-abs(dp.x) * 65.0) * exp(-abs(dp.y) * 9.0) + exp(-abs(dp.y) * 65.0) * exp(-abs(dp.x) * 9.0);
+        vec3 scCol = mix(vec3(0.86, 0.92, 1.0), pal(0.92), 0.35);
+        outCol += scCol * (core + crossF * 0.28 * step(0.65, h.y)) * tw * (0.95 - fl * 0.25);
+      }
+    }
+    // Shooting star every ~7s
+    float ep = floor(t / 7.0), ef = fract(t / 7.0);
+    if (ef < 0.22){
+      vec2 sh = wpHash22(vec2(ep, 13.7));
+      vec2 s0 = vec2((sh.x - 0.5) * uAspect * 0.8, 0.15 + sh.y * 0.3);
+      vec2 dir = normalize(vec2(0.75, -0.45));
+      float prog = ef / 0.22;
+      vec2 head = s0 + dir * prog * 0.75;
+      vec2 tail = head - dir * 0.14;
+      float sd = sdSeg(p, tail, head);
+      float along = clamp(dot(p - tail, dir) / 0.14, 0.0, 1.0);
+      float env = sin(prog * 3.14159);
+      outCol += vec3(1.0, 0.96, 0.9) * exp(-sd * 220.0) * along * env * amt * 1.4;
+    }
+  }
+  return outCol * (1.0 + 0.3 * uAudio.z);
+}
+
+vec3 scene(vec2 uv, vec2 p){
+  float t = uTime;
+  // During scripts/scene-pics.js baking (uWp6.x unset == 0), return the strictly palette-affine studio backdrop
+  if (uWp6.x < 0.001) return wpBackdrop(uv, p, t);
+
+  float rain = uWp1.w;
+  float pMode = uWp2.x, pAmt = uWp2.y, ripple = uWp2.z, rays = uWp2.w;
+  float auroraAmt = uWp3.x, bloom = uWp3.y, blurAmt = uWp3.z, chroma = uWp3.w;
+  float crt = uWp4.x, glitch = uWp4.y, pixel = uWp4.z, vig = uWp4.w;
+  float grain = uWp5.x, tint = uWp5.y, sat = uWp5.z, contrast = uWp5.w;
+  float exposure = uWp6.x, temp = uWp6.y, hue = uWp6.z;
+
+  vec2 suv = uv;
+  float crtMask = 1.0;
+
+  // 1. CRT barrel curvature
+  if (crt > 0.005){
+    vec2 cc = suv * 2.0 - 1.0;
+    vec2 off = cc.yx / (5.2 - 1.8 * crt);
+    cc += cc * off * off * crt * 1.35;
+    suv = cc * 0.5 + 0.5;
+    vec2 edge = smoothstep(0.0, 0.025, suv) * smoothstep(1.0, 0.975, suv);
+    crtMask = edge.x * edge.y;
+  }
+
+  // 2. Water ripple / liquid shimmer (+ subtle music beat rings)
+  if (ripple > 0.005){
+    float wt = t * 1.15;
+    vec2 flow = vec2(
+      sin(suv.y * 20.0 + wt * 2.1 + fbm3(suv * 4.5 + wt * 0.22) * 4.2),
+      cos(suv.x * 17.0 - wt * 1.7 + fbm3(suv * 4.5 - wt * 0.18) * 4.2)
+    );
+    float bRing = beatRings(p, vec2(0.0), 0.42);
+    vec2 bPush = normalize(p + 1e-4) * bRing * 0.012;
+    suv += (flow * 0.012 * (1.0 + 0.45 * uAudio.x) + bPush) * ripple;
+  }
+
+  // 3. VHS / digital glitch slices
+  float glitchChroma = 0.0;
+  if (glitch > 0.005){
+    float gt = floor(t * 14.0);
+    float burst = step(0.68 - 0.42 * glitch, hash21(vec2(gt, 9.1)));
+    float row = floor(suv.y * mix(16.0, 44.0, hash21(vec2(gt, 2.3))));
+    float rowHit = step(0.76 - 0.35 * glitch, hash21(vec2(row, gt)));
+    float shift = (hash21(vec2(row, gt + 5.7)) - 0.5) * 0.12 * glitch * burst * rowHit;
+    // Rolling VHS tracking distortion bar
+    float trackY = fract(t * 0.14);
+    float trackBand = exp(-pow((suv.y - trackY) * 26.0, 2.0));
+    shift += sin(suv.y * 120.0 + t * 25.0) * 0.014 * trackBand * glitch;
+    suv.x += shift;
+    glitchChroma = glitch * (0.28 + 0.85 * burst * rowHit + 0.5 * trackBand);
+  }
+
+  // 4. Raindrops on glass refraction & condensation clearing
+  float rainTrail = 0.0;
+  vec2 rainOff = vec2(0.0);
+  if (rain > 0.005){
+    vec3 r1 = wpRainLayer(suv, t * 0.85, 2.8);
+    vec3 r2 = wpRainLayer(suv + vec2(0.37, 0.19), t * 0.65, 4.8);
+    vec2 micro = wpMicroDrops(suv, t) * 0.05;
+    rainOff = (r1.xy * 0.72 + r2.xy * 0.45 + micro) * rain;
+    rainTrail = clamp((r1.z + r2.z * 0.75) * rain, 0.0, 1.0);
+    suv -= rainOff;
+  }
+
+  // 5. Pixelation / mosaic
+  if (pixel > 0.005){
+    float cols = mix(240.0, 28.0, pow(pixel, 0.6));
+    vec2 grid = vec2(cols, max(12.0, cols / max(uAspect, 0.2)));
+    suv = (floor(suv * grid) + 0.5) / grid;
+  }
+
+  // 6. Effective blur (user blur + foggy glass condensation where rain hasn't cleared a trail)
+  float effBlur = clamp(blurAmt + rain * 0.24 * (1.0 - rainTrail), 0.0, 1.0);
+  float effChroma = clamp(chroma + glitchChroma, 0.0, 1.5);
+  vec3 col = wpSample(suv, t, effBlur, effChroma);
+
+  // Subtle wet specular glint on raindrops
+  if (rain > 0.005){
+    float glint = clamp(length(rainOff) * 32.0, 0.0, 1.0);
+    col += mix(vec3(0.82, 0.92, 1.0), pal(0.92), 0.35) * glint * 0.24 * rain;
+  }
+
+  // 7. Bloom / dreamy highlight glow
+  if (bloom > 0.005){
+    vec3 bAcc = vec3(0.0);
+    vec2 asp = vec2(1.0 / max(uAspect, 0.2), 1.0);
+    float bRad = 0.018 + 0.014 * bloom;
+    for (int i = 0; i < 8; i++){
+      float a = float(i) * 0.78539816 + 0.39;
+      vec3 s1 = wpFetchRaw(suv + vec2(cos(a), sin(a)) * bRad * asp, t, effBlur);
+      vec3 s2 = wpFetchRaw(suv + vec2(cos(a), sin(a)) * bRad * 2.1 * asp, t, effBlur);
+      bAcc += max(s1 - 0.48, 0.0) * 0.65 + max(s2 - 0.44, 0.0) * 0.35;
+    }
+    col += (bAcc / 8.0) * bloom * (1.35 + 0.45 * uAudio.y + 0.25 * uBeat * uReact);
+  }
+
+  // 8. Volumetric sunbeams / light rays
+  if (rays > 0.005){
+    vec2 src = vec2(-uAspect * 0.42, 0.58);
+    vec2 rel = p - src;
+    float ang = atan(rel.y, rel.x);
+    float dist = length(rel);
+    float beam = fbm3(vec2(ang * 7.5 + t * 0.08, dist * 1.4 - t * 0.06));
+    float beam2 = fbm3(vec2(ang * 14.0 - t * 0.05, 2.3));
+    float shafts = pow(clamp(beam * 0.7 + beam2 * 0.45, 0.0, 1.0), 2.1);
+    float falloff = exp(-dist * 1.15) * smoothstep(-0.55, 0.35, p.y);
+    vec3 rayCol = mix(vec3(1.0, 0.93, 0.78), pal(0.9), 0.45);
+    col += rayCol * shafts * falloff * rays * (0.85 + 0.35 * uAudio.y);
+  }
+
+  // 9. Flowing palette aurora veil
+  if (auroraAmt > 0.005){
+    vec2 ap = p * vec2(0.85, 1.25);
+    float n1 = fbm3(vec2(ap.x * 1.6 + t * 0.07, ap.y * 0.9 - t * 0.04));
+    float band1 = exp(-pow((ap.y - 0.12 - (n1 - 0.5) * 0.55) * 4.2, 2.0));
+    float n2 = fbm3(vec2(ap.x * 2.3 - t * 0.05 + 4.1, ap.y * 1.2 + t * 0.06));
+    float band2 = exp(-pow((ap.y + 0.05 - (n2 - 0.5) * 0.5) * 3.6, 2.0));
+    float curtains = 0.55 + 0.45 * sin(ap.x * 9.0 + n1 * 6.0 + t * 0.35);
+    vec3 aur = (uC2 * band1 * curtains + uC3 * band2 * (0.7 + 0.3 * n2)) * (0.65 + 0.35 * uAudio.y);
+    col = 1.0 - (1.0 - clamp(col, 0.0, 1.0)) * (1.0 - clamp(aur * auroraAmt * 0.75, 0.0, 0.95));
+  }
+
+  // 10. Animated particles (dust / snow / embers / stars)
+  col += wpParticles(p, t, pMode, pAmt);
+
+  // 11. Color grading (Palette tint, Exposure, Contrast, Saturation, Temperature, Hue)
+  if (tint > 0.005){
+    float lum = dot(clamp(col, 0.0, 1.5), vec3(0.299, 0.587, 0.114));
+    vec3 graded = pal(clamp(lum * 1.05, 0.0, 1.0)) * (0.85 + 0.35 * lum);
+    col = mix(col, graded, tint * 0.88);
+  }
+  col *= exposure;
+  col = (col - 0.5) * contrast + 0.5;
+  float luma = dot(col, vec3(0.299, 0.587, 0.114));
+  col = mix(vec3(luma), col, sat);
+  if (abs(temp) > 0.005){
+    col *= vec3(1.0 + temp * 0.18, 1.0 + temp * 0.03, 1.0 - temp * 0.18);
+  }
+  if (abs(hue) > 0.002){
+    col = wpHueShift(col, hue * 6.2831853);
+  }
+  col = max(col, 0.0);
+
+  // 12. CRT scanlines & phosphor mask
+  if (crt > 0.005){
+    float scan = 0.5 + 0.5 * sin(suv.y * uRes.y * 1.5);
+    float grille = 0.5 + 0.5 * sin(gl_FragCoord.x * 3.14159);
+    col *= 1.0 - crt * (0.28 * scan + 0.08 * grille);
+    col *= 1.0 + crt * 0.14;
+    col *= crtMask;
+  }
+
+  // 13. Film grain
+  if (grain > 0.005){
+    float gn = hash21(gl_FragCoord.xy + fract(t * 37.0) * 193.0) - 0.5;
+    col += gn * grain * 0.18;
+  }
+
+  // 14. Vignette
+  if (vig > 0.005){
+    vec2 vp = (uv - 0.5) * vec2(1.15, 1.0);
+    float v = smoothstep(0.92, 0.24, length(vp));
+    col *= mix(1.0, 0.22 + 0.78 * v, vig);
+  }
+
+  return max(col, 0.0);
 }`,
 };
 // Roulette's and Hold'em's rooms are the Blackjack table's: the same lamp over a different table (renderer/roulette.js, renderer/poker.js)

@@ -136,6 +136,9 @@
     }
     function ladderDraw() {
       const g = game(), n = g ? g.count : count, k = g ? g.picked.length : 0, top = TILES - n;
+      const lk = `${n}:${k}:${g ? g.state : ''}:${v.tokenAt}:${v.edge}`;
+      if (ladRows.dataset.k === lk) return;
+      ladRows.dataset.k = lk;
       let tokRung = 0; for (let j = 1; j <= top; j++) if (multOf(n, j, v.edge) >= v.tokenAt) { tokRung = j; break; }
       const rows = [];
       for (let j = 1; j <= top; j++) {
@@ -213,7 +216,7 @@
       bar.replaceChildren(...(line ? [el('span', 'bjLine', line)] : []), ...kids);
     }
     function tickTimers() {
-      if (!v) return;
+      if (!v || !holder.classList.contains('on') || (window.driftFrame && window.driftFrame.covered())) return;
       const m = me();
       if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); if (o) o.textContent = String(Math.ceil(ms / 1000)); }
     }

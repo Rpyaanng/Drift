@@ -52,14 +52,16 @@
     $('#bcStart').textContent = switching ? 'Switch' : 'Go live';
     $('#bcSwitchCancel').style.display = switching ? '' : 'none';
     $('#bcGo .bcOpts').style.display = switching ? 'none' : '';       // (while live, Sound and pointers are on the live page)
+    if (!showing()) return;
     if (mine) drawMine(x, mine);
     if (!mine || switching) drawGo();
   }
 
   // ---- You're live: what you're sending, how it's going, who's watching ----
   function drawMine(x, mine) {
+    if (!showing()) return;
     const img = $('#bcMineThumb'), L = live || {}, st = L.stats || null;
-    if (L.thumb) { img.src = L.thumb; img.style.display = ''; } else img.style.display = 'none';
+    if (L.thumb) { if (img.getAttribute('src') !== L.thumb) img.src = L.thumb; img.style.display = ''; } else img.style.display = 'none';
     $('#bcMineHead').textContent = L.paused ? 'You\'re live (paused)' : 'You\'re live';
     $('#bcMineTitle').textContent = mine.title;
     $('#bcMineStats').textContent = !st ? 'Starting…' : !st.viewers ? 'Ready: sending as soon as someone watches' :
@@ -95,24 +97,37 @@
   }
   $('#bcStop').addEventListener('click', stop);
   $('#bcPause').addEventListener('click', async () => { const r = await call('bcPause', !(live && live.paused)); if (r.error) toast(r.error); });
-  $('#bcSwitch').addEventListener('click', () => { switching = true; picked = ''; srcKey = ''; fetched = 0; draw(); refreshSources(); });
+  $('#bcSwitch').addEventListener('click', () => { switching = true; picked = ''; srcIdsKey = ''; fetched = 0; draw(); refreshSources(); });
   $('#bcSwitchCancel').addEventListener('click', () => { switching = false; draw(); });
   $('#bcSoundLive').addEventListener('click', (e) => { const v = e.target.closest('button'); if (v) api.patch({ broadcast: { sound: v.dataset.v === 'on' } }); });
   $('#bcPtrsLive').addEventListener('click', (e) => { const v = e.target.closest('button'); if (v) api.patch({ broadcast: { pointers: v.dataset.v === 'show' } }); });
 
   // ---- Go live (or Switch to): what to show, and how ----
-  let srcKey = '';
+  let srcIdsKey = '';
   function drawGo() {
+    if (!showing()) return;
     const all = [...sources.screens, ...sources.apps];
     if (picked && !all.some((s) => s.id === picked)) picked = '';       // that window closed
-    const key = JSON.stringify([picked, all.map((s) => [s.id, s.title, s.thumb.length, s.drift])]);
-    if (key !== srcKey) {
-      srcKey = key;
+    const idsKey = JSON.stringify([!!fetched, sources.screens.map((s) => [s.id, !!s.drift]), sources.apps.map((s) => [s.id, !!s.icon])]);
+    if (idsKey !== srcIdsKey) {
+      srcIdsKey = idsKey;
       const tile = (s) => h('button.bcSrc' + (s.id === picked ? '.on' : ''), { 'data-src': s.id, title: s.title, onclick: () => { picked = s.id; drawGo(); } },
         h('img.thumb', { src: s.thumb, alt: '' }),
         h('span', {}, s.icon ? h('img', { src: s.icon, alt: '' }) : null, h('b', {}, s.title), s.drift ? h('em', { title: 'Broadcasting this monitor shows your Drift scene' }, 'Drift is here') : null));
       $('#bcScreens').replaceChildren(...(sources.screens.length ? sources.screens.map(tile) : [h('p.bcEmpty', {}, fetched ? 'No monitors found.' : 'Looking…')]));
       $('#bcApps').replaceChildren(...(sources.apps.length ? sources.apps.map(tile) : [h('p.bcEmpty', {}, fetched ? 'No other application windows are open (minimised ones can\'t be shown).' : 'Looking…')]));
+    } else {
+      const byId = new Map(all.map((s) => [s.id, s]));
+      for (const el of section.querySelectorAll('.bcSrc[data-src]')) {
+        const s = byId.get(el.dataset.src);
+        if (!s) continue;
+        el.classList.toggle('on', s.id === picked);
+        if (el.title !== s.title) el.title = s.title;
+        const img = el.querySelector('img.thumb');
+        if (img && img.getAttribute('src') !== s.thumb) img.src = s.thumb;
+        const b = el.querySelector('span > b');
+        if (b && b.textContent !== s.title) b.textContent = s.title;
+      }
     }
     const p = all.find((s) => s.id === picked);
     $('#bcPicked').textContent = p ? `Showing: ${p.title}` : 'Pick a screen or an application.';
@@ -157,9 +172,12 @@
     if (!r.error) sources = { screens: r.screens || [], apps: r.apps || [] };
     if (!mineNow() || switching) drawGo();
   }
-  let wasShowing = false;
+  let wasShowing = false, wasVisible = false;
   setInterval(() => {
-    const on = showing() && !!hubNow() && (!mineNow() || switching);
+    const vis = showing();
+    if (vis && !wasVisible) draw();
+    wasVisible = vis;
+    const on = vis && !!hubNow() && (!mineNow() || switching);
     if (on && (!wasShowing || Date.now() - fetched > 4000)) refreshSources();
     wasShowing = on;
   }, 500);

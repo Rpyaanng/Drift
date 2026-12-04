@@ -93,17 +93,21 @@ module.exports = function createFiles(opts) {
     if (!o || !has(id)) return null;
     return { name: o.name, size: o.size, mime: mimeOf(o.name), piece: o.piece, root: o.root, hashes: o.hashes.map(b64) };
   }
-  // Up to `len` bytes from `at`, read fresh each time (with the file's size and time checked, so a file that changed stops).
-  const handles = new Map();       // offer id -> { fh, at (last used) }
+  // Up to `len` bytes from `at`, read fresh each time (with the file's size and time checked on piece boundaries / every 1 s, so a file that changed stops).
+  const handles = new Map();       // offer id -> { fh, at (last used), statAt, statOff }
   async function read(id, at, len) {
     const o = offers.get(id);
     if (!o) throw new Error('That file isn\'t offered from this PC.');
     at = Math.max(0, Math.floor(at)); len = Math.max(0, Math.min(4 * 1024 * 1024, Math.floor(len), o.size - at));
     let h = handles.get(id);
-    if (!h) { h = { fh: await fsp.open(o.path, 'r'), at: 0 }; handles.set(id, h); }
-    h.at = Date.now();
-    const st = await h.fh.stat();
-    if (st.size !== o.size || st.mtimeMs !== o.mtimeMs) throw new Error(`${o.name} changed since it was offered.`);
+    if (!h) { h = { fh: await fsp.open(o.path, 'r'), at: 0, statAt: 0, statOff: -1 }; handles.set(id, h); }
+    const now = Date.now();
+    h.at = now;
+    if (at === 0 || now - h.statAt > 1000 || Math.abs(at - h.statOff) >= o.piece) {
+      const st = await h.fh.stat();
+      if (st.size !== o.size || st.mtimeMs !== o.mtimeMs) throw new Error(`${o.name} changed since it was offered.`);
+      h.statAt = now; h.statOff = at;
+    }
     const buf = Buffer.allocUnsafe(len);
     let got = 0;
     while (got < len) { const { bytesRead } = await h.fh.read(buf, got, len - got, at + got); if (!bytesRead) break; got += bytesRead; }
@@ -118,10 +122,21 @@ module.exports = function createFiles(opts) {
   let saveTimer = null;
   const save = (now) => {
     clearTimeout(saveTimer); saveTimer = null;
-    const write = () => { try { fs.writeFileSync(inFile + '.tmp', JSON.stringify(downs)); fs.renameSync(inFile + '.tmp', inFile); } catch (e) { log('files: ' + e.message); } };
-    if (now) write(); else saveTimer = setTimeout(write, 1000);
+    const writeSync = () => { try { fs.writeFileSync(inFile + '.tmp', JSON.stringify(downs)); fs.renameSync(inFile + '.tmp', inFile); } catch (e) { log('files: ' + e.message); } };
+    const writeAsync = () => { saveTimer = null; const data = JSON.stringify(downs); fsp.writeFile(inFile + '.tmp', data).then(() => fsp.rename(inFile + '.tmp', inFile)).catch((e) => log('files: ' + e.message)); };
+    if (now) writeSync(); else saveTimer = setTimeout(writeAsync, 1000);
   };
-  const live = new Map();       // offer id -> { fh, hashes: [Buffer] | null, cur: { i, h, got } | null, bits: Buffer }
+  const live = new Map();       // offer id -> { fh, hashes: [Buffer] | null, cur: { i, h, got } | null, bits: Buffer, done: number }
+  const existsCache = new Map();       // path -> { ok, at }
+  const existsCached = (p) => {
+    if (!p) return false;
+    const now = Date.now(), c = existsCache.get(p);
+    if (c && now - c.at < 15000) return c.ok;
+    const ok = fs.existsSync(p);
+    existsCache.set(p, { ok, at: now });
+    if (existsCache.size > 256) existsCache.delete(existsCache.keys().next().value);
+    return ok;
+  };
   const bitsOf = (d) => { const n = pieceCount(d.size, d.piece), b = Buffer.alloc(Math.ceil(n / 8)); if (d.done) Buffer.from(d.done, 'base64').copy(b); return b; };
   const hasBit = (b, i) => !!(b[i >> 3] & (1 << (i & 7)));
   function uniqueName(dir, name) {
@@ -171,9 +186,11 @@ module.exports = function createFiles(opts) {
       return { error: `Drift couldn't make the file in ${dir}: ${e.message}` };
     }
     downs[o.offer] = d; save(true);
-    live.set(o.offer, { fh, hashes: null, cur: null, bits: bitsOf(d) });
+    const bits = bitsOf(d);
+    let done = 0;
     const have = [];
-    for (let i = 0; i < pieceCount(size, piece); i++) if (hasBit(live.get(o.offer).bits, i)) have.push(i);
+    for (let i = 0; i < pieceCount(size, piece); i++) if (hasBit(bits, i)) { have.push(i); done += pieceLen(size, piece, i); }
+    live.set(o.offer, { fh, hashes: null, cur: null, bits, done });
     return { have: have.length, total: pieceCount(size, piece), name: d.name };
   }
   // The list of pieces' hashes, from the sender over the verified connection: it must hash to the offer's root. Resolves the
@@ -203,10 +220,10 @@ module.exports = function createFiles(opts) {
     if (L.cur.got < len) return { piece: 'more', got: doneBytes(d, L) + L.cur.got };
     const ok = L.cur.h.digest().equals(L.hashes[i]);
     L.cur = null;
-    if (ok) { L.bits[i >> 3] |= 1 << (i & 7); d.done = L.bits.toString('base64'); save(); }
-    return { piece: ok ? 'ok' : 'bad', got: doneBytes(d, L) };
+    if (ok) { L.bits[i >> 3] |= 1 << (i & 7); L.done += len; d.done = L.bits.toString('base64'); save(); }
+    return { piece: ok ? 'ok' : 'bad', got: L.done };
   }
-  const doneBytes = (d, L) => { let n = 0; for (let i = 0; i < pieceCount(d.size, d.piece); i++) if (hasBit(L.bits, i)) n += pieceLen(d.size, d.piece, i); return n; };
+  const doneBytes = (_d, L) => L.done;
   // Every piece checked: the .part file becomes the file. Resolves { path } or { error }.
   async function recvFinish(id) {
     const d = downs[id], L = live.get(id);
@@ -215,7 +232,7 @@ module.exports = function createFiles(opts) {
     await L.fh.close().catch(() => {}); live.delete(id);
     const final = d.part.replace(/\.drift-part$/, ''), to = fs.existsSync(final) ? uniqueName(path.dirname(final), path.basename(final)) : final;
     try { fs.renameSync(d.part, to); } catch (e) { return { error: `Drift couldn't finish the file: ${e.message}` }; }
-    d.path = to; d.name = path.basename(to); d.at = Date.now(); save(true);
+    d.path = to; d.name = path.basename(to); d.at = Date.now(); existsCache.set(to, { ok: true, at: d.at }); save(true);
     return { path: to };
   }
   // Stop for now: what's checked is kept, to carry on later.
@@ -232,22 +249,30 @@ module.exports = function createFiles(opts) {
     const d = downs[id];
     if (!d) return;
     if (!d.path) try { fs.unlinkSync(d.part); } catch { /* gone */ }
+    else existsCache.delete(d.path);
     delete downs[id]; save(true);
   }
   // Stopped on purpose (Pause, or a check that failed): it waits for Resume instead of carrying on by itself. Kept across restarts.
   function setPaused(id, on, why = '') { const d = downs[id]; if (!d || d.path) return; d.paused = !!on; d.why = on ? String(why || '').slice(0, 200) : ''; save(true); }
+  const entryOf = (offer, d) => {
+    const L = live.get(offer);
+    let got;
+    if (L) got = L.done;
+    else { const bits = bitsOf(d); got = 0; for (let i = 0; i < pieceCount(d.size, d.piece); i++) if (hasBit(bits, i)) got += pieceLen(d.size, d.piece, i); }
+    return { offer, hub: d.hub, from: d.from, name: d.name, size: d.size, root: d.root, piece: d.piece, got, path: d.path && existsCached(d.path) ? d.path : '',
+      partial: !d.path, running: !!L, paused: !!d.paused, why: d.why || '', direct: !!d.direct, risky: RISKY.test(d.name) };
+  };
   // What the panel shows for each download this PC has: finished, or stopped part of the way (and whether it carries on by itself).
-  function downloads() {
-    return Object.entries(downs).map(([offer, d]) => {
-      const L = live.get(offer), bits = L ? L.bits : bitsOf(d);
-      let got = 0; for (let i = 0; i < pieceCount(d.size, d.piece); i++) if (hasBit(bits, i)) got += pieceLen(d.size, d.piece, i);
-      return { offer, hub: d.hub, from: d.from, name: d.name, size: d.size, root: d.root, piece: d.piece, got, path: d.path && fs.existsSync(d.path) ? d.path : '',
-        partial: !d.path, running: !!L, paused: !!d.paused, why: d.why || '', direct: !!d.direct, risky: RISKY.test(d.name) };
-    });
+  function downloads() { return Object.entries(downs).map(([offer, d]) => entryOf(offer, d)); }
+  function download(id) { const d = downs[id]; return d ? entryOf(id, d) : null; }
+  // Fast check for auto-resume (no disk I/O, skips finished downloads).
+  function partials() {
+    const out = [];
+    for (const [offer, d] of Object.entries(downs)) if (!d.path && !d.paused && !live.has(offer)) out.push({ offer, hub: d.hub, from: d.from, name: d.name, size: d.size, root: d.root, piece: d.piece, direct: !!d.direct });
+    return out;
   }
-  const download = (id) => downloads().find((x) => x.offer === id) || null;
 
-  return { prepare, has, forget, offerInfo, head, read, recvStart, recvHashes, recvWrite, recvFinish, recvPause, recvDrop, setPaused, downloads, download, offers: () => [...offers.keys()] };
+  return { prepare, has, forget, offerInfo, head, read, recvStart, recvHashes, recvWrite, recvFinish, recvPause, recvDrop, setPaused, downloads, download, partials, offers: () => [...offers.keys()] };
 };
 function popcount(b) { let n = 0; while (b) { n += b & 1; b >>= 1; } return n; }
 function gb(n) { return n >= 1e9 ? (n / 1024 ** 3).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1024 ** 2)) + ' MB'; }

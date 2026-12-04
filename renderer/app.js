@@ -54,92 +54,149 @@
   // ---------- WebGL ----------
   function hex(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; }
   function makeRenderer(canvas, opts) {
-    const gl = canvas.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'high-performance', ...opts });
+    const gl = canvas.getContext('webgl', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', ...opts });
     if (!gl) return null;
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     // Programs build in the background where the browser allows it (the heavier scenes take a moment to compile),
-    // so the screen keeps moving: get() returns undefined while a scene is still being built.
+    // keyed by GLSL source so all 12 game rooms sharing SCENE_SRC.blackjack reuse a single compiled program.
     const progs = {}, pending = {};
     const par = gl.getExtension('KHR_parallel_shader_compile');
-    const finish = (id) => {
-      const { p, vs, fs } = pending[id]; delete pending[id];
+    const finish = (srcKey) => {
+      const { p, vs, fs } = pending[srcKey]; delete pending[srcKey];
       if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
         for (const sh of [vs, fs]) if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) console.log('SHADER ERROR ' + gl.getShaderInfoLog(sh));
-        console.log('scene failed: ' + id + ' ' + gl.getProgramInfoLog(p));
-        return (progs[id] = null);
+        console.log('scene failed: ' + gl.getProgramInfoLog(p));
+        return (progs[srcKey] = null);
       }
       const u = {};
       for (const n of ['uRes', 'uView', 'uAspect', 'uTime', 'uAudio', 'uBright', 'uC0', 'uC1', 'uC2', 'uC3',
-        'uData', 'uDataSize', 'uSpec', 'uReact', 'uBeat', 'uBeatAge', 'uATime', 'uOverlay']) u[n] = gl.getUniformLocation(p, n);
-      return (progs[id] = { p, u });
+        'uData', 'uDataSize', 'uSpec', 'uReact', 'uBeat', 'uBeatAge', 'uATime', 'uOverlay',
+        'uWpTex', 'uWp0', 'uWp1', 'uWp2', 'uWp3', 'uWp4', 'uWp5', 'uWp6', 'uWpMouse']) u[n] = gl.getUniformLocation(p, n);
+      return (progs[srcKey] = { p, u });
     };
     const get = (id) => {
-      if (id in progs) return progs[id];
-      if (!pending[id]) {
-        const mk = (type, src) => { const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); return sh; };
-        const vs = mk(gl.VERTEX_SHADER, SHADER_VERT), fs = mk(gl.FRAGMENT_SHADER, SHADER_HEAD + SCENE_SRC[id] + SHADER_TAIL);
+      const src = SCENE_SRC[id];
+      if (!src) return null;
+      if (src in progs) return progs[src];
+      if (!pending[src]) {
+        const mk = (type, s) => { const sh = gl.createShader(type); gl.shaderSource(sh, s); gl.compileShader(sh); return sh; };
+        const vs = mk(gl.VERTEX_SHADER, SHADER_VERT), fs = mk(gl.FRAGMENT_SHADER, SHADER_HEAD + src + SHADER_TAIL);
         const p = gl.createProgram(); gl.attachShader(p, vs); gl.attachShader(p, fs); gl.bindAttribLocation(p, 0, 'a'); gl.linkProgram(p);
-        pending[id] = { p, vs, fs };
+        pending[src] = { p, vs, fs };
       }
-      if (par && !gl.getProgramParameter(pending[id].p, par.COMPLETION_STATUS_KHR)) return undefined;
-      return finish(id);
+      if (par && !gl.getProgramParameter(pending[src].p, par.COMPLETION_STATUS_KHR)) return undefined;
+      return finish(src);
     };
-    let lastOk = null;
+    let lastOk = null, lastProg = null, lastW = 0, lastH = 0;
     const mkTex = () => {
       const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
       for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
       return t;
     };
-    const dataTex = mkTex(), specTex = mkTex(), specBytes = new Uint8Array(64 * 2 * 4);
-    let lastSim = null, lastVer = -1, specSized = false;
+    const dataTex = mkTex(), specTex = mkTex(), wpTex = mkTex(), specBytes = new Uint8Array(64 * 2 * 4);
+    let lastSim = null, lastVer = -1, lastSimW = 0, lastSimH = 0, specSized = false;
+    let wpLoaded = false, wpAspect = 16 / 9;
+    const WP_FIT = { cover: 0, contain: 1, stretch: 2 };
+    const WP_PART = { off: 0, dust: 1, snow: 2, embers: 3, stars: 4 };
+    const setWallpaper = (img) => {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, wpTex);
+      if (!img) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+        wpLoaded = false; wpAspect = 16 / 9;
+        gl.activeTexture(gl.TEXTURE0);
+        return;
+      }
+      let src = img;
+      const w = img.naturalWidth || img.width || 1, h = img.naturalHeight || img.height || 1;
+      const maxDim = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096);
+      if (w > maxDim || h > maxDim) {
+        const sc = maxDim / Math.max(w, h);
+        const c2 = document.createElement('canvas');
+        c2.width = Math.max(1, Math.round(w * sc));
+        c2.height = Math.max(1, Math.round(h * sc));
+        c2.getContext('2d').drawImage(img, 0, 0, c2.width, c2.height);
+        src = c2;
+      }
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      wpLoaded = true;
+      wpAspect = w / Math.max(1, h);
+      gl.activeTexture(gl.TEXTURE0);
+    };
     return {
       gl,
+      setWallpaper,
       warm: (id) => { if (SCENE_SRC[id]) get(id); },       // (start building a scene now, in the background, to draw it later without a stall: Scene Slots' reveal)
       // returns false when it couldn't draw this scene yet (still building); `exact` = draw nothing rather than the last scene
       draw(id, o, exact) {
         let pr = get(id);
         if (pr === null) pr = get('aurora');
         if (!pr) { if (exact || !lastOk) return false; pr = lastOk; } else lastOk = pr;
-        gl.viewport(0, 0, canvas.width, canvas.height);
-        gl.useProgram(pr.p);
-        gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        if (canvas.width !== lastW || canvas.height !== lastH) { gl.viewport(0, 0, canvas.width, canvas.height); lastW = canvas.width; lastH = canvas.height; }
+        if (pr.p !== lastProg) { gl.useProgram(pr.p); lastProg = pr.p; }
         gl.uniform2f(pr.u.uRes, canvas.width, canvas.height);
-        gl.uniform4f(pr.u.uView, ...o.view);
+        gl.uniform4f(pr.u.uView, o.view[0], o.view[1], o.view[2], o.view[3]);
         gl.uniform1f(pr.u.uAspect, o.aspect);
         gl.uniform1f(pr.u.uTime, o.time);
-        gl.uniform3f(pr.u.uAudio, ...o.audio);
+        gl.uniform3f(pr.u.uAudio, o.audio[0], o.audio[1], o.audio[2]);
         gl.uniform1f(pr.u.uBright, o.bright);
-        o.colors.forEach((c, i) => gl.uniform3f(pr.u['uC' + i], ...c));
+        const cs = o.colors;
+        gl.uniform3f(pr.u.uC0, cs[0][0], cs[0][1], cs[0][2]);
+        gl.uniform3f(pr.u.uC1, cs[1][0], cs[1][1], cs[1][2]);
+        gl.uniform3f(pr.u.uC2, cs[2][0], cs[2][1], cs[2][2]);
+        gl.uniform3f(pr.u.uC3, cs[3][0], cs[3][1], cs[3][2]);
         // simulation state (Sorting / Life / Maze) on texture unit 0
         gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, dataTex);
         if (o.sim && (o.sim !== lastSim || o.sim.version !== lastVer)) {
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, o.sim.w, o.sim.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, o.sim.data);
+          if (o.sim.w === lastSimW && o.sim.h === lastSimH) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, o.sim.w, o.sim.h, gl.RGBA, gl.UNSIGNED_BYTE, o.sim.data);
+          else { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, o.sim.w, o.sim.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, o.sim.data); lastSimW = o.sim.w; lastSimH = o.sim.h; }
           lastSim = o.sim; lastVer = o.sim.version;
         }
         gl.uniform1i(pr.u.uData, 0);
         if (o.sim) gl.uniform2f(pr.u.uDataSize, o.sim.w, o.sim.h);
-        // live spectrum + waveform on unit 1
+        // live spectrum + waveform on unit 1 (skipped when reactivity & overlay are both off)
         gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, specTex);
-        const sp = o.spec;
-        // (sent to the graphics card only when a byte of it changed: in silence it settles and stays, frame after frame)
-        let specNew = !specSized;
-        for (let i = 0; i < 128; i++) {
-          const a = specBytes[i * 4], b = specBytes[i * 4 + 1];
-          specBytes[i * 4] = sp ? sp[i] : (i < 64 ? 0 : 128); specBytes[i * 4 + 1] = i < 64 && o.peak ? o.peak[i] : 0; specBytes[i * 4 + 3] = 255;
-          if (specBytes[i * 4] !== a || specBytes[i * 4 + 1] !== b) specNew = true;
+        if (!specSized || o.react > 0 || o.overlay) {
+          const sp = o.spec;
+          let specNew = !specSized;
+          for (let i = 0; i < 128; i++) {
+            const a = specBytes[i * 4], b = specBytes[i * 4 + 1];
+            specBytes[i * 4] = sp ? sp[i] : (i < 64 ? 0 : 128); specBytes[i * 4 + 1] = i < 64 && o.peak ? o.peak[i] : 0; specBytes[i * 4 + 3] = 255;
+            if (specBytes[i * 4] !== a || specBytes[i * 4 + 1] !== b) specNew = true;
+          }
+          if (specNew && specSized) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, 2, gl.RGBA, gl.UNSIGNED_BYTE, specBytes);
+          else if (specNew) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 64, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, specBytes); specSized = true; }
         }
-        if (specNew && specSized) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, 2, gl.RGBA, gl.UNSIGNED_BYTE, specBytes);
-        else if (specNew) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 64, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, specBytes); specSized = true; }
         gl.uniform1i(pr.u.uSpec, 1);
         gl.activeTexture(gl.TEXTURE0);
         gl.uniform1f(pr.u.uReact, o.react || 0);
         gl.uniform1f(pr.u.uBeat, o.beat || 0);
-        gl.uniform4f(pr.u.uBeatAge, ...(o.beatAge || [99, 99, 99, 99]));
+        const ba = o.beatAge;
+        gl.uniform4f(pr.u.uBeatAge, ba ? ba[0] : 99, ba ? ba[1] : 99, ba ? ba[2] : 99, ba ? ba[3] : 99);
         gl.uniform1f(pr.u.uATime, o.atime || 0);
         gl.uniform1f(pr.u.uOverlay, o.overlay || 0);
+        if (pr.u.uWpTex) {
+          const wp = o.wp || {};
+          gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, wpTex);
+          gl.uniform1i(pr.u.uWpTex, 2);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.uniform4f(pr.u.uWp0, wpLoaded ? 1 : 0, wpAspect, WP_FIT[wp.fit] || 0, wp.zoom ?? 1);
+          gl.uniform4f(pr.u.uWp1, wp.panX ?? 0, wp.panY ?? 0, wp.drift ?? 0.15, wp.rain ?? 0);
+          gl.uniform4f(pr.u.uWp2, WP_PART[wp.particles] || 0, wp.particleAmt ?? 0.5, wp.ripple ?? 0, wp.rays ?? 0);
+          gl.uniform4f(pr.u.uWp3, wp.aurora ?? 0, wp.bloom ?? 0, wp.blur ?? 0, wp.chroma ?? 0);
+          gl.uniform4f(pr.u.uWp4, wp.crt ?? 0, wp.glitch ?? 0, wp.pixel ?? 0, wp.vignette ?? 0.2);
+          gl.uniform4f(pr.u.uWp5, wp.grain ?? 0, wp.tint ?? 0, wp.sat ?? 1, wp.contrast ?? 1);
+          gl.uniform4f(pr.u.uWp6, wp.exposure ?? 1, wp.temp ?? 0, wp.hue ?? 0, 0);
+          const wm = o.wpMouse || [0, 0];
+          gl.uniform2f(pr.u.uWpMouse, wm[0], wm[1]);
+        }
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         return true;
       },
@@ -148,8 +205,170 @@
 
   const canvas = $('#c');
   let R = makeRenderer(canvas);
+  // Wallpaper Maker multi-image cache, 2D compositor, and pointer parallax state
+  let wpCompKey = '', wpLayersHash = '', wpReq = 0, wpHasComposite = false;
+  const wpCache = new Map();       // file -> { img, url, name, w, h, loading }
+  const wpComp = document.createElement('canvas');
+  const wpCompCtx = wpComp.getContext('2d');
+  const wpMouse = [0, 0], wpMouseTarget = [0, 0];
+  let wpLiveLayers = null;       // non-null while actively dragging/resizing/rotating a layer for 60 fps feedback
+
+  function wpLayerBaseFrac(img, fit, canAsp) {
+    const imgAsp = (img.naturalWidth || img.width || 1) / Math.max(1, img.naturalHeight || img.height || 1);
+    if (fit === 'cover') return imgAsp > canAsp ? [imgAsp / canAsp, 1] : [1, canAsp / imgAsp];
+    return imgAsp > canAsp ? [1, canAsp / imgAsp] : [imgAsp / canAsp, 1];
+  }
+  function wpDrawRoundedRect(ctx, x, y, w, h, r) {
+    const rr = Math.max(0, Math.min(r, Math.min(w, h) / 2));
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+  function composeWallpaper(overrideLayers, forceW, forceH) {
+    const wp = S.wallpaper || {};
+    const layers = overrideLayers || wpLiveLayers || wp.layers || [];
+    if (!layers.length) {
+      wpHasComposite = false;
+      if (R) R.setWallpaper(null);
+      stillKey = '';
+      return false;
+    }
+    const vw = Math.max(1, innerWidth), vh = Math.max(1, innerHeight);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const targetW = forceW || Math.min(2048, Math.max(640, Math.round(vw * dpr)));
+    const targetH = forceH || Math.max(360, Math.round(targetW * vh / vw));
+    if (wpComp.width !== targetW || wpComp.height !== targetH) { wpComp.width = targetW; wpComp.height = targetH; }
+    const ctx = wpCompCtx;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, targetW, targetH);
+    const canAsp = targetW / targetH;
+    let drewAny = false;
+    for (const l of layers) {
+      if (!l || l.visible === false || !l.file) continue;
+      const rec = wpCache.get(l.file);
+      if (!rec || !rec.img) continue;
+      const [fw, fh] = wpLayerBaseFrac(rec.img, l.fit || 'contain', canAsp);
+      const bw = fw * targetW, bh = fh * targetH;
+      const sc = Number.isFinite(+l.scale) ? +l.scale : 1;
+      const cx = (0.5 + (+l.x || 0)) * targetW;
+      const cy = (0.5 + (+l.y || 0)) * targetH;
+      const rot = ((+l.rot || 0) * Math.PI) / 180;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, l.opacity === undefined ? 1 : +l.opacity));
+      ctx.globalCompositeOperation = l.blend || 'source-over';
+      ctx.translate(cx, cy);
+      if (rot) ctx.rotate(rot);
+      ctx.scale((l.flipX ? -1 : 1) * sc, (l.flipY ? -1 : 1) * sc);
+      const rad = (+l.radius || 0) * Math.min(bw, bh);
+      if (rad > 0.5) { wpDrawRoundedRect(ctx, -bw / 2, -bh / 2, bw, bh, rad); ctx.clip(); }
+      ctx.drawImage(rec.img, -bw / 2, -bh / 2, bw, bh);
+      ctx.restore();
+      drewAny = true;
+    }
+    ctx.restore();
+    wpHasComposite = drewAny;
+    if (R) R.setWallpaper(drewAny ? wpComp : null);
+    stillKey = '';
+    return drewAny;
+  }
+  function pushWpThumbs() {
+    if (!window.WallpaperStudio) return;
+    const map = {};
+    for (const [file, rec] of wpCache.entries()) {
+      if (rec && rec.img) map[file] = { url: rec.url, name: rec.name, w: rec.w, h: rec.h };
+    }
+    window.WallpaperStudio.setLayerMedia(map);
+  }
+  async function syncWallpaperImg() {
+    const wp = S.wallpaper || {};
+    const layers = Array.isArray(wp.layers) ? wp.layers : [];
+    const needed = new Set(layers.map((l) => l.file).filter(Boolean));
+    // Evict removed files from cache & free object URLs
+    let evicted = false;
+    for (const [file, rec] of [...wpCache.entries()]) {
+      if (!needed.has(file)) {
+        if (rec && rec.url) URL.revokeObjectURL(rec.url);
+        wpCache.delete(file);
+        evicted = true;
+      }
+    }
+    if (evicted) pushWpThumbs();
+    const layersHash = JSON.stringify(layers) + '|' + (wp.imageRev || 0) + '|' + innerWidth + 'x' + innerHeight;
+    if (!layers.length) {
+      wpLayersHash = '';
+      wpCompKey = '';
+      wpLiveLayers = null;
+      composeWallpaper([]);
+      return;
+    }
+    // Load any uncached layer images
+    const missing = [...needed].filter((f) => !wpCache.has(f));
+    if (missing.length) {
+      const req = ++wpReq;
+      for (const f of missing) wpCache.set(f, { img: null, url: '', name: '', w: 0, h: 0, loading: true });
+      await Promise.all(missing.map(async (file) => {
+        try {
+          const r = await api.readWallpaper(file);
+          if (!r || !r.data) { wpCache.delete(file); return; }
+          const url = URL.createObjectURL(new Blob([r.data], { type: r.mime || 'image/png' }));
+          const img = new Image();
+          img.src = url;
+          await img.decode();
+          if (!wpCache.has(file)) { URL.revokeObjectURL(url); return; }
+          wpCache.set(file, { img, url, name: r.name || '', w: img.naturalWidth || img.width || 1, h: img.naturalHeight || img.height || 1, loading: false });
+        } catch {
+          wpCache.delete(file);
+        }
+      }));
+      pushWpThumbs();
+      if (req === wpReq) {
+        wpLayersHash = layersHash;
+        composeWallpaper(wpLiveLayers || layers);
+      }
+      return;
+    }
+    if (layersHash !== wpLayersHash && !wpLiveLayers) {
+      wpLayersHash = layersHash;
+      composeWallpaper(layers);
+    }
+  }
+  addEventListener('resize', () => {
+    if (S.wallpaper && (S.wallpaper.layers || []).length) { wpLayersHash = ''; composeWallpaper(); }
+  }, { passive: true });
+  async function exportWallpaperPng() {
+    if (!R) return { ok: false, error: 'WebGL renderer unavailable.' };
+    const dpr = window.devicePixelRatio || 1;
+    const fullW = Math.max(2, Math.round(innerWidth * dpr)), fullH = Math.max(2, Math.round(innerHeight * dpr));
+    if (S.wallpaper && (S.wallpaper.layers || []).length) composeWallpaper(null, Math.min(3840, fullW), Math.min(2160, fullH));
+    const prevW = canvas.width, prevH = canvas.height;
+    canvas.width = fullW; canvas.height = fullH;
+    const vp = viewParams(), t = sceneTime();
+    const colors = currentColors();
+    frameDrawOpts.view = vp.view; frameDrawOpts.aspect = vp.aspect; frameDrawOpts.time = t;
+    frameDrawOpts.bright = S.brightness; frameDrawOpts.colors = colors; frameDrawOpts.sim = null;
+    frameDrawOpts.react = S.reactivity * 1.6; frameDrawOpts.beat = Math.exp(-frameAge[0] * 4);
+    frameDrawOpts.atime = aTime; frameDrawOpts.overlay = OVERLAY_NUM[S.overlay] || 0;
+    frameDrawOpts.wp = S.wallpaper; frameDrawOpts.wpMouse = wpMouse;
+    R.draw('wallpaper', frameDrawOpts, true);
+    const dataUrl = canvas.toDataURL('image/png');
+    if (canvas.width !== prevW || canvas.height !== prevH) { canvas.width = prevW; canvas.height = prevH; }
+    if (S.wallpaper && (S.wallpaper.layers || []).length) composeWallpaper();
+    stillKey = '';
+    R.draw('wallpaper', frameDrawOpts, true);
+    const b64 = dataUrl.split(',')[1] || '';
+    const bin = atob(b64), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return api.exportWallpaper(bytes);
+  }
   canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
-  canvas.addEventListener('webglcontextrestored', () => { R = makeRenderer(canvas); stillKey = ''; });       // (a fresh canvas: drawn again even if paused)
+  canvas.addEventListener('webglcontextrestored', () => { R = makeRenderer(canvas); if (wpHasComposite && R) R.setWallpaper(wpComp); stillKey = ''; });       // (a fresh canvas: drawn again even if paused)
 
   const sceneFor = (st) => (st.mode === 'mix' ? (st.perDisplay[me.key] || st.scene) : st.scene);
   let shown = sceneFor(S), fading = false;
@@ -222,12 +441,21 @@
   const toHex = (c) => '#' + c.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
   // The accent goes to main too, for Surf's start page, which takes it by default (surf-home.js /api/accent), with the palette's
   // lightest colour as its second (Aurora's two are the start page's own green and lilac). Only a change is sent.
-  let accentSent = '';
+  let accentSent = '', accentDomKey = '';
   let coverPal = null;       // the cover's colours while Media's screen shows another app's song (coverColors): they're that screen's, in place of the palette
   function setAccent() {
-    const a = accentHex(), b = toHex(currentColors()[3]);
-    document.documentElement.style.setProperty('--accent', a);
-    const pc = currentColors(); ['--mbr0', '--mbr1', '--mbr2', '--mbr3'].forEach((v, i) => $('#mediaBack').style.setProperty(v, coverPal ? coverPal[i] : i === 2 ? a : toHex(pc[i])));       // Media's own screen wears the palette (style.css tones it down to --mb0..3 until something plays)
+    const pc = currentColors(), c2 = pc[2], m = Math.max(c2[0], c2[1], c2[2], 0.001);
+    const a = toHex(m < 0.6 ? [Math.min(1, c2[0] * 0.6 / m), Math.min(1, c2[1] * 0.6 / m), Math.min(1, c2[2] * 0.6 / m)] : c2);
+    const b = toHex(pc[3]);
+    const mbCols = coverPal || [toHex(pc[0]), toHex(pc[1]), a, b];
+    const domKey = a + '|' + mbCols.join(',');
+    if (domKey !== accentDomKey) {
+      accentDomKey = domKey;
+      document.documentElement.style.setProperty('--accent', a);
+      const mbSt = $('#mediaBack').style;
+      mbSt.setProperty('--mbr0', mbCols[0]); mbSt.setProperty('--mbr1', mbCols[1]); mbSt.setProperty('--mbr2', mbCols[2]); mbSt.setProperty('--mbr3', mbCols[3]);
+      if (window.Cats && window.Cats.sync) window.Cats.sync(false);
+    }
     if (a + b !== accentSent) {
       accentSent = a + b; api.cmd({ type: 'accent', a, b });
       api.chat('flair', { accent: a }).catch(() => {});       // (your card in friends' hub bars wears it too: chat.js setFlair)
@@ -258,49 +486,85 @@
   function resize() {
     const dpr = window.devicePixelRatio || 1;
     const w = Math.max(2, Math.round(innerWidth * dpr * S.quality)), h = Math.max(2, Math.round(innerHeight * dpr * S.quality));
-    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; stillKey = ''; }
   }
   addEventListener('resize', resize);
 
   const sceneTime = () => init.freeze ? 47 : S.frozen ? S.time.base : S.time.base + ((Date.now() - S.time.ref) / 1000) * S.speed;
-  // Frames are drawn on a fixed beat of 1000/fps ms. (Waiting "at least that long since the last one" overshoots on a fast monitor:
-  // 60 fps on a 144 Hz screen came out at 72, a fifth more GPU work for nothing.) sceneFps: lowered for a while if a video on another
-  // screen is being kept waiting (see video-strain).
-  // covered: this window can't be seen (minimised, or all of it under other windows: main.js coverWatch), so nothing is drawn
-  // till it can. Paused (S.frozen), the same picture isn't drawn again while nothing in it changes (stillKey), but once a second
-  // all the same.
-  let nextDraw = 0, covered = false, stillKey = '', stillAt = 0;
+  const OVERLAY_NUM = { none: 0, bars: 1, wave: 2, halo: 3 };
+  const frameAge = [99, 99, 99, 99];
+  const frameDrawOpts = { view: [0, 0, 1, 1], aspect: 1, time: 0, audio, bright: 1, colors: null, sim: null, spec: specNow, peak: peakNow, react: 0, beat: 0, beatAge: frameAge, atime: 0, overlay: 0, wp: null, wpMouse };
+  let nextDraw = 0, covered = false, stillKey = '', rafId = 0, gameBgAt = 0;
+  const uncoverCbs = new Set();
+  window.driftFrame = {
+    fps: () => Math.min(S.fps, S.sceneFps || S.fps),
+    covered: () => covered,
+    onUncover: (fn) => { uncoverCbs.add(fn); return () => uncoverCbs.delete(fn); },
+  };
+  function setCovered(on) {
+    on = !!on;
+    if (on === covered) return;
+    covered = on;
+    document.body.classList.toggle('covered', covered);
+    if (covered) { if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } }
+    else {
+      nextDraw = 0; stillKey = '';
+      if (!rafId) rafId = requestAnimationFrame(frame);
+      for (const fn of uncoverCbs) try { fn(); } catch {}
+    }
+  }
   function frame(now) {
-    requestAnimationFrame(frame);
+    rafId = 0;
+    if (covered) return;
+    rafId = requestAnimationFrame(frame);
     const w = S.web || {}, surfPlays = !!w.audible || !!S.surfVideo || (!!w.open && !!w.stream && !!w.live);
-    const webIdle = webUp && !panel.classList.contains('show') && (!S.cat || surfPlays || (!!S.videoLeader && !S.video.paused));
-    const iv = webIdle ? 250 : 1000 / Math.min(S.fps, S.sceneFps || S.fps);
+    const bcLive = bcOn && bcList.some((t) => t.live);
+    const opaqueIdle = (webUp || bcOn) && !panel.classList.contains('show') && (!S.cat || surfPlays || bcLive || (!!S.videoLeader && !S.video.paused));
+    const iv = opaqueIdle ? 250 : 1000 / Math.min(S.fps, S.sceneFps || S.fps);
     if (now < nextDraw - 2) return;
     nextDraw = now - nextDraw > iv ? now + iv : nextDraw + iv;
-    if (covered) return;
-    if (!webUp) {
-      for (let i = 0; i < 3; i++) audio[i] += (audioTarget[i] * S.reactivity * 1.6 - audio[i]) * 0.12;
-      for (let i = 0; i < 128; i++) specNow[i] += (specTarget[i] - specNow[i]) * (i < 64 ? 0.35 : 0.5);
-      aTime += (aTimeTarget - aTime) * 0.15;
-      tickPeaks(now);
-      tickMediaBack();
+    if (!webUp && !bcOn) {
+      const needSpec = S.reactivity > 0 || S.overlay !== 'none' || mbOn;
+      if (needSpec) {
+        for (let i = 0; i < 3; i++) audio[i] += (audioTarget[i] * S.reactivity * 1.6 - audio[i]) * 0.12;
+        for (let i = 0; i < 128; i++) specNow[i] += (specTarget[i] - specNow[i]) * (i < 64 ? 0.35 : 0.5);
+        aTime += (aTimeTarget - aTime) * 0.15;
+        tickPeaks(now);
+      }
+      if (mbOn) tickMediaBack();
     }
-    if (R && shown !== 'video' && !mbOn && !webUp) {       // (under Media's own screen the scene rests, and under a Surf page, which covers it all)
+    if (R && shown !== 'video' && !mbOn && !webUp && !bcOn) {       // (under Media, Surf, or Broadcast the scene rests)
       const drawId = scenePreview && shown === 'slots' ? scenePreview : shown;
-      const vp = viewParams(), t = sceneTime(), sm = simFor(drawId, vp.aspect);
-      if (sm) sm.update(t);
-      const now = Date.now(), age = beats.map((b) => (b ? (now - b) / 1000 : 99)), colors = currentColors();
-      let still = '';
-      if (S.frozen) {       // (moving to sound, it isn't still: only when it's quiet or the scene doesn't listen)
-        const heard = S.reactivity > 0 && (audio[0] + audio[1] + audio[2] > 0.003 || age.some((a) => a < 3));
-        if (!heard) still = [drawId, t, S.brightness, S.overlay, innerWidth, innerHeight, devicePixelRatio, JSON.stringify(vp), sm ? sm.version : '', colors.join()].join('|');
+      // Behind game tables, the slow blackjack background haze only needs ~8 fps unless Slots is previewing a won scene
+      const isGameBg = !scenePreview && GAME_SCENES.includes(drawId);
+      if (!isGameBg || now - gameBgAt >= 125) {
+        const vp = viewParams(), t = sceneTime(), sm = simFor(drawId, vp.aspect);
+        if (sm) sm.update(t);
+        const wall = Date.now(), colors = currentColors();
+        for (let i = 0; i < 4; i++) frameAge[i] = beats[i] ? (wall - beats[i]) / 1000 : 99;
+        let still = '';
+        if (S.frozen) {       // (moving to sound, it isn't still: only when it's quiet or the scene doesn't listen)
+          const heard = S.reactivity > 0 && (audio[0] + audio[1] + audio[2] > 0.003 || frameAge[0] < 3 || frameAge[1] < 3 || frameAge[2] < 3 || frameAge[3] < 3);
+          if (!heard) still = [drawId, t, S.brightness, S.overlay, innerWidth, innerHeight, devicePixelRatio, vp.aspect.toFixed(4), vp.view.join(','), sm ? sm.version : '', colors.join(), drawId === 'wallpaper' ? JSON.stringify(S.wallpaper || '') + '|' + wpLayersHash + '|' + (wpLiveLayers ? Date.now() : '') : ''].join('|');
+        }
+        if (drawId === 'wallpaper') {
+          wpMouse[0] += (wpMouseTarget[0] - wpMouse[0]) * 0.08;
+          wpMouse[1] += (wpMouseTarget[1] - wpMouse[1]) * 0.08;
+        }
+        if (!still || still !== stillKey) {
+          frameDrawOpts.view = vp.view; frameDrawOpts.aspect = vp.aspect; frameDrawOpts.time = t;
+          frameDrawOpts.bright = S.brightness; frameDrawOpts.colors = colors; frameDrawOpts.sim = sm;
+          frameDrawOpts.react = S.reactivity * 1.6; frameDrawOpts.beat = Math.exp(-frameAge[0] * 4);
+          frameDrawOpts.atime = aTime; frameDrawOpts.overlay = OVERLAY_NUM[S.overlay] || 0;
+          const wpEditingNow = drawId === 'wallpaper' && window.WallpaperStudio?.isOpen() && ((S.wallpaper && S.wallpaper.layers && S.wallpaper.layers.length) > 0);
+          frameDrawOpts.wp = wpEditingNow ? { ...S.wallpaper, drift: 0 } : S.wallpaper;
+          frameDrawOpts.wpMouse = wpEditingNow ? [0, 0] : wpMouse;
+          const drew = R.draw(drawId, frameDrawOpts);
+          stillKey = drew === false ? '' : still;
+          if (isGameBg && drew !== false) gameBgAt = now;
+        }
+        algoCaption(t, sm);
       }
-      if (!still || still !== stillKey || now - stillAt > 1000) {
-        const drew = R.draw(drawId, { ...vp, time: t, audio, bright: S.brightness, colors, sim: sm, spec: specNow, peak: peakNow, react: S.reactivity * 1.6,
-          beat: Math.exp(-age[0] * 4), beatAge: age, atime: aTime, overlay: { none: 0, bars: 1, wave: 2, halo: 3 }[S.overlay] || 0 });
-        stillKey = drew === false ? '' : still; stillAt = now;
-      }
-      algoCaption(t, sm);
     } else if (!webUp) algoCaption(0, null);
     tickOverlays();
   }
@@ -308,26 +572,28 @@
   function setScene(id) {
     if (id === shown || fading) return;
     fading = true; stage.style.opacity = 0;
-    setTimeout(() => { shown = sceneFor(S); syncVideo(); stage.style.opacity = 1; fading = false; }, 720);
+    setTimeout(() => { shown = sceneFor(S); stillKey = ''; gameBgAt = 0; syncVideo(); stage.style.opacity = 1; fading = false; }, 720);
   }
 
   // ---------- your own video ----------
   // Every monitor plays the same file and chases one shared timeline, so Span shows one picture across all screens.
   const stage = $('#stage'), video = $('#v');
-  const vbg = $('#vbg'); let bgOn = false, bgAspect = 16 / 9;
+  const vbg = $('#vbg'), vbgCtx = vbg.getContext('2d', { alpha: false });
+  let bgOn = false, bgAspect = 16 / 9, lastBgTime = -1;
   // soft blurred copy of the picture behind it, so bars beside a vertical video aren't plain black.
   // It is blurred and dimmed here, at its small size, rather than with a CSS filter on a screen-sized layer (a 48px blur over the whole
   // monitor, done again by the GPU every time the picture changed). And it is kept big enough (192 wide) for Chromium to draw it on
   // the GPU: a canvas under 128×129 is drawn by the processor, so each copy pulled the video's whole frame back from the graphics card.
   setInterval(() => {
-    if (!bgOn || video.readyState < 2) return;
+    if (covered || !bgOn || video.readyState < 2) return;
+    if (video.paused && video.currentTime === lastBgTime) return;
+    lastBgTime = video.currentTime;
     const w = 192, h = Math.max(16, Math.round(192 / bgAspect));
     if (vbg.width !== w || vbg.height !== h) { vbg.width = w; vbg.height = h; }
     const vw = video.videoWidth, vh = video.videoHeight, k = Math.max(w / vw, h / vh);
     try {
-      const g = vbg.getContext('2d', { alpha: false });
-      g.filter = 'blur(2.5px) brightness(.45) saturate(1.2)';
-      g.drawImage(video, (w - vw * k) / 2, (h - vh * k) / 2, vw * k, vh * k);
+      vbgCtx.filter = 'blur(2.5px) brightness(.45) saturate(1.2)';
+      vbgCtx.drawImage(video, (w - vw * k) / 2, (h - vh * k) / 2, vw * k, vh * k);
     } catch { /* frame not ready */ }
   }, 120);
   let seekHold = 0, curUrl = '', lastSeq, seeking = false, lastJump = 0;
@@ -383,14 +649,19 @@
   const far = () => (S.p2p || {}).role === 'guest' && !S.p2p.own;
   let farLead = 0.8, farAt = 0;
   video.addEventListener('seeked', () => { if (farAt) { farLead = Math.max(0.4, Math.min(6, (performance.now() - farAt) / 1000 * 1.25 + 0.2)); farAt = 0; } });
-  const syncCanvas = () => { canvas.style.display = (shown === 'video' && !!S.videoUrl) || webUp ? 'none' : 'block'; };
+  const syncCanvas = () => {
+    const want = (shown === 'video' && !!S.videoUrl) || webUp || mbOn || bcOn ? 'none' : 'block';
+    if (canvas.style.display !== want) canvas.style.display = want;
+  };
+  let vidStyleKey = '';
   function syncVideo() {
     const on = shown === 'video' && !!S.videoUrl;
-    video.style.display = on ? 'block' : 'none';
+    const wantDisp = on ? 'block' : 'none';
+    if (video.style.display !== wantDisp) video.style.display = wantDisp;
     syncCanvas();
-    if (!on) { if (!video.paused) video.pause(); syncSound(false); vbg.style.display = 'none'; bgOn = false; return; }
+    if (!on) { if (!video.paused) video.pause(); syncSound(false); if (vbg.style.display !== 'none') vbg.style.display = 'none'; bgOn = false; vidStyleKey = ''; return; }
     const x = useX(), url = x ? `${S.xc.base}&t=${S.xc.start}&e=${S.xc.epoch}` : S.videoUrl;
-    if (curUrl !== url) { curUrl = url; xOn = x; xStart = x ? S.xc.start : 0; xBehind = 0; farAt = 0; video.src = url; seekHold = 0; xSetAt = x ? performance.now() : 0; }
+    if (curUrl !== url) { curUrl = url; xOn = x; xStart = x ? S.xc.start : 0; xBehind = 0; farAt = 0; video.src = url; seekHold = 0; xSetAt = x ? performance.now() : 0; lastBgTime = -1; }
     const lead = S.videoLeader === me.key;
     video.loop = !xOn && S.video.files.length === 1 && S.video.autoplay !== false;
     const converted = !xOn && S.videoAudio && S.videoAudio.mode === 'transcode' && !!S.audioBase;      // a converted stream carries its own sound
@@ -402,13 +673,16 @@
     const va = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : ta;
     let fit = S.video.fit;
     if (fit === 'auto') fit = spanIt ? (va < 1 ? 'contain' : 'cover') : (Math.max(va / ta, ta / va) > 1.15 ? 'contain' : 'cover');
-    video.style.objectFit = fit;
     bgOn = fit === 'contain' && Math.max(va / ta, ta / va) > 1.02; bgAspect = ta;
-    vbg.style.display = bgOn ? 'block' : 'none';
-    if (S.vclock.seq !== lastSeq) { lastSeq = S.vclock.seq; seekHold = 0; }      // someone dragged the seek bar: jump right away
     const b = me.bounds, U = me.union;
-    const box = spanIt ? { left: U.x - b.x + 'px', top: U.y - b.y + 'px', width: U.width + 'px', height: U.height + 'px' } : { left: 0, top: 0, width: '100%', height: '100%' };
-    Object.assign(video.style, box); Object.assign(vbg.style, box);
+    const sk = `${fit}|${bgOn}|${spanIt}|${spanIt ? `${U.x - b.x},${U.y - b.y},${U.width},${U.height}` : 'full'}`;
+    if (sk !== vidStyleKey) {
+      vidStyleKey = sk;
+      video.style.objectFit = fit;
+      vbg.style.display = bgOn ? 'block' : 'none';
+      const box = spanIt ? { left: U.x - b.x + 'px', top: U.y - b.y + 'px', width: U.width + 'px', height: U.height + 'px' } : { left: 0, top: 0, width: '100%', height: '100%' };
+      Object.assign(video.style, box); Object.assign(vbg.style, box);
+    }
     const playing = !S.video.paused, now = performance.now(), dur = vDur();
     let target = playing ? (Date.now() - S.vclock.startedAt) / 1000 : S.vclock.pos;
     const early = playing && target < 0;        // the clock is being held back a moment so every screen (and friend) starts together
@@ -508,19 +782,30 @@
     cueBusy = false; cueKey = '';
     if (cueSeq !== (S.subsInfo || {}).seq) syncSubs();
   }
+  let lastRaise = '', lastRaiseAt = 0;
   function drawSubs() {
+    if (covered) return;
     const info = S.subsInfo || {};
     const spanIt = S.mode === 'span';
-    let html = '', top = false;
-    if (shown === 'video' && S.videoUrl && info.sel && cues.length && (!spanIt || subMine())) {
-      const t = vTime() - (info.offset || 0);
-      let lo = 0, hi = cues.length - 1, at = -1;
-      while (lo <= hi) { const mid = (lo + hi) >> 1; if (cues[mid].s <= t) { at = mid; lo = mid + 1; } else hi = mid - 1; }
-      const live = [];
-      for (let i = at; i >= 0 && i > at - 8; i--) if (cues[i].e > t) live.unshift(cues[i]);
-      html = live.map((c) => c.t).join('\n'); top = live.length > 0 && live.every((c) => c.top);
+    const active = shown === 'video' && !!S.videoUrl && !!info.sel && cues.length > 0 && (!spanIt || subMine());
+    if (!active) {
+      if (cueKey) { cueKey = ''; subText.innerHTML = ''; subsEl.classList.remove('on', 'top'); }
+      return;
     }
-    if (html) subsEl.style.setProperty('--raise', (panel.classList.contains('show') ? Math.min(innerHeight * 0.66, innerHeight - panel.getBoundingClientRect().top + 16) : 0) + 'px');
+    const t = vTime() - (info.offset || 0);
+    let lo = 0, hi = cues.length - 1, at = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (cues[mid].s <= t) { at = mid; lo = mid + 1; } else hi = mid - 1; }
+    const live = [];
+    for (let i = at; i >= 0 && i > at - 8; i--) if (cues[i].e > t) live.unshift(cues[i]);
+    const html = live.map((c) => c.t).join('\n'), top = live.length > 0 && live.every((c) => c.top);
+    if (html) {
+      const now = performance.now(), shownP = panel.classList.contains('show');
+      if (!shownP || now - lastRaiseAt > 150) {
+        lastRaiseAt = now;
+        const r = (shownP ? Math.round(Math.min(innerHeight * 0.66, innerHeight - panel.getBoundingClientRect().top + 16)) : 0) + 'px';
+        if (r !== lastRaise) { lastRaise = r; subsEl.style.setProperty('--raise', r); }
+      }
+    }
     const key = html + '|' + top;
     if (key === cueKey) return;
     cueKey = key; subText.innerHTML = html.replace(/\n/g, '<br>');
@@ -616,7 +901,7 @@
     if (cs.nap || (cs.say && now - cs.say.t0 < CAT_SAY)) return;
     cs.say = { kind, t0: now };
     const e = c.querySelector('.catEmote');
-    if (e.dataset.e !== kind) { e.dataset.e = kind; e.src = Cats.emote(kind); }
+    if (e.dataset.e !== kind) { e.dataset.e = kind; const u = Cats.emote(kind); if (u) e.src = u; else e.removeAttribute('src'); }
   }
   // the roomiest free spot along the edge, near x if given (within ±near px)
   function catSpot(c, x = null, near = 0) {
@@ -871,8 +1156,31 @@
   $('#catCount').max = CAT_MAX;
   $('#catCount').addEventListener('input', (e) => { fill(e.target); $('#o-catCount').textContent = e.target.value; P({ catCount: +e.target.value }); });
   const ease = (x) => x * x * (3 - 2 * x);
-  let lastClock = '', accentAt = 0, pgAt = 0, thumbAt = 0;
-  const clockHm = $('#clockFace .hm'), clockAp = $('#clockFace .ap'), clockDate = $('#clockFace .date'), clockRule = $('#clockFace .rule i');
+  let lastClock = '', accentAt = 0, pgAt = 0, thumbAt = 0, clockRect = null;
+  const clockTime = $('#clockFace .time'), clockHm = $('#clockFace .hm'), clockAp = $('#clockFace .ap'), clockDate = $('#clockFace .date'), clockRuleBox = $('#clockFace .rule'), clockRule = $('#clockFace .rule i');
+  function measureClockRect() {
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (const el of [clockTime, clockAp, clockRuleBox, clockDate]) {
+      if (!el) continue;
+      const box = el.getBoundingClientRect();
+      if (!box.width || !box.height) continue;
+      if (box.left < l) l = box.left;
+      if (box.top < t) t = box.top;
+      if (box.right > r) r = box.right;
+      if (box.bottom > b) b = box.bottom;
+    }
+    clockRect = l < r ? { l: l - 14, t: t - 14, r: r + 14, b: b + 14 } : null;
+  }
+  function syncClockHover(x, y) {
+    if (!clockEl.classList.contains('on') || x === null) {
+      clockEl.classList.remove('hover-hide');
+      return;
+    }
+    if (!clockRect) measureClockRect();
+    const hit = !!(clockRect && x >= clockRect.l && x <= clockRect.r && y >= clockRect.t && y <= clockRect.b);
+    clockEl.classList.toggle('hover-hide', hit);
+  }
+  addEventListener('resize', () => { clockRect = null; }, { passive: true });
   const seekBar = $('#seek'), vcurEl = $('#vcur'), vdurEl = $('#vdur');       // (the panel's seek bar, kept up to date each frame by tickOverlays)
   // the clock's format, from Settings (clockOpts): 12 or 24 hours, or Windows' own way; seconds on the big one only
   const fmts = new Map();
@@ -899,30 +1207,37 @@
     // each frame has every window composited again 60 times a second (see the cats below), and the media stutters. So meanwhile
     // the clock holds still (its colon stops pulsing, the minute rule moves once a second) and the breathing ring moves 10 times a second.
     const w = S.web || {}, surfPlays = !!w.audible || !!S.surfVideo || (!!w.open && !!w.stream && !!w.live);       // (surfVideo: a video playing there, sound or not: main.js)
-    const mediaPlays = (!!S.videoLeader && !S.video.paused) || surfPlays;
-    const showClock = S.clock && showHere && !webUp;
-    clockEl.classList.toggle('on', S.clock && showHere);
-    clockEl.classList.toggle('still', mediaPlays);
+    const bcLive = bcOn && bcList.some((t) => t.live);
+    const mediaPlays = (!!S.videoLeader && !S.video.paused) || surfPlays || bcLive;
+    const showClock = !!(S.clock && showHere);
+    const stillClock = mediaPlays || webUp || bcOn;
+    clockEl.classList.toggle('on', showClock);
+    clockEl.classList.toggle('still', stillClock);
     if (showClock) {
       const o = S.clockOpts || {}, look = `p-${o.place || 'top'} s-${o.size || 'm'}${o.date === false ? ' nodate' : ''}`;
-      if (clockEl.dataset.look !== look) { clockEl.dataset.look = look; clockEl.className = clockEl.className.replace(/\b(p|s)-\S+|\bnodate\b/g, '').trim() + ' ' + look; }
+      if (clockEl.dataset.look !== look) { clockEl.dataset.look = look; clockEl.className = clockEl.className.replace(/\b(p|s)-\S+|\bnodate\b/g, '').trim() + ' ' + look; clockRect = null; }
       const d = new Date(), f = clockFmt(!!o.secs), t = f.format(d) + look;
       if (t !== lastClock) {
         lastClock = t;
+        clockRect = null;
         const parts = f.formatToParts(d), ap = parts.filter((x) => x.type === 'dayPeriod').map((x) => x.value).join('');
         // the hours and minutes, with the colon wrapped so it can pulse; AM/PM (where the locale uses it) set small beside them
         clockHm.innerHTML = parts.filter((x) => x.type !== 'dayPeriod').map((x) => x.type === 'literal' ? (/[:.]/.test(x.value) ? '<b>' + x.value.trim() + '</b>' : '') : x.value).join('');
         clockAp.textContent = ap; clockDate.textContent = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
       }
-      const rule = `scaleX(${((d.getSeconds() + (mediaPlays ? 0 : d.getMilliseconds() / 1000)) / 60).toFixed(4)})`;      // fills across each minute
+      const rule = `scaleX(${((d.getSeconds() + (stillClock ? 0 : d.getMilliseconds() / 1000)) / 60).toFixed(4)})`;      // fills across each minute
       if (clockRule.style.transform !== rule) clockRule.style.transform = rule;
-      // the colon breathes (.9 → .3 → .9 every 2 s), on the wall clock so every monitor's pulses together; held at .6 while media plays
-      const op = mediaPlays ? '0.6' : (0.9 - 0.6 * wave(Date.now() / 2000)).toFixed(2);
+      // the colon breathes (.9 → .3 → .9 every 2 s), on the wall clock so every monitor's pulses together; held at .6 while media plays or over Surf/Broadcast
+      const op = stillClock ? '0.6' : (0.9 - 0.6 * wave(Date.now() / 2000)).toFixed(2);
       for (const colon of clockHm.children) if (colon.style.opacity !== op) colon.style.opacity = op;
+      if (mouse.in && !clockRect) syncClockHover(mouse.x, mouse.y);
+    } else {
+      clockEl.classList.remove('hover-hide');
     }
-    breathEl.classList.toggle('on', S.breathing && showHere);
+    breathEl.classList.toggle('on', S.breathing && showHere && !bcOn);
     const catsHere = catEls.map((c, k) => !!S.cat && k < catCount() && catAt[k] === me.index), catKey = catsHere.join();
     if (catKey !== catWas) {       // one arrived or left. One that's leaving fades away; the ones arriving land in free spots
+      if (catsHere.some(Boolean)) Cats.ensure();
       const was = catWas.split(','); catWas = catKey;
       let landing = 0;
       const landed = [], settled = catEls.filter((c) => c.classList.contains('here') && !c.classList.contains('leaving'));
@@ -949,7 +1264,7 @@
     for (const c of catEls) if (c.classList.contains('here') && !c.classList.contains('leaving')) { catMotion(c, asleep, reduceMotion.matches, music); napping = napping || !!catState(c).nap; }
     const z = asleep || napping ? String(zStep > 3 ? 0 : zStep) : '';
     if (coEl.dataset.z !== z) coEl.dataset.z = z;
-    if (S.breathing && showHere && !webUp && !(mediaPlays && performance.now() - ringAt < 100)) {
+    if (S.breathing && showHere && !webUp && !bcOn && !(mediaPlays && performance.now() - ringAt < 100)) {
       ringAt = performance.now();
       // in · hold · out · rest, in seconds (Settings → Breathing guide → Rhythm), from the session's first breath (main.js breathAt):
       // every monitor's ring breathes together, and a new session starts on a breath in
@@ -985,24 +1300,26 @@
     if (S.sleepAt > Date.now()) { const m = Math.ceil((S.sleepAt - Date.now()) / 60000); sl.textContent = m + ' min left'; } else if (sl.textContent) sl.textContent = '';
   }
 
-  // ---------- thumbnails ----------
-  // The scenes' pictures, for the picker's tiles and Scene Slots' reels: summed for the palette that's on from what's drawn
-  // ahead (renderer/scene-pics.js, renderer/scenes: scripts/scene-pics.js), all of them at once and the same as the scene
-  // drawn live, without building a single scene's shader. (The Games room's tiles are pictures of the tables: renderer/games.)
-  const SP = window.SCENE_TERMS && window.driftScenePics ? window.driftScenePics.composer(window.SCENE_TERMS, (id) => `scenes/${id}.png`) : null;
-  // Keyed on the colours themselves, not the palette's name, so they follow Cycle's blends and What's playing easing to a new
-  // cover or page: tickOverlays looks a few times a second while the picker or the machine is up. Each picture is a canvas of
-  // its own (canvas.thumb, first in its tile or card) that the scene's picture is copied into, so it changes in one go.
-  let thumbPalette = null;
-  const thumbsWanted = () => panel.classList.contains('open') || !!document.querySelector('#slTable.on');
+  // ---------- thumbnails (created lazily on first Scenes picker / Scene Slots open) ----------
+  let SP = null;
+  function getSP() {
+    if (!SP && window.SCENE_TERMS && window.driftScenePics) {
+      SP = window.driftScenePics.composer(window.SCENE_TERMS, (id) => `scenes/${id}.png`);
+      SP.ready.then(() => { if (thumbsWanted()) makeThumbs(); });
+    }
+    return SP;
+  }
+  let thumbPalette = null, slOn = false, slViewKey = '', scViewNow = 'pick';
+  const thumbsWanted = () => (panel.classList.contains('show') && panel.classList.contains('open') && tab === 'scenes' && scViewNow === 'pick') || slOn;
   const thumbCanvas = (el, w, h) => {       // the picture's canvas, first in el (made the first time)
     let c = el.firstElementChild;
     if (!c || !c.classList.contains('thumb')) { c = document.createElement('canvas'); c.className = 'thumb'; c.width = w; c.height = h; el.prepend(c); }
     return c;
   };
   function paintScenePic(el, id) {       // (also Scene Slots' cards: opts.paint) false while there's no picture for it yet
-    if (!SP || !SP.has(id) || thumbPalette === null) return false;
-    if (!SP.copy(thumbCanvas(el, SP.W, SP.H).getContext('2d'), id)) return false;
+    const sp = getSP();
+    if (!sp || !sp.has(id) || thumbPalette === null) return false;
+    if (!sp.copy(thumbCanvas(el, sp.W, sp.H).getContext('2d'), id)) return false;
     el.dataset.thumb = thumbPalette; return true;
   }
   // The Games room's tiles: pictures of the tables, taken in every built-in palette (renderer/games/<id>.<palette>.jpg:
@@ -1041,15 +1358,20 @@
     if (all) gameKey = key;       // (one still loading: tried again on the next look)
   }
   function makeThumbs() {
-    paintGames();
-    if (!SP || !SP.loaded) return;
+    if (!thumbsWanted()) return;
+    if (panel.classList.contains('show') && tab === 'scenes' && scViewNow === 'pick') paintGames();
+    const sp = getSP();
+    if (!sp || !sp.loaded) return;
     const cols = currentColors(), palKey = cols.map(toHex).join('');
-    if (thumbPalette === palKey) return;
-    thumbPalette = palKey; SP.render(cols);
-    for (const el of document.querySelectorAll('.tile[data-id]')) paintScenePic(el, el.dataset.id);
-    for (const pic of document.querySelectorAll('#slTable .slPic')) if (paintScenePic(pic, pic.parentNode.dataset.id)) pic.classList.remove('none');
+    const needRender = thumbPalette !== palKey;
+    if (needRender) { thumbPalette = palKey; sp.render(cols); }
+    if (panel.classList.contains('show') && tab === 'scenes' && scViewNow === 'pick') {
+      for (const el of document.querySelectorAll('#tiles .tgroup.on .tile[data-id]')) if (needRender || el.dataset.thumb !== palKey) paintScenePic(el, el.dataset.id);
+    }
+    if (slOn) {
+      for (const pic of document.querySelectorAll('#slTable .slPic')) if (needRender || pic.dataset.thumb !== palKey) { if (paintScenePic(pic, pic.parentNode.dataset.id)) pic.classList.remove('none'); }
+    }
   }
-  if (SP) SP.ready.then(() => { if (thumbsWanted()) makeThumbs(); });       // (the pictures in: the picker or the machine may be up already)
 
   // ---------- questions: "Close Drift?", and every other "are you sure?" ----------
   // Drift's own box, in place of the system's (confirm()), so it looks like the rest of Drift and stays on Drift's screen.
@@ -1118,7 +1440,7 @@
   // The scenes, one category at a time: a chip for each above the tiles (the one with the scene that's on wears a dot). Each
   // category keeps its full name as a heading over its grid, for screen readers and main.js's tests; the chip shows it.
   const SC_GROUPS = [['abstract', 'Abstract', 'Abstract'], ['land', 'Landscapes', 'Landscapes'], ['weather', 'Weather', 'Weather'], ['algo', 'Algorithms', 'Algorithms'], ['3d', '3D', '3D geometry'],
-    ['geo', 'Geometry', 'Mathematical geometry'], ['games', 'Games', 'Games room'], ['multi', 'Multiplayer', 'Multiplayer only']];
+    ['geo', 'Geometry', 'Mathematical geometry'], ['studio', 'Wallpaper', 'Wallpaper Maker'], ['games', 'Games', 'Games room'], ['multi', 'Multiplayer', 'Multiplayer only']];
   const groupOf = (id) => { const s = SCENES.find((x) => x.id === id); return s && !(s.id === 'video') ? s.group || 'abstract' : null; };       // (a video, or the Broadcast grid: no category)
   $('#scCats').innerHTML = SC_GROUPS.map(([g, chip]) => `<button data-g="${g}" role="tab">${chip}</button>`).join('');
   $('#tiles').innerHTML = SC_GROUPS.map(([g, , head]) => `<div class="tgroup" data-g="${g}"><h3 class="sub">${head}</h3><div class="tilegrid">${SCENES.filter((s) => (s.group || 'abstract') === g).map(tileHtml).join('')}</div></div>`).join('');
@@ -1130,13 +1452,13 @@
     for (const b of $$('#scCats button')) { const on = b.dataset.g === g; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); }
     for (const t of $$('#tiles .tgroup')) t.classList.toggle('on', t.dataset.g === g);
     try { localStorage.setItem('drift.scCat', g); } catch {}
+    if (thumbsWanted()) makeThumbs();
   }
   scCat(scCatNow);
   $('#scCats').addEventListener('click', (e) => { const b = e.target.closest('button[data-g]'); if (b) scCat(b.dataset.g); });
   // The Scenes tab shows one view at a time: the scenes themselves, Colour & motion, or Sound. The last one picked is remembered
   // on this PC (a convenience: the scenes when it can't be read).
   const SC_VIEWS = ['pick', 'look', 'sound'];
-  let scViewNow = 'pick';
   try { const v = localStorage.getItem('drift.scView'); if (SC_VIEWS.includes(v)) scViewNow = v; } catch {}
   function scView(v) {
     if (!SC_VIEWS.includes(v)) return;
@@ -1145,6 +1467,7 @@
     for (const p of $$('[data-tab="scenes"] .scPane')) p.classList.toggle('on', p.dataset.v === v);
     if (moved) $('#content').scrollTop = 0;
     try { localStorage.setItem('drift.scView', v); } catch {}
+    if (thumbsWanted()) makeThumbs();
   }
   scView(scViewNow);
   $('#scView').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (b) scView(b.dataset.v); });
@@ -1266,13 +1589,14 @@
   function showPanel(open) {
     panel.classList.add('show'); document.body.classList.remove('idle');
     if (open !== undefined) panel.classList.toggle('open', open);
-    if (panel.classList.contains('open')) makeThumbs();
+    placeInk();
+    if (thumbsWanted()) makeThumbs();
     armHide();
   }
-  function hidePanel() { panel.classList.remove('show'); document.body.classList.add('idle'); $('#mixer').classList.remove('open'); $('#mixBtn').classList.remove('lit'); }
+  function hidePanel() { panel.classList.remove('show'); if (!window.WallpaperStudio?.isOpen()) document.body.classList.add('idle'); $('#mixer').classList.remove('open'); $('#mixBtn').classList.remove('lit'); }
   function armHide() {
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => { if (overPanel || window.driftMenu?.isOpen() || document.activeElement?.tagName === 'SELECT' || document.activeElement?.tagName === 'TEXTAREA') armHide(); else hidePanel(); }, 3500);       // (not while choosing from a list or typing a message)
+    hideTimer = setTimeout(() => { if (overPanel || window.WallpaperStudio?.isHovering() || window.driftMenu?.isOpen() || document.activeElement?.tagName === 'SELECT' || document.activeElement?.tagName === 'TEXTAREA') armHide(); else hidePanel(); }, 3500);       // (not while choosing from a list or typing a message)
   }
   function setTab(t, toggle) {
     const same = t === tab && panel.classList.contains('open'), bcWas = bcHere();
@@ -1574,7 +1898,7 @@
     const whereNow = screenTab === 'scenes' && (bjOn || gmOn || slUp) ? (bjOn ? 'blackjack' : gmOn || 'slots') : screenTab;       // (at a table: friends who click you sit down next to you)
     if (whereNow !== whereSent) { whereSent = whereNow; api.chat('where', whereNow).catch(() => {}); }       // friends' hub bars jump here when they click you (chat.js drawCall)
     const on = screenTab === 'media' && !videoOn() && !surfUp && !bcHere();
-    if (on !== mbOn) { mbOn = on; mbEl.classList.toggle('on', on); }
+    if (on !== mbOn) { mbOn = on; mbEl.classList.toggle('on', on); syncCanvas(); if (on) measureMbLean(); }
     if (!on) return;
     // a video playing on another monitor shares the GPU with this screen: its drifting lights hold still meanwhile (tickMediaBack)
     const vidElsewhere = S.mode === 'mix' && !!S.videoUrl && !S.video.paused && Object.entries(S.perDisplay || {}).some(([k, v]) => k !== me.key && v === 'video');
@@ -1633,15 +1957,20 @@
   const mbLabel = mbEl.querySelector('.mbLabel'), stillMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let mbSpin = 0, mbAT = 0, mbT = 0;
   // The record and the sleeve each lean toward the pointer: aim is where the pointer is from its middle (-1..1 across the screen), tilt the lean so far
-  const mbDisc = mbEl.querySelector('.mbDisc'), mbLean = [{ el: mbDisc, aim: [0, 0], tilt: [0, 0], deg: 7 }, { el: mbSleeve, aim: [0, 0], tilt: [0, 0], deg: 8 }];
+  const mbDisc = mbEl.querySelector('.mbDisc'), mbLean = [{ el: mbDisc, aim: [0, 0], tilt: [0, 0], deg: 7, cx: 0, cy: 0 }, { el: mbSleeve, aim: [0, 0], tilt: [0, 0], deg: 8, cx: 0, cy: 0 }];
+  const measureMbLean = () => { for (const m of mbLean) { const r = m.el.getBoundingClientRect(); m.cx = r.left + r.width / 2; m.cy = r.top + r.height / 2; } };
+  addEventListener('resize', () => { if (mbOn) measureMbLean(); }, { passive: true });
   addEventListener('mousemove', (e) => {
     if (!mbOn) return;
+    const hw = innerWidth / 2 || 1, hh = innerHeight / 2 || 1;
     for (const m of mbLean) {
-      const r = m.el.getBoundingClientRect();
-      m.aim[0] = Math.max(-1, Math.min(1, (e.clientX - (r.left + r.width / 2)) / (innerWidth / 2)));
-      m.aim[1] = Math.max(-1, Math.min(1, (e.clientY - (r.top + r.height / 2)) / (innerHeight / 2)));
+      if (!m.cx && !m.cy) measureMbLean();
+      m.aim[0] = Math.max(-1, Math.min(1, (e.clientX - m.cx) / hw));
+      m.aim[1] = Math.max(-1, Math.min(1, (e.clientY - m.cy) / hh));
     }
-  });
+  }, { passive: true });
+  const mbBarPrev = new Array(32).fill('');
+  let mbLastGx = '', mbLastGy = '';
   let mbDrift = 0; const mbAt = ['', ''];
   const mbEqBars = [...mbEl.querySelectorAll('.mbEq i')], mbEqAt = ['', '', ''], MB_EQ = [[0, 8], [8, 24], [24, 48]];       // (the spectrum's 64 bands, low to high: which each bar follows)
   const thereAndBack = (t, secs) => { const p = (t / secs) % 2, x = p < 1 ? p : 2 - p; return x * x * (3 - 2 * x); };       // 0 → 1 → 0, eased (as CSS's ease-in-out alternate)
@@ -1659,7 +1988,10 @@
       if (tb !== mbAt[1]) mbOrbs[1].style.translate = mbAt[1] = tb;
     }
     if (!mbEl.classList.contains('music')) return;
-    for (let i = 0; i < 32; i++) { const t = `scaleY(${(0.02 + 0.98 * Math.min(1, (specNow[i * 2] + specNow[i * 2 + 1]) / 510)).toFixed(3)})`; mbBars[31 - i].style.transform = t; mbBars[32 + i].style.transform = t; }
+    for (let i = 0; i < 32; i++) {
+      const t = `scaleY(${(0.02 + 0.98 * Math.min(1, (specNow[i * 2] + specNow[i * 2 + 1]) / 510)).toFixed(3)})`;
+      if (t !== mbBarPrev[i]) { mbBarPrev[i] = t; mbBars[31 - i].style.transform = t; mbBars[32 + i].style.transform = t; }
+    }
     const playing = mbEl.classList.contains('playing');
     // the equaliser beside "Now playing": the lows, the mids and the highs, a quarter of its height to all of it (each written only when it changes)
     const eqOn = playing && !stillMotion.matches;
@@ -1683,8 +2015,13 @@
     for (const { el, aim, tilt, deg } of mbLean) {
       tilt[0] += (aim[0] - tilt[0]) * Math.min(1, dt * 5); tilt[1] += (aim[1] - tilt[1]) * Math.min(1, dt * 5);
       const tl = Math.hypot(tilt[0], tilt[1]), still = tl < 0.002 || stillMotion.matches;
-      el.style.rotate = still ? '' : `${(-tilt[1] / tl).toFixed(3)} ${(tilt[0] / tl).toFixed(3)} 0 ${(Math.min(1, tl) * deg).toFixed(2)}deg`;
-      if (el === mbSleeve) { el.style.setProperty('--gx', still ? '0' : tilt[0].toFixed(3)); el.style.setProperty('--gy', still ? '0' : tilt[1].toFixed(3)); }
+      const rot = still ? '' : `${(-tilt[1] / tl).toFixed(3)} ${(tilt[0] / tl).toFixed(3)} 0 ${(Math.min(1, tl) * deg).toFixed(2)}deg`;
+      if (el.style.rotate !== rot) el.style.rotate = rot;
+      if (el === mbSleeve) {
+        const gx = still ? '0' : tilt[0].toFixed(3), gy = still ? '0' : tilt[1].toFixed(3);
+        if (gx !== mbLastGx) { mbLastGx = gx; el.style.setProperty('--gx', gx); }
+        if (gy !== mbLastGy) { mbLastGy = gy; el.style.setProperty('--gy', gy); }
+      }
     }
     for (let i = 0; i < 4; i++) {
       const a = ages[i], w = mbWaves[i].style;
@@ -1703,12 +2040,15 @@
     if (e.target === vidEl || e.target === mirEl || (gpuEl && e.target === gpuEl) || surfBar.contains(e.target) || e.target === surfEdge) return;
     if (document.body.classList.contains('surfing') && winBar.contains(e.target)) return;       // (windowed: the window's buttons over Surf's bar are part of it)       // over a friend's web page the mouse is theirs to follow, not a call for the panel; nor is the browser's own bar
     if (Math.abs(e.screenX - lastMove[0]) + Math.abs(e.screenY - lastMove[1]) < 4) return;   // ignore jitter
+    wpMouseTarget[0] = (e.clientX / Math.max(1, innerWidth) - 0.5) * 2;
+    wpMouseTarget[1] = (e.clientY / Math.max(1, innerHeight) - 0.5) * -2;
     lastMove = [e.screenX, e.screenY]; showPanel();
   });
   // (the mixer belongs to the panel, though it is drawn apart from it)
   addEventListener('mousedown', (e) => {
     if (e.target === vidEl || e.target === mirEl || (gpuEl && e.target === gpuEl) || surfBar.contains(e.target)) return;
     if ($('#bcView').contains(e.target)) { panel.classList.remove('open'); return; }       // the Broadcast scene's tiles and bar: a click is for them (it only puts the panel's page away)
+    if ($('#wpStudio').contains(e.target)) { if (panel.classList.contains('open')) panel.classList.remove('open'); return; }       // Wallpaper Maker studio overlay handles its own clicks
     if (e.target.closest('#mediaBack a, #mediaBack button')) return;       // the Media screen's links and arrows (mbPan)
     if (e.target.closest('#bjTable .bjFelt, #bjTable .bjBar, #rlTable .rlFelt, #rlTable .bjBar, #pkTable .pkFelt, #pkTable .bjBar, #skTable .skFelt, #skTable .bjBar, #paTable .paCab, #paTable .bjBar, #crTable .crCab, #crTable .bjBar')) return;       // a game's table and its buttons (the room around it still brings the panel)
     if (!panel.contains(e.target) && !confirmEl.contains(e.target) && !$('#mixer').contains(e.target)) { if (panel.classList.contains('open')) { panel.classList.remove('open'); } else showPanel(); } });
@@ -1724,6 +2064,7 @@
   // the pill wasn't laid out, and when the pill itself changes size (Share comes or goes, a badge)
   let inkAt = null;
   function placeInk(still) {
+    if (!panel.classList.contains('show')) return;
     const ink = $('.tabInk'), b = $('.tabGroup button.showing');
     if (!b || !b.offsetWidth) { ink.style.opacity = '0'; inkAt = null; return; }
     const r = document.createRange(); r.selectNodeContents(b);       // the icon and the name (not the padding): the line is as wide as them
@@ -1743,6 +2084,7 @@
     $('#cycleSecs').value = String(S.cycleSecs); $('#cycleSecs').disabled = S.palette !== 'cycle';
     $('#overlay').value = S.overlay; $('#algoInfo').checked = !!S.algoInfo;
     const cur = sceneFor(S);
+    syncWallpaperImg();
     $$('.tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
     $$('#content section').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
     panel.classList.toggle('notab', tab === 'surf');
@@ -1783,9 +2125,12 @@
     $('#catCountRow').hidden = !S.catsUnlocked;
     $('#catName').textContent = S.catsUnlocked ? 'Summon the cats' : 'Summon the cat';
     for (const k of ['autoCycle', 'quality', 'fps']) $('#' + k).value = String(S[k]);
-    const sbTheme = S.surfTheme || 'glass';       // Surf's bar wears its style as a class (style.css #surfBar.t-*), picked in drift://settings
+    const sbTheme = S.surfTheme || 'glass';       // System-wide interface style (Settings → Appearance → Interface style, also drift://settings)
     for (const c of [...$('#surfBar').classList]) if (c.startsWith('t-') && c !== 't-' + sbTheme) $('#surfBar').classList.remove(c);
     $('#surfBar').classList.add('t-' + sbTheme);
+    for (const c of [...document.body.classList]) if (c.startsWith('theme-') && c !== 'theme-' + sbTheme) document.body.classList.remove(c);
+    document.body.classList.add('theme-' + sbTheme);
+    if ($('#surfTheme')) $('#surfTheme').value = sbTheme;
     for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'autoUpdate', 'ambientYields']) $('#' + k).checked = !!S[k];
     {       // the clock's and the breathing guide's Customise options
       const c = S.clockOpts || {}, b = S.breathOpts || {}, ph = b.rhythm === 'custom' && Array.isArray(b.custom) ? b.custom : BREATH[b.rhythm] || BREATH.relax;
@@ -1832,6 +2177,8 @@
     $('#ctxTag').textContent = { scene: 'Scene', video: 'Video', music: 'Music', surf: 'Surf', spotify: 'Spotify' }[c];
     // in the tabs' pill, the one on this screen now: a broadcast being watched here, else what the bar's controls are for
     syncMediaBack();
+    if (window.WallpaperStudio) window.WallpaperStudio.sync(S, cur === 'wallpaper' && !mbOn && !webUp && !bcOn);
+    slSync();
     const onScreen = S.bcView && S.bcView.key === me.key ? 'broadcast' : c === 'surf' ? 'surf' : mbOn ? 'media' : c === 'scene' && cur !== 'video' ? 'scenes' : 'media';
     $$('.tabGroup button').forEach((x) => x.classList.toggle('showing', x.dataset.tab === onScreen));
     placeInk();
@@ -1881,10 +2228,15 @@
   };
   // A page drawn bigger than this monitor (while mirroring, other monitors' shapes stretch it a little: pageSize in main.js) is shrunk to fit, whole, with
   // black bars where its shape differs. Its layout stays its own; friends and mirrors get its full size.
-  // Windowed, the page sits under Surf's bar, pinned across the window's top as its tabs and toolbar (style.css --wbChrome, main.js WIN_SURF_ROW): its room is the window less those rows.
-  const WB_ROW = 80;
+  // Windowed or pinned in fullscreen, the page sits under Surf's bar, pinned across the top as its tabs and toolbar (and optional bookmarks bar).
+  const WB_ROW = 80, BM_ROW = 30;
+  let surfWasFull = false;
+  const surfTopOffset = () => {
+    const w = S.web || {}, own = !w.stream && !w.hub;
+    return (S.windowed || S.surfPin) && !w.full ? WB_ROW + (own && w.bmBar ? BM_ROW : 0) : 0;
+  };
   function fitPage(el, px) {
-    const top = S.windowed ? WB_ROW : 0, iw = innerWidth, ih = innerHeight - top;
+    const top = surfTopOffset(), iw = innerWidth, ih = innerHeight - top;
     const dpr = devicePixelRatio || 1, w = px ? px.w / dpr : iw, h = px ? px.h / dpr : ih;
     if (Math.abs(w - iw) < 2 && Math.abs(h - ih) < 2) { el.style.cssText = ''; return; }
     const k = Math.min(iw / w, ih / h);
@@ -1935,10 +2287,19 @@
     gLive = live;
     webUp = (here && !!webEls.size) || (!!vidEl && here) || !!mirEl || !!gpuEl;       // (each of them fills the screen, opaque: frame() stops drawing the scene under it)
     syncCanvas();
+    const surfing = here || mirroring, full = surfing && !!w.full;
     document.body.classList.toggle('web', webUp);
-    document.body.classList.toggle('surfing', here || mirroring);       // the bar: everyone can steer a hub's Surf stream
+    document.body.classList.toggle('surfing', surfing);       // the bar: everyone can steer a hub's Surf stream
+    document.body.classList.toggle('surf-full', full);        // a page in HTML full screen hides the pinned bar and fills the screen
+    document.body.classList.toggle('surf-pinned', !S.windowed && !!S.surfPin && !full);
+    document.body.classList.toggle('surf-bm', !w.stream && !w.hub && !!w.bmBar);
     syncSsLine(w, here);
-    if (!here && !mirroring) surfBar.classList.remove('show');
+    if (!surfing) { surfBar.classList.remove('show'); setSurfStatus(''); }
+    else if (full && !surfWasFull) {
+      sbOver = false; surfBar.classList.remove('show'); closeSitePop(); closeDlPop(); sugHide();
+      if (document.activeElement === $('#sbUrl')) $('#sbUrl').blur();
+    }
+    surfWasFull = full;
     syncSurfBar();
   }
 
@@ -1979,8 +2340,8 @@
         holder.appendChild(el); els.set(x.id, q = { el, x: -1, y: -1, at: now });
       }
       if (q.x !== x.x || q.y !== x.y) { q.x = x.x; q.y = x.y; q.at = now; }
-      q.el.lastChild.textContent = x.name;
-      q.el.style.left = (box.l + x.x * box.w).toFixed(1) + 'px'; q.el.style.top = (box.t + x.y * box.h).toFixed(1) + 'px';
+      if (q.el.lastChild.textContent !== x.name) q.el.lastChild.textContent = x.name;
+      q.el.style.transform = `translate3d(${(box.l + x.x * box.w).toFixed(1)}px, ${(box.t + x.y * box.h).toFixed(1)}px, 0)`;
       q.el.classList.toggle('idle', now - q.at > 6000);
     }
   }
@@ -2002,44 +2363,44 @@
   let selfCtx = '', selfClaimed = false;       // selfClaimed: this mouse move was seen to by a picture's own handler
   const mouse = { x: 0, y: 0, t: null, in: false };       // where the mouse last was in this window, and over what
   const hubPtr = () => document.body.classList.contains('inHub') && (S.share || {}).cursor !== false;
+  let selfX = 0, selfY = 0, selfColFor = '', selfColVal = '';
   function showSelf(ctx, x, y, kind) {
     if (!ctx) { selfCtx = ''; if (selfPtr.isConnected) { selfPtr.remove(); document.documentElement.classList.remove('selfPtr'); } return; }
-    selfCtx = ctx; selfPtr.dataset.ctx = ctx;
+    selfCtx = ctx; selfPtr.dataset.ctx = ctx; selfX = x; selfY = y;
     if (ctx !== 'ui') selfClaimed = true;
     if (selfPtr.parentNode !== selfBox) selfBox.appendChild(selfPtr);
     const priv = ctx === 'surf' && (S.share || {}).cursor === false;       // over a hub's page with cursor sharing off: nobody sees it, and it says so
     selfPtr.classList.toggle('priv', priv);
     const n = priv ? 'Cursor off · view only' : myPtrName();
-    const col = window.driftSelfColor(accentSent.slice(0, 7) || accentHex());       // yours wears the accent; friends' pointers keep their own colours
+    const acc = accentSent.slice(0, 7) || accentHex();
+    if (acc !== selfColFor) { selfColFor = acc; selfColVal = window.driftSelfColor(acc); }
+    const col = selfColVal;       // yours wears the accent; friends' pointers keep their own colours
     if (selfPtr.lastChild.textContent !== n || selfPtr.dataset.col !== col) { selfPtr.lastChild.textContent = n; selfPtr.dataset.col = col; selfPtr.style.setProperty('--c', col); }       // (the palette may have changed while it was away)
     ptrShape(selfPtr, kind === 'none' ? 'default' : kind);
     selfPtr.style.visibility = kind === 'none' ? 'hidden' : '';       // (a page that hides the pointer, as video players do: none at all)
-    selfPtr.style.left = x + 'px'; selfPtr.style.top = y + 'px';
+    selfPtr.style.transform = `translate3d(${x}px, ${y}px, 0)`;
     document.documentElement.classList.add('selfPtr');
   }
-  // the pointer Drift's CSS gives an element (looked up once each, with ours out of the way for a moment) as a cursors.js shape
-  const cssCur = new WeakMap();
+  // Fast cursor kind detection without toggling html.selfPtr (which invalidated styles across the entire document on every new hovered element)
+  const TEXT_INPUT = /^(text|search|url|email|password|number|tel|)$/;
   function uiKind(t) {
     if (!t || t.nodeType !== 1) return 'default';
-    if (!cssCur.has(t)) {
-      const html = document.documentElement, on = html.classList.contains('selfPtr');
-      if (on) html.classList.remove('selfPtr');
-      let c = getComputedStyle(t).cursor;
-      if (on) html.classList.add('selfPtr');
-      if (c === 'auto') c = t.closest('textarea, [contenteditable]:not([contenteditable="false"])') || (t.tagName === 'INPUT' && /^(text|search|url|email|password|number|tel|)$/.test(t.type)) ? 'text' : 'default';
-      cssCur.set(t, c);
-    }
-    return cssCur.get(t);
+    if (t === gpuEl || t === vidEl) return surfCur;
+    if (t.closest('button:not(:disabled), a[href], select:not(:disabled), summary, [role="button"], [role="menuitem"], [role="option"], .tile, .vt, .sbTab, .sgRow, .dpItem.ok, .coCat, input[type="range"], input[type="checkbox"], input[type="radio"]')) return 'pointer';
+    if (t.closest('.sbChip')) return 'default';
+    if (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && TEXT_INPUT.test(t.type)) || t.closest('.sbOmni, [contenteditable]:not([contenteditable="false"])')) return 'text';
+    if (t.closest('label')) return 'pointer';
+    return 'default';
   }
   // a picture is done with our pointer: online it goes on as the plain one where the mouse is, offline the real one is back
   function selfOff() {
     if (hubPtr() && mouse.in && !(mouse.t && mouse.t.tagName === 'WEBVIEW')) showSelf('ui', mouse.x, mouse.y, uiKind(mouse.t));
     else showSelf('');
   }
-  addEventListener('mousemove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.t = e.target; mouse.in = true; }, true);
-  document.addEventListener('mouseleave', () => { mouse.in = false; showSelf(''); });
+  addEventListener('mousemove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.t = e.target; mouse.in = true; syncClockHover(e.clientX, e.clientY); }, true);
+  document.addEventListener('mouseleave', () => { mouse.in = false; showSelf(''); syncClockHover(null, null); });
   addEventListener('mouseover', (e) => { if (e.target.tagName === 'WEBVIEW' && selfCtx === 'ui') showSelf(''); });       // (a page of our own browser: the mouse is its, out of our sight)
-  addEventListener('blur', () => { mouse.in = false; showSelf(''); });
+  addEventListener('blur', () => { mouse.in = false; showSelf(''); syncClockHover(null, null); });
   // going online (or turning the toggle on) puts ours where the mouse is now; going offline gives the real one back
   const selfSync = () => { if (hubPtr()) { if (!selfCtx && mouse.in) selfOff(); } else if (selfCtx === 'ui') showSelf(''); };
   new MutationObserver(selfSync).observe(document.body, { attributes: true, attributeFilter: ['class'] });
@@ -2091,13 +2452,15 @@
     me: () => (window.chatUI ? window.chatUI.info().me.id || '' : '') });       // (you, on the hub's board of biggest pots)
   const bjHere = () => shown === 'blackjack' && sceneFor(S) === 'blackjack' && (S.mode !== 'span' || isCenter) && !webUp && !mbOn && !bcHere();
   function bjSync() {
-    bjColors();
     const on = bjHere();
-    if (on === bjOn) return;
-    bjOn = on; bjEl.classList.toggle('on', on);
-    if (!on) { bjT.view(null); bjPtrList = []; drawPtrs(bjPtrBox, bjPtrEls, null, []); }
-    api.cmd({ type: 'bj', op: 'here', on, key: me.key });
-    syncMediaBack();       // (where you are, for friends' hub bars)
+    if (on !== bjOn) {
+      bjOn = on; bjEl.classList.toggle('on', on);
+      if (on && lastGameLook) bjT.colors(lastGameLook);
+      if (!on) { bjT.view(null); bjPtrList = []; drawPtrs(bjPtrBox, bjPtrEls, null, []); }
+      api.cmd({ type: 'bj', op: 'here', on, key: me.key });
+      syncMediaBack();       // (where you are, for friends' hub bars)
+    }
+    bjColors();
   }
   setInterval(bjSync, 250);
   function bjCmd(c) {
@@ -2105,25 +2468,24 @@
     if ('v' in c && bjOn) { bjHub = String(c.hub || ''); bjT.view(c.v || null, c.mode); }
     if (Array.isArray(c.ptrs)) { bjPtrList = c.ptrs; drawPtrs(bjPtrBox, bjPtrEls, bjOn ? bjT.box() : null, bjPtrList); }
   }
-  // The room's light is the palette's: the felt from its second colour (pulled a little toward a card table's green), the rail
-  // and the lamp from the accent, the chips from the darkest and lightest. Set again whenever the colours change.
-  // Not while a button is held: a table redraws its buttons with new colours, and a click whose press and release land on
-  // different (rebuilt) buttons is lost, so through Cycle's blends nothing could be clicked. It catches up once you let go.
-  let bjHeld = false;
+  let bjHeld = false, lastGameLook = null, bjColAt = 0;
   addEventListener('pointerdown', () => { bjHeld = true; }, true);
   for (const ev of ['pointerup', 'pointercancel', 'blur']) addEventListener(ev, () => setTimeout(() => { bjHeld = false; }), true);       // (after the click that follows the release)
-  function bjColors() {
+  function bjColors(force) {
     if (bjHeld) return;
+    if (!force && !bjOn && !gmOn && !slOn) return;
+    const now = performance.now();
+    if (!force && S.palette === 'cycle' && now - bjColAt < 1500) return;       // debounce heavy canvas/sprite rebuilds during Cycle blends
     const pc = currentColors(), a = accentHex(), key = a + pc.map((c) => toHex(c)).join('');
-    if (key === bjColKey) return;
-    bjColKey = key;
+    if (key === bjColKey && !force) return;
+    bjColKey = key; bjColAt = now;
     const [h, s] = rgbToHsl(pc[1]), dh = ((0.44 - h + 1.5) % 1) - 0.5, fh = h + dh * 0.25, fs = Math.max(0.3, Math.min(0.65, s));
     const lamp = toHex(hex(a).map((v, i) => v * 0.7 + [1, 0.91, 0.78][i] * 0.3));
-    const look = { colorOf: (n) => window.driftPtrColor(n, a), self: window.driftSelfColor(a),
+    const look = lastGameLook = { colorOf: (n) => window.driftPtrColor(n, a), self: window.driftSelfColor(a),
       vars: { '--bjAccent': a, '--bjFelt': hslToHex(fh, fs, 0.2), '--bjFeltDeep': hslToHex(fh, fs, 0.075), '--bjHi': toHex(pc[3]), '--bjDark': toHex(pc[0]), '--bjLamp': lamp } };
-    bjT.colors(look);
-    for (const x of Object.values(GM)) x.t.colors(look);       // (Roulette's and Hold'em's tables: the same room)
-    slT.colors(look);       // (and Scene Slots)
+    if (bjOn) bjT.colors(look);
+    if (gmOn && GM[gmOn]) GM[gmOn].t.colors(look);
+    if (slOn) slT.colors(look);
   }
   addEventListener('resize', () => { if (bjPtrEls.size) drawPtrs(bjPtrBox, bjPtrEls, bjOn ? bjT.box() : null, bjPtrList); });
   // (your pointer isn't sent from this table: each player sees it turned so their own seat is in the middle, so it wouldn't
@@ -2149,11 +2511,11 @@
   function gmPtrOff() { if (gmPtrOut) { const g = gmPtrOut; gmPtrOut = false; api.cmd({ type: 'game', g, op: 'ptr', x: -1, y: -1 }); } }
   function gmSync() {
     for (const [g, x] of Object.entries(GM)) {
-      if (x.t.tokens) x.t.tokens(S.tokens || 0);       // (the crane's and Pachinko's bars show your scene tokens: yours, not the table's)
       const on = gmHere(g);
+      if (on && x.t.tokens) x.t.tokens(S.tokens || 0);       // (the crane's and Pachinko's bars show your scene tokens: yours, not the table's)
       if (on === x.on) continue;
       x.on = on; x.el.classList.toggle('on', on);
-      if (on) gmOn = g; else if (gmOn === g) gmOn = '';
+      if (on) { gmOn = g; bjColors(true); } else if (gmOn === g) gmOn = '';
       if (!on) { x.t.view(null); gmPtrList = []; drawPtrs(gmPtrBox, gmPtrEls, null, []); if (gmPtrOut === g) gmPtrOff(); }
       api.cmd({ type: 'game', g, op: 'here', on, key: me.key });
       syncMediaBack();
@@ -2188,31 +2550,51 @@
     names: SCENE_NAMES, preview: (id) => { scenePreview = id && SCENE_NAMES[id] ? id : ''; }, warm: (id) => { if (R && SCENE_NAMES[id]) R.warm(id); },
     paint: (pic, id) => !!SCENE_NAMES[id] && paintScenePic(pic, id),       // (the picker's own pictures, in the palette that's on: makeThumbs)
     go: (id) => P(S.mode === 'mix' ? { perDisplay: { [me.key]: id } } : { scene: id }) });
-  let slOn = false;
   const slHere = () => shown === 'slots' && sceneFor(S) === 'slots' && (S.mode !== 'span' || isCenter) && !webUp && !mbOn && !bcHere();
   function slSync() {
     const on = slHere();
-    if (on !== slOn) { slOn = on; slEl.classList.toggle('on', on); if (!on) slT.view(null); syncMediaBack(); }
-    if (on) makeThumbs();       // (nothing to do unless the palette changed)
-    if (on) slT.view({ tokens: S.tokens || 0, locked: (S.locked || []).filter((id) => SCENE_NAMES[id]), unlocked: S.unlocked || [], total: Object.keys(SCENE_NAMES).length, stats: S.stats || null });
+    if (on !== slOn) {
+      slOn = on; slEl.classList.toggle('on', on); slViewKey = '';
+      if (on) bjColors(true); else slT.view(null);
+      syncMediaBack();
+    }
+    if (on) {
+      makeThumbs();
+      const locked = (S.locked || []).filter((id) => SCENE_NAMES[id]);
+      const vk = `${S.tokens || 0}|${locked.length}|${(S.unlocked || []).length}|${JSON.stringify(S.stats || null)}`;
+      if (vk !== slViewKey) { slViewKey = vk; slT.view({ tokens: S.tokens || 0, locked, unlocked: S.unlocked || [], total: Object.keys(SCENE_NAMES).length, stats: S.stats || null }); }
+    }
   }
   setInterval(slSync, 250);
 
   // ---------- the browser's bar: tabs, back and forward, home and the address. It floats at the top and keeps out of the way ----------
   const surf = (what, more) => api.cmd({ type: 'surf', do: what, ...more });
-  let sbTimer = null, sbOver = false, sbKey = '';
+  let sbTimer = null, sbOver = false, sbKey = '', bmKey = '';
   function surfHideSoon(ms = 900) {
     clearTimeout(sbTimer);
-    sbTimer = setTimeout(() => { if (sbOver || window.driftMenu?.isOpen() || document.activeElement === $('#sbUrl') || !$('#sbDlPop').hidden) surfHideSoon(); else surfBar.classList.remove('show'); }, ms);
+    sbTimer = setTimeout(() => { if (sbOver || (S.surfPin && !S.windowed && !(S.web || {}).full) || window.driftMenu?.isOpen() || document.activeElement === $('#sbUrl') || !$('#sbDlPop').hidden || !$('#sbSitePop').hidden) surfHideSoon(); else surfBar.classList.remove('show'); }, ms);
   }
-  const surfPeek = () => { surfBar.classList.add('show'); surfHideSoon(3500); };       // a first look at where it is
+  const surfPeek = () => { if ((S.web || {}).full) return; surfBar.classList.add('show'); surfHideSoon(3500); };       // a first look at where it is
   surfEdge.addEventListener('mouseenter', () => { surfBar.classList.add('show'); surfHideSoon(1500); });
   surfBar.addEventListener('mouseenter', () => { sbOver = true; surfBar.classList.add('show'); });
   surfBar.addEventListener('mouseleave', () => { sbOver = false; surfHideSoon(); });
+  // Link hover preview pill (bottom-left like Chrome/Edge/Firefox; shifts to bottom-right when pointer nears it)
+  const sbStatus = $('#sbStatus');
+  function setSurfStatus(url) {
+    const u = String(url || '').trim();
+    if (!u || !document.body.classList.contains('surfing')) { sbStatus.hidden = true; sbStatus.textContent = ''; return; }
+    sbStatus.textContent = u.replace(/^https?:\/\//i, '');
+    sbStatus.hidden = false;
+  }
+  addEventListener('mousemove', (e) => {
+    if (sbStatus.hidden) return;
+    sbStatus.classList.toggle('right', e.clientX < 560 && e.clientY > innerHeight - 72);
+  }, { passive: true });
   // A tab's icon: the site's own (web.js favicon, a small PNG), Drift's globe for the start page, or else the first letter of its
   // name on a colour picked from it (the same on every PC)
   const SB_GLOBE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9s1.2-6.4 3.8-9z"/></svg>';
   const SB_AUDIO = '<svg class="sbAud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-label="Playing sound"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></svg>';
+  const SB_MUTED = '<svg class="sbAud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-label="Tab muted"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>';
   // Surf's own pages (drift://downloads…: web.js tabView's `page`), as Chrome draws its own: their page's symbol
   const SB_PAGE = {
     downloads: '<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>',
@@ -2247,8 +2629,9 @@
       el.title = ids.map((id) => ui.nameOf(w.hubId, id)).join(', ');
     }
   }
-  const tabsHtml = (w) => (w.tabs || []).map((t) => `<button class="sbTab${t.id === w.active ? ' active' : ''}" data-id="${t.id}" title="${esc(t.title)}" role="tab" aria-selected="${t.id === w.active}">`
-    + `<span class="sbFav${t.loading ? ' spin' : ''}">${sbIcon(t)}</span><span class="sbTitle">${esc(t.title)}</span>${sbHere(w, t)}${t.audible ? SB_AUDIO : ''}`
+  const tabsHtml = (w) => (w.tabs || []).map((t) => `<button class="sbTab${t.id === w.active ? ' active' : ''}${t.pinned ? ' pinned' : ''}" data-id="${t.id}" data-pin="${t.pinned ? 1 : 0}" title="${esc(t.title)}" role="tab" aria-selected="${t.id === w.active}">`
+    + `<span class="sbFav${t.loading ? ' spin' : ''}">${sbIcon(t)}</span><span class="sbTitle">${esc(t.title)}</span>${sbHere(w, t)}`
+    + `${t.audible || t.muted ? `<span class="sbAudBtn${t.muted ? ' muted' : ''}" data-mute="1" title="${t.muted ? 'Unmute tab (Ctrl+M)' : 'Mute tab (Ctrl+M)'}">${t.muted ? SB_MUTED : SB_AUDIO}</span>` : ''}`
     + `<i data-x="1" title="Close tab (Ctrl+W)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" pointer-events="none"><path d="M6 6l12 12M18 6L6 18"/></svg></i></button>`).join('');
   // the address as a browser shows it until it's clicked: no https:// or www., the site bright and the rest of it dimmed
   function sbPretty(url) {
@@ -2265,6 +2648,7 @@
     drift: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M3 14c3-4 6-4 9 0s6 4 9 0M3 9c3-4 6-4 9 0s6 4 9 0"/></svg>',
   };
   let sbChipKey = '';
+  const bmEl = $('#sbMarks'), sitePop = $('#sbSitePop');
   function syncSurfBar() {
     const w = S.web || {}, k = JSON.stringify([w.tabs, w.active, w.hubId]);
     if (k !== sbKey) { sbKey = k; $('#sbTabs').innerHTML = tabsHtml(w) + '<button class="sbAdd" data-new="1" title="New tab (Ctrl+T)" aria-label="New tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>'; sbFaces(w); }
@@ -2278,8 +2662,8 @@
     const chip = w.out ? ['ext', `In ${w.out}`, `Open in ${w.out}`] : isHome ? ['search', '', 'Search the web or type an address']
       : /^drift:/i.test(raw) ? ['drift', 'Drift', 'One of Surf\'s own pages']
       : /^https:/i.test(raw) ? ['lock', '', 'Connection is secure'] : /^http:/i.test(raw) ? ['warn', 'Not secure', 'Your connection to this site is not secure'] : ['search', '', ''];
-    const ck = chip.join('|');
-    if (ck !== sbChipKey) { sbChipKey = ck; const c = $('#sbChip'); c.className = 'sbChip' + (chip[0] === 'warn' ? ' warn' : chip[0] === 'ext' || chip[0] === 'drift' ? ' ext' : ''); c.innerHTML = SB_CHIP[chip[0]] + (chip[1] ? `<span>${esc(chip[1])}</span>` : ''); c.title = chip[2]; }
+    const ck = chip.join('|') + '|' + (w.canPage && !w.stream && !w.hub ? 1 : 0);
+    if (ck !== sbChipKey) { sbChipKey = ck; const c = $('#sbChip'); const can = !!(w.canPage && !w.stream && !w.hub); c.className = 'sbChip' + (chip[0] === 'warn' ? ' warn' : chip[0] === 'ext' || chip[0] === 'drift' ? ' ext' : '') + (can ? ' can' : '') + (!sitePop.hidden ? ' lit' : ''); c.innerHTML = SB_CHIP[chip[0]] + (chip[1] ? `<span>${esc(chip[1])}</span>` : ''); c.title = can ? `${chip[2]} · Click for site info` : chip[2]; }
     const ob = $('#sbOut');       // open the page in the PC's own browser: for the host, when there is one
     ob.hidden = !!w.stream || !w.ext;
     ob.title = w.out ? `Open in ${w.out}: close its window to come back to Surf` : `Open this page in ${w.ext || 'your browser'} (for sign-ins Surf can't do, like Google). Friends watch it but can't click in it`;
@@ -2290,12 +2674,16 @@
     mb.classList.toggle('lit', !!S.surfMirror);
     mb.title = w.gpu ? (S.surfMirror ? 'Surf is on every monitor, each on a tab of its own. Click to stop' : 'Show Surf on every monitor: they start on this tab, and each can pick its own')
       : S.surfMirror ? 'Showing this page on your other monitors too. Click to stop' : 'Show this page on your other monitors too';
+    const pb = $('#sbPin');
+    pb.hidden = !!S.windowed || !!w.stream;
+    pb.classList.toggle('lit', !!S.surfPin);
+    pb.title = S.surfPin ? 'Unpin Surf bar (auto-hide in full screen)' : 'Keep the Surf bar pinned across the top';
     const u = $('#sbUrl'), url = /^drift:\/\/home\//i.test(w.url || '') ? '' : w.url || '';       // Drift's start page: an empty box to type in
     if (document.activeElement !== u && u.value !== url) u.value = url;
     const view = $('#sbUrlView'), pretty = w.out ? '' : sbPretty(url);
     if (view.dataset.k !== pretty) { view.dataset.k = pretty; view.innerHTML = pretty; }
     $('#sbOmni').classList.toggle('pretty', !!pretty);
-    // what only this PC's own Surf has (web.js ownView): the star, the zoom, the downloads, Ctrl+F's count and the search engine
+    // what only this PC's own Surf has (web.js ownView): the star, the zoom, the downloads, bookmarks bar, Ctrl+F's count and the search engine
     const own = !w.stream && !w.hub;
     const star = $('#sbStar');
     star.hidden = !own || !w.canStar; star.classList.toggle('lit', !!w.star);
@@ -2303,9 +2691,100 @@
     const zb = $('#sbZoom'), z = +w.zoom || 100;
     zb.hidden = !own || z === 100; zb.lastElementChild.textContent = z + '%';
     u.placeholder = own && w.engine ? `Search ${w.engine} or type a web address` : 'Search or type a web address';
+    surfBar.classList.toggle('has-bm', !!(own && w.bmBar));
+    syncBmBar(own && w.bmBar ? (w.bookmarks || []) : null);
+    if (!sitePop.hidden) { if (!own || !w.canPage) closeSitePop(); else drawSitePop(); }
     syncDl(own ? w.dl : null, w);
     syncFind(own ? w.find : null);
   }
+  // ---- optional bookmarks bar beneath the toolbar (Ctrl+Shift+B) ----
+  function syncBmBar(list) {
+    if (list === null) { bmEl.hidden = true; bmKey = ''; return; }
+    bmEl.hidden = false;
+    const k = JSON.stringify(list);
+    if (k === bmKey) return;
+    bmKey = k;
+    if (!list.length) {
+      bmEl.innerHTML = '<span class="bmEmpty">Press Ctrl+D or the star in the address bar to add bookmarks here</span><button class="bmManage" data-bm-all="1">Manage bookmarks</button>';
+      return;
+    }
+    bmEl.innerHTML = list.map((b) => {
+      const name = String(b.t || b.u).trim(), host = (() => { try { return new URL(b.u).hostname.replace(/^www\./, ''); } catch { return name; } })();
+      let h = 0; for (const ch of (host || name)) h = (h * 31 + ch.codePointAt(0)) % 360;
+      const fav = b.icon && /^data:image\/png;base64,/.test(b.icon) ? `<span class="bmFav"><img src="${b.icon}" alt=""></span>` : `<span class="bmFav" style="--h:${h}">${esc(([...(host || name || '?')][0] || '?').toUpperCase())}</span>`;
+      return `<button class="bmItem" data-bmid="${b.id}" data-u="${esc(b.u)}" title="${esc(b.t ? b.t + '\n' + b.u : b.u)}">${fav}<span>${esc(name)}</span></button>`;
+    }).join('') + '<button class="bmManage" data-bm-all="1" title="Manage bookmarks (Ctrl+Shift+O)">Manage</button>';
+  }
+  bmEl.addEventListener('click', (e) => {
+    if (e.target.closest('[data-bm-all]')) { surf('bookmarks'); surfHideSoon(300); return; }
+    const b = e.target.closest('.bmItem');
+    if (!b) return;
+    const nt = e.ctrlKey || e.metaKey || e.shiftKey;
+    surf('go', { text: b.dataset.u, newTab: nt, behind: (e.ctrlKey || e.metaKey) && !e.shiftKey });
+    toPage(); surfHideSoon(300);
+  });
+  bmEl.addEventListener('auxclick', (e) => {
+    const b = e.target.closest('.bmItem');
+    if (b && e.button === 1) { e.preventDefault(); surf('go', { text: b.dataset.u, newTab: true, behind: true }); }
+  });
+  driftMenu.on('#sbMarks .bmItem', (b) => {
+    const id = +b.dataset.bmid, u = b.dataset.u;
+    return [
+      { label: 'Open', act: () => { surf('go', { text: u }); toPage(); } },
+      { label: 'Open in new tab', act: () => surf('go', { text: u, newTab: true, behind: true }) },
+      { label: 'Copy address', act: () => api.cmd({ type: 'clip', text: u }) },
+      { sep: true },
+      { label: 'Manage bookmarks', key: 'Ctrl+Shift+O', act: () => surf('bookmarks') },
+      { label: 'Delete bookmark', danger: true, act: () => surf('bm-del', { id }) },
+    ];
+  });
+  driftMenu.on('#sbMarks', () => {
+    const w = S.web || {};
+    return [
+      { label: w.star ? 'Remove bookmark' : 'Bookmark this page', key: 'Ctrl+D', off: !w.canStar, act: () => surf('bookmark') },
+      { label: 'Manage bookmarks', key: 'Ctrl+Shift+O', act: () => surf('bookmarks') },
+      { sep: true },
+      { label: 'Hide bookmarks bar', key: 'Ctrl+Shift+B', act: () => surf('bm-bar') },
+    ];
+  });
+  // ---- Site Info popover (clicking the lock / Not secure chip in the address bar) ----
+  function drawSitePop() {
+    const w = S.web || {}, u = w.url || '', sec = /^https:/i.test(u);
+    let host = u; try { host = new URL(u).hostname || u; } catch {}
+    const z = +w.zoom || 100, adOn = !!(S.share || {}).adblock;
+    sitePop.innerHTML = `<div class="spHead"><span class="spBadge${sec ? '' : ' warn'}">${sec ? SB_CHIP.lock : SB_CHIP.warn}</span>`
+      + `<div class="spTitle"><b>${esc(host)}</b><small>${sec ? 'Connection is secure (HTTPS)' : 'Connection is not secure (HTTP)'}</small></div></div>`
+      + `<div class="spRow"><span>Zoom</span><span class="spZoom"><button data-sp="z-1" title="Zoom out">−</button><span data-sp="z0" title="Reset zoom">${z}%</span><button data-sp="z1" title="Zoom in">+</button></span></div>`
+      + `<button class="spBtn" data-sp="mute">${w.muted ? SB_MUTED : SB_AUDIO}<span>${w.muted ? 'Unmute this tab' : 'Mute this tab'}</span></button>`
+      + (adOn ? `<button class="spBtn" data-sp="pick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M4 15v4a1 1 0 0 0 1 1h4"/><path d="M12.5 12.5l2.6 7.5 1.4-3.1 3.1-1.4z"/></svg><span>Block an element on this page</span></button>` : '')
+      + `<button class="spBtn danger" data-sp="clear"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5"/></svg><span>Clear cookies &amp; site data</span></button>`
+      + `<button class="spBtn" data-sp="settings">${sbPageIcon('settings')}<span>Surf settings</span></button>`;
+    const o = $('#sbOmni');
+    sitePop.style.left = Math.max(8, o.offsetLeft) + 'px';
+  }
+  function closeSitePop() { if (sitePop.hidden) return; sitePop.hidden = true; $('#sbChip').classList.remove('lit'); }
+  $('#sbChip').addEventListener('click', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const w = S.web || {};
+    if (w.stream || w.hub || !w.canPage) return;
+    if (!sitePop.hidden) { closeSitePop(); return; }
+    closeDlPop(); sugHide();
+    drawSitePop(); sitePop.hidden = false; $('#sbChip').classList.add('lit'); surfBar.classList.add('show');
+  });
+  sitePop.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-sp]');
+    if (!b) return;
+    const op = b.dataset.sp;
+    if (op === 'z-1') surf('zoom', { n: -1 });
+    else if (op === 'z0') surf('zoom', { n: 0 });
+    else if (op === 'z1') surf('zoom', { n: 1 });
+    else if (op === 'mute') surf('mute');
+    else if (op === 'pick') { closeSitePop(); surf('pick'); surfHideSoon(300); }
+    else if (op === 'clear') { closeSitePop(); surf('clear-site'); surfHideSoon(300); }
+    else if (op === 'settings') { closeSitePop(); surf('settings'); surfHideSoon(300); }
+  });
+  addEventListener('pointerdown', (e) => { if (!sitePop.hidden && !e.target.closest('#sbSitePop, #sbChip, #driftMenu, #driftMenuCover')) closeSitePop(); }, true);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sitePop.hidden) { e.stopPropagation(); closeSitePop(); } }, true);
   // ---- the downloads button: a ring round it while files are coming, a dot when one has finished and not been looked at, and
   // its list of the latest (web.js dlSummary). A download starting brings the bar down with the list open, for a few seconds. ----
   let dlPopSeen = null, dlPopTimer = null;
@@ -2342,6 +2821,7 @@
   function openDlPop(brief) {
     const d = (S.web || {}).dl;
     if (!d) return;
+    closeSitePop();
     drawDlPop(d); dlPop.hidden = false; $('#sbDl').classList.add('lit');
     surfBar.classList.add('show');
     surf('dl', { op: 'seen' });
@@ -2388,14 +2868,16 @@
   addEventListener('pointerdown', (e) => { if (!dlPop.hidden && !e.target.closest('#sbDlPop, #sbDl, #driftMenu, #driftMenuCover')) closeDlPop(); }, true);
 
   // ---- Ctrl+F: the find box (web.js find). It stays put while the bar comes and goes, until Esc or its ✕ ----
-  const findEl = $('#sbFind'), findQ = $('#sbFindQ');
-  let findT = null;
-  function openFind() {
+  const findEl = $('#sbFind'), findQ = $('#sbFindQ'), findMcBtn = $('#sbFindMc');
+  let findT = null, findMc = false;
+  const doFind = (dir) => surf('find', { text: findQ.value, dir, matchCase: findMc });
+  function openFind(dir) {
     const w = S.web || {};
     if (w.stream || w.hub) { toast('Find in page is in your own Surf, not on the hub\'s Surf stream.'); return; }
+    if (dir && !findEl.hidden && findQ.value) { doFind(dir); return; }
     if (webEl) webEl.blur();
     findEl.hidden = false; findQ.focus(); findQ.select();
-    if (findQ.value) surf('find', { text: findQ.value });
+    if (findQ.value) doFind(dir || 'next');
   }
   function closeFind(back = true) {
     if (findEl.hidden) return;
@@ -2410,39 +2892,50 @@
     n.textContent = !q ? '' : f && f.q === q ? `${f.of ? f.n : 0}/${f.of}` : '';
     findEl.classList.toggle('none', !!q && !!f && f.q === q && !f.of);
   }
-  findQ.addEventListener('input', () => { clearTimeout(findT); findT = setTimeout(() => surf('find', { text: findQ.value }), 120); });
+  findQ.addEventListener('input', () => { clearTimeout(findT); findT = setTimeout(() => doFind('next'), 120); });
   findQ.addEventListener('keydown', (e) => {
     e.stopPropagation();
     if (e.key === 'Escape') { e.preventDefault(); closeFind(); return; }
-    if (e.key === 'Enter' || e.key === 'F3') { e.preventDefault(); clearTimeout(findT); surf('find', { text: findQ.value, dir: e.shiftKey ? 'prev' : 'next' }); return; }
+    if (e.key === 'Enter' || e.key === 'F3' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g')) { e.preventDefault(); clearTimeout(findT); doFind(e.shiftKey ? 'prev' : 'next'); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); findQ.select(); }
   });
-  $('#sbFindDown').addEventListener('click', () => surf('find', { text: findQ.value, dir: 'next' }));
-  $('#sbFindUp').addEventListener('click', () => surf('find', { text: findQ.value, dir: 'prev' }));
+  findMcBtn.addEventListener('click', () => {
+    findMc = !findMc;
+    findMcBtn.classList.toggle('on', findMc);
+    findMcBtn.setAttribute('aria-pressed', String(findMc));
+    if (findQ.value) doFind('next');
+    findQ.focus();
+  });
+  $('#sbFindDown').addEventListener('click', () => doFind('next'));
+  $('#sbFindUp').addEventListener('click', () => doFind('prev'));
   $('#sbFindX').addEventListener('click', () => closeFind());
 
-  // ---- the address bar's suggestions as it's typed into: a search first, then bookmarks and pages from the history (web.js suggest) ----
+  // ---- the address bar's suggestions as it's typed into: a search first, then open tabs, Surf pages, bookmarks and history (web.js suggest) ----
   const sugEl = $('#sbSuggest');
   let sugList = [], sugAt = 0, sugT = null;
-  const SUG_ICO = { search: SB_CHIP.search, mark: sbPageIcon('bookmarks'), page: sbPageIcon('history') };
+  const SUG_ICO = { search: SB_CHIP.search, mark: sbPageIcon('bookmarks'), page: sbPageIcon('history'), tab: SB_GLOBE, drift: SB_CHIP.drift };
   function sugHide() { sugEl.hidden = true; sugList = []; sugAt = 0; }
   function sugDraw() {
     const v = $('#sbUrl').value.trim(), w = S.web || {};
     if (!v || document.activeElement !== $('#sbUrl')) { sugHide(); return; }
     const rows = [{ search: true, t: v }, ...sugList];
     sugAt = Math.min(sugAt, rows.length - 1);
-    sugEl.innerHTML = rows.map((r, i) => `<div class="sgRow${i === sugAt ? ' on' : ''}" data-i="${i}" role="option" aria-selected="${i === sugAt}"><span class="sgIco">${r.search ? SUG_ICO.search : r.mark ? SUG_ICO.mark : SUG_ICO.page}</span>`
-      + (r.search ? `<b>${esc(r.t)}</b><em>${/^[^\s/]+\.[^\s/.]{2,}(\/\S*)?$/.test(r.t) ? 'Go to this address' : `Search ${esc(w.engine || 'the web')}`}</em>`
-        : `<b>${esc(r.t || r.u)}</b><em>${esc(r.u.replace(/^https?:\/\/(www\.)?/i, ''))}</em>`) + '</div>').join('');
+    sugEl.innerHTML = rows.map((r, i) => {
+      const ico = r.search ? SUG_ICO.search : r.tab ? SUG_ICO.tab : r.page ? sbPageIcon(r.page) : r.mark ? SUG_ICO.mark : SUG_ICO.page;
+      const body = r.search ? `<b>${esc(r.t)}</b><em>${/^[^\s/]+\.[^\s/.]{2,}(\/\S*)?$/.test(r.t) ? 'Go to this address' : `Search ${esc(w.engine || 'the web')}`}</em>`
+        : `<b>${esc(r.t || r.u)}</b><em>${esc(r.u.replace(/^https?:\/\/(www\.)?/i, ''))}</em>${r.tab ? '<span class="sgTag">Switch to tab</span>' : ''}`;
+      return `<div class="sgRow${i === sugAt ? ' on' : ''}" data-i="${i}" role="option" aria-selected="${i === sugAt}"><span class="sgIco">${ico}</span>${body}</div>`;
+    }).join('');
     const o = $('#sbOmni');       // under the address box, as wide as it
     sugEl.style.left = o.offsetLeft + 'px'; sugEl.style.width = o.offsetWidth + 'px';
     sugEl.hidden = false;
     sugEl._rows = rows;
   }
-  function sugGo(i) {
+  function sugGo(i, opts = {}) {
     const r = (sugEl._rows || [])[i];
     if (!r) return false;
-    surf('go', { text: r.search ? r.t : r.u });
+    if (r.tab && !opts.newTab) surf('tab', { id: r.tab });
+    else surf('go', { text: r.search ? r.t : r.u, newTab: !!opts.newTab, behind: !!opts.behind });
     sugHide(); $('#sbUrl').blur(); toPage(); surfHideSoon();
     return true;
   }
@@ -2455,46 +2948,131 @@
   });
   $('#sbUrl').addEventListener('blur', () => setTimeout(sugHide, 150));
   sugEl.addEventListener('mousedown', (e) => e.preventDefault());       // (the address box keeps its focus)
-  sugEl.addEventListener('click', (e) => { const r = e.target.closest('[data-i]'); if (r) sugGo(+r.dataset.i); });
+  sugEl.addEventListener('click', (e) => { const r = e.target.closest('[data-i]'); if (r) sugGo(+r.dataset.i, { newTab: e.ctrlKey || e.metaKey || e.shiftKey, behind: (e.ctrlKey || e.metaKey) && !e.shiftKey }); });
+  sugEl.addEventListener('auxclick', (e) => { const r = e.target.closest('[data-i]'); if (r && e.button === 1) { e.preventDefault(); sugGo(+r.dataset.i, { newTab: true, behind: true }); } });
   sugEl.addEventListener('mousemove', (e) => { const r = e.target.closest('[data-i]'); if (r && +r.dataset.i !== sugAt) { sugAt = +r.dataset.i; for (const el of sugEl.children) el.classList.toggle('on', +el.dataset.i === sugAt); } });
 
-  // ---- the ⋮ menu: Surf's pages and tools, as a browser's has them ----
+  // ---- the ⋮ menu: Surf's pages, tools, and recently closed tabs, as a browser's has them ----
   $('#sbMenu').addEventListener('click', (e) => {
     const w = S.web || {}, own = !w.stream && !w.hub, r = e.currentTarget.getBoundingClientRect(), z = +w.zoom || 100;
+    const closed = own && Array.isArray(w.closed) ? w.closed : [];
+    const recentItems = closed.length > 1 ? closed.slice(0, 4).map((c, idx) => ({ label: `Reopen “${String(c.t || c.u).slice(0, 32)}”`, key: idx === 0 ? 'Ctrl+Shift+T' : '', act: () => surf('reopen', { index: idx }) }))
+      : [{ label: closed[0] ? `Reopen “${String(closed[0].t || closed[0].u).slice(0, 32)}”` : 'Reopen closed tab', key: 'Ctrl+Shift+T', off: own && !closed.length, act: () => surf('reopen') }];
     driftMenu.open(r.right, r.bottom + 6, [
       { label: 'New tab', key: 'Ctrl+T', act: () => { surf('new'); $('#sbUrl').value = ''; $('#sbUrl').focus(); } },
-      { label: 'Reopen closed tab', key: 'Ctrl+Shift+T', act: () => surf('reopen') },
+      { label: 'Duplicate tab', act: () => surf('dup') },
+      ...recentItems,
       { sep: true },
       { label: 'History', key: 'Ctrl+H', off: !own, act: () => surf('history') },
       { label: 'Downloads', key: 'Ctrl+J', off: !own, act: () => surf('downloads') },
       { label: 'Bookmarks', key: 'Ctrl+Shift+O', off: !own, act: () => surf('bookmarks') },
+      { label: w.bmBar ? 'Hide bookmarks bar' : 'Show bookmarks bar', key: 'Ctrl+Shift+B', off: !own, act: () => surf('bm-bar') },
       { label: w.star ? 'Remove bookmark' : 'Bookmark this page', key: 'Ctrl+D', off: !own || !w.canStar, act: () => surf('bookmark') },
       { sep: true },
       { label: 'Find in page…', key: 'Ctrl+F', off: !own, act: () => openFind() },
+      { label: w.muted ? 'Unmute tab' : 'Mute tab', key: 'Ctrl+M', act: () => surf('mute') },
       { label: 'Zoom in', key: 'Ctrl++', act: () => surf('zoom', { n: 1 }) },
       { label: 'Zoom out', key: 'Ctrl+−', act: () => surf('zoom', { n: -1 }) },
       { label: own && z !== 100 ? `Reset zoom (${z}%)` : 'Reset zoom', key: 'Ctrl+0', act: () => surf('zoom', { n: 0 }) },
       { sep: true },
+      { label: 'Print…', key: 'Ctrl+P', off: !own || !w.canPage, act: () => surf('print') },
+      { label: 'Save page as…', key: 'Ctrl+S', off: !own || !w.canPage, act: () => surf('save-page') },
+      { label: 'View page source', key: 'Ctrl+U', off: !own || !w.canPage, act: () => surf('source') },
+      { label: 'Developer tools', key: 'F12', off: !own, act: () => surf('devtools') },
+      { sep: true },
+      !S.windowed && !w.stream ? { label: S.surfPin ? 'Auto-hide Surf bar' : 'Always show Surf bar', act: () => api.patch({ surfPin: !S.surfPin }) } : null,
       { label: 'Settings', off: !own, act: () => surf('settings') },
     ]);
   });
   $('#sbStar').addEventListener('click', (e) => { e.preventDefault(); surf('bookmark'); });
   $('#sbZoom').addEventListener('click', (e) => { e.preventDefault(); surf('zoom', { n: 0 }); });
+  // ---- tab strip: click, mute icon, close, middle-click close, double-click new tab, and drag-to-reorder ----
+  let tabDrag = null, tabDragSkip = 0;
+  const clearTabDrop = () => { for (const el of $$('#sbTabs .sbTab')) el.classList.remove('dragging', 'drop-before', 'drop-after'); };
+  $('#sbTabs').addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('[data-x], [data-mute], [data-new]')) return;
+    const b = e.target.closest('.sbTab[data-id]');
+    if (!b) return;
+    tabDrag = { id: +b.dataset.id, pinned: b.dataset.pin === '1', x0: e.clientX, active: false, el: b, to: -1 };
+  });
+  addEventListener('pointermove', (e) => {
+    if (!tabDrag) return;
+    if (!tabDrag.active) {
+      if (Math.abs(e.clientX - tabDrag.x0) < 6) return;
+      tabDrag.active = true;
+      tabDrag.el.classList.add('dragging');
+    }
+    const all = [...$$('#sbTabs .sbTab')];
+    for (const el of all) el.classList.remove('drop-before', 'drop-after');
+    const peers = all.filter((el) => (el.dataset.pin === '1') === tabDrag.pinned);
+    if (peers.length < 2) return;
+    let target = peers[peers.length - 1], after = true;
+    for (const el of peers) {
+      const r = el.getBoundingClientRect();
+      if (e.clientX < r.left + r.width / 2) { target = el; after = false; break; }
+    }
+    target.classList.add(after ? 'drop-after' : 'drop-before');
+    const ti = all.indexOf(target), fi = all.indexOf(tabDrag.el);
+    let to = after ? ti + 1 : ti;
+    if (fi < to) to--;
+    tabDrag.to = to;
+  });
+  addEventListener('pointerup', () => {
+    if (!tabDrag) return;
+    const d = tabDrag; tabDrag = null;
+    clearTabDrop();
+    if (d.active) {
+      tabDragSkip = Date.now();
+      if (d.to >= 0) surf('move-tab', { id: d.id, to: d.to });
+    }
+  });
   const tabClick = (e) => {
+    if (Date.now() - tabDragSkip < 250) return;
     const b = e.target.closest('[data-id]');
     if (e.target.closest('[data-new]')) { surf('new'); $('#sbUrl').value = ''; $('#sbUrl').focus(); }
-    else if (b) surf(e.target.dataset.x ? 'close' : 'tab', { id: +b.dataset.id });
+    else if (b && e.target.closest('[data-mute]')) { e.stopPropagation(); surf('mute', { id: +b.dataset.id }); }
+    else if (b) surf(e.target.closest('[data-x]') ? 'close' : 'tab', { id: +b.dataset.id });
   };
   $('#sbTabs').addEventListener('click', tabClick);
   $('#sbTabs').addEventListener('auxclick', (e) => { const b = e.target.closest('[data-id]'); if (b && e.button === 1) surf('close', { id: +b.dataset.id }); });       // middle click closes
-  $('#sbBack').addEventListener('click', () => surf('back'));
-  $('#sbFwd').addEventListener('click', () => surf('fwd'));
+  // ---- Back / Forward: click, long-press or right-click for tab history list, middle-click to open prev/next in new tab ----
+  let navHistMode = 'menu', navHoldT = 0, navHoldSkip = 0;
+  function askNavHist(dir, el, mode) {
+    const w = S.web || {};
+    if (w.stream || w.hub || el.classList.contains('off')) return;
+    navHistMode = mode;
+    const r = el.getBoundingClientRect();
+    surf('nav-hist', { dir, x: r.left, y: r.bottom + 6 });
+  }
+  function openNavHistMenu(c) {
+    const h = c.hist || { active: -1, entries: [] }, entries = h.entries || [], active = h.active;
+    const list = c.dir === 'fwd' ? entries.filter((e) => e.index > active).slice(0, 12) : entries.filter((e) => e.index < active).reverse().slice(0, 12);
+    if (!list.length) return;
+    if (navHistMode === 'middle') { surf('nav-to', { index: list[0].index, newTab: true }); return; }
+    driftMenu.open(c.x, c.y, [
+      ...list.map((e) => ({ label: String(e.title || e.url).slice(0, 48), act: () => surf('nav-to', { index: e.index }) })),
+      { sep: true },
+      { label: 'Show full history', key: 'Ctrl+H', act: () => surf('history') },
+    ]);
+  }
+  for (const [sel, dir] of [['#sbBack', 'back'], ['#sbFwd', 'fwd']]) {
+    const el = $(sel);
+    el.addEventListener('click', () => { if (Date.now() - navHoldSkip < 300) return; surf(dir); });
+    el.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); askNavHist(dir, el, 'menu'); });
+    el.addEventListener('pointerdown', (e) => { if (e.button !== 0 || el.classList.contains('off')) return; clearTimeout(navHoldT); navHoldT = setTimeout(() => { navHoldSkip = Date.now(); askNavHist(dir, el, 'menu'); }, 380); });
+    el.addEventListener('pointerup', () => clearTimeout(navHoldT));
+    el.addEventListener('pointerleave', () => clearTimeout(navHoldT));
+    el.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); askNavHist(dir, el, 'middle'); } });
+  }
   $('#sbReload').addEventListener('click', (e) => surf(e.currentTarget.classList.contains('stop') ? 'stop' : 'reload'));
+  $('#sbReload').addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); surf('dup'); } });       // middle-click Reload duplicates tab
   $('#sbTabs').addEventListener('dblclick', (e) => { if (e.target === e.currentTarget) { surf('new'); $('#sbUrl').value = ''; $('#sbUrl').focus(); } });       // the empty strip, as in a browser: a new tab
   $('#sbHome').addEventListener('click', () => surf('home'));
+  $('#sbHome').addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); surf('new'); } });       // middle-click Home opens start page in new tab
   $('#sbOut').addEventListener('click', () => { surf('outside'); surfHideSoon(300); });
   $('#sbPick').addEventListener('click', () => { surf('pick'); surfHideSoon(300); });       // (out of the way: the picker covers the page)
   $('#sbMirror').addEventListener('click', () => api.patch({ surfMirror: !S.surfMirror }));
+  $('#sbPin').addEventListener('click', () => api.patch({ surfPin: !S.surfPin }));
   // The hub chat's quick box (chat.js) over Surf: 💬 in the chat overlay's corner (pressed again, it closes), or Enter pressed in
   // the page while nothing in it was taking typing (web.js "Enter"; main.js sends 'chat-quick'). Once the box closes, the keys
   // go back to the page.
@@ -2510,7 +3088,15 @@
   const keyMods = (e) => [e.shiftKey && 'shift', e.ctrlKey && 'control', e.altKey && 'alt', e.metaKey && 'meta'].filter(Boolean);
   const toPage = () => { if (webEl) webEl.focus(); else if (vidEl) vidEl.focus(); else if (mirEl) mirEl.focus(); else if (gpuEl) gpuEl.focus(); };       // the keys go back to the page
   // Ctrl+L, Alt+D or F6 (see surf-keys.js): the bar comes down with the address picked, to type over
-  function toBar() { if (webEl) webEl.blur(); surfBar.classList.add('show'); const u = $('#sbUrl'); u.focus(); u.select(); surfHideSoon(); }
+  function toBar() { if (webEl) webEl.blur(); closeSitePop(); surfBar.classList.add('show'); const u = $('#sbUrl'); u.focus(); u.select(); surfHideSoon(); }
+  // Paste and go in the address bar's right-click menu
+  $('#sbUrl').driftMenu = (_e, base) => {
+    const w = S.web || {};
+    if (w.stream || w.hub) return base;
+    const out = base.slice(), idx = out.findIndex((x) => x && x.label === 'Paste');
+    out.splice(idx >= 0 ? idx + 1 : out.length, 0, { label: 'Paste and go', act: () => { sugHide(); surf('paste-go'); $('#sbUrl').blur(); toPage(); surfHideSoon(); } });
+    return out;
+  };
   $('#sbUrl').addEventListener('focus', (e) => e.target.select());
   $('#sbUrl').addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !sugEl.hidden) { e.stopPropagation(); sugHide(); return; }       // Esc closes the suggestions first
@@ -2521,13 +3107,16 @@
       if (n) { sugAt = (sugAt + (e.key === 'ArrowDown' ? 1 : -1) + n) % n; sugDraw(); }
       return;
     }
-    if (e.key === 'Enter' && !sugEl.hidden && sugAt > 0 && sugGo(sugAt)) { e.preventDefault(); return; }       // a suggestion picked with the arrows
+    if (e.key === 'Enter' && !sugEl.hidden && sugAt > 0 && sugGo(sugAt, { newTab: e.altKey })) { e.preventDefault(); return; }       // a suggestion picked with the arrows
     const s = surfKey(e.key, keyMods(e));       // the browser's shortcuts work here too (Ctrl+T, Ctrl+W, Ctrl+Tab…)
-    if (s && s.do === 'find') { e.preventDefault(); openFind(); return; }
+    if (s && (s.do === 'find' || s.do === 'find-next' || s.do === 'find-prev')) { e.preventDefault(); openFind(s.do === 'find-prev' ? 'prev' : s.do === 'find-next' ? 'next' : ''); return; }
     if (s && s.do !== 'url') { e.preventDefault(); surf(s.do, { n: s.n }); return; }
     if (e.key !== 'Enter') return;
+    e.preventDefault();
     sugHide();
-    surf('go', { text: e.target.value.trim() }); e.target.blur();
+    let text = e.target.value.trim();
+    if (e.ctrlKey && text && !/[\s.:/]/.test(text)) text = `https://www.${text}.com/`;       // Ctrl+Enter: quick .com completion
+    surf('go', { text, newTab: e.altKey }); e.target.blur();
     toPage();
     surfHideSoon();
   });
@@ -2840,9 +3429,9 @@
     for (const x of list) {
       let q = bcPtrEls.get(x.id);
       if (!q) { const el = document.createElement('div'); el.className = 'ptr'; ptrShape(el); bcPtrBox.appendChild(el); bcPtrEls.set(x.id, q = { el, x: -1, y: -1, at: now }); }
-      q.el.style.setProperty('--c', ptrColor(x.name)); q.el.lastChild.textContent = x.name;
+      if (q.name !== x.name) { q.name = x.name; q.el.style.setProperty('--c', ptrColor(x.name)); q.el.lastChild.textContent = x.name; }
       if (q.x !== x.x || q.y !== x.y) { q.x = x.x; q.y = x.y; q.at = now; }
-      q.el.style.left = (box.l + x.x * box.w).toFixed(1) + 'px'; q.el.style.top = (box.t + x.y * box.h).toFixed(1) + 'px';
+      q.el.style.transform = `translate3d(${(box.l + x.x * box.w).toFixed(1)}px, ${(box.t + x.y * box.h).toFixed(1)}px, 0)`;
       q.el.classList.toggle('idle', now - q.at > 6000);
     }
   }
@@ -3017,6 +3606,7 @@
     if (here !== bcOn) {
       bcOn = here;
       document.body.classList.toggle('bc', here);
+      syncCanvas();
       if (!here) { bcPreviewOff(); for (const id of [...bcRx.keys()]) bcHang(id); for (const tl of bcTiles.values()) tl.el.remove(); bcTiles.clear(); bcList = []; bcSetFull(''); bcCertP = null; bcBarDraw(); }
     }
     if (!here) { bcSoundSync(); return; }
@@ -3187,11 +3777,11 @@
     v.addEventListener('wheel', (e) => { e.preventDefault(); const u = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1; send(e, at(e), { k: 'wheel', dx: e.deltaX * u, dy: e.deltaY * u }); }, { passive: false });
     v.addEventListener('contextmenu', (e) => e.preventDefault());
     const key = (d) => (e) => {
-      if (e.key === 'Escape') { if (d) { v.blur(); tab = 'surf'; showPanel(true); syncUI(); } e.stopPropagation(); return; }       // Esc: our controls, and the keys come back to us
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (d) { if ((S.web || {}).full) surf('unfull'); else { v.blur(); tab = 'surf'; showPanel(true); syncUI(); } } return; }       // Esc leaves the page's full screen first, then asks for Drift's controls
       e.preventDefault(); e.stopPropagation();
       const sk = surfKey(e.key, mods(e)) || {};
       if (sk.do === 'url') { if (d) toBar(); return; }       // this screen's bar (the other shortcuts are seen to where the page is: web.js)
-      if (sk.do === 'find') { if (d) openFind(); return; }       // ...and its find box
+      if (sk.do === 'find' || sk.do === 'find-next' || sk.do === 'find-prev') { if (d) openFind(sk.do === 'find-prev' ? 'prev' : sk.do === 'find-next' ? 'next' : ''); return; }       // ...and its find box
       api.cmd({ type: 'web-input', e: { k: 'key', d, key: e.key, m: mods(e) } });
     };
     v.addEventListener('keydown', key(true)); v.addEventListener('keyup', key(false));
@@ -3228,7 +3818,7 @@
     v.addEventListener('wheel', (e) => { e.preventDefault(); if (!may()) return; const u = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1; send(e, at(e), { k: 'wheel', dx: e.deltaX * u, dy: e.deltaY * u }); }, { passive: false });
     v.addEventListener('contextmenu', (e) => e.preventDefault());
     const key = (d) => (e) => {
-      if (e.key === 'Escape') { if (d) { v.blur(); tab = 'surf'; showPanel(true); syncUI(); } e.stopPropagation(); return; }       // Esc: our controls, and the keys come back to us
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (d) { if ((S.web || {}).full && may()) surf('unfull'); else { v.blur(); tab = 'surf'; showPanel(true); syncUI(); } } return; }       // Esc leaves the page's full screen first, then asks for Drift's controls
       if (!may()) return;       // Drift's own shortcuts then
       e.preventDefault(); e.stopPropagation();
       if ((surfKey(e.key, mods(e)) || {}).do === 'url') { if (d) toBar(); return; }       // our bar (the other shortcuts are seen to on their PC: web.js)
@@ -3496,6 +4086,7 @@
         const [g, tags] = await Promise.all([grab(v.url), song ? api.songTags(v.path).catch(() => null) : null]);
         t = tags ? { ...g, img: tags.art || '', title: tags.title, artist: tags.artist } : g;
         thumbs.set(v.path, t);
+        if (thumbs.size > 200) thumbs.delete(thumbs.keys().next().value);
       }
       if (job === libJob) paintThumb(sel, t);
     }
@@ -3513,7 +4104,7 @@
       P({ cycleSkip: skip.includes(id) ? skip.filter((x) => x !== id) : [...skip, id] });
       return;
     }
-    const t = e.target.closest('.tile'); if (!t) return; if (isLocked(t.dataset.id)) { lockedSay(); return; } if (t.dataset.id === 'video' && !S.video.files.length) { api.cmd({ type: 'pick-video', key: me.key }); return; } P(S.mode === 'mix' ? { perDisplay: { [me.key]: t.dataset.id } } : { scene: t.dataset.id }); });
+    const t = e.target.closest('.tile'); if (!t) return; if (isLocked(t.dataset.id)) { lockedSay(); return; } if (t.dataset.id === 'video' && !S.video.files.length) { api.cmd({ type: 'pick-video', key: me.key }); return; } if (t.dataset.id === 'wallpaper' && sceneFor(S) === 'wallpaper') { panel.classList.remove('open'); window.WallpaperStudio?.open(); return; } P(S.mode === 'mix' ? { perDisplay: { [me.key]: t.dataset.id } } : { scene: t.dataset.id }); });
   $('#palettes').addEventListener('click', (e) => {
     const t = e.target.closest('.sw'); if (!t) return;
     // the first time, Custom starts from the colours on screen right now
@@ -3559,6 +4150,7 @@
     P({ music: { nature: { [k]: v > 0 ? 0 : natLast[k] || 0.5 } } });
   }));
   for (const k of ['autoCycle', 'quality', 'fps']) $('#' + k).addEventListener('change', (e) => P({ [k]: +e.target.value }));
+  $('#surfTheme').addEventListener('change', (e) => P({ surfTheme: e.target.value }));
   for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'autoUpdate', 'ambientYields']) $('#' + k).addEventListener('change', (e) => P({ [k]: e.target.checked }));
   $('#shuffle').addEventListener('change', (e) => P({ music: { shuffle: e.target.checked } }));
   // Settings → Updates: what the updater is doing, and the one button that does the next thing
@@ -3629,13 +4221,21 @@
   ]);
   // ...and a tab in the Surf bar
   driftMenu.on('#sbTabs .sbTab', (b) => {
-    const id = +b.dataset.id, w = S.web || {};
+    const id = +b.dataset.id, w = S.web || {}, tabs = w.tabs || [], idx = tabs.findIndex((x) => x.id === id), t = tabs[idx] || {};
+    const own = !w.stream && !w.hub, closed = own && Array.isArray(w.closed) ? w.closed : [];
+    const others = tabs.some((x) => x.id !== id && !x.pinned), toRight = idx >= 0 && tabs.slice(idx + 1).some((x) => !x.pinned);
     return [
-      { label: 'New tab', key: 'Ctrl+T', act: () => surf('new') },
-      { label: 'Reload', key: 'Ctrl+R', act: () => { if (id !== w.active) surf('tab', { id }); surf('reload'); } },
+      { label: 'New tab', key: 'Ctrl+T', act: () => { surf('new'); $('#sbUrl').value = ''; $('#sbUrl').focus(); } },
+      { label: 'Reload', key: 'Ctrl+R', act: () => surf('reload', { id }) },
+      { label: 'Duplicate', act: () => surf('dup', { id }) },
+      { label: t.pinned ? 'Unpin tab' : 'Pin tab', act: () => surf('pin', { id }) },
+      { label: t.muted ? 'Unmute tab' : 'Mute tab', key: 'Ctrl+M', act: () => surf('mute', { id }) },
       { sep: true },
       { label: 'Close tab', key: 'Ctrl+W', act: () => surf('close', { id }) },
-      { label: 'Reopen closed tab', key: 'Ctrl+Shift+T', act: () => surf('reopen') },
+      { label: 'Close other tabs', off: !others, act: () => surf('close-others', { id }) },
+      { label: 'Close tabs to the right', off: !toRight, act: () => surf('close-right', { id }) },
+      { sep: true },
+      { label: 'Reopen closed tab', key: 'Ctrl+Shift+T', off: own && !closed.length, act: () => surf('reopen') },
     ];
   });
   // (a game's: turning it up also turns its sounds back on, Scenes → Sound → Game sounds, as the mixer's rows unmute)
@@ -3682,10 +4282,12 @@
     const v = mixMaster(), ico = speaker(v);
     if (mixBtn.dataset.ico !== ico) { mixBtn.dataset.ico = ico; mixBtn.innerHTML = ico; }       // (on every state: only built again when it looks different)
     mixBtn.title = S.mixer.mute ? 'Volume mixer (Drift is muted)' : `Volume mixer (Drift ${Math.round(v * 100)}%)`;
+    if (!mixEl.classList.contains('open')) return;
     for (const r of MIX) {
       r.row.style.display = !r.show || r.show() ? '' : 'none';
-      const off = r.muted();
-      r.ico.innerHTML = r.icon(); r.ico.classList.toggle('muted', off);
+      const off = r.muted(), ri = r.icon();
+      if (r.ico.dataset.ico !== ri) { r.ico.dataset.ico = ri; r.ico.innerHTML = ri; }
+      r.ico.classList.toggle('muted', off);
       r.ico.title = r.nomute ? `${r.name} (its own volume)` : `${off ? 'Unmute' : 'Mute'} ${r.name}`;
       r.row.classList.toggle('off', off);
       setVal(r.sl, r.get()); if (document.activeElement !== r.sl) r.out.textContent = Math.round(r.get() * 100) + '%';
@@ -3823,6 +4425,11 @@
           m.classList.toggle('findOpen', hit);
           if (hit && m.previousElementSibling) m.previousElementSibling.classList.remove('findOut');
         }
+        for (const b of card.querySelectorAll('.infoBox')) {       // an open info box follows its setting row in or out of search results
+          const owner = card.querySelector(`.infoBtn[aria-controls="${b.id}"]`);
+          const hide = owner ? !!owner.closest('.optRow')?.classList.contains('findOut') : !whole;
+          b.classList.toggle('findOut', hide);
+        }
         const shown = whole || n > 0;
         card.classList.toggle('findOut', !shown);
         if (shown && !card.hidden) any = true;
@@ -3846,6 +4453,17 @@
     e.preventDefault();
     const m = $('#' + b.dataset.more); m.hidden = !m.hidden;
     b.setAttribute('aria-expanded', String(!m.hidden)); b.classList.toggle('on', !m.hidden);
+  });
+  // Information boxes: clicking an (i) button opens or closes its explanation box right beneath the setting.
+  for (const b of $$('.infoBtn')) b.addEventListener('click', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const box = $('#' + b.dataset.info);
+    if (!box) return;
+    const open = box.hidden;
+    box.hidden = !open;
+    b.setAttribute('aria-expanded', String(open));
+    b.classList.toggle('on', open);
+    b.title = open ? 'Hide info' : 'More info';
   });
   // the clock's options and the breathing guide's (main.js clockOpts, breathOpts: it checks each)
   for (const [id, k] of [['#ckHours', 'hours'], ['#ckPlace', 'place'], ['#ckSize', 'size']]) $(id).addEventListener('change', (e) => P({ clockOpts: { [k]: e.target.value } }));
@@ -3994,7 +4612,7 @@
     }
     if (e.target.type === 'search' || e.target.tagName === 'TEXTAREA') { if (e.key === 'Escape' && !e.defaultPrevented) e.target.blur(); return; }   // typing in a search box or a message
     const k = e.key;
-    if (k === 'Escape') { if (panel.classList.contains('show') && panel.classList.contains('open')) { panel.classList.remove('open'); syncUI(); } else askQuit(); }
+    if (k === 'Escape') { if (window.WallpaperStudio?.isOpen()) { window.WallpaperStudio.close(); } else if (panel.classList.contains('show') && panel.classList.contains('open')) { panel.classList.remove('open'); syncUI(); } else if (document.body.classList.contains('surf-full') && (!(S.web || {}).stream || (S.share || {}).cursor !== false)) { surf('unfull'); } else askQuit(); }
     else if (k === 'F11' && S.windowed) { e.preventDefault(); api.cmd({ type: 'win', op: 'full' }); }       // the window fills its own monitor, and back
     else if (k === 'Tab') keyDo('panel', e);
     else if (/^[1-9]$/.test(k) && SCENES[+k - 1] && (ctx() === 'scene' || tab === 'scenes') && isLocked(SCENES[+k - 1].id)) lockedSay();
@@ -4046,7 +4664,7 @@
   api.on('now', (n) => { S.nowPlaying = n; syncUI(); });
   api.on('cmd', (c) => {
     if (c.type === 'win-state') { winState(c); return; }
-    if (c.type === 'covered') { covered = !!c.on; return; }       // (main.js coverWatch: drawn again from the next frame on)
+    if (c.type === 'covered') { setCovered(c.on); return; }       // (main.js coverWatch: stops rAF + CSS animations while covered)
     if (c.type === 'show-panel') { tab = c.tab === 'video' || c.tab === 'music' ? 'media' : c.tab; tellTab(); showPanel(true); clearTimeout(hideTimer); syncUI(); }
     else if (c.type === 'toast') { if (isCenter || panel.classList.contains('show')) toast(c.text, Math.max(3200, Math.min(9000, c.text.length * 70))); }     // one screen is enough
     else if (c.type === 'media-ask') askMedia(c);
@@ -4072,7 +4690,8 @@
     else if (c.type === 'web-cursor' && /^[a-z-]{1,24}$/.test(c.c)) {       // the pointer the page wants, while its hover is ours (web.js takeHover)
       const el = gpuEl || vidEl; if (el) el.style.cursor = c.c;       // (the real one, where ours isn't drawn)
       surfCur = c.c;
-      if (selfCtx === 'surf') { showSelf('surf', parseFloat(selfPtr.style.left) || 0, parseFloat(selfPtr.style.top) || 0, surfCur); selfClaimed = false; }       // (a new shape, not a mouse move)
+      if (selfCtx === 'surf') { showSelf('surf', selfX, selfY, surfCur); selfClaimed = false; }       // (a new shape, not a mouse move)
+      else if (selfCtx === 'ui' && (mouse.t === gpuEl || mouse.t === vidEl)) showSelf('ui', selfX, selfY, surfCur);
     }
     else if (c.type === 'cats') catAt = Array.isArray(c.at) ? c.at : [];
     else if (c.type === 'music-pos') musicPos = { t: +c.t || 0, d: +c.d || 0, at: performance.now() };
@@ -4082,8 +4701,10 @@
     else if (c.type === 'game') gmCmd(c);
     else if (c.type === 'slots') slT.result(c);       // (Scene Slots: the scene won, or why not)
     else if (c.type === 'web-url') toBar();       // Ctrl+L in the web page
-    else if (c.type === 'web-find') openFind();       // Ctrl+F in the web page (web.js)
-    else if (c.type === 'web-suggest') { if (Array.isArray(c.list) && c.q === $('#sbUrl').value.trim()) { sugList = c.list.slice(0, 6).filter((r) => r && /^https?:/i.test(r.u)); sugDraw(); } }       // the address bar's suggestions (web.js suggest)
+    else if (c.type === 'web-find') openFind(c.dir || '');       // Ctrl+F / Ctrl+G in the web page (web.js)
+    else if (c.type === 'web-target') setSurfStatus(c.url);       // link hover preview pill (web.js update-target-url)
+    else if (c.type === 'web-nav-hist') openNavHistMenu(c);       // Back / Forward right-click or long-press history dropdown
+    else if (c.type === 'web-suggest') { if (Array.isArray(c.list) && c.q === $('#sbUrl').value.trim()) { sugList = c.list.slice(0, 7).filter((r) => r && (/^(?:https?|drift):/i.test(r.u) || r.tab)); sugDraw(); } }       // the address bar's suggestions (web.js suggest)
     else if (c.type === 'chat-quick') { if (webEl) webEl.blur(); quickOverSurf(); }       // Enter in a Surf page that wasn't for the page (web.js "Enter")
     else if (c.type === 'web-esc') { if (webEl) webEl.blur(); window.focus(); tab = 'surf'; showPanel(true); syncUI(); }       // Esc in the web page: our controls, and the keys come back to us
     else if (c.type === 'share-code') { $('#chCode').value = c.code; $('#chCode').focus(); }
@@ -4091,7 +4712,35 @@
   hdrQuery.addEventListener('change', () => { tellHdr(); syncUI(); });
   tellHdr();
 
-  resize(); syncWeb(); syncBcView(); syncUI(); syncSubs(); tellTab(); requestAnimationFrame(frame);
+  if (window.WallpaperStudio) {
+    window.WallpaperStudio.init($('#wpStudio'), {
+      api,
+      patch: P,
+      toast,
+      onExport: exportWallpaperPng,
+      onPreviewLayers: (localLayers, committed) => {
+        if (committed) {
+          wpLiveLayers = null;
+          if (localLayers) {
+            S.wallpaper = { ...(S.wallpaper || {}), layers: localLayers };
+            wpLayersHash = '';
+            composeWallpaper(localLayers);
+          }
+          return;
+        }
+        wpLiveLayers = localLayers || null;
+        if (localLayers) composeWallpaper(localLayers);
+        else { wpLayersHash = ''; composeWallpaper(); }
+      },
+      onOpenChange: (isOpen) => {
+        api.cmd({ type: 'wp-editing', key: me.key, on: !!isOpen });
+        if (isOpen) { document.body.classList.remove('idle'); panel.classList.remove('open'); }
+        else armHide();
+      },
+    });
+  }
+
+  resize(); syncWeb(); syncBcView(); syncUI(); syncSubs(); tellTab(); rafId = requestAnimationFrame(frame);
   if (init.reopen && tab !== 'surf') { showPanel(true); syncUI(); }       // the window in use when the monitors changed: its panel is back where it was
   if (!R) toast('Your graphics driver has WebGL disabled — visuals cannot start.', 10000);
   else if (isCenter && !init.testMode) { toast('Move the mouse for controls  ·  Esc to exit', 5000); }

@@ -31,15 +31,23 @@
       if (l === 'h' && !shift) return { do: 'history' };
       if (l === 'j' && !shift) return { do: 'downloads' };
       if (l === 'o' && shift) return { do: 'bookmarks' };
+      if (l === 'b' && shift) return { do: 'bm-bar' };
       if (l === 'd' && !shift) return { do: 'bookmark' };
       if (l === 'f' && !shift) return { do: 'find' };
+      if (l === 'g') return { do: shift ? 'find-prev' : 'find-next' };
+      if (l === 'm' && !shift) return { do: 'mute' };
+      if (l === 'p' && !shift) return { do: 'print' };
+      if (l === 's' && !shift) return { do: 'save-page' };
+      if (l === 'u' && !shift) return { do: 'source' };
+      if (l === 'i' && shift) return { do: 'devtools' };
       if (l === 'Delete' && shift) return { do: 'settings' };
       return null;
     }
     if (!ctrl && !alt) {
       if (l === 'F5') return { do: shift ? 'hard' : 'reload' };
       if (l === 'F6') return { do: 'url' };
-      if (l === 'F3') return { do: 'find' };
+      if (l === 'F3') return { do: shift ? 'find-prev' : 'find' };
+      if (l === 'F12' && !shift) return { do: 'devtools' };
     }
     return null;
   }

@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; media-src 'self' file: http://127.0.0.1:*; img-src 'self' data: https://*.giphy.com; style-src 'self' 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; media-src 'self' file: http://127.0.0.1:*; img-src 'self' data: blob: https://*.giphy.com; style-src 'self' 'unsafe-inline'">
 <title>Drift</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="whatsnew.css">
@@ -11,9 +11,11 @@
 <link rel="stylesheet" href="stacker.css">
 <link rel="stylesheet" href="derby.css">
 <link rel="stylesheet" href="pusher.css">
+<link rel="stylesheet" href="wallpaper.css">
 </head>
 <body>
 <div id="stage"><canvas id="c"></canvas><canvas id="vbg"></canvas><video id="v" playsinline muted></video></div>
+<div id="wpStudio"></div>
 <div id="bjTable"></div><div id="bjPtrs"></div><div id="rlTable"></div><div id="pkTable"></div><div id="skTable"></div><div id="paTable"></div><div id="crTable"></div><div id="cpTable"></div><div id="stTable"></div><div id="scTable"></div><div id="dyTable"></div><div id="mnTable"></div><div id="slTable"></div><div id="gmPtrs"></div>
 <div id="mediaBack"><div class="mbBackArt" aria-hidden="true"></div><div class="mbOrb a" aria-hidden="true"></div><div class="mbOrb b" aria-hidden="true"></div><div class="mbFlash" aria-hidden="true"></div>
   <div class="mbBars" aria-hidden="true"></div>
@@ -70,7 +72,7 @@
     <button class="sbBtn" id="sbReload" title="Reload (Ctrl+R)" aria-label="Reload"><svg class="sbReloadIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg><svg class="sbStopIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button>
     <button class="sbBtn" id="sbHome" title="Start page" aria-label="Start page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/></svg></button>
     <label class="sbOmni" id="sbOmni">
-      <span class="sbChip" id="sbChip"></span>
+      <button class="sbChip" id="sbChip" type="button"></button>
       <span class="sbField"><input type="search" id="sbUrl" placeholder="Search or type a web address" spellcheck="false" autocomplete="off" aria-label="Address and search bar"><span class="sbUrlView" id="sbUrlView" aria-hidden="true"></span></span>
       <button class="sbIn sbZoom" id="sbZoom" title="Zoom: click to reset (Ctrl+0)" aria-label="Reset zoom" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.4-4.4M8.5 11h5M11 8.5v5"/></svg><span></span></button>
       <button class="sbIn" id="sbStar" title="Bookmark this page (Ctrl+D)" aria-label="Bookmark this page" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg></button>
@@ -79,23 +81,28 @@
       <button class="sbBtn" id="sbPick" title="Block something on this page: click it to hide it on this site from now on" aria-label="Block an element"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M4 15v4a1 1 0 0 0 1 1h4"/><path d="M12.5 12.5l2.6 7.5 1.4-3.1 3.1-1.4z"/></svg></button>
       <button class="sbBtn" id="sbOut" title="Open in your browser" aria-label="Open in your browser"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
       <button class="sbBtn" id="sbMirror" title="Show this page on your other monitors too" aria-label="Show on other monitors"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="9" height="7" rx="1.2"/><rect x="12.5" y="5" width="9" height="7" rx="1.2"/><path d="M7 12v3M17 12v3M4.5 17.5h5M14.5 17.5h5"/></svg></button>
+      <button class="sbBtn" id="sbPin" title="Keep the Surf bar pinned across the top" aria-label="Pin Surf bar" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.4 3.3l6.3 6.3-2.4.6-3.4 3.4-.5 4.5-2 2-5.1-5.1-5 5M7.3 15.1l-3.9-3.9 2-2 4.5-.5 3.4-3.4z"/></svg></button>
       <button class="sbBtn sbDl" id="sbDl" title="Downloads" aria-label="Downloads" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v9.5M8 10.5l4 4 4-4M6.5 18.5h11"/></svg><svg class="sbRing" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="16"/><circle class="v" cx="18" cy="18" r="16" pathLength="100"/></svg><i class="sbDot"></i></button>
     </span>
     <button class="sbBtn" id="sbMenu" title="Surf menu" aria-label="Surf menu" aria-haspopup="menu"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5.5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="18.5" r="1.7"/></svg></button>
     <i class="sbProg" aria-hidden="true"></i>
   </div>
+  <div class="sbMarks" id="sbMarks" role="toolbar" aria-label="Bookmarks" hidden></div>
   <div class="sbSuggest" id="sbSuggest" role="listbox" hidden></div>
+  <div class="sbSitePop" id="sbSitePop" role="dialog" aria-label="Site information" hidden></div>
   <div class="sbDlPop" id="sbDlPop" role="dialog" aria-label="Recent downloads" hidden></div>
 </div>
 <!-- Ctrl+F: find in the page in front (web.js find). It stays while the Surf bar comes and goes. -->
 <div id="sbFind" role="search" hidden>
   <input id="sbFindQ" type="text" placeholder="Find in page" spellcheck="false" autocomplete="off" aria-label="Find in page">
   <span id="sbFindN"></span>
+  <button id="sbFindMc" class="sbFindMc" title="Match case" aria-label="Match case" aria-pressed="false">Aa</button>
   <i></i>
   <button id="sbFindUp" title="Previous (Shift+Enter)" aria-label="Previous match"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg></button>
   <button id="sbFindDown" title="Next (Enter)" aria-label="Next match"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
   <button id="sbFindX" title="Close (Esc)" aria-label="Close find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
 </div>
+<div id="sbStatus" aria-live="off" hidden></div>
 <div id="toast"></div>
 <!-- Windowed (Settings → Show Drift → In a window): Drift's own title bar, over the top of the scene. It comes with the panel when the mouse moves and goes with it (app.js syncWinBar) -->
 <div id="winBar" aria-label="Drift window">
@@ -218,7 +225,11 @@
             <h3>Look and motion</h3>
             <div class="optRow slideRow"><div class="optText"><b>Speed<output id="o-speed"></output></b></div><input type="range" id="speed" min="0.1" max="3" step="0.05" aria-label="Speed"></div>
             <div class="optRow slideRow"><div class="optText"><b>Brightness<output id="o-brightness"></output></b></div><input type="range" id="brightness" min="0.2" max="1.4" step="0.02" aria-label="Brightness"></div>
-            <div class="optRow slideRow"><div class="optText"><b>React to sound<output id="o-reactivity"></output></b><em>How much the scene moves with the music.</em></div><input type="range" id="reactivity" min="0" max="1" step="0.01" aria-label="React to sound"></div>
+            <div class="optRow slideRow"><div class="optText"><span class="optTitle"><b>React to sound<output id="o-reactivity"></output></b><button class="infoBtn" type="button" data-info="info-react" aria-expanded="false" aria-controls="info-react" aria-label="More info about React to sound" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>How much the scene moves with the music.</em></div><input type="range" id="reactivity" min="0" max="1" step="0.01" aria-label="React to sound"></div>
+            <div class="infoBox" id="info-react" role="region" aria-label="React to sound details" hidden>
+              <p>Controls how strongly scenes pulse and shift with the beat. Drag to <b>Off</b> for calm, steady motion.</p>
+              <p>Listens directly to Drift's ambient music and Media songs, and automatically follows your PC's audio whenever Spotify, a video with sound, or an audible Surf tab is playing.</p>
+            </div>
             <div class="optRow"><div class="optText"><b>Visualizer overlay</b></div><select id="overlay" aria-label="Visualizer overlay"><option value="none">None</option><option value="bars">Spectrum bars</option><option value="wave">Waveform</option><option value="halo">Halo</option></select></div>
           </div>
         </div>
@@ -231,7 +242,14 @@
           <div id="presets" role="radiogroup" aria-label="Ambient music"></div>
           <div class="sndFoot">
             <div class="sndVol"><span class="sndVolIcon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" stroke="none"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6"/><path d="M18.3 6.6a7.6 7.6 0 0 1 0 10.8"/></svg></span><b>Volume</b><input type="range" id="volume" min="0" max="1" step="0.01" aria-label="Ambient volume" title="The ambient music and the nature sounds together"><output id="o-volume"></output></div>
-            <label class="chk" title="While a video or a page in Surf plays sound. Off: the ambient music carries on underneath."><input type="checkbox" id="ambientYields"><i></i>Pause for other media</label>
+            <span class="sndOpt"><label class="chk" title="While a video or a page in Surf plays sound. Off: the ambient music carries on underneath."><input type="checkbox" id="ambientYields"><i></i>Pause for other media</label><button class="infoBtn" type="button" data-info="info-ambyield" aria-expanded="false" aria-controls="info-ambyield" aria-label="More info about Pause for other media" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span>
+          </div>
+          <div class="infoBox" id="info-ambyield" role="region" aria-label="Pause for other media details" hidden>
+            <ul>
+              <li><b>On</b> — Automatically pauses Drift's generated ambient music while a video or a Surf tab plays sound, and brings it back when they stop.</li>
+              <li><b>Off</b> — Ambient music keeps playing underneath videos and web pages.</li>
+            </ul>
+            <p>Nature sounds (rain, waves, wind, fireplace) aren't paused either way.</p>
           </div>
         </div>
         <div class="sndCols">
@@ -270,13 +288,21 @@
             <label class="chk optRow"><span class="optText"><b>Autoplay</b><em>Play the next video in the folder when one ends.</em></span><input type="checkbox" id="videoAuto"><i></i></label>
             <label class="chk optRow"><span class="optText"><b>Shuffle music</b></span><input type="checkbox" id="shuffle"><i></i></label>
             <div class="optRow fitRow">
-              <div class="optText"><b>Video size</b></div>
+              <div class="optText"><span class="optTitle"><b>Video size</b><button class="infoBtn" type="button" data-info="info-vfit" aria-expanded="false" aria-controls="info-vfit" aria-label="More info about Video size" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span></div>
               <select id="videoFit" aria-label="Video size" title="How the video is sized inside the screen">
                 <option value="auto">Auto</option>
                 <option value="contain">Fit, no cropping</option>
                 <option value="cover">Fill, crop edges</option>
                 <option value="fill">Stretch</option>
               </select>
+            </div>
+            <div class="infoBox" id="info-vfit" role="region" aria-label="Video size details" hidden>
+              <ul>
+                <li><b>Auto</b> — Fills the screen when the video's shape nearly matches your monitor, and shows the whole picture (with a soft blurred backdrop) when it doesn't, such as vertical phone videos.</li>
+                <li><b>Fit, no cropping</b> — Always shows the entire picture with nothing cut off.</li>
+                <li><b>Fill, crop edges</b> — Zooms to cover the whole screen, cropping the top/bottom or sides if needed.</li>
+                <li><b>Stretch</b> — Pulls the video to every edge without keeping its original proportions.</li>
+              </ul>
             </div>
           </div>
         </aside>
@@ -396,12 +422,21 @@
           <div class="optCard">
             <h3>Chat over the video</h3>
             <div class="optRow">
-              <div class="optText"><b>Show while watching</b><em>Over a video together, the hub's Surf stream, a broadcast, and what you broadcast (games too). Press Enter anywhere in Drift to write without opening this tab (over Surf, use the chat button in the bottom-left corner). Someone you hear in the call, with a working mic, counts as heard.</em></div>
+              <div class="optText"><span class="optTitle"><b>Show while watching</b><button class="infoBtn" type="button" data-info="info-shoverlay" aria-expanded="false" aria-controls="info-shoverlay" aria-label="More info about Show while watching" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Which chat messages pop up over videos, Surf, and broadcasts.</em></div>
               <select id="shOverlay" aria-label="Chat over the video">
                 <option value="all">Every message</option>
                 <option value="unheard">From people you can't hear</option>
                 <option value="off">None, only in this tab</option>
               </select>
+            </div>
+            <div class="infoBox" id="info-shoverlay" role="region" aria-label="Show while watching details" hidden>
+              <p>Shows incoming hub messages over videos together, the hub's Surf stream, broadcasts, and games you broadcast.</p>
+              <ul>
+                <li><b>Every message</b> — Shows all hub chat over the screen.</li>
+                <li><b>From people you can't hear</b> — Only shows messages from friends who aren't in the voice call with a working mic.</li>
+                <li><b>None, only in this tab</b> — Keeps chat inside the Hub tab.</li>
+              </ul>
+              <p>Press <kbd>Enter</kbd> anywhere in Drift to reply without opening the Hub tab (over Surf, use the chat button in the bottom-left corner).</p>
             </div>
           </div>
           <div class="optCard">
@@ -428,12 +463,19 @@
               <select id="vcOut" aria-label="Speakers for voice"></select>
             </div>
             <div class="optRow">
-              <div class="optText"><b>Noise suppression</b><em>Strong takes out keyboards, fans, traffic and other background noise. It runs on your PC and adds about 10 ms of delay. Standard only takes out steady hum.</em></div>
+              <div class="optText"><span class="optTitle"><b>Noise suppression</b><button class="infoBtn" type="button" data-info="info-vcns" aria-expanded="false" aria-controls="info-vcns" aria-label="More info about Noise suppression" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Filters background noise from your microphone before sending.</em></div>
               <select id="vcNs" aria-label="Noise suppression">
                 <option value="strong">Strong</option>
                 <option value="standard">Standard</option>
                 <option value="off">Off</option>
               </select>
+            </div>
+            <div class="infoBox" id="info-vcns" role="region" aria-label="Noise suppression details" hidden>
+              <ul>
+                <li><b>Strong</b> — Runs locally on your PC to remove keyboards, fans, traffic, and background chatter. Adds about 10 ms of delay.</li>
+                <li><b>Standard</b> — Lighter filter that only takes out steady hum, with no extra delay.</li>
+                <li><b>Off</b> — Sends raw microphone audio untouched. Best if you're playing music or an instrument into your mic.</li>
+              </ul>
             </div>
             <div class="optRow">
               <div class="optText"><b>Test your microphone</b><em id="vcTestNote">See what the others would hear. Nothing is sent.</em></div>
@@ -443,7 +485,14 @@
               </div>
             </div>
             <label class="chk optRow"><span class="optText"><b>Keep my microphone on between sessions</b><em>Off: your microphone is closed every time Drift starts, until you press Talk.</em></span><input type="checkbox" id="vcKeep"><i></i></label>
-            <label class="chk optRow"><span class="optText"><b>Connect directly</b><em>Lower delay, but others in the voice room can see your IP address. Off: voice goes through the hub's PC so nobody learns anyone's address.</em></span><input type="checkbox" id="vcDirect"><i></i></label>
+            <label class="chk optRow" for="vcDirect"><span class="optText"><span class="optTitle"><b>Connect directly</b><button class="infoBtn" type="button" data-info="info-vcdirect" aria-expanded="false" aria-controls="info-vcdirect" aria-label="More info about Connect directly" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Peer-to-peer voice for lower delay, instead of routing through the hub.</em></span><input type="checkbox" id="vcDirect"><i></i></label>
+            <div class="infoBox" id="info-vcdirect" role="region" aria-label="Connect directly details" hidden>
+              <ul>
+                <li><b>Off (default, private)</b> — Voice passes through the hub host's PC so other guests never learn your IP address. Audio is still end-to-end encrypted, so the host can't hear it.</li>
+                <li><b>On (direct)</b> — Connects straight between your PC and each friend for the lowest delay, especially if the hub host is far away — but others in the voice room can see your IP address.</li>
+              </ul>
+              <p>Applies the next time you enter a voice room.</p>
+            </div>
             <label class="chk optRow"><span class="optText"><b>Push to talk</b><em>After you press Talk, your mic only sends while you hold a key.</em></span><input type="checkbox" id="vcPtt"><i></i></label>
             <div class="optRow">
               <div class="optText"><b>Key to hold</b></div>
@@ -464,15 +513,26 @@
             <h3>Sharing</h3>
             <label class="chk optRow"><span class="optText"><b>Friends can control playback</b><em>Play, pause and skip what you put on the media stream.</em></span><input type="checkbox" id="shControl"><i></i></label>
             <label class="chk optRow"><span class="optText"><b>Wait for everyone</b><em>Pause for everyone while someone is loading.</em></span><input type="checkbox" id="shWait"><i></i></label>
-            <label class="chk optRow"><span class="optText"><b>Allow joining from outside my network</b><em>Asks your router to open a port while you share or host a hub, and closes it after.</em></span><input type="checkbox" id="shInternet"><i></i></label>
+            <label class="chk optRow" for="shInternet"><span class="optText"><span class="optTitle"><b>Allow joining from outside my network</b><button class="infoBtn" type="button" data-info="info-shinternet" aria-expanded="false" aria-controls="info-shinternet" aria-label="More info about Allow joining from outside my network" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Asks your router to open a temporary port so friends can join over the internet.</em></span><input type="checkbox" id="shInternet"><i></i></label>
+            <div class="infoBox" id="info-shinternet" role="region" aria-label="Allow joining from outside my network details" hidden>
+              <p>Friends on your own Wi-Fi can always join. Turn this on to let friends elsewhere connect over the internet.</p>
+              <p>While you host or share, Drift asks your router (via UPnP) to open its ports, and closes them automatically when you stop. Only someone with your invite or share code can connect. If your router has UPnP switched off, open <b>? Help</b> in the Hub sidebar for manual port-forwarding steps.</p>
+            </div>
             <div class="optRow">
-              <div class="optText"><b>Picture sent between PCs</b><em>Lower it if the video keeps stopping to load. Applies to videos you share and join. <span id="shQNote"></span></em></div>
+              <div class="optText"><span class="optTitle"><b>Picture sent between PCs</b><button class="infoBtn" type="button" data-info="info-shquality" aria-expanded="false" aria-controls="info-shquality" aria-label="More info about Picture sent between PCs" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Max video quality streamed during Watch Together. <span id="shQNote"></span></em></div>
               <select id="shQuality" aria-label="Picture sent between PCs">
                 <option value="original">Original (fast connection)</option>
                 <option value="1080">1080p · about 6 Mbit/s</option>
                 <option value="720">720p · about 3 Mbit/s</option>
                 <option value="480">480p · about 1.2 Mbit/s</option>
               </select>
+            </div>
+            <div class="infoBox" id="info-shquality" role="region" aria-label="Picture sent between PCs details" hidden>
+              <p>Applies to videos you share and join with friends; watching videos alone is unaffected.</p>
+              <ul>
+                <li><b>Original</b> — Sends the file untouched for full quality and no conversion load, but needs a fast connection (especially for 4K files).</li>
+                <li><b>1080p / 720p / 480p</b> — Converts the stream to a lower bitrate on the fly if playback keeps pausing to load.</li>
+              </ul>
             </div>
             <p class="note optFoot">Subtitles, sound conversion and HDR conversion all work for friends too, and each person picks their own subtitles.</p>
           </div>
@@ -624,7 +684,14 @@
         <p class="note setNone" id="setNone" hidden>No setting matches that. Scenes, Media and Hub keep their own settings in their tabs, and Surf's are in Surf's ⋮ menu.</p>
         <div class="setPane" data-cat="display">
           <header class="setHead"><h2>Display</h2><p>Where Drift shows up, and how sharp and smooth it draws.</p></header>
-          <div class="optCard solo" data-k="display screen window fullscreen performance fps resolution">
+          <div class="optCard" data-k="theme style appearance look ui surf bar glass tinted graphite daylight aurora minimal">
+            <h3>Appearance</h3>
+            <div class="optRow" data-k="surf bar style theme glass tint graphite daylight aurora minimal ui look">
+              <div class="optText"><b>Interface style</b><em>Sets the look of Drift's panel, menus, title bar, overlays, and Surf's bar.</em></div>
+              <select id="surfTheme" aria-label="Interface style"><option value="glass">Glass</option><option value="tint">Tinted (your accent colour)</option><option value="graphite">Graphite</option><option value="day">Daylight</option><option value="aurora">Aurora</option><option value="min">Minimal</option></select>
+            </div>
+          </div>
+          <div class="optCard" data-k="display screen window fullscreen performance fps resolution">
             <h3>Monitors</h3>
             <div class="optRow" id="winRow">
               <div class="optText"><b>Show Drift</b><em id="winNote"></em></div>
@@ -636,15 +703,31 @@
             <div id="monitors"></div>
             <p class="note monNote">Turn a monitor off here to keep it free for other things.</p>
             <div class="optRow" id="modeRow">
-              <div class="optText"><b>Across monitors</b><em id="modeNote"></em></div>
+              <div class="optText"><span class="optTitle"><b>Across monitors</b><button class="infoBtn" type="button" data-info="info-mode" aria-expanded="false" aria-controls="info-mode" aria-label="More info about Across monitors" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em id="modeNote"></em></div>
               <div class="seg" id="mode">
                 <button data-v="span" title="One scene or video stretched across every monitor">Span</button>
                 <button data-v="mirror" title="The same scene or video repeated on each monitor">Mirror</button>
                 <button data-v="mix" title="A different scene or video per monitor — pick from the panel on each one">Mix</button>
               </div>
             </div>
-            <div class="optRow"><div class="optText"><b>Render quality</b><em>Lower it for 4K screens or laptops.</em></div><select id="quality" aria-label="Render quality"><option value="0.5">Light</option><option value="0.75">Balanced</option><option value="1">Full resolution</option></select></div>
-            <div class="optRow"><div class="optText"><b>Frame rate</b></div><select id="fps" aria-label="Frame rate"><option value="30">30 fps</option><option value="60">60 fps</option></select></div>
+            <div class="infoBox" id="info-mode" role="region" aria-label="Across monitors details" hidden>
+              <ul>
+                <li><b>Span</b> — Stretches one scene or video smoothly across every active monitor as a single continuous picture.</li>
+                <li><b>Mirror</b> — Repeats the same full scene, video, or Surf page on every active monitor.</li>
+                <li><b>Mix</b> — Shows a different scene or video on each monitor. Open the panel on any monitor to pick what plays there.</li>
+              </ul>
+              <p>Only applies in Full screen when two or more monitors are turned on above.</p>
+            </div>
+            <div class="optRow"><div class="optText"><span class="optTitle"><b>Render quality</b><button class="infoBtn" type="button" data-info="info-quality" aria-expanded="false" aria-controls="info-quality" aria-label="More info about Render quality" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Lower it for 4K screens or laptops.</em></div><select id="quality" aria-label="Render quality"><option value="0.5">Light</option><option value="0.75">Balanced</option><option value="1">Full resolution</option></select></div>
+            <div class="infoBox" id="info-quality" role="region" aria-label="Render quality details" hidden>
+              <p>Scales the internal resolution Drift draws animated scenes at: <b>Light</b> (50%), <b>Balanced</b> (75%), or <b>Full resolution</b> (100% of your display).</p>
+              <p>Lowering it significantly cuts graphics card usage on 4K displays, laptops, or multi-monitor setups while scenes still look smooth. Videos, Surf pages, and text always stay at full sharpness.</p>
+            </div>
+            <div class="optRow"><div class="optText"><span class="optTitle"><b>Frame rate</b><button class="infoBtn" type="button" data-info="info-fps" aria-expanded="false" aria-controls="info-fps" aria-label="More info about Frame rate" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Maximum frames per second for animated scenes.</em></div><select id="fps" aria-label="Frame rate"><option value="30">30 fps</option><option value="60">60 fps</option></select></div>
+            <div class="infoBox" id="info-fps" role="region" aria-label="Frame rate details" hidden>
+              <p>Caps how fast Drift redraws animated scenes. <b>60 fps</b> looks smoothest; <b>30 fps</b> roughly halves graphics load, which helps while gaming, running on battery, or keeping fans quiet.</p>
+              <p>Videos and Surf web pages still play at their own frame rate regardless of this setting.</p>
+            </div>
           </div>
         </div>
         <div class="setPane" data-cat="onscreen">
@@ -657,11 +740,20 @@
               <label class="chk optRow" data-k="day"><span class="optText"><b>Show the date</b></span><input type="checkbox" id="ckDate"><i></i></label>
               <label class="chk optRow"><span class="optText"><b>Show seconds</b></span><input type="checkbox" id="ckSecs"><i></i></label>
               <div class="optRow" data-k="position corner place"><div class="optText"><b>Where</b><em>In Span, on the middle monitor.</em></div><select id="ckPlace" aria-label="Where the clock goes"><option value="top">Top</option><option value="bottom">Bottom</option><option value="tl">Top left corner</option><option value="tr">Top right corner</option><option value="br">Bottom right corner</option></select></div>
-              <div class="optRow" data-k="big small"><div class="optText"><b>Size</b></div><select id="ckSize" aria-label="Clock size"><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select></div>
+              <div class="optRow" data-k="big small tiny"><div class="optText"><b>Size</b></div><select id="ckSize" aria-label="Clock size"><option value="xs">Tiny</option><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select></div>
             </div>
             <label class="chk optRow" data-k="calm relax" for="breathing"><span class="optText"><b>Breathing guide</b><em>Press <kbd data-keyof="breathing">B</kbd> to switch it anywhere.</em></span><button class="moreBtn" type="button" data-more="breathMore" aria-expanded="false" aria-controls="breathMore">Customise<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button><input type="checkbox" id="breathing"><i></i></label>
             <div class="optMore" id="breathMore" hidden>
-              <div class="optRow" data-k="pattern box 4-7-8 478 pace"><div class="optText"><b>Rhythm</b><em id="brNote"></em></div><select id="brRhythm" aria-label="Breathing rhythm"><option value="relax">Relax</option><option value="box">Box</option><option value="478">4-7-8, for sleep</option><option value="even">Even</option><option value="custom">Your own</option></select></div>
+              <div class="optRow" data-k="pattern box 4-7-8 478 pace"><div class="optText"><span class="optTitle"><b>Rhythm</b><button class="infoBtn" type="button" data-info="info-rhythm" aria-expanded="false" aria-controls="info-rhythm" aria-label="More info about Rhythm" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em id="brNote"></em></div><select id="brRhythm" aria-label="Breathing rhythm"><option value="relax">Relax</option><option value="box">Box</option><option value="478">4-7-8, for sleep</option><option value="even">Even</option><option value="custom">Your own</option></select></div>
+              <div class="infoBox" id="info-rhythm" role="region" aria-label="Breathing rhythm details" hidden>
+                <ul>
+                  <li><b>Relax (4-2-6-2)</b> — A slightly longer exhale to help calm your nervous system.</li>
+                  <li><b>Box (4-4-4-4)</b> — Four equal steps, widely used for steadying focus and easing stress.</li>
+                  <li><b>4-7-8, for sleep (4-7-8)</b> — Slow, extended hold and exhale designed for winding down.</li>
+                  <li><b>Even (5-5)</b> — Smooth, continuous breaths in and out with no holds.</li>
+                  <li><b>Your own</b> — Pick your own timing in seconds for each step (set Hold or Rest to 0 to skip it).</li>
+                </ul>
+              </div>
               <div class="optRow brCustom" id="brCustomRow" hidden><div class="optText"><b>Your rhythm</b><em>Seconds for each step. A hold or rest of 0 is skipped.</em></div>
                 <span class="brSecs"><label>In<input type="number" min="1" max="12" step="1" data-br="0"></label><label>Hold<input type="number" min="0" max="12" step="1" data-br="1"></label><label>Out<input type="number" min="1" max="12" step="1" data-br="2"></label><label>Rest<input type="number" min="0" max="12" step="1" data-br="3"></label></span></div>
               <div class="optRow" data-k="session timer length minutes"><div class="optText"><b>Session</b><em>The guide fades away at the end of the last breath.</em></div><select id="brMins" aria-label="Breathing session length"><option value="0">Until I turn it off</option><option value="3">3 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="20">20 minutes</option><option value="30">30 minutes</option></select></div>
@@ -669,7 +761,7 @@
               <label class="chk optRow" data-k="text labels"><span class="optText"><b>Show the words</b><em>Breathe in, Hold, Breathe out. Off: just the ring.</em></span><input type="checkbox" id="brWords"><i></i></label>
               <div class="optRow" data-k="big small"><div class="optText"><b>Size</b></div><select id="brSize" aria-label="Breathing guide size"><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select></div>
             </div>
-            <label class="chk optRow" data-k="cats pet"><span class="optText"><b id="catName">Summon the cat</b></span><input type="checkbox" id="cat"><i></i></label>
+            <label class="chk optRow" data-k="cats pet"><span class="optText"><b id="catName">Summon the cat</b><em>A companion that naps, wanders, and reacts along the bottom of the screen.</em></span><input type="checkbox" id="cat"><i></i></label>
             <div class="optRow slideRow" id="catCountRow" data-k="cats" hidden><div class="optText"><b>How many cats<output id="o-catCount"></output></b></div><input type="range" id="catCount" min="1" max="12" step="1" aria-label="How many cats"></div>
             <label class="chk optRow" data-k="scene name explain"><span class="optText"><b>Algorithm captions</b><em>What a scene is and how it's drawn, in the corner.</em></span><input type="checkbox" id="algoInfo"><i></i></label>
           </div>
@@ -678,19 +770,51 @@
           <header class="setHead"><h2>Window and power</h2><p>How Drift gets along with your PC and its other windows.</p></header>
           <div class="optCard solo">
             <h3>Window and power</h3>
-            <label class="chk optRow" data-k="sleep screensaver display off"><span class="optText"><b>Keep screens awake</b></span><input type="checkbox" id="keepAwake"><i></i></label>
-            <label class="chk optRow" data-k="always on top"><span class="optText"><b>Stay above other windows</b></span><input type="checkbox" id="onTop"><i></i></label>
-            <div class="optRow" data-k="timer quit close"><div class="optText"><b>Sleep timer</b><em>Fade out and close. <output id="o-sleep"></output></em></div><select id="sleep" aria-label="Sleep timer"><option value="0">Off</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">1 hour</option><option value="90">1.5 hours</option><option value="120">2 hours</option></select></div>
+            <label class="chk optRow" data-k="sleep screensaver display off" for="keepAwake"><span class="optText"><span class="optTitle"><b>Keep screens awake</b><button class="infoBtn" type="button" data-info="info-awake" aria-expanded="false" aria-controls="info-awake" aria-label="More info about Keep screens awake" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Stops your monitors from turning off while Drift is open.</em></span><input type="checkbox" id="keepAwake"><i></i></label>
+            <div class="infoBox" id="info-awake" role="region" aria-label="Keep screens awake details" hidden>
+              <p>Tells Windows not to dim your screens, start a screensaver, or put your displays to sleep while Drift is running.</p>
+              <p>You can still lock or sleep your PC manually at any time, and normal display sleep resumes as soon as you close Drift.</p>
+            </div>
+            <label class="chk optRow" data-k="always on top" for="onTop"><span class="optText"><span class="optTitle"><b>Stay above other windows</b><button class="infoBtn" type="button" data-info="info-ontop" aria-expanded="false" aria-controls="info-ontop" aria-label="More info about Stay above other windows" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Pins Drift in front of every other window on screen.</em></span><input type="checkbox" id="onTop"><i></i></label>
+            <div class="infoBox" id="info-ontop" role="region" aria-label="Stay above other windows details" hidden>
+              <p>Keeps Drift in front of other apps and the taskbar — most useful <b>In a window</b> beside your work, or on a side monitor in full screen.</p>
+              <p>If you turn this on in full screen across all monitors, other apps will open behind Drift. Press <kbd>Tab</kbd> or <kbd>Esc</kbd> to reach Controls and turn it off, or leave one monitor switched off in Display.</p>
+            </div>
+            <div class="optRow" data-k="timer quit close"><div class="optText"><b>Sleep timer</b><em>Fades Drift out and closes it (doesn't sleep your PC). <output id="o-sleep"></output></em></div><select id="sleep" aria-label="Sleep timer"><option value="0">Off</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">1 hour</option><option value="90">1.5 hours</option><option value="120">2 hours</option></select></div>
           </div>
         </div>
         <div class="setPane" data-cat="video">
           <header class="setHead"><h2>Video</h2><p>How Drift converts the videos it can't play as they are.</p></header>
           <div class="optCard solo" data-k="hdr encoder transcode gpu nvenc quality media">
             <h3>Video conversion</h3>
-            <div class="optRow"><div class="optText"><b>HDR videos</b></div><select id="vHdr" aria-label="HDR videos"><option value="auto">Convert for SDR screens</option><option value="always">Always convert to SDR</option><option value="never">Never convert</option></select></div>
-            <div class="optRow"><div class="optText"><b>HDR look after converting</b></div><select id="vTone" aria-label="HDR look after converting"><option value="hable">Filmic · detail in highlights</option><option value="mobius">Mobius · closer colours</option><option value="reinhard">Reinhard · softer contrast</option></select></div>
-            <div class="optRow"><div class="optText"><b>Convert with</b><em>Automatic picks the fastest encoder that works on this PC.</em></div><select id="vEnc" aria-label="Convert with"></select></div>
-            <div class="optRow"><div class="optText"><b>Converted picture size</b></div><select id="vXq" aria-label="Converted picture size"><option value="auto">Match my screen</option><option value="2160">4K (2160p)</option><option value="1440">1440p</option><option value="1080">1080p</option><option value="720">720p · lightest</option><option value="480">480p</option></select></div>
+            <div class="optRow"><div class="optText"><span class="optTitle"><b>HDR videos</b><button class="infoBtn" type="button" data-info="info-hdr" aria-expanded="false" aria-controls="info-hdr" aria-label="More info about HDR videos" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>How Drift handles High Dynamic Range (HDR) videos.</em></div><select id="vHdr" aria-label="HDR videos"><option value="auto">Convert for SDR screens</option><option value="always">Always convert to SDR</option><option value="never">Never convert</option></select></div>
+            <div class="infoBox" id="info-hdr" role="region" aria-label="HDR videos details" hidden>
+              <p>HDR videos carry extra brightness and colour range that standard (SDR) monitors can't show directly — without conversion they look grey and washed out.</p>
+              <ul>
+                <li><b>Convert for SDR screens</b> — Checks whether Windows HDR is on for your monitor and converts HDR videos only when needed. Recommended for most setups.</li>
+                <li><b>Always convert to SDR</b> — Always converts HDR videos, even on an HDR display. Useful if your monitor's HDR mode looks dim or inaccurate.</li>
+                <li><b>Never convert</b> — Plays HDR files untouched with no conversion.</li>
+              </ul>
+            </div>
+            <div class="optRow"><div class="optText"><span class="optTitle"><b>HDR look after converting</b><button class="infoBtn" type="button" data-info="info-tone" aria-expanded="false" aria-controls="info-tone" aria-label="More info about HDR look after converting" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Tone-mapping style used when converting HDR videos to SDR.</em></div><select id="vTone" aria-label="HDR look after converting"><option value="hable">Filmic · detail in highlights</option><option value="mobius">Mobius · closer colours</option><option value="reinhard">Reinhard · softer contrast</option></select></div>
+            <div class="infoBox" id="info-tone" role="region" aria-label="HDR look after converting details" hidden>
+              <p>Controls how bright highlights and vivid colours are compressed to fit a standard screen. Only used when Drift is converting an HDR video.</p>
+              <ul>
+                <li><b>Filmic</b> — Preserves detail in bright highlights like skies and lamps with a cinema-like look. Good all-round choice.</li>
+                <li><b>Mobius</b> — Keeps midtones and original colours closest to the source, gently rolling off only the brightest areas.</li>
+                <li><b>Reinhard</b> — Gives softer, gentler contrast with slightly lifted shadows.</li>
+              </ul>
+            </div>
+            <div class="optRow"><div class="optText"><span class="optTitle"><b>Convert with</b><button class="infoBtn" type="button" data-info="info-enc" aria-expanded="false" aria-controls="info-enc" aria-label="More info about Convert with" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Automatic picks the fastest encoder that works on this PC.</em></div><select id="vEnc" aria-label="Convert with"></select></div>
+            <div class="infoBox" id="info-enc" role="region" aria-label="Convert with details" hidden>
+              <p>Drift converts videos live with <code>ffmpeg</code> when a file uses HDR on an SDR screen, a format the built-in player can't decode directly, or a smaller quality for sharing.</p>
+              <p><b>Automatic</b> picks the fastest working graphics-card encoder on your PC (NVIDIA, Intel, or AMD), or your processor if none is available. If a converted video stutters, shows colour glitches, or fails to start, try switching to <b>processor (x264)</b> for the best compatibility.</p>
+            </div>
+            <div class="optRow"><div class="optText"><span class="optTitle"><b>Converted picture size</b><button class="infoBtn" type="button" data-info="info-xq" aria-expanded="false" aria-controls="info-xq" aria-label="More info about Converted picture size" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Maximum resolution when Drift converts a video live.</em></div><select id="vXq" aria-label="Converted picture size"><option value="auto">Match my screen</option><option value="2160">4K (2160p)</option><option value="1440">1440p</option><option value="1080">1080p</option><option value="720">720p · lightest</option><option value="480">480p</option></select></div>
+            <div class="infoBox" id="info-xq" role="region" aria-label="Converted picture size details" hidden>
+              <p>Only applies when Drift has to convert a video on the fly — videos that play directly are never resized.</p>
+              <p><b>Match my screen</b> keeps the picture sharp up to your monitor's resolution without wasting work above it. Lowering to <b>1080p</b> or <b>720p</b> cuts CPU and graphics load if 4K HDR videos stutter or take a while to seek.</p>
+            </div>
             <p class="note optFoot" id="xcNote"></p>
           </div>
         </div>
@@ -698,13 +822,17 @@
           <header class="setHead"><h2>Surf</h2><p>Drift's web browser, and the one your hub shares.</p></header>
           <div class="optCard solo">
             <h3>Surf</h3>
-            <div class="optRow" data-k="browser web adverts ads adblock ublock bar style theme graphics gpu mirrored page size search engine downloads history cookies sign-ins forget clear"><div class="optText"><b>Surf's settings</b><em>Bar style, blocking adverts, search engine, downloads, history and sign-ins live in Surf, as a browser keeps them. Open them from Surf's <b>⋮</b> menu too.</em></div><button class="btn" id="surfSettings">Open</button></div>
+            <div class="optRow" data-k="browser web adverts ads adblock ublock bar style theme graphics gpu mirrored page size search engine downloads history cookies sign-ins forget clear"><div class="optText"><b>Surf's settings</b><em>Blocking adverts, search engine, downloads, history and sign-ins live in Surf, as a browser keeps them. Interface style is in Display too.</em></div><button class="btn" id="surfSettings">Open</button></div>
           </div>
           <div class="optCard" id="hsCard" hidden>
             <h3>Your hub's Surf stream</h3>
             <p class="note optFoot">One browser for everyone in your hub, running on this PC in a profile of its own. Its pages load from your internet connection. Adverts are blocked on it when they're blocked in Surf's settings.</p>
             <label class="chk optRow"><span class="optText"><b>Refuse all downloads on it</b><em>Off: each download waits for you to Save or Refuse it.</em></span><input type="checkbox" id="hsNoDl"><i></i></label>
-            <div class="optRow"><div class="optText"><b>Local addresses it may open</b><em>Your own network is closed to it. To show a page from it, like a media server, list its address here (192.168.1.20:32400).</em></div><input type="text" id="hsLan" spellcheck="false" autocomplete="off" placeholder="None" aria-label="Local addresses the Surf stream may open"></div>
+            <div class="optRow"><div class="optText"><span class="optTitle"><b>Local addresses it may open</b><button class="infoBtn" type="button" data-info="info-hslan" aria-expanded="false" aria-controls="info-hslan" aria-label="More info about Local addresses it may open" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Your own network is closed to it. List an address here to allow a local server.</em></div><input type="text" id="hsLan" spellcheck="false" autocomplete="off" placeholder="None" aria-label="Local addresses the Surf stream may open"></div>
+            <div class="infoBox" id="info-hslan" role="region" aria-label="Local addresses it may open details" hidden>
+              <p>Everyone in your hub can type web addresses into the shared Surf browser, and it loads pages from your PC. Drift blocks your local network by default so guests can't reach your router, smart-home devices, or other PCs at home.</p>
+              <p>Add specific addresses here only if you want to share a local service (such as a Plex or Jellyfin server). Separate entries with commas or spaces — e.g. <code>192.168.1.20:32400</code> or <code>nas.local:5000</code>. Leaving out the port allows any port on that address.</p>
+            </div>
             <label class="chk optRow"><span class="optText"><b>Show my PC specs to guests</b><em>Your CPU, graphics card, memory, displays and live load, on the stream's start page.</em></span><input type="checkbox" id="hsSpecs"><i></i></label>
             <label class="chk optRow"><span class="optText"><b>Show my browsing to guests</b><em>Your top sites and time in Surf this week (sites only, never pages), on the stream's start page.</em></span><input type="checkbox" id="hsBrowsing"><i></i></label>
             <div class="optRow"><div class="optText"><b>Clear the hub's browser</b><em>Closes its tabs and forgets its sign-ins, cookies and history.</em></div><button class="btn ghost" id="hsClear">Clear</button></div>
@@ -823,6 +951,7 @@
 <script src="stacker.js"></script>
 <script src="derby.js"></script>
 <script src="slots.js"></script>
+<script src="wallpaper.js"></script>
 <script src="rtc-cert.js"></script>
 <script src="app.js"></script>
 <script src="emoji.js"></script>

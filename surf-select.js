@@ -6,7 +6,30 @@
 (() => {
   if (!(typeof process !== 'undefined' && Array.isArray(process.argv) && process.argv.includes('--drift-offscreen'))) return;
   let open = null;       // { host, sel }
-  const close = () => { if (open) { open.host.remove(); open = null; } };
+  const MOUSE_TYPES = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'pointermove', 'mousemove'];
+  const row = (e) => { const el = open && open.root.elementFromPoint(e.clientX, e.clientY); return el && el.closest('.o'); };
+  const onMouse = (e) => {
+    if (!open || e.target !== open.host) return;
+    e.stopImmediatePropagation();
+    const type = e.type;
+    if (type !== 'pointermove' && type !== 'mousemove') e.preventDefault();
+    const r = row(e);
+    if (type === 'mousemove') { for (const x of open.root.querySelectorAll('.o.on')) if (x !== r) x.classList.remove('on'); if (r && !r.classList.contains('off')) r.classList.add('on'); }
+    else if (type === 'click') { if (!r) close(); else if (!r.classList.contains('off')) r.pick(); }
+  };
+  const onKey = (e) => { if (open && (e.key === 'Escape' || e.key === 'Tab')) close(); };
+  const onScroll = (e) => { if (open && !open.host.contains(e.target)) close(); };
+  let activeListeners = false;
+  const setActive = (on) => {
+    if (on === activeListeners) return;
+    activeListeners = on;
+    const fn = on ? addEventListener : removeEventListener;
+    for (const type of MOUSE_TYPES) fn(type, onMouse, true);
+    fn('keydown', onKey, true);
+    fn('scroll', onScroll, true);
+    fn('resize', close);
+  };
+  const close = () => { if (open) { open.host.remove(); open = null; } setActive(false); };
   function show(sel) {
     close();
     const r = sel.getBoundingClientRect();
@@ -60,19 +83,7 @@
     (document.body || document.documentElement).append(host);
     const on = list.querySelector('.o.on'); if (on) on.scrollIntoView({ block: 'nearest' });
     open = { host, root, sel };
-  }
-  // The list's own mouse events are handled here, before any of the page's listeners (this runs first), and go no further: the page
-  // sees nothing of them, as with a native list. A click on a row picks it; a click anywhere else closes the list.
-  const row = (e) => { const el = open && open.root.elementFromPoint(e.clientX, e.clientY); return el && el.closest('.o'); };
-  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'pointermove', 'mousemove']) {
-    addEventListener(type, (e) => {
-      if (!open || e.target !== open.host) return;
-      e.stopImmediatePropagation();
-      if (type !== 'pointermove' && type !== 'mousemove') e.preventDefault();
-      const r = row(e);
-      if (type === 'mousemove') { for (const x of open.root.querySelectorAll('.o.on')) if (x !== r) x.classList.remove('on'); if (r && !r.classList.contains('off')) r.classList.add('on'); }
-      else if (type === 'click') { if (!r) close(); else if (!r.classList.contains('off')) r.pick(); }
-    }, true);
+    setActive(true);
   }
   // A click on a box opens its list once the button comes up, so the box gets the whole click, as it would natively
   let armed = null;
@@ -88,7 +99,4 @@
     const sel = armed; armed = null;
     if (sel && e.button === 0 && e.composedPath().includes(sel)) setTimeout(() => show(sel));       // (after the click, which still lands on the box)
   }, true);
-  addEventListener('keydown', (e) => { if (open && (e.key === 'Escape' || e.key === 'Tab')) close(); }, true);
-  addEventListener('scroll', (e) => { if (open && !open.host.contains(e.target)) close(); }, true);
-  addEventListener('resize', close);
 })();

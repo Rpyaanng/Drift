@@ -40,7 +40,7 @@
   box-shadow: 0 .5cqh 0 color-mix(in srgb, var(--bjAccent) 30%, #000), 0 0 2cqh color-mix(in srgb, var(--bjAccent) 50%, transparent); transition: transform .08s, box-shadow .08s; }
 #stTable.busy .stButton { animation: stGlow .5s ease-in-out infinite alternate; }
 #stTable.dropping .stButton { transform: translateY(.4cqh); box-shadow: 0 .1cqh 0 color-mix(in srgb, var(--bjAccent) 30%, #000), 0 0 3cqh var(--bjAccent); }
-@keyframes stGlow { to { filter: brightness(1.3); } }
+@keyframes stGlow { to { opacity: .78; } }
 
 /* the big moments on the glass: the line reached, a cash out, and the top (the token: the one that lasts) */
 #stTable .stBig { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); display: none; flex-direction: column; align-items: center; gap: 1cqh;
@@ -64,11 +64,11 @@
 /* beside the cabinet: the prizes and the last goes; who's at the machine, with their towers */
 #stTable .stSide, #stTable .stPlayers { position: absolute; top: 8vh; width: 270px; display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
 #stTable .stSide { right: calc(50% + 22vh + 28px); }
-#stTable .stPlayers { left: calc(50% + 22vh + 28px); width: 260px; max-height: 70vh; overflow: hidden; padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.5); backdrop-filter: blur(16px); gap: 8px; }
+#stTable .stPlayers { left: calc(50% + 22vh + 28px); width: 260px; max-height: 70vh; overflow: hidden; padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.76); gap: 8px; }
 #stTable .stSide .bjSign { position: static; width: auto; }
 #stTable .stSide .bjSign :is(.bjMode, .bjLimits) { font-size: 12px; }
 #stTable .stSide .bjSign .bjTokHint { font-size: 11.5px; }
-#stTable .stPays, #stTable .stHist { padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.62); backdrop-filter: blur(16px);
+#stTable .stPays, #stTable .stHist { padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.78);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 28%, rgba(255,255,255,.06)); font-size: 13px; }
 #stTable .stHist { display: none; }
 #stTable .stHist.on { display: block; }

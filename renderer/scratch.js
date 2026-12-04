@@ -94,14 +94,15 @@
     const colorFor = (i) => (i === v.you ? selfColor : colorOf((v.seats[i] || {}).name || ''));
 
     // ---------- the foil: drawn on a canvas over the panels; your scratches cut through it ----------
-    let cardN = -1, strokes = [], cover = [], asked = new Set(), shown = [], lastPt = null, scratching = false, W = 0, H = 0, dpr = 1;
+    let cardN = -1, strokes = [], cover = [], asked = new Set(), shown = [], lastPt = null, scratching = false, W = 0, H = 0, foilW = 0, foilH = 0, dpr = 1;
     const fctx = foil.getContext('2d');
     function resetCard(n) { cardN = n; strokes = []; cover = Array.from({ length: 9 }, () => new Uint8Array(COV * COV)); asked = new Set(); shown = new Array(9).fill(false); lastPt = null; }
     const hex = (c) => { fctx.fillStyle = '#22c08a'; fctx.fillStyle = c; const s = fctx.fillStyle; return /^#[0-9a-f]{6}$/i.test(s) ? s : '#22c08a'; };
     const mix = (a, b, t) => { const p = (h, k) => parseInt(h.slice(1 + k * 2, 3 + k * 2), 16); return '#' + [0, 1, 2].map((k) => Math.round(p(a, k) + (p(b, k) - p(a, k)) * t).toString(16).padStart(2, '0')).join(''); };
     function sizeFoil() {
       dpr = Math.min(2, window.devicePixelRatio || 1);
-      const w = Math.max(1, Math.round(grid.offsetWidth * dpr)), h = Math.max(1, Math.round(grid.offsetHeight * dpr));
+      foilW = grid.offsetWidth; foilH = grid.offsetHeight;
+      const w = Math.max(1, Math.round(foilW * dpr)), h = Math.max(1, Math.round(foilH * dpr));
       if (w === W && h === H) return false;
       W = w; H = h; foil.width = w; foil.height = h;
       return true;
@@ -166,7 +167,10 @@
         if (on >= COV * COV * HALF) { asked.add(i); send({ op: 'move', m: { do: 'reveal', key: String(i) } }); }
       }
     }
-    const ptAt = (e) => [e.offsetX / (foil.clientWidth || 1), e.offsetY / (foil.clientHeight || 1)];       // (offsetX is in the canvas's own units: the ticket sits a little turned)
+    const ptAt = (e) => {
+      if (!foilW) { foilW = foil.clientWidth || 1; foilH = foil.clientHeight || 1; }
+      return [e.offsetX / foilW, e.offsetY / foilH];       // (offsetX is in the canvas's own units: the ticket sits a little turned)
+    };
     foil.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || !canScratch()) return;
       e.preventDefault();
@@ -234,7 +238,10 @@
 
     // ---------- the sides: the paytable, the people at the table, the latest wins, the hub's board ----------
     function payDraw() {
-      const rows = (v.paytable || []).map((p) => {
+      const pt = v.paytable || [], k = pt.map((p) => `${p.sym}:${p.prize}:${p.token ? 1 : 0}:${p.odds}`).join('|');
+      if (pay.dataset.k === k) return;
+      pay.dataset.k = k;
+      const rows = pt.map((p) => {
         const r = el('div', 'scPRow' + (p.token ? ' tok' : ''));
         const three = el('span', 'scThree'); for (let k = 0; k < 3; k++) three.append(symbol(p.sym));
         r.append(three, el('span', 'scPAmt', fmt(p.prize) + (p.token ? ' + a token' : '')));
@@ -309,6 +316,7 @@
       bar.replaceChildren(...(line ? [typeof line === 'string' ? el('span', 'bjLine', line) : line] : []), ...kids);
     }
     function tickTimers() {
+      if (!v || !holder.classList.contains('on') || (window.driftFrame && window.driftFrame.covered())) return;
       const m = me();
       if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); if (o) o.textContent = String(Math.ceil(ms / 1000)); }
     }
@@ -340,7 +348,7 @@
       colors(c) {
         colorOf = c.colorOf || colorOf; selfColor = c.self || selfColor;
         for (const [k, val] of Object.entries(c.vars || {})) holder.style.setProperty(k, val);
-        const a = (c.vars && c.vars['--bjAccent']) || getComputedStyle(holder).getPropertyValue('--bjAccent').trim();
+        const a = (c.vars && c.vars['--bjAccent']) || '';
         if (a) accent = hex(a);
         if (v) { draw(v); foilDraw(); }
       },

@@ -14,10 +14,28 @@
 (() => {
   const { INK, FONT, PARTY } = window.driftKit;
 
+  const boxSizes = new WeakMap();
+  const boxRO = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
+    for (const e of entries) {
+      const r = e.contentRect;
+      boxSizes.set(e.target, { w: r.width, h: r.height });
+    }
+  }) : null;
   function fit(canvas, box) {
-    const r = box.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
-    if (!r.width) return 0;
-    const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
+    let sz = boxSizes.get(box);
+    if (!sz) {
+      if (boxRO) boxRO.observe(box);
+      const r = box.getBoundingClientRect();
+      if (!r.width) return 0;
+      sz = { w: r.width, h: r.height };
+      boxSizes.set(box, sz);
+    } else if (!sz.w) {
+      const r = box.getBoundingClientRect();
+      if (!r.width) return 0;
+      sz.w = r.width; sz.h = r.height;
+    }
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.round(sz.w * dpr), h = Math.round(sz.h * dpr);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; return 2; }
     return 1;
   }
@@ -27,7 +45,8 @@
   // from the newest (when it's ahead, or far behind), the oldest let go past `keep`.
   function inkFrames(frames, m, ok, keep, off) {
     for (const f of m.list) if (f && Number.isFinite(f.t) && ok(f) && (!frames.length || f.t > frames[frames.length - 1].t)) frames.push(f);
-    const newest = frames.length ? frames[frames.length - 1].t : 0, cand = newest - performance.now();
+    if (!frames.length) return off;
+    const newest = frames[frames.length - 1].t, cand = newest - performance.now();
     if (off === null || cand > off || cand < off - 2000) off = cand;
     if (frames.length > keep) frames.splice(0, frames.length - keep);
     return off;
@@ -40,11 +59,13 @@
     return out;
   }
   function events(frames, fxT, T, fn) {
+    let last = fxT;
     for (const f of frames) {
       if (f.t <= fxT || f.t > T) continue;
       for (const e of f.e || []) fn(e);
+      if (f.t > last) last = f.t;
     }
-    return Math.max(fxT, T);
+    return last;
   }
 
   // The carnival, in board units on ctx. o.calm: fewer bits; o.spread: how much longer than 700 ms a bit may live; o.cap: bits

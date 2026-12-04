@@ -33,11 +33,27 @@
   let outId = '';
   const sink = (el) => { if (el.setSinkId && el.sinkId !== outId) el.setSinkId(outId).catch((e) => log('speakers: ' + e.message)); };
 
+  // ---- idle audio lifecycle: suspend the 48 kHz interactive AudioContext and speaking poll when nobody is connected and the mic is closed ----
+  let speakTimer = null;
+  function syncAudioActive() {
+    if (!ctx) return;
+    const active = !!local || peers.size > 0;
+    if (active) {
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      if (!speakTimer) speakTimer = setInterval(pollSpeaking, 100);
+    } else {
+      if (speakTimer) { clearInterval(speakTimer); speakTimer = null; }
+      if (said) { said = ''; api.send('speaking', []); }
+      if (ctx.state === 'running') ctx.suspend().catch(() => {});
+    }
+  }
+
   // ---- the microphone (or, for tests, a steady tone): opened on Talk, closed (not just muted) when you stop. mic.js opens
   // it with the device and noise suppression chosen in Options (cfg.mic, cfg.ns); local is what's sent ----
   let mic = null, nsUsed = '';
   async function openMic() {
     if (local) return;
+    if (ctx && ctx.state === 'suspended') await ctx.resume().catch(() => {});
     opens++;
     if (cfg.tone) {
       const osc = ctx.createOscillator(), dst = ctx.createMediaStreamDestination(), g = ctx.createGain();
@@ -57,6 +73,7 @@
     }
     localAn = ctx.createAnalyser(); localAn.fftSize = 1024;
     (mic ? mic.out : micSrc).connect(localAn);
+    syncAudioActive();
   }
   function closeMic() {
     if (!local) return;
@@ -66,6 +83,7 @@
     if (micSrc) micSrc.disconnect();
     if (localAn) localAn.disconnect();
     local = null; mic = null; localAn = null; micSrc = null; micOk = false; nsUsed = '';
+    syncAudioActive();
   }
   // Options changed the devices or the suppression: the speakers switch at once, and an open microphone reopens with them
   // (a gap of a moment for the others).
@@ -94,10 +112,11 @@
     applyTalk();
   }
   function applyTalk() {
-    const t = track();
-    if (t) t.enabled = sending();
+    const t = track(), live = sending();
+    if (t) t.enabled = live;
+    if (mic && mic.setMuted) mic.setMuted(!live);
     // closed: the microphone isn't open; none: Talk is on but there's no microphone; open: it's open but hold-to-talk isn't held; live: people can hear you
-    api.send('state', { mic: !talk ? 'closed' : !micOk ? 'none' : sending() ? 'live' : 'open', micOk, talk, ptt });
+    api.send('state', { mic: !talk ? 'closed' : !micOk ? 'none' : live ? 'live' : 'open', micOk, talk, ptt });
   }
 
   // ---- one connection per person chat.js wants us connected to ----
@@ -109,8 +128,9 @@
     // The offerer makes it now; the answerer takes the one the offer brings (setRemoteDescription doesn't reuse one made
     // with addTransceiver), in onSdp.
     const tr = offerer ? pc.addTransceiver('audio', { direction: 'sendrecv' }) : null;
-    p = { id, pc, tr, offerer, chain: Promise.resolve(), early: [], el: null, an: null, vol: cfg.volumes[id] ?? 1, restarts: 0, state: '', loudAt: 0, max: 0, timer: null };
+    p = { id, pc, tr, offerer, chain: Promise.resolve(), early: [], el: null, src: null, an: null, vol: cfg.volumes[id] ?? 1, restarts: 0, state: '', loudAt: 0, max: 0, timer: null };
     peers.set(id, p);
+    syncAudioActive();
     if (tr && talk && track()) tr.sender.replaceTrack(track()).catch(() => {});
     pc.onicecandidate = (e) => { if (e.candidate) api.send('signal', { to: id, d: { c: e.candidate.toJSON() } }); };
     pc.ontrack = (e) => hear(p, new MediaStream([e.track]));
@@ -169,8 +189,11 @@
     if (!p) return;
     peers.delete(id); clearTimeout(p.timer);
     try { p.pc.close(); } catch { /* closed */ }
-    if (p.el) { p.el.pause(); p.el.srcObject = null; }
+    if (p.src) { try { p.src.disconnect(); } catch {} p.src = null; }
+    if (p.an) { try { p.an.disconnect(); } catch {} p.an = null; }
+    if (p.el) { p.el.pause(); p.el.srcObject = null; p.el = null; }
     api.send('peer', { id, state: '' });
+    syncAudioActive();
   }
   // chat.js's list of connections to have: make the ones this PC offers, close the ones no longer wanted. (Those the
   // other side offers are made when their offer arrives.)
@@ -184,26 +207,29 @@
   // does), and an analyser on it drives the speaking ring ----
   function hear(p, stream) {
     if (p.el) { p.el.srcObject = stream; return; }
+    if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
     p.el = new Audio();
     p.el.srcObject = stream; p.el.volume = p.vol * master;
     sink(p.el);
     p.el.play().catch(() => {});
     p.an = ctx.createAnalyser(); p.an.fftSize = 1024;
-    ctx.createMediaStreamSource(stream).connect(p.an);
+    p.src = ctx.createMediaStreamSource(stream);
+    p.src.connect(p.an);
+    syncAudioActive();
   }
   const buf = new Float32Array(1024);
   const level = (an) => { if (!an) return 0; an.getFloatTimeDomainData(buf); let s = 0; for (let i = 0; i < buf.length; i++) s += buf[i] * buf[i]; return Math.sqrt(s / buf.length); };
   let said = '';
   const me = { loudAt: 0, max: 0 };
-  setInterval(() => {
-    if (!ctx) return;
+  function pollSpeaking() {
+    if (!ctx || ctx.state !== 'running') return;
     const now = Date.now(), out = [];
     const look = (o, an, id, can) => { const l = can ? level(an) : 0; o.max = Math.max(o.max, l); if (l > 0.02) o.loudAt = now; if (now - o.loudAt < 300) out.push(id); };
     look(me, localAn, cfg.me, sending());
-    for (const p of peers.values()) look(p, p.an, p.id, true);
+    for (const p of peers.values()) look(p, p.an, p.id, p.state === 'connected');
     const key = out.sort().join();
     if (key !== said) { said = key; api.send('speaking', out); }
-  }, 100);
+  }
 
   // ---- what main.js says ----
   async function start(m) {
@@ -216,6 +242,7 @@
     startedOk();
     applyTalk();
     if (m.talk) await setTalk(true);
+    syncAudioActive();
   }
   api.on((m) => {
     if (m.t === 'start') { start(m).catch((e) => api.send('failed', String(e && e.message || e))); return; }

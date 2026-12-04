@@ -27,13 +27,14 @@
   function ease() {
     const shown = panel.classList.contains('show'), open = panel.classList.contains('open');
     const appeared = shown && !wasShown; wasShown = shown;
+    if (!shown) { stop(); if (!open) fits = target = 0; return; }
     // where it's going, read without stopping a running ease (the page's own height doesn't change while the clip eases)
     const to = open ? page.offsetHeight + (parseFloat(getComputedStyle(clip).borderBottomWidth) || 0) : 0;
     if (going() && Math.abs(to - target) < 2) return;       // (same place: let it carry on)
     const from = going() ? clip.getBoundingClientRect().height : fits;
     stop();
     fits = target = to;
-    if (!shown || appeared || still.matches || Math.abs(to - from) < 2) return;
+    if (appeared || still.matches || Math.abs(to - from) < 2) return;
     if (!open) clip.dataset.shut = '';       // (the page stays up while it closes: style.css)
     const ms = Math.round(Math.min(open ? MAX_MS : CLOSE_MS, Math.max(MIN_MS, BASE_MS + Math.abs(to - from) * MS_PER_PX)));
     const a = run = clip.animate([{ height: from + 'px' }, { height: to + 'px' }], { duration: ms, easing: EASE });

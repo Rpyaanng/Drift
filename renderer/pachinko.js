@@ -72,9 +72,28 @@
     }
     const capture = (node, e) => { try { node.setPointerCapture(e.pointerId); } catch { /* (no such pointer: held without it) */ } };
     glass.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; capture(glass, e); hold(true); });
-    const up = () => hold(false);
+    const up = () => { keyHeld = false; hold(false); };
     glass.addEventListener('pointerup', up); glass.addEventListener('pointercancel', up); glass.addEventListener('lostpointercapture', up);
     cab.addEventListener('wheel', (e) => { if (!me()) return; e.preventDefault(); setPower(power + (e.deltaY < 0 ? 2 : -2)); }, { passive: false });
+    // Keyboard controls: hold Space, Enter, or Down Arrow to shoot balls; Left/Right arrows adjust power
+    let keyHeld = false;
+    const typing = (t) => !!(t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable));
+    const isShootKey = (k) => k === ' ' || k === 'Enter' || k === 'ArrowDown';
+    addEventListener('keydown', (e) => {
+      if (!holder.classList.contains('on') || !v || !me() || typing(e.target) || document.querySelector('#panel.open.show')) return;
+      if (isShootKey(e.key)) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (!e.repeat) { keyHeld = true; hold(true); }
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault(); e.stopImmediatePropagation();
+        const step = e.shiftKey ? 5 : 2;
+        setPower(power + (e.key === 'ArrowRight' ? step : -step));
+      }
+    }, true);
+    addEventListener('keyup', (e) => {
+      if (!isShootKey(e.key)) return;
+      if (keyHeld) { e.preventDefault(); e.stopImmediatePropagation(); keyHeld = false; hold(false); }
+    }, true);
     addEventListener('blur', up);
 
     // ---------- the board, drawn once (pins, rails, pockets) and again when the colours or the size change ----------
@@ -95,7 +114,7 @@
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;       // (no turning, shaking or showers)
     const boardPath = (c) => { c.beginPath(); c.moveTo(B.ARC.x - B.ARC.r, B.ARC.y); c.arc(B.ARC.x, B.ARC.y, B.ARC.r, Math.PI, 0); c.lineTo(B.LANE.out, B.H); c.lineTo(B.ARC.x - B.ARC.r, B.H); c.closePath(); };
     const roofY = B.roofY;       // (the window's roof, as the board has it)
-    let back = null;
+    let back = null, rayLayer = null, bhGrad = null, petalGrad = null;
     const layer = () => CAB.layer(canvas, scale);
     function paintStill() {
       const acc = look['--bjAccent'] || '#22c08a', hi = look['--bjHi'] || '#f6e7b0', dark = look['--bjDark'] || '#101018';
@@ -112,6 +131,18 @@
       const star = (x, y, rr, col) => { c.fillStyle = col; c.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? rr * 0.45 : rr; c.lineTo(x + q * Math.cos(a), y + q * Math.sin(a)); } c.closePath(); c.fill(); };
       for (const [x, y, rr, col] of [[70, 420, 14, '#ffd84a'], [528, 470, 11, '#ff6fb5'], [96, 610, 9, '#6fe8ff'], [512, 640, 13, '#b98cff'], [150, 250, 10, '#ff6fb5'], [452, 240, 12, '#ffd84a'], [60, 790, 10, '#6fe8ff'], [540, 800, 9, '#ffd84a']]) star(x, y, rr, hexA(col, 0.22));
       c.restore();
+      // pre-rendered sunburst rays (non-fever), rotated cheaply each frame
+      const rs = Math.ceil(1400 * scale);
+      rayLayer = document.createElement('canvas'); rayLayer.width = rayLayer.height = rs;
+      const rc = rayLayer.getContext('2d');
+      rc.translate(rs / 2, rs / 2); rc.scale(scale, scale);
+      for (let i = 0; i < 18; i++) {
+        const a0 = (i / 18) * Math.PI * 2, a1 = a0 + Math.PI / 18;
+        rc.fillStyle = hexA(i % 2 ? acc : hi, 0.07);
+        rc.beginPath(); rc.moveTo(0, 0); rc.arc(0, 0, 700, a0, a1); rc.closePath(); rc.fill();
+      }
+      if (!bhGrad) { bhGrad = ctx.createRadialGradient(300, B.DRAIN.y + 4, 2, 300, B.DRAIN.y + 4, 46); bhGrad.addColorStop(0, '#000'); bhGrad.addColorStop(0.6, 'rgba(40,0,70,.85)'); bhGrad.addColorStop(1, 'rgba(120,40,200,0)'); }
+      if (!petalGrad) { petalGrad = ctx.createLinearGradient(0, -20, 0, 0); petalGrad.addColorStop(0, '#ff9ccc'); petalGrad.addColorStop(1, '#e0246e'); }
       // ---- in front: chrome rails, the window's frame, the pockets, brass pins ----
       [still, c] = layer();
       c.lineCap = 'round'; c.lineJoin = 'round';
@@ -161,13 +192,27 @@
       sprites.set(col, s);
       return s;
     }
-    // pins near a ball light up and fade (found through a grid of the pins, as the table finds them)
-    const PG = new Map(), pgKey = (x, y) => Math.floor(x / 20) + ',' + Math.floor(y / 20);
-    B.pins.forEach((p, i) => { const k = pgKey(p[0], p[1]); if (!PG.has(k)) PG.set(k, []); PG.get(k).push(i); });
+    // pins near a ball light up and fade (found through a flat integer grid of the pins, as the table finds them)
+    const PGW = Math.ceil(B.W / 20) + 2, PGH = Math.ceil(B.H / 20) + 2, PG = new Array(PGW * PGH);
+    B.pins.forEach((p, i) => {
+      const gx = Math.max(0, Math.min(PGW - 1, Math.floor(p[0] / 20))), gy = Math.max(0, Math.min(PGH - 1, Math.floor(p[1] / 20))), idx = gy * PGW + gx;
+      if (!PG[idx]) PG[idx] = [];
+      PG[idx].push(i);
+    });
     const lit = new Map();       // pin -> brightness 0..1
     function touch(x, y) {
-      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const i of PG.get(pgKey(x + dx * 20, y + dy * 20)) || []) {
-        const p = B.pins[i]; if ((p[0] - x) ** 2 + (p[1] - y) ** 2 < 100) lit.set(i, 1);
+      const cx = Math.floor(x / 20), cy = Math.floor(y / 20);
+      for (let dy = -1; dy <= 1; dy++) {
+        const gy = cy + dy; if (gy < 0 || gy >= PGH) continue;
+        const row = gy * PGW;
+        for (let dx = -1; dx <= 1; dx++) {
+          const gx = cx + dx; if (gx < 0 || gx >= PGW) continue;
+          const cell = PG[row + gx]; if (!cell) continue;
+          for (let k = 0; k < cell.length; k++) {
+            const i = cell[k], p = B.pins[i];
+            if ((p[0] - x) ** 2 + (p[1] - y) ** 2 < 100) lit.set(i, 1);
+          }
+        }
       }
     }
     // confetti, sparks and "+40"s, in board units
@@ -180,7 +225,7 @@
     const okFrame = (f) => Array.isArray(f.b), AT = { a: null, b: null, u: 0 };
     function ink(m) {
       if (!m || !Array.isArray(m.list)) return;
-      if (!m.list.length && m.from === 0) { frames = []; return; }
+      if (!m.list.length && m.from === 0) { frames = []; off = null; fxT = 0; return; }
       off = CAB.inkFrames(frames, m, okFrame, 90, off);
       run();
     }
@@ -192,9 +237,15 @@
       else if (e[0] === 'g') { burst(x ?? 300, y ?? B.GATE.y, 30, 320, 'c'); pop(x ?? 300, (y ?? B.GATE.y) - 18, `+${v.pays.gate}`, col); }
       else if (e[0] === 't' && x !== null) burst(x, y + 4, 6, 120, 's');
     }
+    const nextMap = new Map();
+    let lastTouchFrame = null;
     function frame(ts) {
       raf = 0;
       if (!holder.classList.contains('on') || !v) return;
+      const df = window.driftFrame;
+      if (df && df.covered()) { lastTs = 0; return; }
+      const cap = df ? df.fps() : 0;
+      if (cap > 0 && lastTs && ts - lastTs < (1000 / cap) - 2) { raf = requestAnimationFrame(frame); return; }
       if (!size()) { raf = requestAnimationFrame(frame); return; }
       if (!still) paintStill();
       if (lastTs && off !== null) off -= (ts - lastTs) * 0.01;       // (drifting back a touch, so a fresh frame sets it again)
@@ -215,8 +266,8 @@
       if (off !== null && frames.length) {
         const T = now + off - LAG;
         const { a, b, u } = CAB.around(frames, T, AT);
-        const next = new Map();
-        for (let k = 0; k < b.b.length; k += 4) next.set(b.b[k], k);
+        nextMap.clear();
+        for (let k = 0; k < b.b.length; k += 4) nextMap.set(b.b[k], k);
         // the trampoline where the table had it then, the mat dipping just after something lands on it
         // (past the newest frame, the table has stopped sending them while nothing's in play: the same board works it out here)
         const px = T > frames[frames.length - 1].t + 100 || !Number.isFinite(a.p) ? B.trampAt(T).x : (a.p + ((Number.isFinite(b.p) ? b.p : a.p) - a.p) * u) / 2;
@@ -224,12 +275,14 @@
         for (let k = frames.length - 1; k >= 0 && frames[k].t > T - 160; k--) if (frames[k].t <= T && frames[k].e && frames[k].e.some((e) => e[0] === 't')) { dip = 1 - (T - frames[k].t) / 160; break; }
         trampoline(px, dip, now);
         fxT = CAB.events(frames, fxT, T, happen);       // (what happened since the last frame drawn)
+        const doTouch = a !== lastTouchFrame;
+        lastTouchFrame = a;
         for (let k = 0; k < a.b.length; k += 4) {
           let x = a.b[k + 2] / 2, y = a.b[k + 3] / 2;
-          const j = next.get(a.b[k]);
+          const j = nextMap.get(a.b[k]);
           if (j !== undefined && u > 0) { const x2 = b.b[j + 2] / 2, y2 = b.b[j + 3] / 2; if (Math.abs(x2 - x) + Math.abs(y2 - y) < 60) { x += (x2 - x) * u; y += (y2 - y) * u; } }
           balls.push({ id: a.b[k], seat: a.b[k + 1], x, y });
-          touch(x, y);
+          if (doTouch) touch(x, y);
         }
         if (frames.length > 2 && frames[1].t < T - 1500) frames.shift();
       }
@@ -245,22 +298,26 @@
     }
     // sunburst rays from the window, turning (fast and in every colour in a fever)
     function rays(now, fever) {
-      const acc = look['--bjAccent'] || '#22c08a', hi = look['--bjHi'] || '#f6e7b0', n = 18;
       const turn = calm ? 0 : now / (fever ? 900 : 9000);
       ctx.save(); boardPath(ctx); ctx.clip();
       ctx.globalCompositeOperation = 'lighter';
-      for (let i = 0; i < n; i++) {
-        const a0 = turn + (i / n) * Math.PI * 2, a1 = a0 + Math.PI / n;
-        ctx.fillStyle = fever ? `hsla(${(i * 40 + now / 8) % 360}, 90%, 60%, .16)` : hexA(i % 2 ? acc : hi, 0.07);
-        ctx.beginPath(); ctx.moveTo(300, 330); ctx.arc(300, 330, 900, a0, a1); ctx.closePath(); ctx.fill();
+      if (!fever && rayLayer) {
+        ctx.translate(300, 330); ctx.rotate(turn);
+        ctx.drawImage(rayLayer, -700, -700, 1400, 1400);
+      } else {
+        const n = 18;
+        for (let i = 0; i < n; i++) {
+          const a0 = turn + (i / n) * Math.PI * 2, a1 = a0 + Math.PI / n;
+          ctx.fillStyle = `hsla(${(i * 40 + now / 8) % 360}, 90%, 60%, .16)`;
+          ctx.beginPath(); ctx.moveTo(300, 330); ctx.arc(300, 330, 900, a0, a1); ctx.closePath(); ctx.fill();
+        }
       }
       ctx.restore();
     }
     // the drain: a black hole, swirling
     function blackHole(now) {
       const x = 300, y = B.DRAIN.y + 4, t = calm ? 0 : now / 700;
-      const g = ctx.createRadialGradient(x, y, 2, x, y, 46); g.addColorStop(0, '#000'); g.addColorStop(0.6, 'rgba(40,0,70,.85)'); g.addColorStop(1, 'rgba(120,40,200,0)');
-      ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(x, y, 46, 16, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = bhGrad; ctx.beginPath(); ctx.ellipse(x, y, 46, 16, 0, 0, 7); ctx.fill();
       ctx.strokeStyle = 'rgba(190,140,255,.5)'; ctx.lineWidth = 1.5;
       for (let k = 0; k < 3; k++) { ctx.beginPath(); for (let s = 0; s < 1; s += 0.05) { const a = t + k * 2.1 + s * 5, r = 40 * (1 - s); ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r * 0.34); } ctx.stroke(); }
     }
@@ -330,7 +387,8 @@
       else if (r >= 0) shoutText('REACH!', r, 300, 520, -0.12 + Math.sin(now / 120) * 0.03, 70, REACH);
     }
     const REACH = ['#ffd84a', '#ff6fb5', '#ffd84a'];
-    const run = () => { if (!raf) raf = requestAnimationFrame(frame); };
+    const run = () => { if (!raf && !(window.driftFrame && window.driftFrame.covered())) raf = requestAnimationFrame(frame); };
+    if (window.driftFrame) window.driftFrame.onUncover(() => { if (holder.classList.contains('on') && v) run(); });
     // what moves on the board itself: the tulips blooming, the gate's mouth, where your shot will drop
     const tulipOpen = [0, 0];       // 0..1, easing to what the table says
     function dynamic(now) {
@@ -339,8 +397,7 @@
         const t = B.TULIPS[k], o = tulipOpen[k] += ((open ? 1 : 0) - tulipOpen[k]) * 0.2, sway = calm ? 0 : Math.sin(now / 400 + k) * 0.06;
         for (const side of [-1, 1]) {       // two petals, swinging out as it opens (where the table's petals are)
           ctx.save(); ctx.translate(t.x + side * t.half, t.y - 2); ctx.rotate(side * (0.15 + o * 0.75) + sway);
-          const pg = ctx.createLinearGradient(0, -20, 0, 0); pg.addColorStop(0, '#ff9ccc'); pg.addColorStop(1, '#e0246e');
-          ctx.fillStyle = pg; ctx.strokeStyle = '#6a0d34'; ctx.lineWidth = 1.2;
+          ctx.fillStyle = petalGrad; ctx.strokeStyle = '#6a0d34'; ctx.lineWidth = 1.2;
           ctx.beginPath(); ctx.moveTo(0, 0); ctx.bezierCurveTo(side * 9, -6, side * 7, -18, 0, -21); ctx.bezierCurveTo(-side * 4, -14, -side * 3, -5, 0, 0); ctx.fill(); ctx.stroke();
           ctx.restore();
         }
@@ -403,8 +460,12 @@
       reels();
       [...lights.children].forEach((d, i) => d.classList.toggle('on', i < v.spins));
       lights.title = v.spins ? `${v.spins} spin${v.spins === 1 ? '' : 's'} waiting` : '';
-      payList.replaceChildren(el('div', 'paHead', 'Pays'), row('Start pocket', `+${v.pays.start} and a spin`), row('Tulip', `+${v.pays.tulip}`), row('Gate (in a fever)', `+${v.pays.gate}`),
-        el('div', 'paSmall', 'Three of a kind is a fever for everyone at the machine. Fill a round of it before time\'s up (6 balls in the gate alone, 10 for two, 12 for three, 15 for four or more) and everyone at the machine gets a scene token. Sevens or the cat: the next spins hit more often.'));
+      const payKey = `${v.pays.start}:${v.pays.tulip}:${v.pays.gate}`;
+      if (payList.dataset.k !== payKey) {
+        payList.dataset.k = payKey;
+        payList.replaceChildren(el('div', 'paHead', 'Pays'), row('Start pocket', `+${v.pays.start} and a spin`), row('Tulip', `+${v.pays.tulip}`), row('Gate (in a fever)', `+${v.pays.gate}`),
+          el('div', 'paSmall', 'Three of a kind is a fever for everyone at the machine. Fill a round of it before time\'s up (6 balls in the gate alone, 10 for two, 12 for three, 15 for four or more) and everyone at the machine gets a scene token. Sevens or the cat: the next spins hit more often.'));
+      }
       hotEl.classList.toggle('on', v.hot > 0); hotEl.textContent = v.hot > 0 ? `Hot! ${v.hot} lucky spin${v.hot === 1 ? '' : 's'} left` : '';
       feverDraw();
       playersDraw();
@@ -483,10 +544,10 @@
         input.oninput = () => setPower(+input.value);
         input.style.setProperty('--fill', power + '%');
         dial.append(el('span', '', 'Power'), input, lab);
-        const h = btn(holding ? 'Playing…' : 'Hold to play', 'paHold' + (holding ? '' : ' primary'), null);
+        const h = btn(holding ? 'Playing…' : 'Hold to play (Space)', 'paHold' + (holding ? '' : ' primary'), null);
         h.onpointerdown = (e) => { if (e.button === 0) { capture(h, e); hold(true); } };
         h.onpointerup = up; h.onpointercancel = up; h.onlostpointercapture = up;
-        h.title = `Hold to send balls (${fmt(v.cost || 1)} chips each), or hold the mouse down on the machine`;
+        h.title = `Hold Space, Enter, ↓, or the mouse on the machine to shoot balls (${fmt(v.cost || 1)} chips each). ← / → adjusts power.`;
         kids.push(dial, h, el('span', 'bjAmt ico-chip', `${fmt(m.chips)} chips`), tokEl);
         kids.push(btn('Stand up', 'ghost', () => { hold(false); send({ op: 'stand' }); }));
       }
@@ -495,14 +556,14 @@
       const key = line ? 'l:' + line.replace(/\d+/g, '#') : 'play';
       if (key === bar.dataset.key) {
         const a = bar.querySelector('.bjAmt'); if (a && m) a.textContent = `${fmt(m.chips)} chips`;
-        const h = bar.querySelector('.paHold'); if (h) { h.textContent = holding ? 'Playing…' : 'Hold to play'; h.classList.toggle('primary', !holding); }
+        const h = bar.querySelector('.paHold'); if (h) { h.textContent = holding ? 'Playing…' : 'Hold to play (Space)'; h.classList.toggle('primary', !holding); }
         return;
       }
       bar.dataset.key = key;
       bar.replaceChildren(...(line ? [el('span', 'bjLine', line)] : []), ...kids);
     }
     function tickTimers() {
-      if (!v) return;
+      if (!v || !holder.classList.contains('on') || (window.driftFrame && window.driftFrame.covered())) return;
       const m = me();
       if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); if (o) o.textContent = String(Math.ceil(ms / 1000)); }
     }
@@ -514,14 +575,16 @@
 
     addEventListener('resize', () => { still = null; sprites.clear(); });
 
-    let fxTimer = 0;
+    let fxTimer = 0, viewGen = 0;
     return {
       view(nv, m) {
-        const was = v;
+        const gen = nv ? viewGen : ++viewGen;
         // (the view comes LAG ahead of the balls you see: shown when they are, so a pocket's pay lands with its ball)
         const show = () => {
+          if (gen !== viewGen) return;
+          const was = v;
           v = nv; mode = m || ''; got = Date.now();
-          if (!v) { frames = []; off = null; if (holding) { holding = false; holder.classList.remove('holding'); } holder.classList.remove('live', 'fever', 'big'); return; }
+          if (!v) { frames = []; off = null; fxT = 0; if (holding) { holding = false; holder.classList.remove('holding'); } holder.classList.remove('live', 'fever', 'big'); return; }
           if (was && !was.fever && v.fever) {       // a fever: the lamp, the banner, a blast of confetti, and the cabinet jumps
             feverAt = performance.now(); burst(300, 330, 140, 560, 'c'); burst(300, 600, 60, 420, 's');
             holder.classList.remove('fWin', 'shake'); void holder.offsetWidth; holder.classList.add('fWin'); if (!calm) holder.classList.add('shake');
@@ -531,7 +594,7 @@
           if (holding && !canPlay()) { holding = false; holder.classList.remove('holding'); }
           draw();
         };
-        if (!nv || !was) show(); else setTimeout(show, LAG);
+        if (!nv || !v) show(); else setTimeout(show, LAG);
       },
       ink, note, tokens,
       colors(c) {

@@ -98,6 +98,16 @@ const { ipcRenderer } = require('electron');
     list.style.top = Math.max(0, y + h > innerHeight ? Math.max(0, y - h) : y) + 'px';
     addEventListener('keydown', keys, true); addEventListener('resize', lost);
   }
+  // Report HTML5 fullscreen changes (offscreen windows with setFullScreenable(false) don't emit Electron's enter-html-full-screen)
+  let wasFull = false;
+  const fullSync = () => {
+    const on = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    if (on === wasFull) return;
+    wasFull = on;
+    try { ipcRenderer.send('surf-full', on); } catch { /* leaving */ }
+  };
+  document.addEventListener('fullscreenchange', fullSync, true);
+  document.addEventListener('webkitfullscreenchange', fullSync, true);
   ipcRenderer.on('surf-menu', (_e, m) => { if (m && typeof m === 'object') show(m); else close(false); });
-  addEventListener('pagehide', () => close(true));
+  addEventListener('pagehide', () => { close(true); if (wasFull) { wasFull = false; try { ipcRenderer.send('surf-full', false); } catch {} } });
 })();

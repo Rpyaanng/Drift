@@ -117,6 +117,37 @@
   }
   const stereo = (sdp) => sdp.replace(/useinbandfec=1/g, 'useinbandfec=1;stereo=1;maxaveragebitrate=192000');       // it's a soundtrack, not a phone call
 
+  // ---- upload budget & software-encoder protection (same model as bc-send.js) ----
+  let budget = 0, encoder = '', fresh = Date.now();
+  const soft = () => !!encoder && !/MediaFoundation|NVENC|QuickSync|AMF|Hardware|VideoToolbox|D3D/i.test(encoder);
+  function applyRates() {
+    const n = Math.max(1, peers.size), per = Math.min(8e6, (budget || 20e6) / n);
+    for (const p of peers.values()) {
+      if (!p.pc) continue;
+      const out = p.pc.getSenders().find((x) => x.track && x.track.kind === 'video');
+      const prm = out && out.getParameters();
+      if (!prm || !prm.encodings || !prm.encodings[0]) continue;
+      const h = (out.track && out.track.getSettings && out.track.getSettings().height) || 1080;
+      let scale = per < 1e6 ? 2 : 1;
+      if (soft() && n > 1) scale = Math.max(scale, h / 720);
+      prm.encodings[0].maxBitrate = Math.round(Math.max(400e3, per));
+      prm.encodings[0].scaleResolutionDownBy = Math.max(1, scale);
+      out.setParameters(prm).catch(() => {});
+    }
+  }
+  setInterval(async () => {
+    if (!peers.size) return;
+    const all = await Promise.all([...peers.values()].map((p) => (p.pc ? p.pc.getStats().catch(() => null) : null)));
+    let avail = 0, encWas = encoder;
+    for (const st of all) for (const s of st ? st.values() : []) {
+      if (s.type === 'outbound-rtp' && s.kind === 'video' && s.encoderImplementation) encoder = s.encoderImplementation;
+      if (s.type === 'candidate-pair' && s.nominated && s.availableOutgoingBitrate) avail += s.availableOutgoingBitrate;
+    }
+    const b = budget;
+    if (avail && Date.now() - fresh < 20000) budget = Math.max(budget, avail * 0.8);
+    if (b !== budget || encWas !== encoder) applyRates();
+  }, 2000);
+
   // ---- one connection per watcher ----
   function close(id) {
     const p = peers.get(id);
@@ -125,10 +156,11 @@
     try { if (p.pc) p.pc.close(); } catch { /* closed */ }
     api.send('peer', { id, state: '' });
     sync();       // a capture nobody is on now stops (and the host hears that page here again)
+    applyRates();
   }
   async function offer(id, iceServers) {
     close(id);
-    const p = { pc: null, dc: null, early: [], id, cap: null };
+    const p = { pc: null, dc: null, early: [], id, cap: null, hadPtrs: false };
     peers.set(id, p);
     place(p);
     let st = null, c = null;
@@ -136,7 +168,7 @@
     const codecs = await videoCodecs();
     if (peers.get(id) !== p) return;
     if (!st) { close(id); return; }
-    const pc = p.pc = new RTCPeerConnection({ iceServers: iceServers || [], iceTransportPolicy: cfg.policy === 'all' ? 'all' : 'relay', certificates: [cert] });
+    const pc = p.pc = new RTCPeerConnection({ iceServers: iceServers || [], iceTransportPolicy: cfg.policy === 'all' ? 'all' : 'relay', certificates: [cert], bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require' });
     for (const t of st.getTracks()) pc.addTrack(t, st);
     if (codecs) for (const tr of pc.getTransceivers()) if (tr.sender.track && tr.sender.track.kind === 'video') { try { tr.setCodecPreferences(codecs); } catch { /* Chromium's own order then */ } }
     const dc = p.dc = pc.createDataChannel('surf', { ordered: true });
@@ -149,13 +181,12 @@
     pc.onconnectionstatechange = () => {
       if (peers.get(id) !== p) return;
       api.send('peer', { id, state: pc.connectionState });
-      if (pc.connectionState === 'connected') checkCert(p);
+      if (pc.connectionState === 'connected') { checkCert(p); fresh = Date.now(); applyRates(); }
       if (pc.connectionState === 'failed') close(id);       // they ask again
     };
     const o = await pc.createOffer();
     await pc.setLocalDescription({ type: 'offer', sdp: stereo(o.sdp) });
-    const out = pc.getSenders().find((x) => x.track && x.track.kind === 'video'), prm = out && out.getParameters();
-    if (prm && prm.encodings && prm.encodings[0]) { prm.encodings[0].maxBitrate = 8e6; out.setParameters(prm).catch(() => {}); }
+    applyRates();
     if (peers.get(id) === p) api.send('signal', { to: id, d: { sdp: { type: 'offer', sdp: pc.localDescription.sdp } } });
   }
   async function checkCert(p, tries = 0) {
@@ -194,7 +225,16 @@
           if (p.dc && p.dc.readyState === 'open') { p.state = s; try { p.dc.send(s); } catch { /* closing */ } }
         } break;
         // Everyone's pointers, each with the tab it's over: each watcher gets the others' on their own tab
-        case 'ptrs': for (const [id, p] of peers) sendTo(p, { t: 'ptrs', list: (m.list || []).filter((q) => q.id !== id && +q.tab === tabOf(id)).map(({ tab: _t, ...q }) => q) }); break;
+        case 'ptrs': {
+          const src = m.list || [];
+          for (const [id, p] of peers) {
+            const list = src.filter((q) => q.id !== id && +q.tab === tabOf(id)).map(({ tab: _t, ...q }) => q);
+            if (!list.length && !p.hadPtrs) continue;
+            p.hadPtrs = list.length > 0;
+            sendTo(p, { t: 'ptrs', list });
+          }
+          break;
+        }
         default: break;
       }
     }).catch((e) => log('stream: ' + (e && e.message || e)));

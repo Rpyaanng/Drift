@@ -23,7 +23,8 @@ p.on('exit', () => {
   const has = (s) => lines.some((l) => l.includes(s));
   const checks = ['history:kept true', 'bookmark:star true suggest-mark true', 'find:next true', 'find:stopped true', 'guard:web-to-settings blocked true',
     'download:done true', 'size-ok true', 'popped true', 'unseen true', 'download:seen true', 'page:downloads true', 'page:history true',
-    'page:bookmarks typed true', 'page:settings true', 'settings:engine true', 'settings:look true', 'page:reused true', '"dl":true', '"star":true'];
+    'page:bookmarks typed true', 'page:settings true', 'settings:engine true', 'settings:look true', 'page:reused true', '"dl":true', '"star":true',
+    'bmbar:shown true', 'tab:mute true', 'tab:pin true', 'tab:dup true', 'nav:hist true', 'tab:source true', 'tab:closed-list true', 'suggest:drift true', 'bar:pin true', 'bar:pin-full true', 'bar:pin-esc true', 'tab:close-others true'];
   const failed = checks.filter((c) => !has(c));
   if (!lines.some((l) => /find:matches \{"q":"needle","n":1,"of":3\}/.test(l))) failed.push('find:matches 1 of 3');
   if (has('failed:')) failed.push('an exception');

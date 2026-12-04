@@ -46,13 +46,16 @@
   if (real.tabs.onRemoved) real.tabs.onRemoved.addListener((id) => frames.delete(id));
 
   // ---- tabs.insertCSS / removeCSS ----
-  const sheet = (css, on) => {
-    const m = self.__driftSheets || (self.__driftSheets = new Map()), had = m.get(css);
-    if (on && !had) { const s = new CSSStyleSheet(); s.replaceSync(css); m.set(css, s); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }
-    else if (!on && had) { m.delete(css); document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== had); }
+  const hashCss = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return `${s.length}:${h >>> 0}`; };
+  const sheet = (css, key, on) => {
+    const m = self.__driftSheets || (self.__driftSheets = new Map()), had = m.get(key);
+    if (on && !had) { const s = new CSSStyleSheet(); s.replaceSync(css); m.set(key, s); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }
+    else if (!on && had) { m.delete(key); document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== had); }
   };
+  const SHEET_SRC = sheet.toString();
   const css = (on) => (tabId, d, cb) => {
-    const o = { code: `(${sheet})(${JSON.stringify(String(d.code || ''))}, ${on})`, runAt: 'document_start', matchAboutBlank: !!d.matchAboutBlank };
+    const text = String(d.code || ''), key = hashCss(text);
+    const o = { code: `(${SHEET_SRC})(${JSON.stringify(text)}, ${JSON.stringify(key)}, ${on})`, runAt: 'document_start', matchAboutBlank: !!d.matchAboutBlank };
     if (d.allFrames) o.allFrames = true; else if (typeof d.frameId === 'number') o.frameId = d.frameId;
     return real.tabs.executeScript(tabId, o, () => { void real.runtime.lastError; if (cb) cb(); });
   };

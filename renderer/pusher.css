@@ -15,7 +15,7 @@
 #cpTable .cpTrim { position: absolute; inset: .7cqh; border-radius: inherit; pointer-events: none;
   box-shadow: 0 0 0 .3cqh color-mix(in srgb, var(--bjAccent) 85%, #fff), 0 0 3cqh color-mix(in srgb, var(--bjAccent) 45%, transparent); }
 #cpTable.fWin .cpTrim { animation: paChase .5s steps(2) 5; }
-#cpTable.shake .cpCab { animation: paShake .6s cubic-bezier(.36,.07,.19,.97), paHue 2.4s linear 1; }
+#cpTable.shake .cpCab { animation: paShake .6s cubic-bezier(.36,.07,.19,.97); }
 #cpTable .cpMarquee { position: absolute; left: 3cqh; right: 3cqh; top: 1.6cqh; height: 8.4cqh; border-radius: 2.2cqh 2.2cqh .8cqh .8cqh; pointer-events: none;
   display: flex; align-items: center; justify-content: center; gap: 1.2cqh; overflow: hidden;
   background: linear-gradient(180deg, color-mix(in srgb, var(--bjAccent) 70%, #fff), color-mix(in srgb, var(--bjAccent) 80%, #000) 70%, color-mix(in srgb, var(--bjAccent) 45%, #000));
@@ -54,9 +54,9 @@
 /* beside the cabinet: the sign, the prize box, the pays and the last coins that paid; who's at the machine */
 #cpTable .cpSide, #cpTable .cpPlayers { position: absolute; top: 8vh; width: 270px; display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
 #cpTable .cpSide { right: calc(50% + 32vh + 28px); }
-#cpTable .cpPlayers { left: calc(50% + 32vh + 28px); width: 250px; padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.5); backdrop-filter: blur(16px); gap: 6px; }
+#cpTable .cpPlayers { left: calc(50% + 32vh + 28px); width: 250px; padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.76); gap: 6px; }
 #cpTable .cpSide .bjSign { position: static; width: auto; }
-#cpTable .cpPays, #cpTable .cpHist, #cpTable .cpTokState { padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.62); backdrop-filter: blur(16px); font-size: 13px; }
+#cpTable .cpPays, #cpTable .cpHist, #cpTable .cpTokState { padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.78); font-size: 13px; }
 #cpTable .cpHist { display: none; }
 #cpTable .cpHist.on { display: block; }
 #cpTable .cpTokState { display: flex; align-items: center; gap: 10px; font-weight: 600; color: rgba(255,233,168,.8); box-shadow: inset 0 0 0 1px rgba(247,207,74,.25); }

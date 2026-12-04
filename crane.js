@@ -146,24 +146,28 @@ function createTable(opts = {}) {
     if (b) { b.x += nx * over * ib / sum; b.y += ny * over * ib / sum; }
     const Ia = invI(a), Ib = b ? invI(b) : 0;
     const rax = px - a.x, ray = py - a.y, rbx = b ? px - b.x : 0, rby = b ? py - b.y : 0;
-    const rel = () => [(b ? b.vx - b.w * rby : 0) - (a.vx - a.w * ray), (b ? b.vy + b.w * rbx : 0) - (a.vy + a.w * rax)];
-    const kick = (Px, Py) => {       // the impulse P on b, and -P on a, at the point
-      a.vx -= Px * ia; a.vy -= Py * ia; a.w -= Ia * (rax * Py - ray * Px);
-      if (b) { b.vx += Px * ib; b.vy += Py * ib; b.w += Ib * (rbx * Py - rby * Px); }
-    };
-    let [rvx, rvy] = rel();
+    let rvx = (b ? b.vx - b.w * rby : 0) - (a.vx - a.w * ray);
+    let rvy = (b ? b.vy + b.w * rbx : 0) - (a.vy + a.w * rax);
     const vn = rvx * nx + rvy * ny;
     if (vn < 0) {
       const ran = rax * ny - ray * nx, rbn = rbx * ny - rby * nx;
       const j = -(1 + PHYS.e) * vn / (sum + ran * ran * Ia + rbn * rbn * Ib);
-      kick(j * nx, j * ny);
-      [rvx, rvy] = rel();
+      const jx = j * nx, jy = j * ny;
+      a.vx -= jx * ia; a.vy -= jy * ia; a.w -= Ia * (rax * jy - ray * jx);
+      if (b) { b.vx += jx * ib; b.vy += jy * ib; b.w += Ib * (rbx * jy - rby * jx); }
+      rvx = (b ? b.vx - b.w * rby : 0) - (a.vx - a.w * ray);
+      rvy = (b ? b.vy + b.w * rbx : 0) - (a.vy + a.w * rax);
       const tx = -ny, ty = nx, vt = rvx * tx + rvy * ty, rat = rax * ty - ray * tx, rbt = rbx * ty - rby * tx;
       let jt = -vt / (sum + rat * rat * Ia + rbt * rbt * Ib);
       jt = Math.max(-PHYS.mu * j, Math.min(PHYS.mu * j, jt));
-      kick(jt * tx, jt * ty);
+      const kx = jt * tx, ky = jt * ty;
+      a.vx -= kx * ia; a.vy -= ky * ia; a.w -= Ia * (rax * ky - ray * kx);
+      if (b) { b.vx += kx * ib; b.vy += ky * ib; b.w += Ib * (rbx * ky - rby * kx); }
     }
-    if (shove) for (const q of [a, b]) { if (!q || q.held) continue; const sp = Math.hypot(q.vx, q.vy); if (sp > 260) { q.vx *= 260 / sp; q.vy *= 260 / sp; } q.w = Math.max(-8, Math.min(8, q.w)); }
+    if (shove) {
+      if (!a.held) { const sp2 = a.vx * a.vx + a.vy * a.vy; if (sp2 > 67600) { const s = 260 / Math.sqrt(sp2); a.vx *= s; a.vy *= s; } a.w = Math.max(-8, Math.min(8, a.w)); }
+      if (b && !b.held) { const sp2 = b.vx * b.vx + b.vy * b.vy; if (sp2 > 67600) { const s = 260 / Math.sqrt(sp2); b.vx *= s; b.vy *= s; } b.w = Math.max(-8, Math.min(8, b.w)); }
+    }
     if (Math.abs(ny) > 0.5) { if (!a.held) a.rest = true; if (b && !b.held) b.rest = true; }       // one sitting on the other (or on the floor)
   }
   // the box in its own frame: (lx, ly) for a point, and back
@@ -234,8 +238,16 @@ function createTable(opts = {}) {
     contact(it, null, G.x2, G.top, -(dx / d), -(d2 ? dy / d : -1), r - d);
   }
   function physics() {
+    let anyAwake = false, boxItem = null;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (!it.sleep) anyAwake = true;
+      if (it.kind && !it.held) boxItem = it;
+    }
+    if (!anyAwake) return;
     const dt = PHYS.dt;
-    for (const it of items) {
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
       if (it.held || it.sleep) continue;
       it.px = it.x; it.py = it.y; it.vy += PHYS.g * dt; it.x += it.vx * dt; it.y += it.vy * dt; it.a = norm(it.a + it.w * dt); it.rest = false;
     }
@@ -245,9 +257,12 @@ function createTable(opts = {}) {
         if ((a.sleep && b.sleep) || Math.abs(a.x - b.x) > 100 || Math.abs(a.y - b.y) > 100) continue;
         pair(a, b);
       }
-      for (const it of items) if (!it.held && !it.sleep) walls(it);
+      for (let i = 0; i < items.length; i++) { const it = items[i]; if (!it.held && !it.sleep) walls(it); }
     }
-    for (const it of items) {
+    const boxHalf = boxItem ? half(boxItem) : null;
+    let anyGone = false;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
       if (it.held || it.sleep) continue;
       // at rest it stays at rest, no creeping: slowed while it touches something (a plush rolls a little and stops), and still
       // once it's barely moving (a box tipping over an edge is spinning faster than that, so it goes on over)
@@ -262,13 +277,13 @@ function createTable(opts = {}) {
       // is stays there, and falls asleep, rather than being nudged for ever)
       if (Math.abs(it.x - B.CHUTE.x2) < half(it).w && it.y < B.CHUTE.top && sp < 20 && (it.nudges || 0) < 4) { if (++it.still > 40) { it.vx += (it.x < B.CHUTE.x2 ? -1 : 1) * 60; it.still = 0; it.nudges = (it.nudges || 0) + 1; } }
       // a plush come to rest on top of the box: the gift wrap is slippery, it slides off (so the box can't be buried)
-      else if (!it.kind && sp < 20 && (it.nudges || 0) < 4 && items.some((b) => b.kind && !b.held && Math.abs(it.x - b.x) < half(b).w + 6 && it.y < b.y - half(b).h)) {
-        if (++it.still > 30) { const b = items.find((q) => q.kind); it.vx += (it.x < b.x ? -1 : 1) * 70; it.still = 0; it.nudges = (it.nudges || 0) + 1; }
+      else if (!it.kind && sp < 20 && (it.nudges || 0) < 4 && boxItem && Math.abs(it.x - boxItem.x) < boxHalf.w + 6 && it.y < boxItem.y - boxHalf.h) {
+        if (++it.still > 30) { it.vx += (it.x < boxItem.x ? -1 : 1) * 70; it.still = 0; it.nudges = (it.nudges || 0) + 1; }
       } else it.still = 0;
-      if (it.y > B.CHUTE.out && it.x < B.CHUTE.x2) win(it);
-      else if (it.y > B.H + 60 || it.x < 0 || it.x > B.W) { it.gone = true; anew(it.kind, it.big); }       // (never happens: but if it did, it comes back in)
+      if (it.y > B.CHUTE.out && it.x < B.CHUTE.x2) { win(it); anyGone = true; }
+      else if (it.y > B.H + 60 || it.x < 0 || it.x > B.W) { it.gone = true; anew(it.kind, it.big); anyGone = true; }       // (never happens: but if it did, it comes back in)
     }
-    if (items.some((it) => it.gone)) items = items.filter((it) => !it.gone);
+    if (anyGone) items = items.filter((it) => !it.gone);
   }
   function win(it) {
     it.gone = true;
@@ -381,6 +396,7 @@ function createTable(opts = {}) {
     return (v - v0) / dt;
   }
   function clawStep() {
+    if (step === 'ready' && !go && claw.om === 0 && claw.th === 0 && claw.x === claw.cx && claw.vx === 0) return;
     const dt = PHYS.dt, C = B.CLAW, S = B.SWING;
     const sinceStep = simT - stepAt;
     let a = 0, damp = S.damp;
@@ -455,12 +471,26 @@ function createTable(opts = {}) {
     if (frames.length > PHYS.keep) frames.splice(0, frames.length - PHYS.keep);
   }
   // only when something's moved (a pile at rest sends nothing)
+  let lastSnap = [];
   function moved() {
-    const k = [Math.round(claw.x * 2), Math.round(claw.y * 2), Math.round(claw.open * 100), Math.round(claw.cx * 2)];
-    for (const it of items) k.push(it.id, it.held ? 1 : 0, Math.round(it.x * 2), Math.round(it.y * 2), Math.round(norm(it.a) * 100));
-    const key = k.join(',');
-    if (key === lastSent && !events.length) return false;
-    lastSent = key; return true;
+    const n = 4 + items.length * 5;
+    let diff = events.length > 0 || lastSnap.length !== n;
+    const c0 = Math.round(claw.x * 2), c1 = Math.round(claw.y * 2), c2 = Math.round(claw.open * 100), c3 = Math.round(claw.cx * 2);
+    if (!diff && (lastSnap[0] !== c0 || lastSnap[1] !== c1 || lastSnap[2] !== c2 || lastSnap[3] !== c3)) diff = true;
+    if (!diff) {
+      for (let i = 0, p = 4; i < items.length; i++, p += 5) {
+        const it = items[i];
+        if (lastSnap[p] !== it.id || lastSnap[p + 1] !== (it.held ? 1 : 0) || lastSnap[p + 2] !== Math.round(it.x * 2) || lastSnap[p + 3] !== Math.round(it.y * 2) || lastSnap[p + 4] !== Math.round(norm(it.a) * 100)) { diff = true; break; }
+      }
+    }
+    if (!diff) return false;
+    lastSnap.length = n;
+    lastSnap[0] = c0; lastSnap[1] = c1; lastSnap[2] = c2; lastSnap[3] = c3;
+    for (let i = 0, p = 4; i < items.length; i++, p += 5) {
+      const it = items[i];
+      lastSnap[p] = it.id; lastSnap[p + 1] = it.held ? 1 : 0; lastSnap[p + 2] = Math.round(it.x * 2); lastSnap[p + 3] = Math.round(it.y * 2); lastSnap[p + 4] = Math.round(norm(it.a) * 100);
+    }
+    return true;
   }
 
   // the pile shaken down before anyone sees it

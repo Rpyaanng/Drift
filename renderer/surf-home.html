@@ -24,11 +24,11 @@
 
   /* ---- backdrops ---- */
   .bg { position: fixed; inset: 0; pointer-events: none; z-index: -1; }
-  .sky { position: absolute; inset: -20vmax; filter: blur(70px) saturate(130%); opacity: .75; }
+  .sky { position: absolute; inset: -20vmax; opacity: .78; }
   .sky i { position: absolute; border-radius: 50%; mix-blend-mode: screen; animation: drift 38s ease-in-out infinite alternate; }
-  .sky i:nth-child(1) { width: 70vmax; height: 46vmax; left: 4vmax; top: 34vmax; background: radial-gradient(closest-side, var(--accent), transparent); opacity: .36; }
-  .sky i:nth-child(2) { width: 60vmax; height: 50vmax; left: 56vmax; top: 14vmax; background: radial-gradient(closest-side, var(--hi), transparent); opacity: .28; animation-duration: 46s; animation-delay: -12s; }
-  .sky i:nth-child(3) { width: 90vmax; height: 60vmax; left: 20vmax; top: 66vmax; background: radial-gradient(closest-side, #0b3a52, transparent); opacity: .9; animation-duration: 54s; animation-delay: -30s; }
+  .sky i:nth-child(1) { width: 82vmax; height: 58vmax; left: -2vmax; top: 28vmax; background: radial-gradient(closest-side, var(--accent) 0%, color-mix(in srgb, var(--accent) 35%, transparent) 48%, transparent 100%); opacity: .38; }
+  .sky i:nth-child(2) { width: 72vmax; height: 62vmax; left: 50vmax; top: 8vmax; background: radial-gradient(closest-side, var(--hi) 0%, color-mix(in srgb, var(--hi) 35%, transparent) 48%, transparent 100%); opacity: .30; animation-duration: 46s; animation-delay: -12s; }
+  .sky i:nth-child(3) { width: 102vmax; height: 72vmax; left: 14vmax; top: 60vmax; background: radial-gradient(closest-side, #0b3a52 0%, rgba(11,58,82,.45) 52%, transparent 100%); opacity: .88; animation-duration: 54s; animation-delay: -30s; }
   @keyframes drift { 0% { transform: translate(0, 0) scale(1); } 50% { transform: translate(6vmax, -4vmax) scale(1.12); } 100% { transform: translate(-5vmax, 3vmax) scale(.94); } }
   .grain { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 0%, transparent 30%, rgba(0,0,0,.6)); }
   .photo { position: absolute; inset: 0; background-size: cover; background-position: center; display: none; }
@@ -120,7 +120,7 @@
 
   form.search { position: relative; }
   form.search input { width: 100%; height: 52px; padding: 0 120px 0 48px; border-radius: 14px; border: 1px solid var(--line); outline: none; font-size: 15px;
-    background: rgba(12,14,22,.7); backdrop-filter: blur(30px) saturate(150%); box-shadow: 0 20px 60px rgba(0,0,0,.45); transition: border-color .2s, box-shadow .2s; }
+    background: rgba(12,14,22,.84); box-shadow: 0 20px 60px rgba(0,0,0,.45); transition: border-color .2s, box-shadow .2s; }
   form.search input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent), 0 20px 60px rgba(0,0,0,.45); }
   form.search input::placeholder { color: var(--faint); }
   form.search > svg { position: absolute; z-index: 1; left: 17px; top: 50%; width: 17px; height: 17px; transform: translateY(-50%); opacity: .5; pointer-events: none; }
@@ -129,7 +129,7 @@
 
   /* ---- widgets ---- */
   .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--gap); grid-auto-flow: row dense; }
-  .w { grid-column: span 4; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: var(--pad); backdrop-filter: blur(24px) saturate(140%);
+  .w { grid-column: span 4; background: rgba(14,16,24,.78); border: 1px solid var(--line); border-radius: var(--r); padding: var(--pad);
     min-width: 0; position: relative; display: flex; flex-direction: column; gap: 12px; }
   .w[data-size="s"] { grid-column: span 3; } .w[data-size="m"] { grid-column: span 4; } .w[data-size="l"] { grid-column: span 6; } .w[data-size="xl"] { grid-column: span 12; }
   .w > h3 { margin: 0; display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 10.5px; line-height: 1; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); }
@@ -447,28 +447,59 @@
   // toward you, twinkling stars and the odd meteor. Drawn at up to 30 frames a second, only while the page is on screen; with
   // reduced motion asked for, one still frame.
   const neon = (() => {
-    const cv = document.getElementById('neon'), cx = cv.getContext('2d');
-    let on = false, raf = 0, last = 0, W = 0, H = 0, stars = [], ridge = [], meteor = null;
+    const cv = document.getElementById('neon'), cx = cv.getContext('2d', { alpha: false });
+    const bgCv = document.createElement('canvas'), bgCx = bgCv.getContext('2d', { alpha: false });
+    let on = false, raf = 0, last = 0, W = 0, H = 0, dpr = 1, stars = [], ridge = [], meteor = null;
+    let c1 = '#22c08a', c2 = '#b58cff', skyGrad = null, sunGrad = null, hzGrad = null, bgKey = '';
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const rnd = (a, b) => a + Math.random() * (b - a);
+    function readCols() {
+      const css = getComputedStyle(document.documentElement);
+      const a = css.getPropertyValue('--accent').trim() || '#22c08a', b = css.getPropertyValue('--hi').trim() || '#b58cff';
+      if (a !== c1 || b !== c2) { c1 = a; c2 = b; bgKey = ''; }
+    }
+    function bakeStatic() {
+      const hz = H * 0.5, R = Math.min(W, H) * 0.2, sx = W / 2, sy = hz - R * 0.35;
+      bgCv.width = cv.width; bgCv.height = cv.height; bgCx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      skyGrad = bgCx.createLinearGradient(0, 0, 0, hz);
+      skyGrad.addColorStop(0, '#02010a'); skyGrad.addColorStop(0.6, '#0b0420'); skyGrad.addColorStop(1, '#1c0a3a');
+      bgCx.globalAlpha = 1; bgCx.fillStyle = skyGrad; bgCx.fillRect(0, 0, W, hz);
+      const glow = bgCx.createRadialGradient(sx, sy, R * 0.6, sx, sy, R * 2.6);
+      glow.addColorStop(0, c2); glow.addColorStop(1, 'rgba(0,0,0,0)');
+      bgCx.globalAlpha = 0.35; bgCx.fillStyle = glow; bgCx.fillRect(0, 0, W, hz);
+      sunGrad = cx.createLinearGradient(0, sy - R, 0, hz);
+      sunGrad.addColorStop(0, '#fff3b0'); sunGrad.addColorStop(0.35, c2); sunGrad.addColorStop(1, c1);
+      const fl = bgCx.createLinearGradient(0, hz, 0, H);
+      fl.addColorStop(0, '#12052a'); fl.addColorStop(1, '#020108');
+      bgCx.globalAlpha = 1; bgCx.fillStyle = fl; bgCx.fillRect(0, hz, W, H - hz);
+      // static perspective spokes on floor
+      const near = W / 9, n = 14;
+      bgCx.strokeStyle = c1;
+      bgCx.beginPath();
+      for (let i = -n; i <= n; i++) { bgCx.moveTo(W / 2 + i * near * 0.06, hz); bgCx.lineTo(W / 2 + i * near, H); }
+      bgCx.globalAlpha = 0.75 * 0.18; bgCx.lineWidth = 5; bgCx.stroke();
+      bgCx.globalAlpha = 0.75; bgCx.lineWidth = 1.1; bgCx.stroke();
+      hzGrad = cx.createLinearGradient(0, hz - 40, 0, hz + 60);
+      hzGrad.addColorStop(0, 'rgba(0,0,0,0)'); hzGrad.addColorStop(0.45, c2); hzGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      bgKey = `${W}x${H}|${c1}|${c2}`;
+    }
     function size() {
-      const dpr = Math.min(devicePixelRatio || 1, 1.5);
+      dpr = Math.min(devicePixelRatio || 1, 1.5);
       W = innerWidth; H = innerHeight; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cx.setTransform(dpr, 0, 0, dpr, 0, 0);
       stars = Array.from({ length: Math.round((W * H) / 9000) }, () => ({ x: rnd(0, W), y: rnd(0, H * 0.56), r: rnd(0.3, 1.3), p: rnd(0, 6.3), s: rnd(0.6, 2) }));
-      // two ridges of mountains: far ones low and faint, near ones taller, both open in the middle where the sun sets
       ridge = [0.55, 1].map((k) => { const pts = []; for (let x = -20; x <= W + 20; x += rnd(28, 70)) { const mid = Math.abs(x - W / 2) / (W / 2); pts.push([x, rnd(0.25, 1) * H * 0.13 * k * Math.min(1, mid * 1.8 + 0.08)]); } return pts; });
+      bgKey = '';
+      readCols();
+      bakeStatic();
     }
     function frame(now) {
-      const t = now / 1000, css = getComputedStyle(document.documentElement);
-      const c1 = css.getPropertyValue('--accent').trim() || '#22c08a', c2 = css.getPropertyValue('--hi').trim() || '#b58cff';
-      const hz = H * 0.5;       // the horizon
-      // sky
-      const sky = cx.createLinearGradient(0, 0, 0, hz);
-      sky.addColorStop(0, '#02010a'); sky.addColorStop(0.6, '#0b0420'); sky.addColorStop(1, '#1c0a3a');
-      cx.globalAlpha = 1; cx.fillStyle = sky; cx.fillRect(0, 0, W, hz);
+      if (!bgKey) bakeStatic();
+      const t = now / 1000, hz = H * 0.5, R = Math.min(W, H) * 0.2, sx = W / 2, sy = hz - R * 0.35;
+      cx.globalAlpha = 1;
+      cx.drawImage(bgCv, 0, 0, W, H);
       // stars
       cx.fillStyle = '#fff';
-      for (const s of stars) { cx.globalAlpha = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(t * s.s + s.p)) * (1 - s.y / hz); cx.beginPath(); cx.arc(s.x, s.y, s.r, 0, 7); cx.fill(); }
+      for (const s of stars) { cx.globalAlpha = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(t * s.s + s.p)) * (1 - s.y / hz); cx.fillRect(s.x - s.r, s.y - s.r, s.r * 2, s.r * 2); }
       // a meteor now and then
       if (!meteor && Math.random() < 0.004) meteor = { x: rnd(W * 0.1, W * 0.9), y: rnd(0, hz * 0.4), at: t };
       if (meteor) {
@@ -477,45 +508,32 @@
           g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(1, c2); cx.globalAlpha = 1 - k; cx.strokeStyle = g; cx.lineWidth = 1.6;
           cx.beginPath(); cx.moveTo(x - 140, y - 60); cx.lineTo(x, y); cx.stroke(); }
       }
-      // the sun's glow, then the sun, cut by bands of sky that thicken toward the horizon and slowly drift down
-      const R = Math.min(W, H) * 0.2, sx = W / 2, sy = hz - R * 0.35;
-      const glow = cx.createRadialGradient(sx, sy, R * 0.6, sx, sy, R * 2.6);
-      glow.addColorStop(0, c2); glow.addColorStop(1, 'rgba(0,0,0,0)');
-      cx.globalAlpha = 0.35; cx.fillStyle = glow; cx.fillRect(0, 0, W, hz);
-      const sun = cx.createLinearGradient(0, sy - R, 0, hz);       // (to the horizon: the part below it is never seen)
-      sun.addColorStop(0, '#fff3b0'); sun.addColorStop(0.35, c2); sun.addColorStop(1, c1);
+      // the sun, cut by drifting bands of sky
       cx.save(); cx.beginPath(); cx.rect(0, 0, W, hz); cx.clip();
-      cx.globalAlpha = 1; cx.fillStyle = sun; cx.beginPath(); cx.arc(sx, sy, R, 0, 7); cx.fill();
-      cx.fillStyle = sky; const drift = (t * 6) % 18;
-      const top = sy - R * 0.4;
+      cx.globalAlpha = 1; cx.fillStyle = sunGrad; cx.beginPath(); cx.arc(sx, sy, R, 0, 7); cx.fill();
+      cx.fillStyle = skyGrad; const drift = (t * 6) % 18, top = sy - R * 0.4;
       for (let y = top + drift; y < hz; y += 18) { const k = (y - top) / (hz - top); cx.fillRect(sx - R, y, R * 2, 1 + k * 8); }
       cx.restore();
-      // mountains: dark shapes edged in neon, far ridge first
+      // mountains
       ridge.forEach((pts, i) => {
         cx.beginPath(); cx.moveTo(-20, hz); for (const [x, hgt] of pts) cx.lineTo(x, hz - hgt); cx.lineTo(W + 20, hz); cx.closePath();
         cx.globalAlpha = 1; cx.fillStyle = i ? '#090316' : '#12062a'; cx.fill();
         cx.strokeStyle = i ? c1 : c2; cx.globalAlpha = i ? 0.22 : 0.15; cx.lineWidth = 5; cx.stroke();
         cx.globalAlpha = i ? 0.9 : 0.55; cx.lineWidth = 1.2; cx.stroke();
       });
-      // the floor
-      const fl = cx.createLinearGradient(0, hz, 0, H);
-      fl.addColorStop(0, '#12052a'); fl.addColorStop(1, '#020108');
-      cx.globalAlpha = 1; cx.fillStyle = fl; cx.fillRect(0, hz, W, H - hz);
-      // the grid: lines to the vanishing point, and cross lines rolling toward you, brighter as they come near
-      const line = (x1, y1, x2, y2, a) => { cx.beginPath(); cx.moveTo(x1, y1); cx.lineTo(x2, y2); cx.globalAlpha = a * 0.18; cx.lineWidth = 5; cx.stroke(); cx.globalAlpha = a; cx.lineWidth = 1.1; cx.stroke(); };
+      // rolling grid cross-lines
       cx.strokeStyle = c1;
-      const near = W / 9, n = 14;
-      for (let i = -n; i <= n; i++) line(W / 2 + i * near * 0.06, hz, W / 2 + i * near, H, 0.75);
       const phase = (t * 0.55) % 1;
       for (let k = 0; k < 26; k++) {
         const d = 1 + (k - phase) * 0.9; if (d <= 0.35) continue;
         const y = hz + (H - hz) * (0.55 / d); if (y > H) continue;
-        line(0, y, W, y, Math.min(0.9, 1.4 / d) * Math.min(1, (y - hz) / 18));
+        const a = Math.min(0.9, 1.4 / d) * Math.min(1, (y - hz) / 18);
+        cx.beginPath(); cx.moveTo(0, y); cx.lineTo(W, y);
+        cx.globalAlpha = a * 0.18; cx.lineWidth = 5; cx.stroke();
+        cx.globalAlpha = a; cx.lineWidth = 1.1; cx.stroke();
       }
       // haze along the horizon
-      const hzGlow = cx.createLinearGradient(0, hz - 40, 0, hz + 60);
-      hzGlow.addColorStop(0, 'rgba(0,0,0,0)'); hzGlow.addColorStop(0.45, c2); hzGlow.addColorStop(1, 'rgba(0,0,0,0)');
-      cx.globalAlpha = 0.32; cx.fillStyle = hzGlow; cx.fillRect(0, hz - 40, W, 100);
+      cx.globalAlpha = 0.32; cx.fillStyle = hzGrad; cx.fillRect(0, hz - 40, W, 100);
       cx.globalAlpha = 1;
     }
     function loop(now) {
@@ -525,13 +543,15 @@
       last = now; frame(now);
     }
     addEventListener('resize', () => { if (on) { size(); frame(performance.now()); } });
-    return (want) => {
-      if (want === on) { if (on && still) frame(performance.now()); return; }       // (a still frame takes a new accent)
+    const apiFn = (want) => {
+      if (want === on) { if (on) { readCols(); if (still || !bgKey) frame(performance.now()); } return; }       // (takes a new accent)
       on = want; cancelAnimationFrame(raf);
       if (!on) return;
       size(); frame(performance.now());
       if (!still) raf = requestAnimationFrame(loop);
     };
+    apiFn.recolor = () => { if (on) { readCols(); if (!bgKey) frame(performance.now()); } };
+    return apiFn;
   })();
 
   // ---------- the kitty backdrop ----------
@@ -560,11 +580,11 @@
       <clipPath id="kClip"><path d="${BODY}"/></clipPath>
       <filter id="kWobble" filterUnits="userSpaceOnUse" x="0" y="-50" width="1700" height="1050"><feTurbulence type="fractalNoise" baseFrequency=".03" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="9"/></filter></defs></svg>`;
     const CAT = `<div class="cat" title="Meow">
-      <svg class="tail" ${VB}><g fill="none" stroke-linejoin="round" filter="url(#kWobble)"><path d="${TAIL}" stroke="${PAPER}" stroke-width="128"/><path d="${TAIL}" stroke="${INK}" stroke-width="92"/></g><path d="${TAIL}" fill="url(#kTail)" stroke="url(#kRim)" stroke-width="5" stroke-linejoin="round"/></svg>
+      <svg class="tail" ${VB}><g fill="none" stroke-linejoin="round"><path d="${TAIL}" stroke="${PAPER}" stroke-width="128"/><path d="${TAIL}" stroke="${INK}" stroke-width="92"/></g><path d="${TAIL}" fill="url(#kTail)" stroke="url(#kRim)" stroke-width="5" stroke-linejoin="round"/></svg>
       <svg class="bodyl" ${VB}>
         <ellipse cx="760" cy="868" rx="560" ry="40" fill="url(#kGround)"/>
         <g style="stroke:var(--cat-hi)" stroke-width="30" stroke-linecap="round" filter="url(#kLight)"><path d="M268 150L306 208"/><path d="M212 218L262 244"/></g>
-        <g filter="url(#kWobble)" fill="none" stroke-linejoin="round" stroke-linecap="round">
+        <g fill="none" stroke-linejoin="round" stroke-linecap="round">
           <g stroke="${PAPER}"><path d="${BODY}" stroke-width="140"/><path d="${PAW(0)}" stroke-width="120"/><path d="${PAW(510)}" stroke-width="120"/></g>
           <g stroke="${INK}"><path d="${BODY}" stroke-width="104"/><path d="${PAW(0)}" stroke-width="84"/><path d="${PAW(510)}" stroke-width="84"/></g></g>
         <path d="${BODY}" fill="url(#kFur)" stroke="url(#kRim)" stroke-width="6" stroke-linejoin="round"/>
@@ -575,7 +595,7 @@
         </g>
         <path d="M425 335C425 262 445 205 468 198C508 194 552 224 580 258C524 274 474 300 425 335Z" fill="url(#kEar)"/>
         <path d="M1059 335C1059 262 1039 205 1016 198C976 194 932 224 904 258C960 274 1010 300 1059 335Z" fill="url(#kEar)"/>
-        <g fill="none" stroke="${INK}" stroke-width="34" stroke-linejoin="round" stroke-linecap="round" filter="url(#kWobble)">
+        <g fill="none" stroke="${INK}" stroke-width="34" stroke-linejoin="round" stroke-linecap="round">
           <path d="M425 335C425 262 445 205 468 198C508 194 552 224 580 258C524 274 474 300 425 335Z"/><path d="M1059 335C1059 262 1039 205 1016 198C976 194 932 224 904 258C960 274 1010 300 1059 335Z"/></g>
         <path d="${PAW(0)}" fill="url(#kPaw)" stroke="${INK}" stroke-width="34"/><path d="${PAW(510)}" fill="url(#kPaw)" stroke="${INK}" stroke-width="34"/>
         <g fill="none" stroke="${INK}" stroke-width="12" stroke-linecap="round" opacity=".7"><path d="M478 790v40M548 790v40M988 790v40M1058 790v40"/></g>
@@ -691,16 +711,22 @@
   })();
 
   // ---------- clock ----------
+  let lastClockKey = '';
   function tick() {
+    if (document.hidden) return;
     const d = new Date(), hr = d.getHours();
     const t = d.toLocaleTimeString([], { hour: S.clock24 ? '2-digit' : 'numeric', minute: '2-digit', second: S.seconds ? '2-digit' : undefined, hour12: !S.clock24 });
+    const part = hr < 5 ? 'Still up' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : hr < 22 ? 'Good evening' : 'Winding down';
+    const dayStr = d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+    const key = `${t}|${part}|${S.name || ''}|${MODE.hub}|${dayStr}`;
+    if (key === lastClockKey) return;
+    lastClockKey = key;
     const m = t.match(/^(.*?)\s*([AP]\.?M\.?)$/i);
     const c = $('#clock'); c.textContent = m ? m[1] : t; if (m) c.append(h('small', {}, m[2]));
-    const part = hr < 5 ? 'Still up' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : hr < 22 ? 'Good evening' : 'Winding down';
     const hel = $('#hello');
     if (MODE.hub) { hel.textContent = 'Welcome to '; hel.append(S.name ? h('b', {}, `${S.name}’s`) : 'the', ' hub.'); }       // (guests read it: not "Good evening, <host>")
     else { hel.textContent = S.name ? `${part}, ` : part + '.'; if (S.name) { hel.append(h('b', {}, S.name)); hel.append('.'); } }
-    $('#date').textContent = d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+    $('#date').textContent = dayStr;
   }
   setInterval(tick, 1000);
 
@@ -954,13 +980,13 @@
       const r = await (await call('accent')).json(), ok = (x) => /^#[0-9a-f]{6}$/i.test(String(x));
       if (!r || !ok(r.a) || !ok(r.b) || (r.a === DRIFT[0] && r.b === DRIFT[1])) return;
       DRIFT = [r.a, r.b];
-      if (S.accent === 'drift') { document.documentElement.style.setProperty('--accent', r.a); document.documentElement.style.setProperty('--hi', r.b); }
+      if (S.accent === 'drift') { document.documentElement.style.setProperty('--accent', r.a); document.documentElement.style.setProperty('--hi', r.b); neon.recolor(); }
       const sw = document.querySelector('.swatches .drift');
       if (sw) sw.style.setProperty('--c', `linear-gradient(135deg,${r.a},${r.b})`);
     } catch {}
   }
   driftAccent();
-  setInterval(() => { if (!document.hidden && (S.accent === 'drift' || document.body.classList.contains('custom'))) driftAccent(); }, 1000);
+  setInterval(() => { if (!document.hidden && (S.accent === 'drift' || document.body.classList.contains('custom'))) driftAccent(); }, 3000);
   // the page opens with the keys in the search box
   addEventListener('focus', () => { if (!document.body.classList.contains('custom')) $('#q').focus(); });
   // the data stays fresh in a tab left open

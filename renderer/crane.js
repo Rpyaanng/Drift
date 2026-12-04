@@ -62,7 +62,7 @@
 
     // ---------- the canvas ----------
     const ctx = canvas.getContext('2d');
-    let back = null, front = null, scale = 1;
+    let back = null, front = null, rayLayer = null, scale = 1;
     function size() {
       const k = CAB.fit(canvas, glass);
       if (!k) return false;
@@ -122,13 +122,23 @@
       c.restore();
       const edge = c.createLinearGradient(0, 0, B.W, 0); edge.addColorStop(0, 'rgba(0,0,0,.35)'); edge.addColorStop(0.06, 'rgba(0,0,0,0)'); edge.addColorStop(0.94, 'rgba(0,0,0,0)'); edge.addColorStop(1, 'rgba(0,0,0,.35)');
       c.fillStyle = edge; c.fillRect(0, 0, B.W, B.H);
+      const rs = Math.ceil(1600 * scale);
+      rayLayer = document.createElement('canvas'); rayLayer.width = rayLayer.height = rs;
+      const rc = rayLayer.getContext('2d');
+      rc.translate(rs / 2, rs / 2); rc.scale(scale, scale);
+      for (let i = 0; i < 16; i++) {
+        const a0 = (i / 16) * Math.PI * 2, a1 = a0 + Math.PI / 16;
+        rc.fillStyle = hexA(i % 2 ? acc : hi, 0.06);
+        rc.beginPath(); rc.moveTo(0, 0); rc.arc(0, 0, 800, a0, a1); rc.closePath(); rc.fill();
+      }
     }
-    // A plush in its colour, drawn once at this size (no face: the face goes on each frame, looking at the claw); r: its
+    // A plush in its colour, drawn once at this size (static cheeks/nose/mouth/whiskers baked in; only the eyes are drawn each frame); r: its
     // radius (half the plushes are big ones: crane-board.js PLUSH.big)
     const sprites = new Map();
     function plushSprite(k, r) {
-      let s = sprites.get(k + ':' + r); if (s) return s;
-      const [fur, deep] = FURS[k % FURS.length], sc = (r * 2.25 / CAT_W) * scale, w = Math.ceil(CAT_W * sc + 10), h = Math.ceil(800 * sc + 10);
+      const fk = k % FURS.length, key = fk + ':' + r;
+      let s = sprites.get(key); if (s) return s;
+      const [fur, deep] = FURS[fk], sc = (r * 2.25 / CAT_W) * scale, w = Math.ceil(CAT_W * sc + 10), h = Math.ceil(800 * sc + 10);
       s = document.createElement('canvas'); s.width = w; s.height = h;
       const c = s.getContext('2d');
       c.translate(w / 2, h / 2); c.scale(sc, sc); c.translate(-CAT_MID[0], -CAT_MID[1]);
@@ -140,10 +150,18 @@
       c.strokeStyle = hexA(deep, 0.6); c.lineWidth = 14; c.setLineDash([26, 22]); c.beginPath(); c.moveTo(742, 230); c.lineTo(742, 330); c.stroke(); c.setLineDash([]);       // a seam
       c.strokeStyle = INK; c.lineWidth = 34; c.stroke(CAT);
       c.fillStyle = '#ff4f8b'; c.beginPath(); c.moveTo(1150, 740); c.lineTo(1220, 760); c.lineTo(1190, 830); c.lineTo(1130, 815); c.closePath(); c.fill();       // the little tag
-      sprites.set(k + ':' + r, s);
+      // static face features (cheeks, nose, mouth, whiskers) baked into the sprite
+      const ink = fk === 6 ? '#ffe08a' : INK, invSc = CAT_W / (B.PLUSH.r * 2.25);
+      c.lineCap = 'round'; c.lineJoin = 'round';
+      c.fillStyle = 'rgba(255,111,181,.55)'; for (const ex of [520, 965]) { c.beginPath(); c.ellipse(ex, 620, 5 * invSc, 3 * invSc, 0, 0, 7); c.fill(); }
+      c.fillStyle = '#ff6fb5'; c.beginPath(); c.moveTo(715, 585); c.lineTo(770, 585); c.lineTo(742, 612); c.closePath(); c.fill();
+      c.strokeStyle = ink; c.lineWidth = 1.5 * invSc; c.beginPath(); c.moveTo(742, 612); c.quadraticCurveTo(722, 650, 700, 628); c.moveTo(742, 612); c.quadraticCurveTo(762, 650, 784, 628); c.stroke();
+      c.strokeStyle = hexA(ink, 0.6); c.lineWidth = 1 * invSc;
+      for (const sx of [-1, 1]) for (const dy of [-6, 4]) { c.beginPath(); c.moveTo(742 + sx * 150, 610 + dy * 4); c.lineTo(742 + sx * 330, 600 + dy * 9); c.stroke(); }
+      sprites.set(key, s);
       return s;
     }
-    // the face on top: eyes that follow the claw (happy arcs when it's got them), a nose, a mouth, whiskers, cheeks
+    // the eyes on top: follow the claw (happy arcs when it's got them)
     function face(x, y, k, held, look2) {
       const sc = B.PLUSH.r * 2.25 / CAT_W, X = (px) => x + (px - CAT_MID[0]) * sc, Y = (py) => y + (py - CAT_MID[1]) * sc;
       const ink = k % FURS.length === 6 ? '#ffe08a' : INK;       // (the black cat's face is gold)
@@ -156,11 +174,6 @@
         ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, 3.3, 0, 7); ctx.fill();
         ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * d - 1.1, cy + Math.sin(a) * d - 1.2, 1, 0, 7); ctx.fill();
       }
-      ctx.fillStyle = 'rgba(255,111,181,.55)'; for (const ex of [520, 965]) { ctx.beginPath(); ctx.ellipse(X(ex), Y(620), 5, 3, 0, 0, 7); ctx.fill(); }
-      ctx.fillStyle = '#ff6fb5'; ctx.beginPath(); ctx.moveTo(X(715), Y(585)); ctx.lineTo(X(770), Y(585)); ctx.lineTo(X(742), Y(612)); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = ink; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(742), Y(612)); ctx.quadraticCurveTo(X(722), Y(650), X(700), Y(628)); ctx.moveTo(X(742), Y(612)); ctx.quadraticCurveTo(X(762), Y(650), X(784), Y(628)); ctx.stroke();
-      ctx.strokeStyle = hexA(ink, 0.6); ctx.lineWidth = 1;
-      for (const sx of [-1, 1]) for (const dy of [-6, 4]) { ctx.beginPath(); ctx.moveTo(X(742 + sx * 150), Y(610 + dy * 4)); ctx.lineTo(X(742 + sx * 330), Y(600 + dy * 9)); ctx.stroke(); }
     }
     // the grand prize: a gift box, gold with a pink ribbon and a bow, a "GRAND PRIZE" tag, twinkling
     function giftBox(x, y, now, held) {
@@ -233,7 +246,7 @@
     const okFrame = (f) => Array.isArray(f.i) && Array.isArray(f.c), AT = { a: null, b: null, u: 0 };
     function ink(m) {
       if (!m || !Array.isArray(m.list)) return;
-      if (!m.list.length && m.from === 0) { frames = []; return; }
+      if (!m.list.length && m.from === 0) { frames = []; off = null; fxT = 0; return; }
       off = CAB.inkFrames(frames, m, okFrame, 90, off);
       run();
     }
@@ -250,9 +263,14 @@
       else if (e[0] === 'c') burst(e[1], e[2], 6, 90, 's');
       else if (e[0] === 'k') { burst(e[1], e[2], 18, 160, 's'); shout('HOOKED IT!', false); }       // (a prong caught on a tipped box's corner)
     }
+    const nextMap = new Map();
     function frame(ts) {
       raf = 0;
       if (!holder.classList.contains('on') || !v) return;
+      const df = window.driftFrame;
+      if (df && df.covered()) { lastTs = 0; return; }
+      const cap = df ? df.fps() : 0;
+      if (cap > 0 && lastTs && ts - lastTs < (1000 / cap) - 2) { raf = requestAnimationFrame(frame); return; }
       if (!size()) { raf = requestAnimationFrame(frame); return; }
       if (!back) paintStill();
       if (lastTs && off !== null) off -= (ts - lastTs) * 0.01;
@@ -269,9 +287,9 @@
         claw.cx = a.c.length > 3 && b.c.length > 3 ? lerp(a.c[3], b.c[3]) / 2 : claw.x;       // (the carriage: an older machine has none apart from the head)
         // each prize: id, kind (1 the box, + 2 held, + 4 a big plush), x and y in half units, its angle in hundredths of a radian
         const S = 5, turn = (p, q) => p + (Math.atan2(Math.sin(q - p), Math.cos(q - p))) * u;       // (the short way round)
-        const next = new Map(); for (let k = 0; k < b.i.length; k += S) next.set(b.i[k], k);
+        nextMap.clear(); for (let k = 0; k < b.i.length; k += S) nextMap.set(b.i[k], k);
         for (let k = 0; k < a.i.length; k += S) {
-          let x = a.i[k + 2] / 2, y = a.i[k + 3] / 2, ang = a.i[k + 4] / 100; const j = next.get(a.i[k]);
+          let x = a.i[k + 2] / 2, y = a.i[k + 3] / 2, ang = a.i[k + 4] / 100; const j = nextMap.get(a.i[k]);
           if (j !== undefined && u > 0) { x = lerp(x, b.i[j + 2] / 2); y = lerp(y, b.i[j + 3] / 2); ang = turn(ang, b.i[j + 4] / 100); }
           const f = a.i[k + 1];
           prizes.push({ id: a.i[k], kind: f & 1, held: (f & 2) > 0, big: (f & 4) > 0, x, y, a: ang || 0 });
@@ -310,13 +328,19 @@
     }
     // sunburst rays from behind the pile, turning slowly (fast and in every colour just after a grand prize)
     function rays(now) {
-      const acc = look['--bjAccent'] || '#22c08a', hi = look['--bjHi'] || '#f6e7b0', n = 16, party = shoutBig && now - shoutAt < 3000;
+      const party = shoutBig && now - shoutAt < 3000;
       const turn = calm ? 0 : now / (party ? 900 : 12000);
       ctx.save(); ctx.globalCompositeOperation = 'lighter';
-      for (let i = 0; i < n; i++) {
-        const a0 = turn + (i / n) * Math.PI * 2, a1 = a0 + Math.PI / n;
-        ctx.fillStyle = party ? `hsla(${(i * 40 + now / 8) % 360}, 90%, 60%, .14)` : hexA(i % 2 ? acc : hi, 0.06);
-        ctx.beginPath(); ctx.moveTo(B.VALLEY, B.FLOOR - 120); ctx.arc(B.VALLEY, B.FLOOR - 120, 1200, a0, a1); ctx.closePath(); ctx.fill();
+      if (!party && rayLayer) {
+        ctx.translate(B.VALLEY, B.FLOOR - 120); ctx.rotate(turn);
+        ctx.drawImage(rayLayer, -800, -800, 1600, 1600);
+      } else {
+        const n = 16;
+        for (let i = 0; i < n; i++) {
+          const a0 = turn + (i / n) * Math.PI * 2, a1 = a0 + Math.PI / n;
+          ctx.fillStyle = `hsla(${(i * 40 + now / 8) % 360}, 90%, 60%, .14)`;
+          ctx.beginPath(); ctx.moveTo(B.VALLEY, B.FLOOR - 120); ctx.arc(B.VALLEY, B.FLOOR - 120, 1200, a0, a1); ctx.closePath(); ctx.fill();
+        }
       }
       ctx.restore();
     }
@@ -346,7 +370,8 @@
       const cols = shoutBig ? PARTY.map((c, i) => `hsl(${(i * 60 + now / 3) % 360},100%,62%)`) : shoutText === 'SO CLOSE!' ? CLOSE : GOLD;
       shoutLine(shoutText, t, B.W / 2, B.H * 0.41, -0.1 + Math.sin(now / 120) * 0.03, size, cols);
     }
-    const run = () => { if (!raf) raf = requestAnimationFrame(frame); };
+    const run = () => { if (!raf && !(window.driftFrame && window.driftFrame.covered())) raf = requestAnimationFrame(frame); };
+    if (window.driftFrame) window.driftFrame.onUncover(() => { if (holder.classList.contains('on') && v) run(); });
 
     // ---------- the machine's state ----------
     function draw() {
@@ -355,8 +380,12 @@
       if (v.board && v.board !== B.rev) note('This machine is from a different Drift: its prizes may not sit where you see them. Update Drift to play it properly.');
       sign.firstChild.textContent = mode === 'hub' ? 'Hub machine' : 'Just you';
       sign.lastChild.textContent = `${fmt(v.cost)} chips a try · one seat`;
-      payList.replaceChildren(el('div', 'crHead', 'Prizes'), row('Cat plush', `+${fmt(v.pays.plush)}`), ...(v.pays.big ? [row('Big cat plush', `+${fmt(v.pays.big)}`)] : []), row('Grand prize box', `+${fmt(v.pays.grand)} and a token`),
-        el('div', 'crSmall', 'The claw sweeps back and forth by itself: press Drop (or Space, or the glass) to stop it and bring it down. It hangs on a cable, so it slides on a little and swings as it goes down: learn the swing. Come down over the middle of a prize, and steady: the claw holds on best then (slow near the ends swings least). A gift box lying tipped is hard to hold, but its top corner is sticky: come down right on it and the claw hooks it. Whatever falls down the chute is yours.'));
+      const payKey = `${v.pays.plush}:${v.pays.big}:${v.pays.grand}`;
+      if (payList.dataset.k !== payKey) {
+        payList.dataset.k = payKey;
+        payList.replaceChildren(el('div', 'crHead', 'Prizes'), row('Cat plush', `+${fmt(v.pays.plush)}`), ...(v.pays.big ? [row('Big cat plush', `+${fmt(v.pays.big)}`)] : []), row('Grand prize box', `+${fmt(v.pays.grand)} and a token`),
+          el('div', 'crSmall', 'The claw sweeps back and forth by itself: press Drop (or Space, or the glass) to stop it and bring it down. It hangs on a cable, so it slides on a little and swings as it goes down: learn the swing. Come down over the middle of a prize, and steady: the claw holds on best then (slow near the ends swings least). A gift box lying tipped is hard to hold, but its top corner is sticky: come down right on it and the claw hooks it. Whatever falls down the chute is yours.'));
+      }
       histDraw();
       playersDraw();
       board();
@@ -444,7 +473,7 @@
       bar.dataset.key = key;
       bar.replaceChildren(...(line ? [el('span', 'bjLine', line)] : []), ...kids);
     }
-    setInterval(() => { if (v && holder.classList.contains('on')) clockDraw(); }, 200);
+    setInterval(() => { if (v && holder.classList.contains('on') && !(window.driftFrame && window.driftFrame.covered())) clockDraw(); }, 200);
     function note(text) {
       noteEl.textContent = text; noteEl.classList.add('on');
       clearTimeout(noteTimer); noteTimer = setTimeout(() => noteEl.classList.remove('on'), 3200);
@@ -452,17 +481,18 @@
 
     addEventListener('resize', () => { back = null; sprites.clear(); });
 
-    let fxTimer = 0;
+    let fxTimer = 0, viewGen = 0;
     return {
       view(nv, m) {
-        const was = v;
+        const gen = nv ? viewGen : ++viewGen;
         // (the view comes LAG ahead of the claw you see: shown when it is, so "Grab!" comes as it closes)
         const show = () => {
+          if (gen !== viewGen) return;
           v = nv; mode = m || ''; got = Date.now();
-          if (!v) { frames = []; off = null; holder.classList.remove('live', 'busy'); return; }
+          if (!v) { frames = []; off = null; fxT = 0; holder.classList.remove('live', 'busy'); return; }
           draw();
         };
-        if (!nv || !was) show(); else setTimeout(show, LAG);
+        if (!nv || !v) show(); else setTimeout(show, LAG);
       },
       ink, note, tokens,
       colors(c) {

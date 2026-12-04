@@ -23,6 +23,12 @@ contextBridge.exposeInMainWorld('drift', {
   },
   chat: (op, ...args) => ipcRenderer.invoke('chat', op, ...args),       // chat.js, through main.js (see CHAT_OPS there)
   notes: () => ipcRenderer.invoke('notes'),       // What's new: { current, seen, list: [{ version, text }] }, newest first (renderer/whats-new/)
+  pickWallpaper: () => ipcRenderer.invoke('wallpaper-pick'),
+  setWallpaperFile: (p) => ipcRenderer.invoke('wallpaper-set-file', p),
+  addWallpaperFiles: (paths) => ipcRenderer.invoke('wallpaper-add-files', paths),
+  setWallpaperData: (bytes, ext) => ipcRenderer.invoke('wallpaper-set-data', bytes, ext),
+  readWallpaper: (file) => ipcRenderer.invoke('wallpaper-read', file),
+  exportWallpaper: (bytes) => ipcRenderer.invoke('wallpaper-export', bytes),
   pathOf: (file) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },       // where a dropped or picked file is on this PC ('' for one pasted from memory)
 });
 

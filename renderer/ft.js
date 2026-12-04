@@ -131,10 +131,12 @@
       while (t.queue.length && xs.get(t.x) === t) {
         const i = t.queue.shift(), start = i * t.head.piece, len = Math.min(t.head.piece, t.head.size - start);
         say(t, { t: 'piece', i });
-        for (let at = 0; at < len; at += BLOCK) {
-          const r = await api.call('read', t.x, start + at, Math.min(BLOCK, len - at));
+        for (let at = 0, nextP = null; at < len; at += BLOCK) {
+          const r = await (nextP || api.call('read', t.x, start + at, Math.min(BLOCK, len - at)));
           if (xs.get(t.x) !== t) return;
           if (!r || r.error || !r.data) { fail(t, (r && r.error) || 'Couldn\'t read the file.', true); return; }
+          const nextAt = at + BLOCK;
+          nextP = nextAt < len ? api.call('read', t.x, start + nextAt, Math.min(BLOCK, len - nextAt)) : null;
           const b = r.data;
           for (let o = 0; o < b.length; o += CHUNK) {
             while (t.dc.bufferedAmount > HIGH) { await drained(t); if (xs.get(t.x) !== t) return; }
@@ -150,7 +152,7 @@
   function startRecv(m) {
     close(m.x, '', false);
     const t = { x: m.x, role: 'recv', pc: null, dc: null, early: [], verified: false, inbox: [], head: null, n: 0, hashes: [], want: [], asked: new Set(),
-      cur: -1, curAt: 0, buf: [], bufLen: 0, chain: Promise.resolve(), tries: {}, finished: false, wake: null };
+      cur: -1, curAt: 0, stage: new Uint8Array(BLOCK + CHUNK), bufLen: 0, inQ: [], inHead: 0, draining: false, tries: {}, finished: false, wake: null };
     xs.set(m.x, t);
     t.ready = (async () => {
       const pc = await makePc(t, m);
@@ -163,8 +165,23 @@
       };
     })().catch((e) => { log('recv: ' + e.message); fail(t, 'The connection couldn\'t be set up.'); });
   }
-  // Everything from the sender is handled in order, one at a time (writing to the disk is slower than the network at times).
-  function take(t, data) { t.chain = t.chain.then(() => handle(t, data)).catch((e) => { log('recv: ' + (e && e.message)); fail(t, 'Receiving went wrong.'); }); }
+  // Everything from the sender is handled in order via a FIFO queue + single drain loop (no unbounded promise chain).
+  function take(t, data) {
+    t.inQ.push(data);
+    if (!t.draining) drain(t);
+  }
+  async function drain(t) {
+    t.draining = true;
+    try {
+      while (t.inHead < t.inQ.length && xs.get(t.x) === t) {
+        const data = t.inQ[t.inHead++];
+        if (t.inHead > 256 && t.inHead * 2 >= t.inQ.length) { t.inQ = t.inQ.slice(t.inHead); t.inHead = 0; }
+        await handle(t, data);
+      }
+      if (t.inHead >= t.inQ.length) { t.inQ.length = 0; t.inHead = 0; }
+    } catch (e) { log('recv: ' + (e && e.message)); fail(t, 'Receiving went wrong.'); }
+    finally { t.draining = false; }
+  }
   const pieceLen = (t, i) => Math.min(t.head.piece, t.head.size - i * t.head.piece);
   async function handle(t, data) {
     if (xs.get(t.x) !== t) return;
@@ -193,15 +210,20 @@
       return;
     }
     if (t.cur < 0) return;       // the rest of a piece that already went wrong: it's asked for again
-    t.buf.push(new Uint8Array(data)); t.bufLen += data.byteLength;
+    const chunk = new Uint8Array(data);
+    if (t.bufLen + chunk.length > t.stage.length) {
+      const grown = new Uint8Array(Math.max(t.stage.length * 2, t.bufLen + chunk.length));
+      grown.set(t.stage.subarray(0, t.bufLen), 0);
+      t.stage = grown;
+    }
+    t.stage.set(chunk, t.bufLen); t.bufLen += chunk.length;
     if (t.bufLen >= BLOCK || t.curAt + t.bufLen >= pieceLen(t, t.cur)) await flush(t);
   }
   async function flush(t) {
     if (!t.bufLen || t.cur < 0) return;
-    const bytes = new Uint8Array(t.bufLen);
-    let o = 0; for (const b of t.buf) { bytes.set(b, o); o += b.length; }
+    const bytes = t.stage.slice(0, t.bufLen);
     const at = t.curAt, i = t.cur;
-    t.buf = []; t.curAt += t.bufLen; t.bufLen = 0;
+    t.curAt += t.bufLen; t.bufLen = 0;
     const r = await api.call('write', t.x, i, at, bytes);
     if (xs.get(t.x) !== t) return;
     if (!r || r.error) return fail(t, (r && r.error) || 'Couldn\'t write the file.', true);

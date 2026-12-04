@@ -46,7 +46,7 @@
       playing = true;
       if (!frames && ahead(v) > 1) late += 3;       // meant to be playing, plenty downloaded, and not a frame shown
     }
-    if (!vids.size) { clearInterval(timer); timer = null; }       // all gone from the page: wait for the next 'play'
+    if (!vids.size || !playing) { clearInterval(timer); timer = null; }       // all gone or paused: wait for the next 'play'
     if (!playing) { late = 0; cleanAt = performance.now(); return; }
     const now = performance.now(), n = late; late = 0;
     let more;

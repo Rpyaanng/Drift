@@ -150,7 +150,10 @@ function route(wc, ev) {
   const aimed = TYPES[ev.type] ? r.frames.size > 0 : !!KEY_TYPES[ev.type] && !!r.focus;
   if (!r.busy && (r.dead || !aimed)) { wc.sendInputEvent(ev); return; }       // (the usual case: nothing to aim)
   const last = r.queue[r.queue.length - 1];
-  if (ev.type === 'mouseMove' && last && last.type === 'mouseMove') r.queue[r.queue.length - 1] = ev; else r.queue.push(ev);
+  if (ev.type === 'mouseMove' && last && last.type === 'mouseMove') r.queue[r.queue.length - 1] = ev;
+  else if (ev.type === 'mouseWheel' && last && last.type === 'mouseWheel') {
+    r.queue[r.queue.length - 1] = { ...ev, deltaX: (last.deltaX || 0) + (ev.deltaX || 0), deltaY: (last.deltaY || 0) + (ev.deltaY || 0) };
+  } else r.queue.push(ev);
   if (r.busy) return;
   r.busy = true;
   (async () => {

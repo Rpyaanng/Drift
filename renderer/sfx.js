@@ -110,16 +110,30 @@
     src.connect(hp).connect(bp).connect(env).connect(dst); src.start(t, Math.random() * 2.4); src.stop(t + 0.13);
   }
   // A studio audience: some two dozen people, each clapping at their own steady pace (three to five a second, never quite
-  // even) with their own hands; most join in over the first moments and drop out one by one at the end, under a soft wash
+  // even) with their own hands; routed through 4 shared hand-resonance buses instead of hundreds of per-clap filter chains
   function applause(a, d, t, len, level) {
     noise(a, d, t, { f: 1800, q: 0.4, dur: len, level: level * 0.12, atk: len * 0.2 });       // (too many hands to tell apart)
-    const people = Math.round(16 + len * 5);
+    const freqs = [1050, 1450, 1900, 2400];
+    const hp = a.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 500;
+    const buses = freqs.map((f) => {
+      const bp = a.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = 1.1;
+      bp.connect(hp); return bp;
+    });
+    hp.connect(d);
+    const people = Math.round(12 + len * 4), nb = noiseOf(a);
     for (let p = 0; p < people; p++) {
-      const rate = 3 + Math.random() * 2.5, f = 900 + Math.random() * 1700, loud = level * (0.35 + 0.65 * Math.random()) * 2.2 / Math.sqrt(people);
+      const rate = 3 + Math.random() * 2.2, bus = buses[p % buses.length], loud = level * (0.35 + 0.65 * Math.random()) * 2.2 / Math.sqrt(people);
       const from = Math.random() * len * 0.25, to = len * (0.55 + 0.45 * Math.random());
       for (let x = from; x < to; x += (1 / rate) * (0.92 + Math.random() * 0.16)) {
-        const edge = Math.min(1, (x - from) / 0.3, (to - x) / 0.4);       // (eases in and out, not on and off)
-        clap(a, d, t + x, f * (0.96 + Math.random() * 0.08), loud * Math.max(0.2, edge) * (0.8 + 0.4 * Math.random()));
+        const edge = Math.min(1, (x - from) / 0.3, (to - x) / 0.4), ct = t + x, cl = loud * Math.max(0.2, edge) * (0.8 + 0.4 * Math.random());
+        const src = a.createBufferSource(), env = a.createGain();
+        src.buffer = nb; src.loop = true;
+        const g = env.gain;
+        g.setValueAtTime(0, ct);
+        g.linearRampToValueAtTime(cl * 0.7, ct + 0.0008); g.linearRampToValueAtTime(cl * 0.15, ct + 0.004);
+        g.linearRampToValueAtTime(cl, ct + 0.0075); g.linearRampToValueAtTime(cl * 0.25, ct + 0.011);
+        g.linearRampToValueAtTime(cl * 0.55, ct + 0.014); g.exponentialRampToValueAtTime(0.0001, ct + 0.07 + Math.random() * 0.04);
+        src.connect(env).connect(bus); src.start(ct, Math.random() * 2.4); src.stop(ct + 0.13);
       }
     }
   }
@@ -498,6 +512,9 @@
     if (!SOUNDS[name] || !(vol > 0)) return;
     const g = a.createGain(); g.gain.value = Math.min(1, vol) * 0.5 * LEVEL[name]; g.connect(dst);
     SOUNDS[name](a, g, at);
+    if (typeof OfflineAudioContext === 'undefined' || !(a instanceof OfflineAudioContext)) {
+      setTimeout(() => { try { g.disconnect(); } catch {} }, 10000);
+    }
   }
   // playLoop(a, dst, name, from, to, lvl): a loop's steps from `from` to `to` (seconds on a's clock), for checks offline
   function playLoop(a, dst, name, from, to, lvl = 1, vol = 1) {
@@ -511,11 +528,21 @@
 
   const api = window.drift;
   if (!api) return;       // (loaded for a check, without Drift around it)
-  let ctx = null, out = null;
+  let ctx = null, out = null, idleTimer = 0;
   const last = {};
+  const bumpIdle = () => {
+    clearTimeout(idleTimer);
+    if (!ctx || Object.keys(running).length) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = 0;
+      if (ctx && ctx.state === 'running' && !Object.keys(running).length) ctx.suspend().catch(() => {});
+    }, 8000);
+  };
   const wake = () => {
+    clearTimeout(idleTimer); idleTimer = 0;
     if (!ctx) { ctx = new AudioContext({ latencyHint: 'interactive' }); out = chain(ctx); }
     if (ctx.state === 'suspended') ctx.resume();
+    bumpIdle();
   };
   // The loops playing: main.js sends the whole set it wants each time it changes ({ type: 'sfxLoop', loops: { name: { lvl, in } },
   // vol }); a new one starts `in` seconds from now, one left out fades away (0.12 s). Steps are laid down 0.2 s ahead, so a
@@ -529,7 +556,7 @@
       if (r.next < now - 0.1) r.next = now + 0.02;       // (the window was held up: pick up from now, never a burst of catching up)
       while (r.next < now + 0.2) { try { r.next += Math.max(0.05, LOOPS[name](ctx, r.g, r.next, r.n++, r.lvl)); } catch { loopStop(name); break; } }
     }
-    if (!Object.keys(running).length) { clearInterval(loopTimer); loopTimer = 0; }
+    if (!Object.keys(running).length) { clearInterval(loopTimer); loopTimer = 0; bumpIdle(); }
   }
   function loopStop(name) {
     const r = running[name]; if (!r) return;

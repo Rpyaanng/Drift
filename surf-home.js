@@ -96,17 +96,27 @@ async function news() {
 }
 
 // ---- this PC ----
-// the load since the last sample, taken at most once a second (two asks in a row would otherwise measure nothing)
-let lastCpu = null, cpuPct = null;
-function cpuLoad() {
+// the load since the last sample, taken at most once a second (two asks in a row would otherwise measure nothing).
+// Sampled lazily only while someone is asking for system stats (stops after 60 s idle).
+let lastCpu = null, cpuPct = null, cpuTimer = null, cpuWantedAt = 0;
+function cpuLoad(cpus) {
   if (lastCpu && Date.now() - lastCpu.at < 1000) return cpuPct;
-  const t = os.cpus().reduce((a, c) => { const s = Object.values(c.times).reduce((x, y) => x + y, 0); a.total += s; a.idle += c.times.idle; return a; }, { total: 0, idle: 0, at: Date.now() });
+  const list = cpus || os.cpus();
+  const t = list.reduce((a, c) => { const s = Object.values(c.times).reduce((x, y) => x + y, 0); a.total += s; a.idle += c.times.idle; return a; }, { total: 0, idle: 0, at: Date.now() });
   const prev = lastCpu; lastCpu = t;
   if (prev && t.total > prev.total) cpuPct = Math.round(100 * (1 - (t.idle - prev.idle) / (t.total - prev.total)));
   return cpuPct;
 }
-setInterval(cpuLoad, 5000).unref();       // keeps a recent sample, so the first reading isn't since boot
-cpuLoad();
+function ensureCpuPoll() {
+  cpuWantedAt = Date.now();
+  if (!cpuTimer) {
+    cpuTimer = setInterval(() => {
+      if (Date.now() - cpuWantedAt > 60000) { clearInterval(cpuTimer); cpuTimer = null; return; }
+      cpuLoad();
+    }, 5000);
+    cpuTimer.unref();
+  }
+}
 // The graphics card's name, from Chromium's GPU info: on Windows its renderer string reads
 // "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 (0x00002786) Direct3D11 vs_5_0 ps_5_0, D3D11)". Asked once; the card doesn't change.
 let gpuName = null;
@@ -122,10 +132,12 @@ async function gpu() {
 }
 // `shared`: friends will see it, so nothing that names the PC (its hostname)
 async function system(shared) {
+  ensureCpuPoll();
   const { screen } = require('electron');
   const displays = screen.getAllDisplays().map((d) => ({ w: Math.round(d.size.width * d.scaleFactor), h: Math.round(d.size.height * d.scaleFactor), hz: Math.round(d.displayFrequency || 0) }));
   const osName = (typeof os.version === 'function' && os.version()) || `${os.type()} ${os.release()}`;
-  return { cpu: cpuLoad(), cores: os.cpus().length, cpuName: ((os.cpus()[0] || {}).model || '').replace(/\s+/g, ' ').trim(), gpu: await gpu(),
+  const cpus = os.cpus();
+  return { cpu: cpuLoad(cpus), cores: cpus.length, cpuName: ((cpus[0] || {}).model || '').replace(/\s+/g, ' ').trim(), gpu: await gpu(),
     mem: { total: os.totalmem(), free: os.freemem() }, os: osName, arch: os.arch(), displays, drift: app.getVersion(),
     uptime: os.uptime(), appUptime: process.uptime(), host: shared ? '' : os.hostname() };
 }
@@ -227,9 +239,11 @@ module.exports = function createHome(part, opts = {}) {
     }
   }
   function forget() { stats = { days: {} }; dirty = true; save(); }
-  // the page itself, with the token its requests must carry
+  // the page itself, with the token its requests must carry (cached in memory)
+  const htmlCache = new Map();
   async function page(file) {
-    const html = (await fs.promises.readFile(file, 'utf8')).replace('__DRIFT_HOME_TOKEN__', TOKEN);
+    let html = htmlCache.get(file);
+    if (!html) { html = (await fs.promises.readFile(file, 'utf8')).replace('__DRIFT_HOME_TOKEN__', TOKEN); htmlCache.set(file, html); }
     return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
   }
 

@@ -135,30 +135,67 @@
     const drawing = () => !!(v && v.phase === 'drawing' && v.you >= 0 && v.drawer === v.you);
 
     // ---------- the sheet ----------
-    let k = 1;
+    let k = 1, liveRect = null, liveStrokeId = 0, liveDrawnPts = 0;
+    const baseCtx = base.getContext('2d'), liveCtx = live.getContext('2d');
+    let groups = [];       // incremental view of groupsOf(ops)
+    const snaps = [];      // bitmap checkpoints [{ gLen, canvas }] for fast undo
+    const SNAP_EVERY = 6, SNAP_MAX = 6;
+    function saveSnap(gLen = groups.length) {
+      if (!base.width || !base.height) return;
+      if (snaps.length && snaps[snaps.length - 1].gLen === gLen) return;
+      let c = snaps.length >= SNAP_MAX ? snaps.shift().canvas : document.createElement('canvas');
+      c.width = base.width; c.height = base.height;
+      c.getContext('2d').drawImage(base, 0, 0);
+      snaps.push({ gLen, canvas: c });
+    }
     function size() {       // the canvases at the screen's own pixels
       const r = paper.getBoundingClientRect(); if (!r.width) return false;
-      const dpr = window.devicePixelRatio || 1, w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
-      if (base.width !== w || base.height !== h) { base.width = live.width = w; base.height = live.height = h; k = w / SW; return true; }
+      liveRect = live.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1), w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
+      if (base.width !== w || base.height !== h) { base.width = live.width = w; base.height = live.height = h; k = w / SW; snaps.length = 0; return true; }
       k = w / SW; return false;
     }
     function redraw() {
       size();
-      const c = base.getContext('2d'); c.clearRect(0, 0, base.width, base.height);
-      for (const g of groupsOf(ops)) { let from = null; for (const op of g.ops) { drawOp(c, op, k, from); from = op.p.slice(-2); } }
+      groups = groupsOf(ops);
+      let start = 0;
+      while (snaps.length && snaps[snaps.length - 1].gLen > groups.length) snaps.pop();
+      baseCtx.clearRect(0, 0, base.width, base.height);
+      if (snaps.length) {
+        const s = snaps[snaps.length - 1];
+        if (s.canvas.width === base.width && s.canvas.height === base.height) {
+          baseCtx.drawImage(s.canvas, 0, 0);
+          start = s.gLen;
+        } else snaps.length = 0;
+      }
+      for (let gi = start; gi < groups.length; gi++) {
+        const g = groups[gi];
+        let from = null;
+        for (const op of g.ops) { drawOp(baseCtx, op, k, from); from = op.p.slice(-2); }
+        if ((gi + 1) % SNAP_EVERY === 0) saveSnap(gi + 1);
+      }
       drawLive();
     }
     function drawLive() {       // what you're drawing, and what you've sent that hasn't come back yet
-      const c = live.getContext('2d'); c.clearRect(0, 0, live.width, live.height);
+      liveCtx.clearRect(0, 0, live.width, live.height);
       const all = [...pending];
       if (stroke && stroke.pts.length) all.push({ k: 'pen', c: stroke.c, w: stroke.w, e: stroke.e, s: stroke.s, p: stroke.pts });
       for (const op of all) {
         if (op.k !== 'pen') continue;       // (a fill shows when it comes back: it needs the drawing under it)
         if (stroke && op.s === stroke.s && op !== all[all.length - 1]) continue;       // (the stroke being drawn is drawn whole, below)
-        drawOp(c, op, k, null, true);
+        drawOp(liveCtx, op, k, null, true);
       }
+      liveStrokeId = stroke ? stroke.s : 0;
+      liveDrawnPts = stroke ? stroke.pts.length : 0;
     }
-    new ResizeObserver(() => { if (size()) redraw(); }).observe(paper);
+    function drawLiveTail() {       // incremental preview: only stroke the new points added since last move
+      if (!stroke || stroke.s !== liveStrokeId || liveDrawnPts < 2 || stroke.pts.length <= liveDrawnPts) { drawLive(); return; }
+      const from = [stroke.pts[liveDrawnPts - 2], stroke.pts[liveDrawnPts - 1]];
+      const seg = stroke.pts.slice(liveDrawnPts);
+      drawOp(liveCtx, { k: 'pen', c: stroke.c, w: stroke.w, e: stroke.e, s: stroke.s, p: seg }, k, from, true);
+      liveDrawnPts = stroke.pts.length;
+    }
+    new ResizeObserver(() => { if (size()) redraw(); else liveRect = live.getBoundingClientRect(); }).observe(paper);
     function sendOp(o) {
       if (!drawing()) return;
       const op = { ...o, q: ++q };
@@ -166,7 +203,10 @@
       send({ op: 'ink', o: op });
       drawLive();
     }
-    const at = (e) => { const r = live.getBoundingClientRect(); return [Math.max(0, Math.min(SW, Math.round((e.clientX - r.left) / r.width * SW))), Math.max(0, Math.min(SH, Math.round((e.clientY - r.top) / r.height * SH)))]; };
+    const at = (e) => {
+      const r = liveRect && liveRect.width ? liveRect : (liveRect = live.getBoundingClientRect());
+      return [Math.max(0, Math.min(SW, Math.round((e.clientX - r.left) / r.width * SW))), Math.max(0, Math.min(SH, Math.round((e.clientY - r.top) / r.height * SH)))];
+    };
     function flush() {       // a pen stroke goes out in pieces as it's drawn, so everyone watches it appear
       if (!stroke) return;
       while (stroke.pts.length > stroke.sent) {
@@ -177,6 +217,7 @@
     }
     live.addEventListener('pointerdown', (e) => {
       if (!drawing() || e.button !== 0) return;
+      liveRect = live.getBoundingClientRect();
       const p = at(e);
       if (tool === 'fill') { sendOp({ k: 'fill', c: color, s: ++sid, p }); return; }
       try { live.setPointerCapture(e.pointerId); } catch { /* (not a live pointer: a test's) */ }
@@ -186,11 +227,12 @@
     });
     live.addEventListener('pointermove', (e) => {
       if (stroke) {
+        const before = stroke.pts.length;
         for (const ev of (e.getCoalescedEvents ? e.getCoalescedEvents() : [e])) {
           const p = at(ev), n = stroke.pts.length;
           if (Math.hypot(p[0] - stroke.pts[n - 2], p[1] - stroke.pts[n - 1]) >= 2.5) stroke.pts.push(...p);
         }
-        drawLive();
+        if (stroke.pts.length > before) drawLiveTail();
       }
     });
     const up = () => {
@@ -286,18 +328,25 @@
     // ---------- the drawing coming in ----------
     function ink(m) {
       if (!m || !Array.isArray(m.list)) return;
-      if (m.rev !== rev) { rev = m.rev; ops = []; pending = []; stroke = null; clearInterval(flushT); if (m.from) return; }
-      if (m.from === 0) ops = [];
+      if (m.rev !== rev) { rev = m.rev; ops = []; groups = []; snaps.length = 0; pending = []; stroke = null; clearInterval(flushT); if (m.from) return; }
+      if (m.from === 0) { ops = []; groups = []; snaps.length = 0; }
       else if (m.from !== ops.length) return;
-      const was = groupsOf(ops).length, adds = m.list;
+      const was = groups.length, adds = m.list;
       ops.push(...adds);
       if (pending.length) { const back = new Set(adds.map((o) => o.q)); pending = pending.filter((p) => !back.has(p.q)); }
       if (m.from === 0 || !was || adds.some((o) => o.k === 'undo' || o.k === 'clear')) { redraw(); return; }
-      size();       // just the new pieces, on top of what's there
-      const c = base.getContext('2d'), gs = groupsOf(ops);
+      size();       // just the new pieces, on top of what's there (O(1) group update)
       for (const op of adds) {
-        const g = gs.find((x) => x.ops.includes(op)), i = g ? g.ops.indexOf(op) : 0;
-        drawOp(c, op, k, i > 0 ? g.ops[i - 1].p.slice(-2) : null);
+        const last = groups[groups.length - 1];
+        let from = null;
+        if (last && op.k === 'pen' && last.ops[0].k === 'pen' && last.s === op.s) {
+          from = last.ops[last.ops.length - 1].p.slice(-2);
+          last.ops.push(op);
+        } else {
+          if (groups.length > 0 && groups.length % SNAP_EVERY === 0) saveSnap();
+          groups.push({ s: op.s, ops: [op] });
+        }
+        drawOp(baseCtx, op, k, from);
       }
       drawLive();
     }
@@ -454,13 +503,18 @@
       fmt.classList.toggle('on', drawing());
       live.style.cursor = drawing() ? (tool === 'eraser' ? 'cell' : 'crosshair') : 'default';
     }
+    const clockRing = el('i', 'ring'), clockNum = el('b', '');
+    let clockShown = false;
     function tickClock() {
-      if (!v || !(v.phase === 'drawing' || v.phase === 'choosing')) { clock.replaceChildren(); return; }
-      const total = v.phase === 'drawing' ? v.drawMs : v.chooseMs, f = Math.max(0, Math.min(1, left() / total));
-      const ring = el('i', 'ring'); ring.style.setProperty('--f', f.toFixed(3));
-      clock.replaceChildren(ring, el('b', left() < 10000 && v.phase === 'drawing' ? 'low' : '', String(Math.ceil(left() / 1000))));
+      if (!v || !(v.phase === 'drawing' || v.phase === 'choosing')) { if (clockShown) { clock.replaceChildren(); clockShown = false; } return; }
+      if (!clockShown) { clock.replaceChildren(clockRing, clockNum); clockShown = true; }
+      const total = v.phase === 'drawing' ? v.drawMs : v.chooseMs, ms = left(), f = Math.max(0, Math.min(1, ms / total));
+      clockRing.style.setProperty('--f', f.toFixed(3));
+      const sec = String(Math.ceil(ms / 1000));
+      if (clockNum.textContent !== sec) clockNum.textContent = sec;
+      clockNum.classList.toggle('low', ms < 10000 && v.phase === 'drawing');
     }
-    setInterval(() => { if (v) tickClock(); }, 250);
+    setInterval(() => { if (v && holder.classList.contains('on') && !(window.driftFrame && window.driftFrame.covered())) tickClock(); }, 250);
     function flash() {
       const m = me(); if (!m || !v.standings) return;
       const k2 = winners().ids.has(m.id) ? 'fBj' : 'fWin';

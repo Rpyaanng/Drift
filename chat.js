@@ -140,6 +140,21 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   const file = (n) => path.join(dir, n);
   const readJson = (n, d) => { try { return JSON.parse(fs.readFileSync(file(n), 'utf8')); } catch { return d; } };
   const writeJson = (n, v) => { const f = file(n); fs.writeFileSync(f + '.tmp', JSON.stringify(v, null, 1)); fs.renameSync(f + '.tmp', f); };
+  const pendingWrites = new Map();       // filename -> { v, timer }
+  const writeJsonAsync = (n, v) => {
+    const had = pendingWrites.get(n);
+    if (had) clearTimeout(had.timer);
+    const entry = { v, timer: setTimeout(() => {
+      pendingWrites.delete(n);
+      const f = file(n), data = JSON.stringify(v, null, 1);
+      fs.promises.writeFile(f + '.tmp', data).then(() => fs.promises.rename(f + '.tmp', f)).catch((e) => log('chat: save ' + n + ': ' + e.message));
+    }, 150) };
+    pendingWrites.set(n, entry);
+  };
+  const flushWrites = () => {
+    for (const [n, entry] of pendingWrites) { clearTimeout(entry.timer); try { writeJson(n, entry.v); } catch {} }
+    pendingWrites.clear();
+  };
 
   // ---- who this PC is: an Ed25519 key made on first use, kept encrypted ----
   let me = readJson('identity.json', null), key = null;
@@ -152,13 +167,14 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   }
   const pub = rawKey(crypto.createPublicKey(key)), myId = memberId(pub);
   const sign = (b) => crypto.sign(null, b, key).toString('base64url');
+  let myAvId = avatarId(me.avatar || '');
 
   // ---- the hubs this PC belongs to ----
   // saved: { id (the certificate pin), port, addrs, name, token (until joined), joined, gone (why we can't go back) }
   const saved = readJson('hubs.json', []).filter((h) => h && h.id && h.port && Array.isArray(h.addrs));
   const blocked = new Set(readJson('blocked.json', []));
   const conns = new Map();        // hub id -> live state
-  const save = () => writeJson('hubs.json', saved);
+  const save = () => writeJsonAsync('hubs.json', saved);
 
   // ---- who we've met: trust on first use, per hub ----
   // trust[hub][member id] = { name (the first name seen with that id), key, at, verified (safety number compared) }.
@@ -173,19 +189,38 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   }
   // Members whose name matches someone we met earlier under another id, and who haven't been checked with a safety number.
   function lookalikes(c) {
-    const t = trust[c.h.id] || {}, out = [];
+    if (c.lookalikesCache) return c.lookalikesCache;
+    const t = trust[c.h.id] || {}, entries = Object.entries(t), out = [];
     for (const m of c.members) {
       if (m.id === myId || (t[m.id] && t[m.id].verified)) continue;
-      const since = t[m.id] ? t[m.id].at : Infinity;
-      const was = Object.entries(t).find(([id, r]) => id !== m.id && r.at <= since && r.name.toLowerCase() === m.name.toLowerCase());
+      const since = t[m.id] ? t[m.id].at : Infinity, ml = m.name.toLowerCase();
+      const was = entries.find(([id, r]) => id !== m.id && r.at <= since && r.name.toLowerCase() === ml);
       if (was) out.push({ id: m.id, name: m.name, was: was[0] });
     }
+    c.lookalikesCache = out;
     return out;
   }
   function setMembers(c, list) {
-    const { good, bad } = checkMembers(list);
+    const prev = c.keyCache || (c.keyCache = new Map());       // id -> { keyB64, raw, keyObj }
+    const good = [], bad = [], nextCache = new Map();
+    for (const x of Array.isArray(list) ? list : []) {
+      if (!x || typeof x.id !== 'string') continue;
+      const had = prev.get(x.id);
+      if (had && had.keyB64 === x.key) {
+        nextCache.set(x.id, had);
+        good.push({ ...x, raw: had.raw });
+      } else {
+        const raw = rawOf(x.key);
+        if (raw && memberId(raw) === x.id) {
+          nextCache.set(x.id, { keyB64: x.key, raw, keyObj: null });
+          good.push({ ...x, raw });
+        } else bad.push({ id: x.id, name: String(x.name || '').slice(0, LIMITS.name) });
+      }
+    }
+    c.keyCache = nextCache;
     c.keys = new Map(good.map((m) => [m.id, m.raw]));
     c.members = good.map(({ raw, ...m }) => m);
+    c.lookalikesCache = null;
     for (const b of bad) if (!c.suspect.has(b.id)) log(`chat: ${c.h.name || c.h.id} sent a key for "${b.name}" that doesn't match their id; ignoring it`);
     c.suspect = new Map(bad.map((b) => [b.id, b.name]));
     meet(c);
@@ -213,11 +248,12 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
         if (hub === mine) mappings.push(...ok); else for (const m of ok) m.remove();
         if (ok.length < ports.length) {
           const need = udp ? (udp === port ? `port ${port} (TCP and UDP)` : `TCP port ${port} and UDP port ${udp}`) : `TCP port ${port}`;
-          hostNote = `Friends on your own network can join. For friends elsewhere, ${need} has to be forwarded to this PC in the router's settings.`; opts.changed && opts.changed();
+          hostNote = `Friends on your own network can join. For friends elsewhere, ${need} has to be forwarded to this PC in the router's settings.`; changed();
         }
       });
     }
     away.delete(h.id); resting.delete(h.id); open(h);       // hosting is being online in it too
+    changed();
   }
   // Host: start the hub this PC hosts and go online in it, making one first if there's none (its name and port are kept).
   async function host({ name, internet = true } = {}) {
@@ -266,6 +302,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     if (conns.has(h.id)) return conns.get(h.id);
     const c = { h, status: 'connecting', note: '', wire: null, me: null, host: false, members: [], keys: new Map(), suspect: new Map(), voice: [], addr: '', channels: [], lives: [], typing: new Map(), pending: new Map(), seq: 0, retry: null, tries: 0, pinger: null, seen: 0, closed: false, roomId: '', oldRoomId: '', inRoom: false, roomNote: '', bumped: false, sent: '', rosterSeq: 0, bcs: [], surf: null };
     conns.set(h.id, c);
+    infoCache = null;
     connect(c);
     return c;
   }
@@ -809,7 +846,12 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     const b = c.bcs.find((x) => x.id === bc);
     if (!b || b.from !== from || from === myId || blocked.has(from) || !raw || img.length > LIMITS.bcThumb || !STILL.test(img)) return;
     let ok = false;
-    try { const t = stillText({ pin: c.h.id, bc, from, img }); ok = !!t && raw.length === 32 && memberId(raw) === from && crypto.verify(null, t, keyFromRaw(raw), Buffer.from(String(m.sig || ''), 'base64url')); } catch { ok = false; }
+    try {
+      const t = stillText({ pin: c.h.id, bc, from, img });
+      const kc = c.keyCache && c.keyCache.get(from);
+      const ko = kc ? (kc.keyObj || (kc.keyObj = keyFromRaw(raw))) : keyFromRaw(raw);
+      ok = !!t && raw.length === 32 && (kc ? kc.raw === raw : memberId(raw) === from) && crypto.verify(null, t, ko, Buffer.from(String(m.sig || ''), 'base64url'));
+    } catch { ok = false; }
     if (!ok) { log(`chat: a broadcast still that ${nameIn(c, from)} didn't sign came from the hub, so it isn't shown`); return; }
     emit(c.h.id, { t: 'bc-thumb', bc, img });
   }
@@ -1105,6 +1147,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
       : !verifyFt(raw, ftFields(c, t, 'want', from, myId, n), d.sig) ? 'its signature doesn\'t match (wrong sender, file, or relayed when they asked for direct)' : '';
     if (why) { log(`chat: refused a file request from ${nameIn(c, from)}: ${why}`); emit(c.h.id, { t: 'ft-refused', x, from, name: nameIn(c, from), why }); return end('Drift couldn\'t check the request, so it wasn\'t sent. The hub may be interfering.'); }
     ftSeen.add(n);
+    if (ftSeen.size > 2000) ftSeen.delete(ftSeen.values().next().value);
     fts.set(x, t);
     const server = t.relay ? relayServer(c, m) : null;
     if (t.relay && !server) { ftEnd(x, 'Couldn\'t reach the hub\'s relay.'); return; }
@@ -1195,6 +1238,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     if (!m) return { error: 'No such member.' };
     const t = trust[id] || (trust[id] = {});
     t[member] = { ...(t[member] || { name: m.name, key: m.key, at: Date.now() }), verified: on ? Date.now() : 0 };
+    c.lookalikesCache = null;
     saveTrust(); changed();
     return {};
   }
@@ -1281,6 +1325,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   }
   function setName(name) {
     me.name = String(name || '').replace(/[\x00-\x1f<>]/g, '').trim().slice(0, LIMITS.name);
+    infoCache = null;
     writeJson('identity.json', me);
     for (const c of conns.values()) if (c.status === 'connected') ask(c.h.id, { t: 'name', name: me.name });
   }
@@ -1288,10 +1333,10 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   function setAvatar(data) {
     const clean = data ? cleanAvatar(data) : '';
     if (clean === null) return { error: 'That picture can\'t be used.' };
-    me.avatar = clean; writeJson('identity.json', me);
+    me.avatar = clean; myAvId = avatarId(clean); infoCache = null; writeJson('identity.json', me);
     for (const c of conns.values()) if (c.status === 'connected' && c.wire) c.wire.send({ t: 'avatar', re: 'av', data: clean });
     changed();
-    return { av: avatarId(clean) };
+    return { av: myAvId };
   }
   // The host changes their hub's look (o: name, banner, look: { style, accent, tagline }; whatever is given). The hub's name
   // is kept for Host too, so it's the same next time.
@@ -1324,7 +1369,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   function setMic(on) {
     on = !!on;
     if (myMic === on) return;
-    myMic = on;
+    myMic = on; infoCache = null;
     for (const c of conns.values()) if (c.status === 'connected' && c.wire) c.wire.send({ t: 'mic', on });
   }
   // Which screen this PC shows (Scenes, Media, Surf or Share; the panel says), so friends can jump to it from the hub bar.
@@ -1340,7 +1385,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   let myAccent = '', flairTimer = null;
   const flairMsg = () => ({ t: 'flair', accent: myAccent, status: me.status || '' });
   function setFlair(o = {}) {
-    if (o.accent !== undefined) myAccent = /^#[0-9a-f]{6}$/i.test(String(o.accent)) ? String(o.accent).toLowerCase() : '';
+    if (o.accent !== undefined) { myAccent = /^#[0-9a-f]{6}$/i.test(String(o.accent)) ? String(o.accent).toLowerCase() : ''; infoCache = null; }
     if (o.status !== undefined) { me.status = String(o.status || '').replace(/[\x00-\x1f\x7f<>]/g, '').trim().slice(0, 60); writeJson('identity.json', me); changed(); }
     if (!flairTimer) flairTimer = setTimeout(() => {
       flairTimer = null;
@@ -1352,9 +1397,11 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     if (on) blocked.add(member); else blocked.delete(member);
     writeJson('blocked.json', [...blocked]); changed();
   }
+  let infoCache = null;
   function info() {
-    return {
-      me: { id: myId, name: me.name, av: avatarId(me.avatar || ''), mic: myMic, status: me.status || '', accent: myAccent },
+    if (infoCache) return infoCache;
+    infoCache = {
+      me: { id: myId, name: me.name, av: myAvId, mic: myMic, status: me.status || '', accent: myAccent },
       canHost: !hub, hostName: (hosting && hosting.name) || '',       // Host starts this PC's hub (making one if there's none)
       hosting: hub ? { id: hub.pin.toString('base64url'), name: hub.name(), port: hub.port(), voicePort: hub.voicePort(), note: hostNote, internet: !!(hosting && hosting.internet) } : null,
       blocked: [...blocked],
@@ -1378,9 +1425,10 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
       },
       offers: Object.keys(myOffers),       // the files offered from this PC (only this one can send them)
     };
+    return infoCache;
   }
   let changeTimer = null;
-  function changed() { if (changeTimer || !opts.changed) return; changeTimer = setTimeout(() => { changeTimer = null; opts.changed(); }, 30); }
+  function changed() { infoCache = null; if (changeTimer || !opts.changed) return; changeTimer = setTimeout(() => { changeTimer = null; opts.changed(); }, 30); }
 
   // Start: the hub this PC hosts, then a connection to every hub it belongs to (or, with connectOnStart false, none: each
   // waits, away, until it's clicked).
@@ -1394,14 +1442,17 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     changed();
   }
   async function stop() {
+    flushWrites();
     for (const id of [...conns.keys()]) close(id);
     closeService();
-    if (hub) { const h = hub; hub = null; try { h.clearMessages(); } catch (e) { log('chat: could not wipe the messages: ' + e.message); } await h.stop(); }       // messages last one session
+    if (hub) { const h = hub; hub = null; infoCache = null; try { h.clearMessages(); } catch (e) { log('chat: could not wipe the messages: ' + e.message); } await h.stop(); }       // messages last one session
     if (mappings.length) await Promise.race([Promise.all(mappings.splice(0).map((m) => m.remove())), new Promise((r) => setTimeout(r, 1500))]);
+    flushWrites();
   }
 
   return {
-    start, stop, info, join, leave, host, unhost, setName, block, announce, setAvatar, avatar, setMic, setWhere, setFlair, setLook, banner: bannerOf,
+    start, stop, info, isBlocked: (id) => blocked.has(id), ssHostInfo: () => (ssHost ? { hub: hostedId(), on: ssHost.on, watchers: ssHost.watchers } : null),
+    join, leave, host, unhost, setName, block, announce, setAvatar, avatar, setMic, setWhere, setFlair, setLook, banner: bannerOf,
     setVoice, voiceSignal, voiceCert, safety, setVerified, inRoom: () => (call ? call.hub : ''), disconnect, reconnect,
     bcStart, bcUpdate, bcStop, bcHostStop, bcWatch, bcUnwatch, bcSignal, bcCert, bcThumb,
     ssSet, ssRelay, ssWatch, ssUnwatch, ssSignal, ssCert, hostedHub: hostedId,

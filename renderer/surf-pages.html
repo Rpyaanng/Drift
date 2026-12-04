@@ -87,6 +87,23 @@
   .optText b { font-weight: 600; font-size: 13px; color: var(--ink); }
   .optText em { font-style: normal; font-size: 11.5px; line-height: 1.45; color: var(--dim); overflow-wrap: anywhere; }
   .optText em:empty { display: none; }
+  .optTitle { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .infoBtn { all: unset; box-sizing: border-box; flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+    color: var(--dim); opacity: .75; cursor: pointer; transition: background var(--t-quick), color var(--t-quick), opacity var(--t-quick); }
+  .infoBtn svg { width: 14px; height: 14px; display: block; }
+  .infoBtn:hover, .infoBtn:focus-visible { opacity: 1; color: var(--ink); background: rgba(255,255,255,.1); }
+  .infoBtn:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 1px; }
+  .infoBtn.on { opacity: 1; color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+  .infoBox { margin: -2px 0 14px; padding: 11px 14px 11px 15px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
+    background: color-mix(in srgb, var(--accent) 7%, rgba(255,255,255,.03)); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 75%, transparent);
+    font-size: 12px; line-height: 1.55; color: var(--dim); user-select: text; animation: infoIn var(--t-quick) ease; }
+  @keyframes infoIn { from { opacity: 0; transform: translateY(-3px); } }
+  .infoBox p { margin: 0; }
+  .infoBox p + p, .infoBox p + ul, .infoBox ul + p { margin-top: 7px; }
+  .infoBox b { color: var(--ink); font-weight: 600; }
+  .infoBox ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 5px; }
+  .infoBox li { position: relative; padding-left: 12px; }
+  .infoBox li::before { content: ""; position: absolute; left: 0; top: .62em; width: 4px; height: 4px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 70%, var(--dim)); }
   .keyGrid .val { color: var(--ink); font-weight: 400; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
   .optRow .btns { display: flex; gap: 8px; flex: none; }
   .optRow .btns select { width: 150px; }
@@ -214,6 +231,7 @@
     edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/></svg>',
     link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
     plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+    info: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg>',
   };
   const EMPTY = {
     downloads: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/></svg>',
@@ -299,18 +317,25 @@
       }
       view.innerHTML = html;
     }
+    let lastKey = '';
     async function load() {
       clearTimeout(timer);
-      try { list = await call('downloads'); draw(); } catch (e) { view.innerHTML = empty('downloads', 'Downloads couldn\'t be read', e.message); }
+      if (document.hidden) return;
+      try {
+        list = await call('downloads');
+        const k = q.value + '\n' + JSON.stringify(list);
+        if (k !== lastKey) { lastKey = k; draw(); }
+      } catch (e) { lastKey = ''; view.innerHTML = empty('downloads', 'Downloads couldn\'t be read', e.message); }
       timer = setTimeout(load, list.some((d) => d.state === 'progressing') ? 1000 : 4000);
     }
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); else clearTimeout(timer); });
     view.addEventListener('click', (e) => {
       const b = e.target.closest('[data-op]'), row = e.target.closest('[data-id]');
       if (!b || !row) return;
       const op = b.dataset.op;
-      call('download', { id: +row.dataset.id, op }).then(() => { if (op === 'copy') toast('Link copied'); load(); }, (err) => { toast(err.message); load(); });
+      call('download', { id: +row.dataset.id, op }).then(() => { if (op === 'copy') toast('Link copied'); lastKey = ''; load(); }, (err) => { toast(err.message); lastKey = ''; load(); });
     });
-    q.addEventListener('input', draw);
+    q.addEventListener('input', () => { lastKey = ''; draw(); });
     load();
   }
 
@@ -340,11 +365,21 @@
       items = more ? items.concat(got) : got; done = got.length < 150;
       draw();
     }
+    function syncSelBar() {
+      let bar = view.querySelector('.selbar');
+      if (!sel.size) { if (bar) bar.remove(); return; }
+      if (!bar) {
+        bar = document.createElement('div'); bar.className = 'selbar';
+        bar.innerHTML = `<b></b><button class="btn ghost" data-act="none">Cancel</button><button class="btn danger" data-act="del">Delete</button>`;
+        view.prepend(bar);
+      }
+      bar.firstElementChild.textContent = `${sel.size} selected`;
+    }
     view.addEventListener('change', (e) => {
       const row = e.target.closest('.row');
       if (!row || e.target.type !== 'checkbox') return;
       const id = +row.dataset.id; if (e.target.checked) sel.add(id); else sel.delete(id);
-      draw();
+      syncSelBar();
     });
     view.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-act]');
@@ -406,35 +441,53 @@
   // ============ drift://settings ============
   // Built from the same parts as Drift's Settings: a card per group (h3), a row per setting (.optRow: a name, a line under it, the
   // control on the right), switches that the whole row clicks (.chk). data-k: more words Find a setting matches.
-  const row = (k, title, note, ctl) => `<div class="optRow" data-k="${k}"><div class="optText"><b>${title}</b><em>${note || ''}</em></div>${ctl}</div>`;
-  const swRow = (k, id, on, title, note) => `<label class="chk optRow" data-k="${k}"><span class="optText"><b>${title}</b><em>${note || ''}</em></span><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><i></i></label>`;
+  const infoBtn = (id, title) => `<button class="infoBtn" type="button" data-info="${id}" aria-expanded="false" aria-controls="${id}" aria-label="More info about ${esc(title)}" title="More info">${ICO.info}</button>`;
+  const row = (k, title, note, ctl, info) => `<div class="optRow" data-k="${k}"><div class="optText">${info ? `<span class="optTitle"><b>${title}</b>${infoBtn(info[0], title)}</span>` : `<b>${title}</b>`}<em>${note || ''}</em></div>${ctl}</div>${info ? `<div class="infoBox" id="${info[0]}" role="region" aria-label="${esc(title)} details" hidden>${info[1]}</div>` : ''}`;
+  const swRow = (k, id, on, title, note, info) => `<label class="chk optRow" for="${id}" data-k="${k}"><span class="optText">${info ? `<span class="optTitle"><b>${title}</b>${infoBtn(info[0], title)}</span>` : `<b>${title}</b>`}<em>${note || ''}</em></span><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><i></i></label>${info ? `<div class="infoBox" id="${info[0]}" role="region" aria-label="${esc(title)} details" hidden>${info[1]}</div>` : ''}`;
   const pick = (id, label, opts, v) => `<select id="${id}" aria-label="${label}">${opts.map(([o, t]) => `<option value="${esc(o)}" ${String(o) === String(v) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
   // Look and monitors: Drift's own settings for Surf (main.js state, through surf-pages.js prefs), here rather than in Drift's Settings
-  function look(p) {
+  function look(p, st) {
     if (!p) return '';
     const themes = [['glass', 'Glass'], ['tint', 'Tinted (your accent colour)'], ['graphite', 'Graphite'], ['day', 'Daylight'], ['aurora', 'Aurora'], ['min', 'Minimal']];
     const fits = [['own', 'Fit the Surf monitor'], ['exact', 'Exactly the Surf monitor'], ['widest', 'Widest monitor'], ['sharpest', 'Sharpest monitor'],
       ...p.displays.map((d) => [d.key, `Match monitor ${d.index + 1} (${d.width} × ${d.height})`])];
     const fit = fits.some(([o]) => o === p.surfFit) ? p.surfFit : 'own';       // (a monitor that's been unplugged: shown as the default)
+    const fitInfo = ['info-surffit', `<p>When a Surf page is mirrored across monitors of different sizes or shapes (like an ultrawide beside a standard screen), Drift draws it at one size and fits it onto the others with black bars if needed:</p>
+      <ul>
+        <li><b>Fit the Surf monitor</b> — Starts from the monitor where you opened Surf and gently adjusts toward your other monitors' shapes, sharing any bars fairly.</li>
+        <li><b>Exactly the Surf monitor</b> — Matches the Surf monitor with no bars there; other monitors take any bars.</li>
+        <li><b>Widest monitor</b> — Uses the widest monitor's pixel dimensions.</li>
+        <li><b>Sharpest monitor</b> — Uses the monitor with the highest pixel count (great with a 4K display beside a lower-res monitor).</li>
+        <li><b>Match monitor N</b> — Always lays out the page for that specific monitor (useful if everyone watches a TV or main screen).</li>
+      </ul>`];
+    const gpuInfo = ['info-surfgpu', `<p>Changes how Surf renders pages and shares them across your monitors:</p>
+      <ul>
+        <li><b>Off (default)</b> — Runs Surf in a standard view on one monitor and streams it to any other monitors mirroring it.</li>
+        <li><b>On (experimental)</b> — Draws pages offscreen as graphics-card textures and hands them straight to every monitor without video compression — mirrored pages stay crisp and smooth, and each monitor can view a different Surf tab at once.</li>
+      </ul>
+      <p>Turn this back off if dropdown menus, video players, or fonts behave oddly on a site. Changing it reloads open tabs.</p>`];
     return `<div class="optCard"><h3>Look and monitors</h3>
-        ${row('theme bar tabs address glass graphite daylight aurora minimal', 'Bar style', 'The look of Surf\'s tabs and address bar.', pick('surfTheme', 'Bar style', themes, p.surfTheme))}
-        ${p.windowed || p.displays.length < 2 ? '' : row('mirror span screens display', 'Mirrored page size', 'When a page shows on your other monitors too.', pick('surfFit', 'Mirrored page size', fits, fit))}
-        ${swRow('gpu graphics card hardware acceleration sharp smooth', 'surfGpu', p.surfGpu, 'Draw pages on the graphics card', 'Experimental. Mirrored pages stay sharp and smooth. Open pages reload when you change it.')}
+        ${row('theme bar tabs address glass graphite daylight aurora minimal interface style ui', 'Interface & bar style', 'The look of Drift\'s panels, menus, and Surf\'s tabs and address bar.', pick('surfTheme', 'Interface & bar style', themes, p.surfTheme))}
+        ${swRow('bookmarks bar toolbar favorites ctrl shift b', 'bmBar', !!st.bmBar, 'Show bookmarks bar', 'Keep your saved pages one click away beneath the address bar (Ctrl+Shift+B).')}
+        ${p.windowed ? '' : swRow('pin bar toolbar always show top fullscreen', 'surfPin', !!p.surfPin, 'Always show the Surf bar', 'Keep the tab and address bar pinned across the top in full screen, like a desktop browser.')}
+        ${p.windowed || p.displays.length < 2 ? '' : row('mirror span screens display', 'Mirrored page size', 'When a page shows on your other monitors too.', pick('surfFit', 'Mirrored page size', fits, fit), fitInfo)}
+        ${swRow('gpu graphics card hardware acceleration sharp smooth', 'surfGpu', p.surfGpu, 'Draw pages on the graphics card', 'Experimental. Mirrored pages stay sharp and smooth. Open pages reload when you change it.', gpuInfo)}
       </div>`;
   }
   function settings(s) {
     const st = s.settings;
     const ranges = [[3600000, 'Last hour'], [86400000, 'Last 24 hours'], [604800000, 'Last 7 days'], [2419200000, 'Last 4 weeks'], [0, 'All time']];
     const keys = [['New tab', 'Ctrl+T'], ['Close tab', 'Ctrl+W'], ['Reopen closed tab', 'Ctrl+Shift+T'], ['Next / previous tab', 'Ctrl+Tab'], ['Address bar', 'Ctrl+L'], ['Find in page', 'Ctrl+F'],
-      ['Bookmark this page', 'Ctrl+D'], ['Bookmarks', 'Ctrl+Shift+O'], ['History', 'Ctrl+H'], ['Downloads', 'Ctrl+J'], ['Reload', 'Ctrl+R'], ['Zoom in / out / reset', 'Ctrl+ + / − / 0'],
-      ['Back / forward', 'Alt+← / →'], ['Clear browsing data', 'Ctrl+Shift+Del']];
+      ['Bookmark this page', 'Ctrl+D'], ['Show / hide bookmarks bar', 'Ctrl+Shift+B'], ['Bookmarks', 'Ctrl+Shift+O'], ['History', 'Ctrl+H'], ['Downloads', 'Ctrl+J'], ['Mute / unmute tab', 'Ctrl+M'],
+      ['Reload', 'Ctrl+R'], ['Zoom in / out / reset', 'Ctrl+ + / − / 0'], ['Back / forward', 'Alt+← / →'], ['Print page', 'Ctrl+P'], ['Save page as', 'Ctrl+S'], ['View page source', 'Ctrl+U'],
+      ['Developer tools', 'F12'], ['Clear browsing data', 'Ctrl+Shift+Del']];
     const about = [['Drift', s.about.drift], ['Chromium', s.about.chrome], ['Electron', s.about.electron], ['V8', s.about.v8]];
     view.innerHTML = `<p class="none" id="setNone" hidden>No settings match. Try another word.</p>
       <div class="optCard"><h3>Search</h3>
         ${row('engine google bing duckduckgo address bar', 'Search engine', 'Used in the address bar, the start page\'s search box, and "Search for…" when you right-click selected text.',
           `<select id="search" aria-label="Search engine">${s.engines.map((e) => `<option value="${e.id}" ${e.id === st.search ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>`)}
       </div>
-      ${look(s.prefs)}
+      ${look(s.prefs, st)}
       <div class="optCard"><h3>Downloads</h3>
         ${row('folder location save where', 'Location', `<span id="dlDir">${esc(st.dlDir)}</span>`, '<span class="btns"><button class="btn ghost" id="dlReset">Reset</button><button class="btn" id="dlPick">Change</button></span>')}
         ${swRow('folder location save where prompt', 'dlAsk', st.dlAsk, 'Ask where to save each file', 'Before each download starts.')}
@@ -459,8 +512,15 @@
         <div class="keyGrid">${about.map(([a, v]) => `<span>${a}<b class="val">${esc(v)}</b></span>`).join('')}</div>
       </div>`;
     const put = (p) => call('settings', p, 'PUT').then(() => toast('Saved'), (e) => toast(e.message));
+    for (const b of view.querySelectorAll('.infoBtn')) b.onclick = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const box = $('#' + b.dataset.info); if (!box) return;
+      const open = box.hidden; box.hidden = !open;
+      b.setAttribute('aria-expanded', String(open)); b.classList.toggle('on', open);
+      b.title = open ? 'Hide info' : 'More info';
+    };
     $('#search').onchange = (e) => put({ search: e.target.value });
-    for (const id of ['dlAsk', 'dlPop', 'history', 'adblock']) $('#' + id).onchange = (e) => put({ [id]: e.target.checked });
+    for (const id of ['dlAsk', 'dlPop', 'history', 'adblock', 'bmBar', 'surfPin']) { const el = $('#' + id); if (el) el.onchange = (e) => put({ [id]: e.target.checked }); }
     for (const id of ['surfTheme', 'surfFit']) { const el = $('#' + id); if (el) el.onchange = (e) => put({ [id]: e.target.value }); }
     if ($('#surfGpu')) $('#surfGpu').onchange = (e) => put({ surfGpu: e.target.checked });       // (the browser goes up again the other way: this page reloads)
     $('#dlPick').onclick = () => call('folder', {}).then((r) => { $('#dlDir').textContent = r.dlDir; }, (e) => toast(e.message));
@@ -483,6 +543,10 @@
           const text = head + ' ' + (r.textContent + ' ' + (r.dataset.k || '')).toLowerCase();
           const hit = words.every((w) => text.includes(w));
           r.classList.toggle('out', !hit); if (hit) n++;
+        }
+        for (const b of card.querySelectorAll('.infoBox')) {
+          const owner = card.querySelector(`.infoBtn[aria-controls="${b.id}"]`);
+          b.classList.toggle('out', !!(owner && owner.closest('.optRow')?.classList.contains('out')));
         }
         card.classList.toggle('out', !n); if (n) any = true;
         const rows = [...card.querySelectorAll('.optRow')], first = rows.find((r) => !r.classList.contains('out'));

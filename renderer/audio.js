@@ -26,9 +26,12 @@
   const ambGain = () => (mix().ambientMute ? 0 : S.music.volume * S.music.volume);
   const mediaGain = () => (mix().mediaMute ? 0 : S.video.volume * S.video.volume);
 
-  // reverb (generated impulse response) + echo for bells
+  // reverb (generated impulse response, built lazily on first generative music use) + echo for bells
   const reverb = ctx.createConvolver();
-  {
+  let reverbReady = false;
+  function ensureReverb() {
+    if (reverbReady) return;
+    reverbReady = true;
     const len = Math.floor(ctx.sampleRate * 5), ir = ctx.createBuffer(2, len, ctx.sampleRate);
     for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2); }
     reverb.buffer = ir;
@@ -91,16 +94,19 @@
 
   // watching with a friend who has music on: theirs plays here in place of ours
   const theirs = () => !!S.p2p && S.p2p.role === 'guest' && !!S.p2p.music;
-  let genOn = false, curPreset = null, genWired = true, genCut = null;
+  let genOn = false, curPreset = null, genWired = false, genCut = null, curHush = false;
+  genBus.disconnect();
   function tickMusic() {
     const P = PRESETS[S.music.preset] || PRESETS.pads;
-    const on = S.music.playing && S.music.source === 'generative' && !theirs();
+    const silentAmb = curHush || (ambGain() === 0 && pcs.size === 0);
+    const on = S.music.playing && S.music.source === 'generative' && !theirs() && !silentAmb;
     // Off, once it has faded and the reverb has rung out, the whole generative branch (drone, 5 s reverb, echo) is unplugged:
     // Chromium only works out nodes something is listening to, and otherwise they ran, silent, all day
     if (on) {
+      ensureReverb();
       clearTimeout(genCut); genCut = null;
       if (!genWired) { genBus.connect(ambLvl); genBus.connect(shareBus); genWired = true; }
-    } else if (genWired && !genCut) genCut = setTimeout(() => { genCut = null; if (!genOn && genWired) { genBus.disconnect(); genWired = false; } }, 12000);
+    } else if (genWired && !genCut) genCut = setTimeout(() => { genCut = null; if (!genOn && genWired) { genBus.disconnect(); genWired = false; maybeSuspend(); } }, 12000);
     if (on !== genOn || curPreset !== S.music.preset) {
       if (on && (curPreset !== S.music.preset || !genOn)) { chord = 0; nextChord = T() + rand(35, 60); nextNote = T() + 0.3; tuneDrone(P, 0.8); }
       genOn = on; curPreset = S.music.preset;
@@ -119,7 +125,7 @@
     }
   }
 
-  // ---------- nature sounds ----------
+  // ---------- nature sounds (built lazily and unplugged when silent so Chromium computes zero DSP at idle) ----------
   function noiseBuf(kind, secs) {
     const len = Math.floor(ctx.sampleRate * secs), b = ctx.createBuffer(2, len, ctx.sampleRate);
     for (let c = 0; c < 2; c++) {
@@ -132,18 +138,48 @@
     }
     return b;
   }
-  const white = noiseBuf('white', 4), brown = noiseBuf('brown', 7);
+  let white = null, brown = null;
+  const getWhite = () => white || (white = noiseBuf('white', 4));
+  const getBrown = () => brown || (brown = noiseBuf('brown', 7));
   const src = (buf) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.start(0, Math.random() * 2); return s; };
   const filt = (type, f, q = 0.7) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
   const lfo = (rate, depth, target) => { const o = ctx.createOscillator(), g = G(depth); o.frequency.value = rate; o.connect(g); g.connect(target); o.start(); };
   const chain = (...n) => { for (let i = 0; i < n.length - 1; i++) n[i].connect(n[i + 1]); return n[n.length - 1]; };
   const N = { rain: G(0), waves: G(0), wind: G(0), fire: G(0) };
-  Object.values(N).forEach((g) => g.connect(natureBus));
-  chain(src(white), filt('highpass', 1300), filt('lowpass', 7500), G(0.16), N.rain);
-  chain(src(brown), filt('lowpass', 320), G(0.35), N.rain);
-  { const lp = filt('lowpass', 520), sw = G(0.5); chain(src(brown), lp, sw, G(1.1), N.waves); lfo(0.105, 330, lp.frequency); lfo(0.105, 0.38, sw.gain);
-    const foam = G(0.035); chain(src(white), filt('highpass', 2800), foam, N.waves); lfo(0.105, 0.03, foam.gain); }
-  { const bp = filt('bandpass', 520, 0.9), sw = G(0.5); chain(src(white), bp, sw, G(0.55), N.wind); lfo(0.07, 240, bp.frequency); lfo(0.19, 110, bp.frequency); lfo(0.05, 0.3, sw.gain); }
+  const natBuilt = { rain: false, waves: false, wind: false, fire: true };
+  const natWired = { rain: false, waves: false, wind: false, fire: false };
+  const natCut = { rain: null, waves: null, wind: null, fire: null };
+  function ensureNature(k) {
+    if (natBuilt[k]) return;
+    natBuilt[k] = true;
+    if (k === 'rain') {
+      chain(src(getWhite()), filt('highpass', 1300), filt('lowpass', 7500), G(0.16), N.rain);
+      chain(src(getBrown()), filt('lowpass', 320), G(0.35), N.rain);
+    } else if (k === 'waves') {
+      const lp = filt('lowpass', 520), sw = G(0.5); chain(src(getBrown()), lp, sw, G(1.1), N.waves); lfo(0.105, 330, lp.frequency); lfo(0.105, 0.38, sw.gain);
+      const foam = G(0.035); chain(src(getWhite()), filt('highpass', 2800), foam, N.waves); lfo(0.105, 0.03, foam.gain);
+    } else if (k === 'wind') {
+      const bp = filt('bandpass', 520, 0.9), sw = G(0.5); chain(src(getWhite()), bp, sw, G(0.55), N.wind); lfo(0.07, 240, bp.frequency); lfo(0.19, 110, bp.frequency); lfo(0.05, 0.3, sw.gain);
+    }
+  }
+  function syncNatureBranches() {
+    const canHear = S.music.playing && ambGain() > 0 && outLevel() > 0;
+    for (const k of Object.keys(N)) {
+      const on = canHear && (S.music.nature[k] || 0) > 0.01;
+      if (on) {
+        ensureNature(k);
+        clearTimeout(natCut[k]); natCut[k] = null;
+        if (!natWired[k]) { N[k].connect(natureBus); natWired[k] = true; }
+      } else if (natWired[k] && !natCut[k]) {
+        natCut[k] = setTimeout(() => {
+          natCut[k] = null;
+          if (!(S.music.playing && ambGain() > 0 && outLevel() > 0 && (S.music.nature[k] || 0) > 0.01) && natWired[k]) {
+            N[k].disconnect(); natWired[k] = false; maybeSuspend();
+          }
+        }, 1200);
+      }
+    }
+  }
   // Fire: crackles and pops only. (A bed of filtered noise under them reads as wind: a hiss as trees rustling, a low one as a
   // wind shaft.) Each crackle is a tiny resonant tick that rises in under a millisecond and dies away (a hard on/off burst of
   // noise clicks like a glitch), placed one by one at random moments rather than in clumps, and sometimes trailing a few smaller sizzles.
@@ -154,14 +190,14 @@
     pan.pan.value = rand(-0.55, 0.55);
     const peak = (low ? 1.6 : 0.9) * size;
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + 0.0006); g.gain.setTargetAtTime(0, t + 0.0006, tau);
-    s.buffer = white; s.connect(bp); bp.connect(g); g.connect(pan); pan.connect(N.fire);
+    s.buffer = getWhite(); s.connect(bp); bp.connect(g); g.connect(pan); pan.connect(N.fire);
     s.start(t, Math.random() * 3.5, tau * 9 + 0.002);
     s.onended = () => pan.disconnect();
   }
   // Called every tick: lays down the fire's crackles up to a little ahead of now, on the audio clock.
   function tickFire() {
+    if (!natWired.fire || !(S.music.nature.fire > 0.01 && S.music.playing && ambGain() > 0)) { crackAt = 0; return; }
     const now = T(), ahead = now + 0.25;
-    if (!(S.music.nature.fire > 0.01 && S.music.playing)) { crackAt = ahead; return; }
     if (now >= nextFlare) { flare = Math.min(1, Math.max(0.25, flare + rand(-0.35, 0.35))); nextFlare = now + rand(0.25, 0.9); }   // the flames flare and settle: busier crackling, not a louder roar
     if (crackAt < now) crackAt = now + rand(0, 0.1);
     while (crackAt < ahead) {
@@ -218,7 +254,7 @@
     const k = `${p.t.toFixed(1)}|${p.d}|${p.path}`;
     if (k !== lastPos) { lastPos = k; api.cmd(p); }
   };
-  setInterval(sendPos, 500);
+  setInterval(() => { if (S.music.source === 'files') sendPos(); }, 500);
   ['loadedmetadata', 'seeked', 'emptied'].forEach((ev) => player.addEventListener(ev, sendPos));
 
   // ---------- Spotify, or a video with its sound on: listen to what the PC is playing so the visuals can react
@@ -284,15 +320,16 @@
   const stereo = (sdp) => sdp.replace(/useinbandfec=1/g, 'useinbandfec=1;stereo=1;maxaveragebitrate=192000');       // it is music, not a phone call
   const signal = (d, to) => api.cmd({ type: 'rtc', to, d: { ...d, ch: 'music' } });
   // -- sharing: the music before this PC's own volume, so friends set theirs --
-  const shareBus = G(0); genBus.connect(shareBus); fileBus.connect(shareBus);
+  const shareBus = G(0); fileBus.connect(shareBus);
   const pcs = new Map();
   let tap = null;
-  function dropPeer(id) { const pc = pcs.get(id); if (pc) { pcs.delete(id); pc.close(); } }
+  function dropPeer(id) { const pc = pcs.get(id); if (pc) { pcs.delete(id); pc.close(); } maybeSuspend(); }
   async function rtcHost(id, d) {
     if (d.type === 'bye') { dropPeer(id); return; }
     if (d.type === 'want') {
       dropPeer(id);
       if (S.p2p.role !== 'host') return;
+      if (ctx.state === 'suspended') ctx.resume();
       if (!tap) { tap = ctx.createMediaStreamDestination(); shareBus.connect(tap); }
       const stun = !!S.share.internet, pc = new RTCPeerConnection(rtcConf(stun));
       pcs.set(id, pc); pc.early = [];
@@ -319,6 +356,7 @@
     if (!gWant) return;
     if (d.type === 'offer') {
       hangUp();
+      if (ctx.state === 'suspended') ctx.resume();
       const pc = gpc = new RTCPeerConnection(rtcConf(!!d.stun));
       pc.ontrack = (e) => {
         if (gpc !== pc || gsrc) return;
@@ -347,22 +385,41 @@
   }
 
   // ---------- apply state ----------
-  let fading = false;
+  let fading = false, suspTimer = null;
+  const anyNatureOn = () => Object.keys(N).some((k) => (S.music.nature[k] || 0) > 0.01);
+  const audioNeeded = () => {
+    const m = S.music;
+    const filesPlaying = m.source === 'files' && m.playing && m.playlist.length > 0 && !theirs() && !curHush;
+    const genPlaying = m.source === 'generative' && m.playing && !theirs() && !curHush && (ambGain() > 0 || pcs.size > 0);
+    const natPlaying = m.playing && ambGain() > 0 && outLevel() > 0 && anyNatureOn();
+    return filesPlaying || genPlaying || natPlaying || hearPC() || !!pcAnalyser || !!pcBusy || !!gsrc || gWant || pcs.size > 0;
+  };
+  function maybeSuspend() {
+    clearTimeout(suspTimer); suspTimer = null;
+    if (audioNeeded() || genWired || Object.values(natWired).some(Boolean)) return;
+    if (ctx.state === 'running') {
+      suspTimer = setTimeout(() => {
+        suspTimer = null;
+        if (!audioNeeded() && !genWired && !Object.values(natWired).some(Boolean) && ctx.state === 'running') ctx.suspend().catch(() => {});
+      }, 2500);
+    }
+  }
   function apply() {
-    if (ctx.state === 'suspended') ctx.resume();
     const m = S.music, t = T();
-    if (!fading) master.gain.setTargetAtTime(m.playing ? 1 : 0, t, 0.35);
-    out.gain.setTargetAtTime(outLevel(), t, 0.05);
     const videoSound = S.video.sound && !!S.videoLeader && !S.video.paused;   // the video's own soundtrack takes over from the music (while it plays: a paused video left on one monitor in Mix shouldn't silence it)
     // Settings' "Pause ambient music for other media" (on unless turned off): the generated music waits while a video or a Surf
     // page plays sound. Off, it carries on underneath. Music from the library always gives way to a video.
     const yieldAmb = S.ambientYields !== false, other = videoSound || !!(S.web || {}).audible;
-    const hush = m.source === 'off' || theirs() || (m.source === 'files' ? videoSound : yieldAmb && other);
-    syncShare(hush);
-    musicBus.gain.setTargetAtTime(hush ? 0 : 1.4, t, other ? 0.5 : 0.08);
+    curHush = m.source === 'off' || theirs() || (m.source === 'files' ? videoSound : yieldAmb && other);
+    if (audioNeeded()) { clearTimeout(suspTimer); suspTimer = null; if (ctx.state === 'suspended') ctx.resume(); }
+    if (!fading) master.gain.setTargetAtTime(m.playing ? 1 : 0, t, 0.35);
+    out.gain.setTargetAtTime(outLevel(), t, 0.05);
+    syncShare(curHush);
+    musicBus.gain.setTargetAtTime(curHush ? 0 : 1.4, t, other ? 0.5 : 0.08);
     ambLvl.gain.setTargetAtTime(ambGain(), t, 0.08); mediaLvl.gain.setTargetAtTime(mediaGain(), t, 0.08);
     natLvl.gain.setTargetAtTime(Math.min(1.6, ambGain() / 0.36), t, 0.08);       // the nature sounds as they always were at the usual Ambient level (60%)
     for (const k of Object.keys(N)) N[k].gain.setTargetAtTime(Math.pow(m.nature[k] || 0, 1.6), t, 0.1);
+    syncNatureBranches();
     // files
     const wantFiles = m.source === 'files' && m.playing && m.playlist.length > 0 && !theirs();
     if (curPath && !m.playlist.includes(curPath)) { player.pause(); player.removeAttribute('src'); player.load(); cur = -1; curPath = ''; api.now({ title: '', index: -1 }); }
@@ -371,6 +428,7 @@
     else if (!player.paused) player.pause();
     listenToPC(hearPC());
     tickMusic();
+    maybeSuspend();
   }
   api.on('state', (ns) => { S = ns; apply(); });
   api.on('cmd', (c) => {
@@ -390,34 +448,41 @@
   // 64 log-spaced bands (30 Hz .. 14 kHz) with slow auto-gain so quiet ambient music still moves the visuals
   const NB = 64, edges = Array.from({ length: NB + 1 }, (_, i) => Math.max(1, Math.round((30 * Math.pow(14000 / 30, i / NB)) / binHz)));
   for (let i = 1; i <= NB; i++) if (edges[i] <= edges[i - 1]) edges[i] = edges[i - 1] + 1;
-  let gpeak = 0.3; const slowB = new Float32Array(NB), specOut = new Array(NB).fill(0), waveOut = new Array(NB).fill(128);
+  let gpeak = 0.3; const slowB = new Float32Array(NB), vals = new Float32Array(NB), specOut = new Array(NB).fill(0), waveOut = new Array(NB).fill(128);
   const td = new Uint8Array(analyser.fftSize);
   let bassAvg = 0, prevBass = 0, lastBeat = 0, aclock = 0, lastTick = performance.now(), wGain = 1;
-  const beatTimes = [0, 0, 0, 0];
+  const beatTimes = [0, 0, 0, 0], lOut = [0, 0, 0];
   setInterval(() => {
+    if (ctx.state !== 'running') { silent = true; return; }
     if (++n % 6 === 0) tickMusic();
     if (n % 3 === 0) tickFire();
     if (S.needAudioLevels === false) { silent = true; return; }
-    (pcAnalyser || analyser).getByteFrequencyData(bins);
-    const raw = [band(30, 250), band(250, 2000), band(2000, 9000)];
+    const an = pcAnalyser || analyser;
+    an.getByteFrequencyData(bins);
+    const r0 = band(30, 250), r1 = band(250, 2000), r2 = band(2000, 9000);
+    const quiet = r0 + r1 + r2 < 0.001;
+    if (quiet && silent) return;
     // emphasise movement over steady level, so drones don't pin the visuals at full brightness
-    const l = raw.map((v, i) => { slow[i] += (v - slow[i]) * 0.02; return Math.max(0, Math.min(1, (v - 0.8 * slow[i]) * 2.6)); });
-    const quiet = raw[0] + raw[1] + raw[2] < 0.001;
+    slow[0] += (r0 - slow[0]) * 0.02; lOut[0] = Math.max(0, Math.min(1, (r0 - 0.8 * slow[0]) * 2.6));
+    slow[1] += (r1 - slow[1]) * 0.02; lOut[1] = Math.max(0, Math.min(1, (r1 - 0.8 * slow[1]) * 2.6));
+    slow[2] += (r2 - slow[2]) * 0.02; lOut[2] = Math.max(0, Math.min(1, (r2 - 0.8 * slow[2]) * 2.6));
     const now = performance.now(), dt = Math.min(0.2, (now - lastTick) / 1000); lastTick = now;
-    const vals = [];
+    let vmax = 0;
     for (let b = 0; b < NB; b++) {
       let s = 0; const lo = edges[b], hi = Math.min(bins.length - 1, edges[b + 1]);
       for (let i = lo; i < hi; i++) s += bins[i];
-      vals.push(quiet ? 0 : s / Math.max(1, hi - lo) / 255);
+      const v = quiet ? 0 : s / Math.max(1, hi - lo) / 255;
+      vals[b] = v;
+      if (v > vmax) vmax = v;
     }
-    gpeak = Math.max(Math.max(...vals), gpeak * 0.998, 0.25);
+    gpeak = Math.max(vmax, gpeak * 0.998, 0.25);
     for (let b = 0; b < NB; b++) {
       const v = vals[b] / gpeak, tr = Math.max(0, v - slowB[b]) * 2.5;
       slowB[b] += (v - slowB[b]) * 0.05;
       specOut[b] = Math.round(Math.min(1, Math.pow(v, 1.8) * 0.7 + tr * 0.5) * 255);
     }
-    (pcAnalyser || analyser).getByteTimeDomainData(td);
-    let mx = 1; for (let i = 0; i < td.length; i += 8) mx = Math.max(mx, Math.abs(td[i] - 128));
+    an.getByteTimeDomainData(td);
+    let mx = 1; for (let i = 0; i < td.length; i += 8) { const d = Math.abs(td[i] - 128); if (d > mx) mx = d; }
     wGain += (Math.min(5, 90 / mx) - wGain) * 0.1;
     for (let i = 0; i < NB; i++) { let s = 0; for (let j = 0; j < 8; j++) s += td[i * 16 + j] - 128; waveOut[i] = quiet ? 128 : Math.round(Math.max(0, Math.min(255, 128 + (s / 8) * wGain))); }
     // beats: a sudden jump in bass compared with its recent average
@@ -426,8 +491,8 @@
     const bass = bs / (b1 - b0 + 1) / 255, rise = bass - prevBass; prevBass = bass;   // unclipped: kicks show as a sharp rise
     if (!quiet && rise > 0.045 && bass > bassAvg + 0.06 && now - lastBeat > 280) { lastBeat = now; beatTimes.unshift(Date.now()); beatTimes.length = 4; }
     bassAvg += (bass - bassAvg) * 0.04;
-    aclock += dt * l[0] * S.reactivity * 1.6;
-    if (!(quiet && silent)) api.levels({ l, s: specOut, w: waveOut, b: beatTimes, a: aclock });
+    aclock += dt * lOut[0] * S.reactivity * 1.6;
+    api.levels({ l: lOut, s: specOut, w: waveOut, b: beatTimes, a: aclock });
     silent = quiet;
   }, 33);
 

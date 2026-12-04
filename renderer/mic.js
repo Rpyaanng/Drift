@@ -50,6 +50,7 @@ window.driftMic = (() => {
     const stream = dst ? dst.stream : raw;
     let closed = false;
     return { raw, stream, src, out: node || src, ns: ns === 'strong' || ns === 'standard' ? ns : 'off',
+      setMuted(on) { if (node && !closed) node.port.postMessage({ t: 'mute', on: !!on }); },
       close() {
         if (closed) return;
         closed = true;

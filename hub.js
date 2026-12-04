@@ -140,10 +140,12 @@ function sniffImage(b) {
 }
 // A reaction: one emoji (a single grapheme that is a pictograph, a flag or a keycap), nothing else.
 const EMOJI_OK = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\p{Emoji_Presentation}|‍|️|⃣)+$/u;
+const EMOJI_SEG = new Intl.Segmenter();
 function cleanEmoji(e) {
   e = String(e || '').normalize('NFC').trim();
   if (!e || e.length > 32 || !EMOJI_OK.test(e) || !/\p{Extended_Pictographic}|\p{Regional_Indicator}|⃣/u.test(e)) return '';
-  return [...new Intl.Segmenter().segment(e)].length === 1 ? e : '';
+  let n = 0; for (const _ of EMOJI_SEG.segment(e)) if (++n > 1) return '';
+  return n === 1 ? e : '';
 }
 const avatarId = (d) => (d ? crypto.createHash('sha256').update(d).digest().subarray(0, 9).toString('base64url') : '');
 // The hub's look, which the host picks: a banner across the top of the Hub tab (a wide picture made small by the host's
@@ -184,7 +186,7 @@ module.exports = function createHub(opts) {
   fs.mkdirSync(opts.dir, { recursive: true });
   const db = new DatabaseSync(path.join(opts.dir, 'hub.db'));
   db.exec(`
-    PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;
+    PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v BLOB);
     CREATE TABLE IF NOT EXISTS members (id TEXT PRIMARY KEY, key BLOB NOT NULL, name TEXT NOT NULL, joined INTEGER NOT NULL, banned INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS channels (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, made_by TEXT, at INTEGER NOT NULL);
@@ -195,6 +197,7 @@ module.exports = function createHub(opts) {
     CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, msg INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE, mime TEXT NOT NULL,
       w INTEGER NOT NULL, h INTEGER NOT NULL, size INTEGER NOT NULL, data BLOB NOT NULL, at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS files_by_msg ON files (msg);
+    CREATE INDEX IF NOT EXISTS files_by_at ON files (at);
     CREATE TABLE IF NOT EXISTS offers (id TEXT PRIMARY KEY, msg INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE, name TEXT NOT NULL,
       size INTEGER NOT NULL, mime TEXT NOT NULL, root TEXT NOT NULL, piece INTEGER NOT NULL, gone INTEGER NOT NULL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS offers_by_msg ON offers (msg);
@@ -223,14 +226,16 @@ module.exports = function createHub(opts) {
   const owner = Buffer.from(opts.owner), ownerId = memberId(owner);
   let hubName = cleanName(opts.name) || (meta('name') && Buffer.from(meta('name')).toString()) || 'Drift hub';
   setMeta.run('name', hubName);
-  let look = cleanLook(null), banner = '';
+  let look = cleanLook(null), banner = '', bannerId = '';
   try { look = cleanLook(JSON.parse(Buffer.from(meta('look')).toString())); } catch { /* never set */ }
-  if (meta('banner')) banner = cleanBanner(Buffer.from(meta('banner')).toString()) || '';
-  const lookOut = () => ({ ...look, banner: avatarId(banner) });       // (banner: the picture's id; members fetch it with banner-get)
+  if (meta('banner')) { banner = cleanBanner(Buffer.from(meta('banner')).toString()) || ''; bannerId = avatarId(banner); }
+  const lookOut = () => ({ ...look, banner: bannerId });       // (banner: the picture's id; members fetch it with banner-get)
   // Messages last one session of the host's Drift: wiped when it closes (clearMessages) and, in case it didn't close
   // cleanly, when it first hosts again (opts.fresh). Channels, members and invites stay.
+  let totalFileBytes = 0;
   function clearMessages() {
     db.exec('DELETE FROM files; DELETE FROM offers; DELETE FROM reactions; DELETE FROM messages');
+    totalFileBytes = 0;
     try { db.exec('PRAGMA wal_checkpoint(TRUNCATE); VACUUM'); } catch { /* still wiped; the file shrinks next time */ }
   }
   if (opts.fresh) clearMessages();
@@ -247,15 +252,22 @@ module.exports = function createHub(opts) {
     msg: q('SELECT * FROM messages WHERE id = ?'), byCid: q('SELECT * FROM messages WHERE author = ? AND cid = ?'),
     addMsg: q('INSERT INTO messages (ch, author, cid, body, reply, at) VALUES (?, ?, ?, ?, ?, ?)'),
     editMsg: q('UPDATE messages SET body = ?, edited = ? WHERE id = ?'), dropMsg: q('DELETE FROM messages WHERE id = ?'),
-    before: q('SELECT * FROM messages WHERE ch = ? AND id < ? ORDER BY id DESC LIMIT ?'),
-    after: q('SELECT * FROM messages WHERE ch = ? AND id > ? ORDER BY id ASC LIMIT ?'),
+    before: q(`SELECT m.*, f.id AS f_id, f.mime AS f_mime, f.w AS f_w, f.h AS f_h, f.size AS f_size,
+      o.id AS o_id, o.name AS o_name, o.size AS o_size, o.mime AS o_mime, o.root AS o_root, o.piece AS o_piece, o.gone AS o_gone
+      FROM messages m LEFT JOIN files f ON f.msg = m.id LEFT JOIN offers o ON o.msg = m.id
+      WHERE m.ch = ? AND m.id < ? ORDER BY m.id DESC LIMIT ?`),
+    after: q(`SELECT m.*, f.id AS f_id, f.mime AS f_mime, f.w AS f_w, f.h AS f_h, f.size AS f_size,
+      o.id AS o_id, o.name AS o_name, o.size AS o_size, o.mime AS o_mime, o.root AS o_root, o.piece AS o_piece, o.gone AS o_gone
+      FROM messages m LEFT JOIN files f ON f.msg = m.id LEFT JOIN offers o ON o.msg = m.id
+      WHERE m.ch = ? AND m.id > ? ORDER BY m.id ASC LIMIT ?`),
+    allMembers: q('SELECT id, key, name, joined, av, banned FROM members ORDER BY joined'),
     invite: q('SELECT * FROM invites WHERE token = ?'), addInvite: q('INSERT INTO invites (token, made_by, at, expires, uses) VALUES (?, ?, ?, ?, ?)'),
     useInvite: q('UPDATE invites SET uses = uses - 1 WHERE token = ?'), dropInvites: q('DELETE FROM invites'), oldInvites: q('DELETE FROM invites WHERE expires < ? OR uses <= 0'),
   };
   Object.assign(S, {
     addFile: q('INSERT INTO files (id, msg, mime, w, h, size, data, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'), fileOf: q('SELECT id, mime, w, h, size FROM files WHERE msg = ?'),
     filePart: q('SELECT mime, size, substr(data, ?, ?) part FROM files WHERE id = ?'), fileBytes: q('SELECT COALESCE(SUM(size), 0) n FROM files'),
-    oldestFile: q('SELECT id, msg FROM files ORDER BY at LIMIT 1'), dropFile: q('DELETE FROM files WHERE id = ?'),
+    oldestFile: q('SELECT id, msg, size FROM files ORDER BY at LIMIT 1'), dropFile: q('DELETE FROM files WHERE id = ?'),
     reactsOf: q('SELECT emoji, who FROM reactions WHERE msg = ? ORDER BY at, rowid'), addReact: q('INSERT OR IGNORE INTO reactions (msg, who, emoji, at) VALUES (?, ?, ?, ?)'),
     dropReact: q('DELETE FROM reactions WHERE msg = ? AND who = ? AND emoji = ?'), reactKinds: q('SELECT COUNT(DISTINCT emoji) n FROM reactions WHERE msg = ?'),
     reactKind: q('SELECT 1 FROM reactions WHERE msg = ? AND emoji = ? LIMIT 1'),
@@ -271,11 +283,35 @@ module.exports = function createHub(opts) {
     gameRecord: q('INSERT INTO game_records (game, member, value, at) VALUES (?, ?, ?, ?) ON CONFLICT (game, member) DO UPDATE SET value = excluded.value, at = excluded.at WHERE excluded.value > game_records.value'),
     gameBoard: q('SELECT r.member, r.value, r.at FROM game_records r JOIN members m ON m.id = r.member WHERE r.game = ? AND m.banned = 0 ORDER BY r.value DESC, r.at ASC LIMIT 5'),
   });
+  // In-memory cache of members so hot paths (pointers, game boards, member lists, wallet checks) don't hit SQLite.
+  const memberCache = new Map();       // id -> { id, keyB64, name, joined, av, banned }
+  for (const r of S.allMembers.all()) memberCache.set(r.id, { id: r.id, keyB64: Buffer.from(r.key).toString('base64url'), name: r.name, joined: r.joined, av: r.av || '', banned: !!r.banned });
+  totalFileBytes = S.fileBytes.get().n;
   // Reactions on a message, in the order they were first given: [{ e, who: [member ids] }]
   function reactsOf(id) {
     const by = new Map();
     for (const r of S.reactsOf.all(id)) { if (!by.has(r.emoji)) by.set(r.emoji, []); by.get(r.emoji).push(r.who); }
     return [...by].map(([e, who]) => ({ e, who }));
+  }
+  // Batch-format history rows (already joined with files & offers) with one reactions query instead of 3N queries.
+  function rowsOf(list) {
+    if (!list.length) return [];
+    const byMsg = new Map();
+    const ph = list.map(() => '?').join(',');
+    const rs = db.prepare(`SELECT msg, emoji, who FROM reactions WHERE msg IN (${ph}) ORDER BY at, rowid`).all(...list.map((m) => m.id));
+    for (const r of rs) {
+      let m = byMsg.get(r.msg); if (!m) byMsg.set(r.msg, (m = new Map()));
+      let arr = m.get(r.emoji); if (!arr) m.set(r.emoji, (arr = []));
+      arr.push(r.who);
+    }
+    return list.map((m) => {
+      const out = { id: m.id, ch: m.ch, from: m.author, text: m.body, reply: m.reply || null, at: m.at, edited: m.edited || null };
+      if (m.f_id) out.file = { id: m.f_id, mime: m.f_mime, w: m.f_w, h: m.f_h, size: m.f_size };
+      if (m.o_id) out.offer = { id: m.o_id, name: m.o_name, size: m.o_size, mime: m.o_mime, root: m.o_root, piece: m.o_piece, gone: !!m.o_gone };
+      const rm = byMsg.get(m.id);
+      if (rm && rm.size) out.reacts = [...rm].map(([e, who]) => ({ e, who }));
+      return out;
+    });
   }
   // A message as members get it. file: the picture or GIF it carries (fetched apart, with file-get); a message whose file was
   // let go to make room has neither text nor file.
@@ -291,10 +327,11 @@ module.exports = function createHub(opts) {
   };
   // Pictures past LIMITS.files altogether: the oldest go (their messages stay, with whatever was written with them).
   function makeRoom() {
-    for (let i = 0; i < 1000 && S.fileBytes.get().n > LIMITS.files; i++) {
+    for (let i = 0; i < 1000 && totalFileBytes > LIMITS.files; i++) {
       const f = S.oldestFile.get();
-      if (!f) break;
+      if (!f) { totalFileBytes = 0; break; }
       S.dropFile.run(f.id);
+      totalFileBytes = Math.max(0, totalFileBytes - (f.size || 0));
       const msg = row(S.msg.get(f.msg));
       if (msg) everyone({ t: 'msg', msg, again: true });       // (again: a change to an old message, not news)
     }
@@ -317,7 +354,7 @@ module.exports = function createHub(opts) {
   // ('internet', and a Drift from before that says nothing, are left on: a member who can't connect then is likely the trouble.)
   // (Hubs before 1.11.2 kept a 'lan' share off while anyone online was elsewhere: live-no why 'reach'. main.js still reads it.)
   const placesOf = (id) => new Set([...(online.get(id) || [])].map((x) => x.place));
-  const nameOf = (id) => (S.member.get(id) || {}).name || 'Someone';
+  const nameOf = (id) => (memberCache.get(id) || {}).name || 'Someone';
   function liveOff(from, why, who) {
     if (!lives.delete(from)) return;
     everyone({ t: 'lives', list: liveList() });
@@ -346,18 +383,24 @@ module.exports = function createHub(opts) {
   // (walletNews), a moment later and once however many balls went in. Trusted as sent: the stakes are low.
   const walletDirty = new Set();
   let walletTimer = null;
-  const wallet = createWallet({ owns: (id) => !!S.member.get(id), onChange: (id) => { walletDirty.add(id); if (!walletTimer) walletTimer = setTimeout(walletNews, 60); } });
+  const wallet = createWallet({ owns: (id) => memberCache.has(id), onChange: (id) => { walletDirty.add(id); if (!walletTimer) walletTimer = setTimeout(walletNews, 180); } });
   function walletNews() {
     walletTimer = null;
     const ids = [...walletDirty]; walletDirty.clear();
     if (ids.some((id) => bjAt.has(id))) bjNews(true);
     for (const x of games.values()) if (ids.some((id) => x.at.has(id))) gameNews(x, true);
   }
-  const bj = createTable({ times: opts.bjTimes, wallet, onSettle: (list) => { const now = Date.now(); for (const x of list) if (x.net > 0 && S.member.get(x.id)) S.bjPot.run(x.id, Math.floor(x.net), x.blackjack ? 1 : 0, now); } });
+  let bjBoardCache = null;
+  const gameBoardCache = new Map();       // game id -> cached SQLite rows
+  const bj = createTable({ times: opts.bjTimes, wallet, onSettle: (list) => { const now = Date.now(); let hit = false; for (const x of list) if (x.net > 0 && memberCache.has(x.id)) { S.bjPot.run(x.id, Math.floor(x.net), x.blackjack ? 1 : 0, now); hit = true; } if (hit) bjBoardCache = null; } });
   const bjAt = new Map();       // member id -> their session at the table, seated or looking on (one: the last PC they came to it from)
   const bjPtrs = new Map();     // member id -> { x, y } over the table
   let bjSent = -1, bjTimer = null, bjPtrTimer = null;
-  const bjBoard = () => { const now = Date.now(); return S.bjBoard.all().map((r) => ({ id: r.member, name: nameOf(r.member), win: r.win, bj: !!r.blackjack, ago: Math.max(0, now - r.at) })); };
+  const bjBoard = () => {
+    if (!bjBoardCache) bjBoardCache = S.bjBoard.all();
+    const now = Date.now();
+    return bjBoardCache.map((r) => ({ id: r.member, name: nameOf(r.member), win: r.win, bj: !!r.blackjack, ago: Math.max(0, now - r.at) }));
+  };
   function bjNews(force) {
     if (!force && bj.version === bjSent) return;
     bjSent = bj.version;
@@ -442,12 +485,17 @@ module.exports = function createHub(opts) {
     let x = games.get(g);
     if (!x) {
       x = { g, at: new Map(), ptrs: new Map(), sent: -1, timer: null, ptrTimer: null };
-      x.t = GAME_RULES[g]({ times: (opts.gameTimes || {})[g], fill: 2, wallet, settings: opts.gameSettings ? () => opts.gameSettings(g) : undefined, onSettle: (list) => { const now = Date.now(); for (const r of list) if (r.score > 0 && !r.bot && S.member.get(r.id)) S.gameRecord.run(g, r.id, Math.floor(r.score), now); } });
+      x.t = GAME_RULES[g]({ times: (opts.gameTimes || {})[g], fill: 2, wallet, settings: opts.gameSettings ? () => opts.gameSettings(g) : undefined, onSettle: (list) => { const now = Date.now(); let hit = false; for (const r of list) if (r.score > 0 && !r.bot && memberCache.has(r.id)) { S.gameRecord.run(g, r.id, Math.floor(r.score), now); hit = true; } if (hit) gameBoardCache.delete(g); } });
       games.set(g, x);
     }
     return x;
   }
-  const gameBoard = (g) => { const now = Date.now(); return S.gameBoard.all(g).map((r) => ({ id: r.member, name: nameOf(r.member), win: r.value, ago: Math.max(0, now - r.at) })); };
+  const gameBoard = (g) => {
+    let rows = gameBoardCache.get(g);
+    if (!rows) { rows = S.gameBoard.all(g); gameBoardCache.set(g, rows); }
+    const now = Date.now();
+    return rows.map((r) => ({ id: r.member, name: nameOf(r.member), win: r.value, ago: Math.max(0, now - r.at) }));
+  };
   // A drawing game's sheet (sketch.js: ink, inkRev, inkLen) goes out apart from the views, as it grows: each session gets what
   // it hasn't had yet (game-ink { rev, from, list }), all of it when the sheet is new or the session is. `from` is the number
   // of the list's first piece: Pachinko's and the crane's frames keep only the last few, so ink(0) starts well past 0, and
@@ -455,11 +503,19 @@ module.exports = function createHub(opts) {
   function gameInk(x) {
     if (typeof x.t.ink !== 'function') return;
     const rev = x.t.inkRev, len = x.t.inkLen;
+    let packed = null;
     for (const s of x.at.values()) {
       const had = (s.gInk = s.gInk || {})[x.g], fresh = !had || had.rev !== rev;
       if (!fresh && had.n >= len) continue;
-      const list = x.t.ink(fresh ? 0 : had.n), from = fresh ? len - list.length : Math.max(had.n, len - list.length);
-      s.wire.send({ t: 'game-ink', g: x.g, rev, from, list });
+      const since = fresh ? 0 : had.n;
+      let line = packed && packed.get(since);
+      if (!line) {
+        const list = x.t.ink(since), from = fresh ? len - list.length : Math.max(had.n, len - list.length);
+        line = JSON.stringify({ t: 'game-ink', g: x.g, rev, from, list });
+        if (!packed) packed = new Map();
+        packed.set(since, line);
+      }
+      s.wire.send(line);
       s.gInk[x.g] = { rev, n: len };
     }
   }
@@ -556,8 +612,36 @@ module.exports = function createHub(opts) {
     everyone({ t: 'media-vote', vote: voteOut() });
   }
   // key: the member's raw Ed25519 public key, so members can check each other's call signatures (and that it hashes to the id)
-  const memberList = () => S.members.all().map((m) => ({ id: m.id, key: Buffer.from(m.key).toString('base64url'), name: m.name, host: m.id === ownerId, online: online.has(m.id), av: m.av || '', mic: online.has(m.id) && mics.has(m.id) ? mics.get(m.id) : null, at: online.has(m.id) ? wheres.get(m.id) || '' : '', flair: online.has(m.id) && flairs.has(m.id) ? flairs.get(m.id) : null }));
-  const membersNews = (but) => { const list = memberList(); for (const s of sessions) if (s.id && s !== but) s.wire.send({ t: 'members', list: bent.list(s, list), apart: apartFrom(s) }); };
+  const memberList = () => {
+    const out = [];
+    for (const m of memberCache.values()) {
+      if (m.banned) continue;
+      const on = online.has(m.id);
+      out.push({ id: m.id, key: m.keyB64, name: m.name, host: m.id === ownerId, online: on, av: m.av, mic: on && mics.has(m.id) ? mics.get(m.id) : null, at: on ? wheres.get(m.id) || '' : '', flair: on && flairs.has(m.id) ? flairs.get(m.id) : null });
+    }
+    return out;
+  };
+  const membersNews = (but) => {
+    const list = memberList();
+    // Precompute place -> Set<memberId> once (O(N)) and share serialized frames for sessions with identical apart lists.
+    const byPlace = new Map(), onlineIds = [...online.keys()];
+    for (const [id, set] of online) for (const x of set) {
+      let ps = byPlace.get(x.place); if (!ps) byPlace.set(x.place, (ps = new Set()));
+      ps.add(id);
+    }
+    const lineByKey = new Map();
+    for (const s of sessions) {
+      if (!s.id || s === but) continue;
+      const same = byPlace.get(s.place);
+      const apart = onlineIds.filter((id) => id !== s.id && (!same || !same.has(id)));
+      const bl = bent.list(s, list);
+      if (bl !== list) { s.wire.send({ t: 'members', list: bl, apart }); continue; }
+      const k = apart.join(',');
+      let line = lineByKey.get(k);
+      if (!line) { line = JSON.stringify({ t: 'members', list, apart }); lineByKey.set(k, line); }
+      s.wire.send(line);
+    }
+  };
   const channelList = () => S.channels.all().map((c) => ({ id: c.id, name: c.name }));
 
   function invite({ by, days = INVITE_DAYS, uses = 25 }) {
@@ -604,15 +688,17 @@ module.exports = function createHub(opts) {
       let raw = null, ok = false;
       try { raw = Buffer.from(String(m.key), 'base64url'); ok = raw.length === 32 && crypto.verify(null, loginText(pin, s.nonce), keyFromRaw(raw), Buffer.from(String(m.sig), 'base64url')); } catch { ok = false; }
       if (!ok) { reply(s, m, { error: 'That sign-in didn\'t check out.' }); s.wire.close(); return; }
-      const id = memberId(raw), known = S.member.get(id);
+      const id = memberId(raw), known = memberCache.get(id);
       if (known && known.banned) { reply(s, m, { error: 'The host has removed you from this hub.', gone: true }); s.wire.close(); return; }
       if (!known) {
         let inv = null;
         try { inv = m.invite && S.invite.get(Buffer.from(String(m.invite), 'base64url')); } catch { inv = null; }
         if (!raw.equals(owner) && (!inv || inv.expires < Date.now() || inv.uses <= 0)) { reply(s, m, { error: 'That invite has expired or was withdrawn. Ask for a new one.', gone: true }); s.wire.close(); return; }
         if (inv) S.useInvite.run(inv.token);
-        S.addMember.run(id, raw, cleanName(m.name) || 'Friend', Date.now());
-      } else if (cleanName(m.name) && cleanName(m.name) !== known.name) S.rename.run(cleanName(m.name), id);
+        const nm = cleanName(m.name) || 'Friend', joined = Date.now();
+        S.addMember.run(id, raw, nm, joined);
+        memberCache.set(id, { id, keyB64: raw.toString('base64url'), name: nm, joined, av: '', banned: false });
+      } else if (cleanName(m.name) && cleanName(m.name) !== known.name) { const nm = cleanName(m.name); S.rename.run(nm, id); known.name = nm; }
       s.id = id;
       if (!online.has(id)) online.set(id, new Set());
       online.get(id).add(s);
@@ -627,7 +713,7 @@ module.exports = function createHub(opts) {
         const ch = +m.ch, n = Math.max(1, Math.min(LIMITS.page, +m.limit || 50));
         if (!S.channel.get(ch)) return reply(s, m, { error: 'No such channel.' });
         const list = m.after ? S.after.all(ch, +m.after, n) : S.before.all(ch, m.before ? +m.before : Number.MAX_SAFE_INTEGER, n).reverse();
-        return reply(s, m, { ch, msgs: list.map(row) });
+        return reply(s, m, { ch, msgs: rowsOf(list) });
       }
       case 'send': {       // up: the token of a finished upload (file-start, file-part), for a message carrying a picture or GIF
         const ch = +m.ch, text = cleanText(m.text), cid = String(m.cid || '').slice(0, 40);
@@ -661,6 +747,7 @@ module.exports = function createHub(opts) {
         const r = S.addMsg.run(ch, s.id, cid, text, to && to.ch === ch ? to.id : null, Date.now());
         if (data) {
           S.addFile.run(crypto.randomBytes(12).toString('base64url'), r.lastInsertRowid, mime, up.w, up.h, data.length, data, Date.now());
+          totalFileBytes += data.length;
           makeRoom();
         }
         if (offer) { S.addOffer.run(offer.id, r.lastInsertRowid, offer.name, offer.size, offer.mime, offer.root, offer.piece); holders.set(offer.id, s); }
@@ -717,9 +804,10 @@ module.exports = function createHub(opts) {
       case 'delete': {       // deleting really deletes: the row goes, and everyone connected drops it
         const old = S.msg.get(+m.id);
         if (!old || (old.author !== s.id && !isHost)) return reply(s, m, { error: 'You can only delete your own messages.' });
-        const o = S.offerOf.get(old.id);
+        const o = S.offerOf.get(old.id), f = S.fileOf.get(old.id);
         if (o) offerGone(o.id, 'The file\'s message was deleted.');
         S.dropMsg.run(old.id);
+        if (f) totalFileBytes = Math.max(0, totalFileBytes - (f.size || 0));
         everyone({ t: 'gone', ch: old.ch, id: old.id });
         return reply(s, m, {});
       }
@@ -746,6 +834,7 @@ module.exports = function createHub(opts) {
         if (!isHost && c.made_by !== s.id) return reply(s, m, { error: 'Only the host or whoever made a channel can delete it.' });
         if (S.channelCount.get().n <= 1) return reply(s, m, { error: 'A hub needs at least one channel.' });
         S.dropChannel.run(c.id);
+        totalFileBytes = S.fileBytes.get().n;
         everyone({ t: 'channels', list: channelList() });
         return reply(s, m, {});
       }
@@ -753,6 +842,7 @@ module.exports = function createHub(opts) {
         const name = cleanName(m.name);
         if (!name) return reply(s, m, { error: 'Pick a name.' });
         S.rename.run(name, s.id);
+        const mc = memberCache.get(s.id); if (mc) mc.name = name;
         membersNews();
         return reply(s, m, {});
       }
@@ -811,9 +901,11 @@ module.exports = function createHub(opts) {
         const data = m.data ? cleanAvatar(m.data) : '';
         if (data === null) return reply(s, m, { error: 'That picture can\'t be used. Pictures are small WebP, JPEG or PNG images.' });
         if (slow(s, 'other')) return reply(s, m, { error: 'Slow down a little.' });
-        S.setAvatar.run(data || null, avatarId(data) || null, s.id);
+        const av = avatarId(data);
+        S.setAvatar.run(data || null, av || null, s.id);
+        const mc = memberCache.get(s.id); if (mc) mc.av = av;
         membersNews();
-        return reply(s, m, { av: avatarId(data) });
+        return reply(s, m, { av });
       }
       case 'avatar-get': {
         const r = S.avatar.get(String(m.member || ''));
@@ -850,7 +942,7 @@ module.exports = function createHub(opts) {
         if (!name) return reply(s, m, { error: 'Give the hub a name.' });
         const b = m.banner !== undefined ? (m.banner ? cleanBanner(m.banner) : '') : banner;
         if (b === null) return reply(s, m, { error: 'That banner can\'t be used. Banners are WebP, JPEG or PNG pictures under 150 KB.' });
-        hubName = name; banner = b; look = cleanLook({ ...look, ...(m.look && typeof m.look === 'object' ? m.look : {}) });
+        hubName = name; banner = b; bannerId = avatarId(banner); look = cleanLook({ ...look, ...(m.look && typeof m.look === 'object' ? m.look : {}) });
         setMeta.run('name', hubName); setMeta.run('banner', banner); setMeta.run('look', JSON.stringify(look));
         everyone({ t: 'look', hub: hubName, look: lookOut() });
         return reply(s, m, { look: lookOut() });
@@ -862,10 +954,11 @@ module.exports = function createHub(opts) {
         return reply(s, m, {});
       }
       case 'remove': {       // the host removes someone: banned by key, and every session of theirs ends now
-        const who = S.member.get(String(m.member || ''));
+        const who = memberCache.get(String(m.member || ''));
         if (!isHost) return reply(s, m, { error: 'Only the host can remove people.' });
         if (!who || who.id === ownerId) return reply(s, m, { error: 'No such member.' });
         S.ban.run(who.id);
+        who.banned = true; bjBoardCache = null; gameBoardCache.clear();
         for (const x of online.get(who.id) || []) { x.wire.send({ t: 'removed' }); setTimeout(() => x.wire.close(), 100); }
         online.delete(who.id);
         if (voice.has(who.id)) leaveRoom(who.id);
@@ -1132,7 +1225,7 @@ module.exports = function createHub(opts) {
   const surfWatch = new Map();
   const surfOut = () => ({ on: !!surf, title: surf ? surf.title : '', room: surf ? surf.room : '', since: surf ? surf.since : 0, watchers: [...surfWatch.keys()] });
   // (the host's Drift also gets each watcher's key and name, to check their signed messages while it isn't connected itself)
-  const surfPeople = () => Object.fromEntries([...surfWatch.keys()].map((id) => { const r = S.member.get(id); return [id, r ? { key: Buffer.from(r.key).toString('base64url'), name: r.name } : null]; }).filter(([, v]) => v));
+  const surfPeople = () => Object.fromEntries([...surfWatch.keys()].map((id) => { const r = memberCache.get(id); return [id, r ? { key: r.keyB64, name: r.name } : null]; }).filter(([, v]) => v));
   const surfNews = () => { everyone({ t: 'surf', s: surfOut() }); if (svc) svc.out({ t: 'surf', s: surfOut(), people: surfPeople() }); };
   // (a watcher may use the relay while waiting for the stream to start: the credentials they were given at surf-watch must still work then)
   const surfRelayed = (id) => (id === ownerId && !!surf && surfWatch.size > 0 && !!svc) || (surfWatch.has(id) && online.has(id));
@@ -1191,7 +1284,7 @@ module.exports = function createHub(opts) {
   const bent = (() => {
     const how = opts.tamper !== undefined ? opts.tamper : process.env.DRIFT_HUB_TAMPER || '';
     const [fromName, toName] = String(opts.tamperPair !== undefined ? opts.tamperPair : process.env.DRIFT_HUB_TAMPER_PAIR || '').split('>');
-    const named = (id, n) => { const r = n && S.member.get(id); return !!r && r.name === n; };
+    const named = (id, n) => { const r = n && memberCache.get(id); return !!r && r.name === n; };
     let sent = null, held = '';       // replay: the last thing From sent anyone else; who is waiting for one to be swapped in
     return {
       list(s, list) {       // swapkey: To is told a different key for From (From's id stays the same)
@@ -1248,7 +1341,7 @@ module.exports = function createHub(opts) {
     stats: () => ({ online: online.size, sessions: sessions.size, members: S.members.all().length }),
     stop: () => new Promise((resolve) => {
       if (opts.log) opts.log('hub: stopping');
-      clearInterval(bjTimer); bjTimer = null; clearTimeout(bjPtrTimer);
+      clearInterval(bjTimer); bjTimer = null; clearTimeout(bjPtrTimer); clearTimeout(walletTimer); walletTimer = null;
       for (const x of games.values()) { clearInterval(x.timer); x.timer = null; clearTimeout(x.ptrTimer); }
       for (const s of sessions) { s.wire.send({ t: 'bye' }); s.wire.close(); }
       if (turn) { try { turn.close(); } catch { /* closed */ } turn = null; }

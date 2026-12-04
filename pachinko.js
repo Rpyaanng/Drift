@@ -145,7 +145,8 @@ function createTable(opts = {}) {
   let tramp = B.trampAt(0);
   function bounce(b) {
     const dx = b.x - tramp.x;
-    for (const ex of [tramp.x - TR.half, tramp.x + TR.half]) if (hitPin(b, ex, TR.y)) b.pinged = true;
+    if (hitPin(b, tramp.x - TR.half, TR.y)) b.pinged = true;
+    if (hitPin(b, tramp.x + TR.half, TR.y)) b.pinged = true;
     if (Math.abs(dx) > TR.half) return;
     const before = b.y - b.vy * PHYS.dt;
     if (b.vy > 0 && b.y > TR.y - B.BALL && before <= TR.y - B.BALL + 2) {
@@ -155,52 +156,81 @@ function createTable(opts = {}) {
       events.push(['t', b.at, Math.round(b.x), Math.round(b.y)]);
     } else if (b.vy < 0 && b.y < TR.y + B.BALL + 4 && before >= TR.y + B.BALL + 2) { b.y = TR.y + B.BALL + 4; b.vy = -b.vy * 0.3; }
   }
+  const freeBalls = [];
   function step() {
-    const dt = PHYS.dt, g = PHYS.g;
+    if (!balls.length) return;
+    const dt = PHYS.dt, g = PHYS.g, nBalls = balls.length;
     const gateOpen = !!(fever && fever.open);
     tramp = B.trampAt(simT);
-    for (const b of balls) {
+    freeBalls.length = 0;
+    for (let i = 0; i < nBalls; i++) {
+      const b = balls[i];
       b.vy += g * dt; b.x += b.vx * dt; b.y += b.vy * dt;
-      const sp = Math.hypot(b.vx, b.vy); if (sp > 2400) { b.vx *= 2400 / sp; b.vy *= 2400 / sp; }
+      const sp2 = b.vx * b.vx + b.vy * b.vy;
+      if (sp2 > 5760000) { const s = 2400 / Math.sqrt(sp2); b.vx *= s; b.vy *= s; }
+      if (!b.rail) freeBalls.push(b);
     }
     // balls knock into each other first (not on the rail: there they'd only jam), so the walls and pins have the last word
-    const free = balls.filter((b) => !b.rail), D = 2 * B.BALL;
-    for (let i = 0; i < free.length; i++) {
-      const a = free[i];
-      for (let j = i + 1; j < free.length; j++) {
-        const b = free[j], dx = b.x - a.x, dy = b.y - a.y;
-        if (dx > D || dx < -D || dy > D || dy < -D) continue;
-        const d2 = dx * dx + dy * dy; if (d2 >= D * D || d2 === 0) continue;
+    const D = 2 * B.BALL, D2 = D * D, nFree = freeBalls.length;
+    if (nFree > 12) freeBalls.sort((a, b) => a.y - b.y);
+    for (let i = 0; i < nFree; i++) {
+      const a = freeBalls[i];
+      for (let j = i + 1; j < nFree; j++) {
+        const b = freeBalls[j], dy = b.y - a.y;
+        if (nFree > 12) { if (dy >= D) break; } else if (dy > D || dy < -D) continue;
+        const dx = b.x - a.x;
+        if (dx > D || dx < -D) continue;
+        const d2 = dx * dx + dy * dy; if (d2 >= D2 || d2 === 0) continue;
         const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, push = (D - d) / 2;
         a.x -= nx * push; a.y -= ny * push; b.x += nx * push; b.y += ny * push;
         const rv = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
         if (rv < 0) { const j2 = -(1 + PHYS.ballE) * rv / 2; a.vx -= j2 * nx; a.vy -= j2 * ny; b.vx += j2 * nx; b.vy += j2 * ny; }
       }
     }
-    const W0 = B.WIN;
-    for (const b of balls) {
+    const W0 = B.WIN, nTulips = tulips.length;
+    let anyGone = false;
+    for (let bi = 0; bi < nBalls; bi++) {
+      const b = balls[bi];
       if (b.gone) continue;
       if (b.x > W0.x && b.x < W0.x + W0.w && b.y > W0.y + 44 && b.y < W0.y + W0.h) { b.x = b.x < W0.x + W0.w / 2 ? W0.x - B.BALL : W0.x + W0.w + B.BALL; b.vx = 0; }       // (never inside the window)
       const c = cellAt(b.x, b.y);
-      for (const i of c.pins) if (hitPin(b, B.pins[i][0], B.pins[i][1])) b.pinged = true;
-      for (const i of c.segs) hitSeg(b, SEGS[i]);
+      const cPins = c.pins, cSegs = c.segs;
+      for (let i = 0; i < cPins.length; i++) { const p = B.pins[cPins[i]]; if (hitPin(b, p[0], p[1])) b.pinged = true; }
+      for (let i = 0; i < cSegs.length; i++) hitSeg(b, SEGS[cSegs[i]]);
       if (Math.abs(b.y - TR.y) < B.BALL + 8 && Math.abs(b.x - tramp.x) < TR.half + B.BALL + 4) bounce(b);
-      tulips.forEach((t, k) => { if (t.open && Math.abs(b.x - B.TULIPS[k].x) < 34 && Math.abs(b.y - B.TULIPS[k].y) < 30) for (const s of PETALS[k]) hitSeg(b, s); });
+      for (let k = 0; k < nTulips; k++) {
+        if (tulips[k].open && Math.abs(b.x - B.TULIPS[k].x) < 34 && Math.abs(b.y - B.TULIPS[k].y) < 30) {
+          const pet = PETALS[k];
+          for (let s = 0; s < pet.length; s++) hitSeg(b, pet[s]);
+        }
+      }
       if (b.rail && b.x < B.LANE.x - 6 && b.vy > 0) b.rail = false;       // off the rail and onto the pins: from now it knocks into other balls
       // where it ends up
-      if (Math.abs(b.x - B.START.x) < B.START.half - 1 && b.y > B.START.y + 2 && b.y < B.START.y + 14) { done(b, 's'); continue; }
+      if (Math.abs(b.x - B.START.x) < B.START.half - 1 && b.y > B.START.y + 2 && b.y < B.START.y + 14) { done(b, 's'); anyGone = true; continue; }
       let caught = false;
-      B.TULIPS.forEach((t, k) => { if (!caught && Math.abs(b.x - t.x) < t.half - 1 && b.y > t.y + 2 && b.y < t.y + 14) { caught = true; tulips[k].open = !tulips[k].open; changed(); } });
-      if (caught) { done(b, 'u'); continue; }
-      if (gateOpen && b.x > B.GATE.x1 && b.x < B.GATE.x2 && b.y > B.GATE.y - 2 && b.y < B.GATE.y + 14) { done(b, 'g'); continue; }
-      if (b.y > B.DRAIN.y) { done(b, 'o'); continue; }
-      if (b.x > B.LANE.x && b.y > 860 && b.vy >= 0 && !b.rail) { done(b, 'f'); continue; }
-      if (b.x > B.LANE.x && b.y > 860 && b.vy >= 0 && b.rail && simT - b.born > 120) { done(b, 'f'); continue; }       // (sent too softly to clear the lane)
+      for (let k = 0; k < nTulips; k++) {
+        const t = B.TULIPS[k];
+        if (Math.abs(b.x - t.x) < t.half - 1 && b.y > t.y + 2 && b.y < t.y + 14) { caught = true; tulips[k].open = !tulips[k].open; changed(); break; }
+      }
+      if (caught) { done(b, 'u'); anyGone = true; continue; }
+      if (gateOpen && b.x > B.GATE.x1 && b.x < B.GATE.x2 && b.y > B.GATE.y - 2 && b.y < B.GATE.y + 14) { done(b, 'g'); anyGone = true; continue; }
+      if (b.y > B.DRAIN.y) { done(b, 'o'); anyGone = true; continue; }
+      if (b.x > B.LANE.x && b.y > 860 && b.vy >= 0 && !b.rail) { done(b, 'f'); anyGone = true; continue; }
+      if (b.x > B.LANE.x && b.y > 860 && b.vy >= 0 && b.rail && simT - b.born > 120) { done(b, 'f'); anyGone = true; continue; }       // (sent too softly to clear the lane)
       if (Math.abs(b.vx) + Math.abs(b.vy) < 12) { if (++b.still > 240) { b.vx += (rnd() - 0.5) * 120; b.vy -= 40; b.still = 0; } } else b.still = 0;       // (resting somewhere: a nudge)
-      if (simT - b.born > PHYS.life) done(b, 'o');
+      if (simT - b.born > PHYS.life) { done(b, 'o'); anyGone = true; }
     }
-    for (const b of balls) if (b.pinged) { b.pinged = false; if (!events.some((e) => e[0] === 'p' && e[1] === b.at)) events.push(['p', b.at]); }
-    if (balls.some((b) => b.gone)) balls = balls.filter((b) => !b.gone);
+    let pingMask = 0;
+    for (let i = 0; i < events.length; i++) if (events[i][0] === 'p') pingMask |= (1 << events[i][1]);
+    for (let i = 0; i < nBalls; i++) {
+      const b = balls[i];
+      if (b.pinged) { b.pinged = false; const bit = 1 << b.at; if (!(pingMask & bit)) { pingMask |= bit; events.push(['p', b.at]); } }
+    }
+    if (anyGone) {
+      let w = 0;
+      for (let i = 0; i < nBalls; i++) if (!balls[i].gone) balls[w++] = balls[i];
+      balls.length = w;
+    }
   }
   // (with nothing in the air and nothing happening, no frame: one seated and not playing was sent 20 a second showing only the
   // trampoline, which each screen works out for itself then (renderer/pachinko.js). One empty frame still goes when the last ball does)

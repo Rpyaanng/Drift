@@ -31,10 +31,41 @@
     shut: P('M478 522Q545 586 612 522M883 522Q950 586 1017 522'),
   };
   const CAT_L = 240, CAT_R = 1456, CAT_T = 105, CAT_B = 860;       // (its box: the nose side is x 240, the tail's end 1456)
+  // Cached cat body+face sprite (everything above the paws) per (fur, happy, height bucket)
+  const catBodySprites = new Map();
+  function catBodySprite(fur, happy, hPx) {
+    const fi = fur % FURS.length, hb = Math.max(16, Math.round(hPx / 4) * 4), key = `${fi}:${happy ? 1 : 0}:${hb}`;
+    let sp = catBodySprites.get(key); if (sp) return sp;
+    if (catBodySprites.size > 48) catBodySprites.clear();
+    const s = hb / (CAT_B - CAT_T), pad = 40, w = Math.ceil((1260 - CAT_L + pad * 2) * s), h = Math.ceil((CAT_B - CAT_T + pad * 2) * s);
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const c = cv.getContext('2d'), [f, deep] = FURS[fi], dark = fi === 6;
+    c.scale(s, s); c.translate(-(CAT_L - pad), -(CAT_T - pad));
+    c.lineJoin = 'round'; c.lineCap = 'round';
+    c.fillStyle = f; c.strokeStyle = INK;
+    c.lineWidth = 34; c.fill(CAT.body); c.stroke(CAT.body);
+    c.fillStyle = deep; c.fill(CAT.earL); c.fill(CAT.earR);
+    c.save(); c.globalAlpha = 0.7; c.lineWidth = 12; c.stroke(CAT.toes); c.restore();
+    c.fillStyle = 'rgba(255,143,184,.45)';
+    c.beginPath(); c.ellipse(470, 630, 58, 30, 0, 0, Math.PI * 2); c.ellipse(1025, 630, 58, 30, 0, 0, Math.PI * 2); c.fill();
+    const face = dark ? '#ffe08a' : INK;       // (the black cat's face is gold, as at the crane)
+    c.strokeStyle = face; c.lineWidth = 22; c.stroke(CAT.mouth);
+    if (happy) { c.lineWidth = 28; c.stroke(CAT.shut); }
+    else {
+      for (const ex of [545, 950]) {
+        c.beginPath(); c.arc(ex, 530, 70, 0, Math.PI * 2); c.fillStyle = '#f4fff4'; c.fill(); c.lineWidth = 26; c.strokeStyle = INK; c.stroke();
+        c.beginPath(); c.arc(ex - 8, 536, 32, 0, Math.PI * 2); c.fillStyle = '#1b1030'; c.fill();       // (looking ahead: mirrored, so - is right)
+        c.beginPath(); c.arc(ex + 4, 522, 10, 0, Math.PI * 2); c.fillStyle = '#fff'; c.fill();
+      }
+    }
+    sp = { cv, ox: CAT_L - pad, oy: CAT_T - pad, uw: w / s, uh: h / s };
+    catBodySprites.set(key, sp);
+    return sp;
+  }
   // a cat on the canvas: its front at (x, base), h tall, facing right (the tail trailing), bob 0..1 up off the ground, stride
   // the paws' swing (-1..1), happy: eyes shut in a smile
   function drawCat(c, x, base, h, fur, o) {
-    const s = h / (CAT_B - CAT_T), [f, deep] = FURS[fur % FURS.length], dark = fur % FURS.length === 6;
+    const s = h / (CAT_B - CAT_T), [f] = FURS[fur % FURS.length];
     c.save();
     c.translate(x, base - (o.bob || 0) * h * 0.12);
     c.rotate((o.lean || 0) * 0.06);
@@ -43,25 +74,12 @@
     c.fillStyle = f; c.strokeStyle = INK;
     c.lineWidth = 34; c.fill(CAT.tail); c.stroke(CAT.tail);
     const sw = o.stride || 0;
-    for (const [paw, k] of [[CAT.pawL, sw], [CAT.pawR, -sw]]) {       // the paws, out of step
-      c.save(); c.translate(k * 60, -Math.max(0, k) * 70);
-      c.lineWidth = 30; c.fillStyle = f; c.fill(paw); c.stroke(paw); c.restore();
-    }
-    c.lineWidth = 34; c.fill(CAT.body); c.stroke(CAT.body);
-    c.fillStyle = deep; c.fill(CAT.earL); c.fill(CAT.earR);
-    c.save(); c.globalAlpha = 0.7; c.lineWidth = 12; c.stroke(CAT.toes); c.restore();
-    c.fillStyle = 'rgba(255,143,184,.45)';
-    c.beginPath(); c.ellipse(470, 630, 58, 30, 0, 0, Math.PI * 2); c.ellipse(1025, 630, 58, 30, 0, 0, Math.PI * 2); c.fill();
-    const face = dark ? '#ffe08a' : INK;       // (the black cat's face is gold, as at the crane)
-    c.strokeStyle = face; c.lineWidth = 22; c.stroke(CAT.mouth);
-    if (o.happy) { c.lineWidth = 28; c.stroke(CAT.shut); }
-    else {
-      for (const ex of [545, 950]) {
-        c.beginPath(); c.arc(ex, 530, 70, 0, Math.PI * 2); c.fillStyle = '#f4fff4'; c.fill(); c.lineWidth = 26; c.strokeStyle = INK; c.stroke();
-        c.beginPath(); c.arc(ex - 8, 536, 32, 0, Math.PI * 2); c.fillStyle = '#1b1030'; c.fill();       // (looking ahead: mirrored, so - is right)
-        c.beginPath(); c.arc(ex + 4, 522, 10, 0, Math.PI * 2); c.fillStyle = '#fff'; c.fill();
-      }
-    }
+    c.save(); c.translate(sw * 60, -Math.max(0, sw) * 70);
+    c.lineWidth = 30; c.fillStyle = f; c.fill(CAT.pawL); c.stroke(CAT.pawL); c.restore();
+    c.save(); c.translate(-sw * 60, -Math.max(0, -sw) * 70);
+    c.lineWidth = 30; c.fillStyle = f; c.fill(CAT.pawR); c.stroke(CAT.pawR); c.restore();
+    const sp = catBodySprite(fur, !!o.happy, h);
+    c.drawImage(sp.cv, sp.ox, sp.oy, sp.uw, sp.uh);
     c.restore();
   }
   // a small cat for the board and the slip (fixed markup: no names in it)
@@ -211,11 +229,18 @@
       c.fillStyle = 'rgba(255,236,200,.05)'; c.fillRect(0, 0, W, H);       // (a photo's warmth)
     }
 
-    let raf = 0, cw = 0, ch = 0, turf = null, turfKey = '';
+    let raf = 0, cw = 0, ch = 0, turf = null, turfKey = '', trackW = 0, trackH = 0, lastFrame = 0;
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver((entries) => {
+        const r = entries[0] && entries[0].contentRect;
+        if (r && r.width) { trackW = r.width; trackH = r.height; }
+      }).observe(trackBox);
+    }
     function paint() {
       const c = canvas.getContext('2d'); if (!c || !v) return;
-      const r = trackBox.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);       // (at most twice: as the other tables)
-      const W = Math.max(2, Math.round(r.width * dpr)), H = Math.max(2, Math.round(r.height * dpr));
+      if (!trackW) { const r = trackBox.getBoundingClientRect(); trackW = r.width; trackH = r.height; }
+      const dpr = Math.min(2, window.devicePixelRatio || 1);       // (at most twice: as the other tables)
+      const W = Math.max(2, Math.round(trackW * dpr)), H = Math.max(2, Math.round(trackH * dpr));
       if (W !== cw || H !== ch) { canvas.width = cw = W; canvas.height = ch = H; }
       c.clearRect(0, 0, W, H);
       if (cuOn()) { paintCloseup(c, W, H, dpr); return; }
@@ -290,13 +315,19 @@
         }
       }
     }
-    function frame() {
+    function frame(ts) {
       raf = 0;
       if (!holder.classList.contains('on') || !v) return;
+      const df = window.driftFrame;
+      if (df && df.covered()) { lastFrame = 0; return; }
+      const cap = df ? df.fps() : 0;
+      if (cap > 0 && lastFrame && ts - lastFrame < (1000 / cap) - 2) { raf = requestAnimationFrame(frame); return; }
+      lastFrame = ts;
       if (lineCheck()) draw();       // (the winner at the line: the table says so, or the close-up starts; draw() paints and carries on)
       else { paint(); run(); }
     }
-    const run = () => { if (!raf) raf = requestAnimationFrame(frame); };
+    const run = () => { if (!raf && !(window.driftFrame && window.driftFrame.covered())) raf = requestAnimationFrame(frame); };
+    if (window.driftFrame) window.driftFrame.onUncover(() => { if (holder.classList.contains('on') && v) run(); });
 
     // ---------- the table ----------
     function draw() {
@@ -468,7 +499,7 @@
       bar.dataset.phase = v.phase;
     }
     function tickTimers() {
-      if (!v) return;
+      if (!v || !holder.classList.contains('on') || (window.driftFrame && window.driftFrame.covered())) return;
       const c = stBig.querySelector('.bjCount'), cs = String(Math.ceil(left() / 1000)); if (c && c.textContent !== cs) c.textContent = cs;       // (written only when it changes)
       const m = me();
       if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); const os = String(Math.ceil(ms / 1000)); if (o && o.textContent !== os) o.textContent = os; }
@@ -505,8 +536,10 @@
       noteEl.textContent = text; noteEl.classList.add('on');
       clearTimeout(noteTimer); noteTimer = setTimeout(() => noteEl.classList.remove('on'), 3200);
     }
-    function readPalette() {       // the track's colours, from the palette's --bj… (canvas can't read CSS variables itself)
-      const cs = getComputedStyle(holder), get = (k, d) => (cs.getPropertyValue(k) || '').trim() || d;
+    let lastVars = {};
+    function readPalette(vars) {       // the track's colours, from the palette's --bj… (canvas can't read CSS variables itself)
+      if (vars) lastVars = vars;
+      const get = (k, d) => String(lastVars[k] || '').trim() || d;
       const felt = get('--bjFelt', '#1d5a43'), deep = get('--bjFeltDeep', '#0f3326'), acc = get('--bjAccent', '#22c08a');
       const mix = (a, b, t) => {       // (two hex colours; anything else falls back to the first)
         const h = (s) => { const m = /^#([0-9a-f]{6})$/i.exec(s); return m ? [0, 2, 4].map((k) => parseInt(m[1].slice(k, k + 2), 16)) : null; };
@@ -517,17 +550,21 @@
     }
     readPalette();
 
+    const raceSeatKey = (s) => (s ? s.seats.map((x) => (x ? `${x.id}:${x.left ? 1 : 0}:${x.outMs ? 1 : 0}` : '')).join('|') + ':' + s.you + ':' + s.watching : '');
     return {
       view(nv, m) {
+        const was = v;
         v = nv; mode = m || ''; got = Date.now();
-        if (!v) { tokSeen = -1; pick = []; flashedRace = -1; cu = null; clearTimeout(lineTimer); resEl.classList.remove('on'); photoEl.classList.remove('on'); }
+        if (!v) { tokSeen = -1; pick = []; flashedRace = -1; cu = null; clearTimeout(lineTimer); resEl.classList.remove('on'); photoEl.classList.remove('on'); draw(); return; }
+        // 400 ms racing checkpoints only advance v.track/v.msIn: skip full table DOM rebuild unless phase/race/stretch/seats changed
+        if (was && was.phase === 'racing' && v.phase === 'racing' && was.race === v.race && was.stretch === v.stretch && raceSeatKey(was) === raceSeatKey(v)) { run(); return; }
         draw();
       },
       note, tokens,
       colors(c) {
         colorOf = c.colorOf || colorOf; selfColor = c.self || selfColor;
         for (const [k, val] of Object.entries(c.vars || {})) holder.style.setProperty(k, val);
-        readPalette();
+        readPalette(c.vars);
         if (v) draw();
       },
       box() { const r = felt.getBoundingClientRect(); return r.width ? { l: r.left, t: r.top, w: r.width, h: r.height } : null; },
