@@ -25,8 +25,11 @@ function watch(wc) {
   if (r) return r;
   // frames: sessionId -> { id, parent } (parent: '' the page). capture: where a press went, till its release. over: the frame the
   // pointer is in. focus: the frame last clicked in ('' the page), which the keys go to.
-  r = { frames: new Map(), dead: false, queue: [], busy: false, capture: null, over: null, focus: '' };
+  r = { frames: new Map(), dead: false, queue: [], busy: false, capture: null, over: null, focus: '',
+    scroll: null, scrollAt: 0, nonFrame: new Set(), boxCache: new Map(), moveAt: 0, lastAt: null };
   routers.set(wc, r);
+  const clearCache = () => { r.scroll = null; r.scrollAt = 0; r.nonFrame.clear(); r.boxCache.clear(); r.lastAt = null; };
+  wc.on('did-navigate', clearCache);
   const dbg = wc.debugger;
   try { if (!dbg.isAttached()) dbg.attach('1.3'); } catch { r.dead = true; return r; }       // (someone else has it: DevTools open on the page)
   dbg.on('message', (_e, method, params, sessionId) => {
@@ -34,15 +37,17 @@ function watch(wc) {
       const s = params.sessionId, info = params.targetInfo || {};
       if (info.type !== 'iframe') { dbg.sendCommand('Runtime.runIfWaitingForDebugger', {}, s).catch(() => {}); return; }       // (workers and the like: not ours)
       r.frames.set(s, { id: info.targetId, parent: sessionId || '' });
+      clearCache();
       dbg.sendCommand('Target.setAutoAttach', AUTO, s).catch(() => {});       // its own frames from other sites, inside it
     } else if (method === 'Target.detachedFromTarget') {
       r.frames.delete(params.sessionId);
+      clearCache();
       if (r.capture && r.capture.s === params.sessionId) r.capture = null;
       if (r.over && r.over.s === params.sessionId) r.over = null;
       if (r.focus === params.sessionId) r.focus = '';
     }
   });
-  dbg.on('detach', () => { r.dead = true; r.frames.clear(); r.capture = r.over = null; r.focus = ''; });
+  dbg.on('detach', () => { r.dead = true; r.frames.clear(); clearCache(); r.capture = r.over = null; r.focus = ''; });
   dbg.sendCommand('Target.setAutoAttach', AUTO).catch(() => { r.dead = true; });
   return r;
 }
@@ -52,22 +57,42 @@ const cmd = (wc, method, params, s) => wc.debugger.sendCommand(method, params, s
 // The frame from another site under (x, y), CSS pixels of the page's viewport: { s: its session ('' the page itself), x, y: its own coordinates }
 async function hit(wc, r, x, y) {
   let at = { s: '', x, y };
+  const now = Date.now();
   for (let depth = 0; depth < 6; depth++) {
     const kids = [...r.frames].filter(([, f]) => f.parent === at.s);
     if (!kids.length) break;
     // (getNodeForLocation takes a point on the document, not on screen: a page scrolled down to its video, as a forum thread is,
     // is looked up at the point plus how far it's scrolled. The box below comes back on screen.)
-    const m = await cmd(wc, 'Page.getLayoutMetrics', {}, at.s).catch(() => null);
-    const v = (m && (m.cssLayoutViewport || m.layoutViewport)) || {};
-    const n = await cmd(wc, 'DOM.getNodeForLocation', { x: Math.round(at.x + (v.pageX || 0)), y: Math.round(at.y + (v.pageY || 0)), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false }, at.s).catch(() => null);
+    let sx = 0, sy = 0;
+    if (at.s === '' && r.scroll && now - r.scrollAt < 150) { sx = r.scroll.x; sy = r.scroll.y; }
+    else {
+      const m = await cmd(wc, 'Page.getLayoutMetrics', {}, at.s).catch(() => null);
+      const v = (m && (m.cssLayoutViewport || m.layoutViewport)) || {};
+      sx = v.pageX || 0; sy = v.pageY || 0;
+      if (at.s === '') { r.scroll = { x: sx, y: sy }; r.scrollAt = now; }
+    }
+    const n = await cmd(wc, 'DOM.getNodeForLocation', { x: Math.round(at.x + sx), y: Math.round(at.y + sy), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false }, at.s).catch(() => null);
     if (!n || !n.backendNodeId) break;
-    const d = await cmd(wc, 'DOM.describeNode', { backendNodeId: n.backendNodeId }, at.s).catch(() => null);
-    const kid = d && d.node && /^(IFRAME|FRAME)$/i.test(d.node.nodeName) && d.node.frameId ? kids.find(([, f]) => f.id === d.node.frameId) : null;
-    if (!kid) break;       // the page's own (or a frame of its own site, which it hit-tests by itself)
-    const box = await cmd(wc, 'DOM.getBoxModel', { backendNodeId: n.backendNodeId }, at.s).catch(() => null);
-    if (!box || !box.model) break;
-    const q = box.model.content;       // [x1, y1, x2, y2, x3, y3, x4, y4]
-    at = { s: kid[0], x: at.x - Math.min(q[0], q[2], q[4], q[6]), y: at.y - Math.min(q[1], q[3], q[5], q[7]) };
+    const nodeKey = `${at.s}:${n.backendNodeId}`;
+    if (r.nonFrame.has(nodeKey)) break;       // already checked: ordinary element, not a cross-origin iframe
+    let cached = r.boxCache.get(nodeKey), kid, ox, oy;
+    if (cached && now - cached.at < 200 && r.frames.has(cached.s)) {
+      kid = [cached.s]; ox = cached.x; oy = cached.y;
+    } else {
+      const d = await cmd(wc, 'DOM.describeNode', { backendNodeId: n.backendNodeId }, at.s).catch(() => null);
+      kid = d && d.node && /^(IFRAME|FRAME)$/i.test(d.node.nodeName) && d.node.frameId ? kids.find(([, f]) => f.id === d.node.frameId) : null;
+      if (!kid) {
+        if (r.nonFrame.size > 256) r.nonFrame.clear();
+        r.nonFrame.add(nodeKey);
+        break;       // the page's own (or a frame of its own site, which it hit-tests by itself)
+      }
+      const box = await cmd(wc, 'DOM.getBoxModel', { backendNodeId: n.backendNodeId }, at.s).catch(() => null);
+      if (!box || !box.model) break;
+      const q = box.model.content;       // [x1, y1, x2, y2, x3, y3, x4, y4]
+      ox = Math.min(q[0], q[2], q[4], q[6]); oy = Math.min(q[1], q[3], q[5], q[7]);
+      r.boxCache.set(nodeKey, { s: kid[0], x: ox, y: oy, x2: Math.max(q[0], q[2], q[4], q[6]), y2: Math.max(q[1], q[3], q[5], q[7]), at: now });
+    }
+    at = { s: kid[0], x: at.x - ox, y: at.y - oy };
   }
   return at;
 }
@@ -91,16 +116,24 @@ function cdpKey(ev) {
 
 async function deliver(wc, r, ev) {
   if (KEY_TYPES[ev.type]) {       // keys go to the frame last clicked in, as focus does
+    if (ev.type === 'keyDown') { r.scroll = null; r.scrollAt = 0; }
     if (r.focus && r.frames.has(r.focus) && !r.dead) await cmd(wc, 'Input.dispatchKeyEvent', cdpKey(ev), r.focus).catch(() => wc.sendInputEvent(ev));
     else wc.sendInputEvent(ev);
     return;
   }
   if (!TYPES[ev.type] || r.dead || !r.frames.size) { wc.sendInputEvent(ev); return; }
   const z = wc.getZoomFactor() || 1, x = ev.x / z, y = ev.y / z;
+  if (ev.type === 'mouseWheel' || ev.type === 'mouseDown') { r.scroll = null; r.scrollAt = 0; r.boxCache.clear(); r.lastAt = null; }
   // A press and everything up to its release go where it went (a drag doesn't change frames on the way)
   let at;
+  const now = Date.now();
   if (r.capture) at = { s: r.capture.s, x: x - r.capture.ox, y: y - r.capture.oy };
-  else { at = await hit(wc, r, x, y); }
+  else if (ev.type === 'mouseMove' && r.lastAt && now - r.moveAt < 80 && !r.lastAt.s && Math.abs(x - r.lastAt.x) < 12 && Math.abs(y - r.lastAt.y) < 12) {
+    at = { s: '', x, y };       // tiny hover jitter on the main page: skip CDP hit-test round-trip
+  } else {
+    at = await hit(wc, r, x, y);
+    if (ev.type === 'mouseMove') { r.moveAt = now; r.lastAt = { s: at.s, x, y }; }
+  }
   if (ev.type === 'mouseDown') { r.capture = { s: at.s, ox: x - at.x, oy: y - at.y }; r.focus = at.s; }
   if (ev.type === 'mouseUp') r.capture = null;
   // The pointer left a frame: it is told, so what it lit up under the pointer goes out

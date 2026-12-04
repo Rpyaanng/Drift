@@ -30,26 +30,49 @@ contextBridge.exposeInMainWorld('drift', {
 // card. It is drawn into the page's canvas (#webGpu, made by app.js while this window shows the page), whole, with bars beside it if
 // this monitor's shape differs. The frame's size goes on the canvas (data-fw, data-fh) so app.js can tell where on the page the mouse is.
 if (sharedTexture && sharedTexture.setSharedTextureReceiver) {
-  let g = null, gc = null, sized = '';
+  let g = null, gc = null, ro = null;
+  let cssW = 0, cssH = 0, lastCw = 0, lastCh = 0, lastFw = 0, lastFh = 0;
+  let dx = 0, dy = 0, dw = 0, dh = 0, exact = false;
+  const measure = () => { if (gc && gc.isConnected) { cssW = gc.clientWidth || 1; cssH = gc.clientHeight || 1; } };
+  window.addEventListener('resize', measure, { passive: true });
   sharedTexture.setSharedTextureReceiver(async ({ importedSharedTexture: tex }) => {
     try {
-      const c = document.getElementById('webGpu');
+      const c = gc && gc.isConnected ? gc : document.getElementById('webGpu');
       if (!c) return;
       const f = tex.getVideoFrame();
       try {
-        const dpr = window.devicePixelRatio || 1, cw = Math.max(1, Math.round(c.clientWidth * dpr)), ch = Math.max(1, Math.round(c.clientHeight * dpr));
+        if (c !== gc) {
+          if (ro) { ro.disconnect(); ro = null; }
+          gc = c;
+          g = c.getContext('2d', { alpha: false, desynchronized: true });
+          lastCw = lastCh = lastFw = lastFh = 0;
+          measure();
+          if (typeof ResizeObserver === 'function') {
+            ro = new ResizeObserver((entries) => {
+              const r = entries[entries.length - 1]?.contentRect;
+              if (r && r.width > 0 && r.height > 0) { cssW = r.width; cssH = r.height; }
+            });
+            ro.observe(c);
+          }
+        }
+        const dpr = window.devicePixelRatio || 1;
+        const cw = Math.max(1, Math.round((cssW || c.clientWidth || 1) * dpr));
+        const ch = Math.max(1, Math.round((cssH || c.clientHeight || 1) * dpr));
         const fw = f.displayWidth, fh = f.displayHeight;
-        if (c !== gc) { gc = c; g = c.getContext('2d', { alpha: false, desynchronized: true }); sized = ''; }
-        const now = `${cw}x${ch}/${fw}x${fh}`;
-        if (now !== sized) {
-          sized = now;
+        if (cw !== lastCw || ch !== lastCh || fw !== lastFw || fh !== lastFh) {
+          lastCw = cw; lastCh = ch; lastFw = fw; lastFh = fh;
           if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
           c.dataset.fw = fw; c.dataset.fh = fh;
-          g.fillStyle = '#000'; g.fillRect(0, 0, cw, ch);
-          g.imageSmoothingQuality = 'high';
+          const k = Math.min(cw / fw, ch / fh);
+          dw = Math.round(fw * k); dh = Math.round(fh * k);
+          dx = Math.round((cw - dw) / 2); dy = Math.round((ch - dh) / 2);
+          exact = dw === fw && dh === fh;
+          if (dx > 0 || dy > 0) { g.fillStyle = '#000'; g.fillRect(0, 0, cw, ch); }
+          g.imageSmoothingEnabled = !exact;
+          if (!exact) g.imageSmoothingQuality = 'low';
         }
-        const k = Math.min(cw / fw, ch / fh), w = Math.round(fw * k), h = Math.round(fh * k);
-        g.drawImage(f, Math.round((cw - w) / 2), Math.round((ch - h) / 2), w, h);
+        if (exact) g.drawImage(f, dx, dy);
+        else g.drawImage(f, dx, dy, dw, dh);
       } finally { f.close(); }
     } catch { /* a frame that couldn't be drawn: the next one will be */ } finally { tex.release(); }
   });

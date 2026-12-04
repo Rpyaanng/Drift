@@ -225,7 +225,7 @@
   // (analysis only, never recorded or replayed). A video's soundtrack plays in the window showing it, not through this window's
   // own sound graph, so the PC's sound is the only place the visuals can hear it. ----------
   // A page in Surf (Spotify's web player, YouTube…) plays in its own tab, so it is the same: only the PC's sound has it.
-  const hearPC = () => !!(S.spotify || {}).lead || (S.video.sound && !!S.videoLeader && !S.video.paused) || !!(S.web || {}).audible;
+  const hearPC = () => S.needAudioLevels !== false && (!!(S.spotify || {}).lead || (S.video.sound && !!S.videoLeader && !S.video.paused) || !!(S.web || {}).audible);
   let pcStream = null, pcSrc = null, pcAnalyser = null, pcBusy = false, pcFailed = false, pcAgain = false;
   function dropPC() {
     if (pcSrc) { pcSrc.disconnect(); pcSrc = null; }
@@ -397,6 +397,7 @@
   setInterval(() => {
     if (++n % 6 === 0) tickMusic();
     if (n % 3 === 0) tickFire();
+    if (S.needAudioLevels === false) { silent = true; return; }
     (pcAnalyser || analyser).getByteFrequencyData(bins);
     const raw = [band(30, 250), band(250, 2000), band(2000, 9000)];
     // emphasise movement over steady level, so drones don't pin the visuals at full brightness

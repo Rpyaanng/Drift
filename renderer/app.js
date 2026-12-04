@@ -272,15 +272,19 @@
   let nextDraw = 0, covered = false, stillKey = '', stillAt = 0;
   function frame(now) {
     requestAnimationFrame(frame);
-    const iv = 1000 / Math.min(S.fps, S.sceneFps || S.fps);
+    const w = S.web || {}, surfPlays = !!w.audible || !!S.surfVideo || (!!w.open && !!w.stream && !!w.live);
+    const webIdle = webUp && !panel.classList.contains('show') && (!S.cat || surfPlays || (!!S.videoLeader && !S.video.paused));
+    const iv = webIdle ? 250 : 1000 / Math.min(S.fps, S.sceneFps || S.fps);
     if (now < nextDraw - 2) return;
     nextDraw = now - nextDraw > iv ? now + iv : nextDraw + iv;
     if (covered) return;
-    for (let i = 0; i < 3; i++) audio[i] += (audioTarget[i] * S.reactivity * 1.6 - audio[i]) * 0.12;
-    for (let i = 0; i < 128; i++) specNow[i] += (specTarget[i] - specNow[i]) * (i < 64 ? 0.35 : 0.5);
-    aTime += (aTimeTarget - aTime) * 0.15;
-    tickPeaks(now);
-    tickMediaBack();
+    if (!webUp) {
+      for (let i = 0; i < 3; i++) audio[i] += (audioTarget[i] * S.reactivity * 1.6 - audio[i]) * 0.12;
+      for (let i = 0; i < 128; i++) specNow[i] += (specTarget[i] - specNow[i]) * (i < 64 ? 0.35 : 0.5);
+      aTime += (aTimeTarget - aTime) * 0.15;
+      tickPeaks(now);
+      tickMediaBack();
+    }
     if (R && shown !== 'video' && !mbOn && !webUp) {       // (under Media's own screen the scene rests, and under a Surf page, which covers it all)
       const drawId = scenePreview && shown === 'slots' ? scenePreview : shown;
       const vp = viewParams(), t = sceneTime(), sm = simFor(drawId, vp.aspect);
@@ -297,7 +301,7 @@
         stillKey = drew === false ? '' : still; stillAt = now;
       }
       algoCaption(t, sm);
-    } else algoCaption(0, null);
+    } else if (!webUp) algoCaption(0, null);
     tickOverlays();
   }
 
@@ -379,10 +383,11 @@
   const far = () => (S.p2p || {}).role === 'guest' && !S.p2p.own;
   let farLead = 0.8, farAt = 0;
   video.addEventListener('seeked', () => { if (farAt) { farLead = Math.max(0.4, Math.min(6, (performance.now() - farAt) / 1000 * 1.25 + 0.2)); farAt = 0; } });
+  const syncCanvas = () => { canvas.style.display = (shown === 'video' && !!S.videoUrl) || webUp ? 'none' : 'block'; };
   function syncVideo() {
     const on = shown === 'video' && !!S.videoUrl;
     video.style.display = on ? 'block' : 'none';
-    canvas.style.display = on ? 'none' : 'block';
+    syncCanvas();
     if (!on) { if (!video.paused) video.pause(); syncSound(false); vbg.style.display = 'none'; bgOn = false; return; }
     const x = useX(), url = x ? `${S.xc.base}&t=${S.xc.start}&e=${S.xc.epoch}` : S.videoUrl;
     if (curUrl !== url) { curUrl = url; xOn = x; xStart = x ? S.xc.start : 0; xBehind = 0; farAt = 0; video.src = url; seekHold = 0; xSetAt = x ? performance.now() : 0; }
@@ -895,9 +900,10 @@
     // the clock holds still (its colon stops pulsing, the minute rule moves once a second) and the breathing ring moves 10 times a second.
     const w = S.web || {}, surfPlays = !!w.audible || !!S.surfVideo || (!!w.open && !!w.stream && !!w.live);       // (surfVideo: a video playing there, sound or not: main.js)
     const mediaPlays = (!!S.videoLeader && !S.video.paused) || surfPlays;
+    const showClock = S.clock && showHere && !webUp;
     clockEl.classList.toggle('on', S.clock && showHere);
     clockEl.classList.toggle('still', mediaPlays);
-    if (S.clock && showHere) {
+    if (showClock) {
       const o = S.clockOpts || {}, look = `p-${o.place || 'top'} s-${o.size || 'm'}${o.date === false ? ' nodate' : ''}`;
       if (clockEl.dataset.look !== look) { clockEl.dataset.look = look; clockEl.className = clockEl.className.replace(/\b(p|s)-\S+|\bnodate\b/g, '').trim() + ' ' + look; }
       const d = new Date(), f = clockFmt(!!o.secs), t = f.format(d) + look;
@@ -943,7 +949,7 @@
     for (const c of catEls) if (c.classList.contains('here') && !c.classList.contains('leaving')) { catMotion(c, asleep, reduceMotion.matches, music); napping = napping || !!catState(c).nap; }
     const z = asleep || napping ? String(zStep > 3 ? 0 : zStep) : '';
     if (coEl.dataset.z !== z) coEl.dataset.z = z;
-    if (S.breathing && showHere && !(mediaPlays && performance.now() - ringAt < 100)) {
+    if (S.breathing && showHere && !webUp && !(mediaPlays && performance.now() - ringAt < 100)) {
       ringAt = performance.now();
       // in · hold · out · rest, in seconds (Settings → Breathing guide → Rhythm), from the session's first breath (main.js breathAt):
       // every monitor's ring breathes together, and a new session starts on a breath in
@@ -1928,6 +1934,7 @@
     if (vidEl && live && (w.sid !== gsid || !gLive)) { gsid = w.sid; ask(); }       // a new page, or the connection came back
     gLive = live;
     webUp = (here && !!webEls.size) || (!!vidEl && here) || !!mirEl || !!gpuEl;       // (each of them fills the screen, opaque: frame() stops drawing the scene under it)
+    syncCanvas();
     document.body.classList.toggle('web', webUp);
     document.body.classList.toggle('surfing', here || mirroring);       // the bar: everyone can steer a hub's Surf stream
     syncSsLine(w, here);
@@ -2534,16 +2541,27 @@
 
   // -- sharing: one connection per friend, all fed by a single capture of the page --
   const pcs = new Map(), asks = new Map();
-  let cap = null;
-  function capture() {
+  let cap = null, capAudio = false;
+  function capture(needAudio) {
+    if (cap && needAudio && !capAudio) {       // upgrade a local-only video capture once a remote friend joins
+      const old = cap; cap = null; capAudio = false;
+      const up = capture(true);
+      up.then((st) => {
+        const vt = st && st.getVideoTracks()[0];
+        if (vt) for (const pc of pcs.values()) for (const s of pc.getSenders()) if (s.track && s.track.kind === 'video') s.replaceTrack(vt).catch(() => {});
+        old.then((ost) => { if (ost) ost.getTracks().forEach((t) => t.stop()); });
+      });
+      return up;
+    }
     if (!cap) {
-      const el = pageEl();
-      const got = navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      const el = pageEl(), withAudio = !!needAudio;
+      capAudio = withAudio;
+      const got = navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false });
       const late = new Promise((_r, no) => setTimeout(() => no(new Error('no answer')), 2500));       // it has been known not to answer at all
       got.then((st) => { if (cap !== mine || pageEl() !== el) st.getTracks().forEach((t) => t.stop()); }, () => {});
       const mine = cap = Promise.race([got, late])
         .then((st) => (cap === mine && pageEl() === el ? st : null))
-        .catch((e) => { console.log('the page could not be captured: ' + e.message); if (cap === mine) cap = null; return null; });
+        .catch((e) => { console.log('the page could not be captured: ' + e.message); if (cap === mine) { cap = null; capAudio = false; } return null; });
     }
     return cap;
   }
@@ -2564,7 +2582,7 @@
     })().catch(() => null);
     return codecOrder;
   }
-  function uncapture() { const c = cap; cap = null; if (c) c.then((st) => { if (st) st.getTracks().forEach((t) => t.stop()); }); }
+  function uncapture() { const c = cap; cap = null; capAudio = false; if (c) c.then((st) => { if (st) st.getTracks().forEach((t) => t.stop()); }); }
   function dropPeer(id) { asks.delete(id); const pc = pcs.get(id); if (pc) { pcs.delete(id); pc.close(); } if (!pcs.size && !asks.size) uncapture(); }
   function dropPeers() { for (const id of [...pcs.keys(), ...asks.keys()]) dropPeer(id); uncapture(); }
   async function rtcHost(id, d) {
@@ -2574,20 +2592,21 @@
       dropPeer(id);
       if (!pageEl() || d.sid !== (S.web || {}).sid) return;       // not this page: they will ask again when they hear of the new one
       const my = {}, el = pageEl(); asks.set(id, my);
+      const local = isLocal(id);
       let st = null;
       for (let i = 0; i < 8 && !st; i++) {       // a page that has only just appeared can't be captured straight away
         if (i) await new Promise((r) => setTimeout(r, 400));
         if (asks.get(id) !== my) return;
-        st = await capture();
+        st = await capture(!local);
         if (asks.get(id) !== my) return;
       }
       const codecs = await videoCodecs();
       if (asks.get(id) !== my) return;
       asks.delete(id);
       if (!st || pageEl() !== el) { if (!pcs.size && !asks.size) uncapture(); return; }
-      const local = isLocal(id), stun = !local && !!(S.share || {}).internet, pc = new RTCPeerConnection(rtcConf(stun));
+      const stun = !local && !!(S.share || {}).internet, pc = new RTCPeerConnection(rtcConf(stun));
       pcs.set(id, pc); pc.early = [];
-      for (const t of st.getTracks()) pc.addTrack(t, st);
+      for (const t of st.getTracks()) if (!local || t.kind !== 'audio') pc.addTrack(t, st);
       if (codecs) for (const tr of pc.getTransceivers()) if (tr.sender.track && tr.sender.track.kind === 'video') { try { tr.setCodecPreferences(codecs); } catch { /* Chromium's own order then */ } }
       pc.onicecandidate = (e) => { if (e.candidate) signal({ type: 'ice', c: e.candidate.toJSON() }, id); };
       pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed' && pcs.get(id) === pc) dropPeer(id); };       // they ask again

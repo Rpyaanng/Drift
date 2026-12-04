@@ -260,7 +260,8 @@ canvas#vbg { position: absolute; display: none; transform: scale(1.12); }       
 #breath span { font-size: calc(2.2vh * max(var(--bk), .85)); }
 #breath.nowords span { display: none; }
 /* a web page watched together fills this screen, under the panel; the strip along the bottom edge is still ours, so the mouse can call the panel up */
-webview.web { position: fixed; inset: 0; background: #000; visibility: hidden; box-shadow: 0 0 0 100vmax #000; }       /* (the shadow: black bars round a page shrunk to fit) */
+body.web { background: #000; }
+webview.web { position: fixed; inset: 0; background: #000; visibility: hidden; }
 webview.web.on { visibility: visible; }       /* the tab in front */
 /* a friend's web page, streamed here */
 video#webStream.parked { display: none; }       /* put away: heard, not seen */
@@ -390,6 +391,7 @@ body.idle .bcTile.live:not(:hover) .bcTFoot { opacity: 0; }
   transform: translate(-50%, -14px); opacity: 0; pointer-events: none; transition: opacity .25s ease, transform .3s cubic-bezier(.22, 1, .36, 1); cursor: default; }
 body.surfing #surfEdge { display: block; }
 body.surfing #surfBar { display: flex; }
+body:not(.windowed) #surfBar:not(.show) { backdrop-filter: none; }
 #surfBar.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 #surfBar [hidden] { display: none !important; }
 #surfBar button { all: unset; box-sizing: border-box; cursor: pointer; }
@@ -653,9 +655,9 @@ body:has(#confirm.on) { cursor: auto; }
 
 /* ---------- panel ---------- */
 #panel { position: fixed; z-index: 22; left: 50%; bottom: 28px; width: min(1040px, 94vw); transform: translate(-50%, 16px); opacity: 0; pointer-events: none;
-  transition: opacity var(--t-move) var(--ease), transform var(--t-move) var(--ease); background: rgba(11,13,19,.66); backdrop-filter: blur(30px) saturate(150%);
+  transition: opacity var(--t-move) var(--ease), transform var(--t-move) var(--ease); background: rgba(11,13,19,.66); backdrop-filter: none;
   border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 24px 80px rgba(0,0,0,.5); }
-#panel.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+#panel.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; backdrop-filter: blur(30px) saturate(150%); }
 /* the page sits in a clip that panel-motion.js eases from one height to the next (opening, closing, another tab or view); the
    rule under it is the clip's, so it stays at the panel's edge while the page inside changes */
 #contentClip { overflow: clip; }

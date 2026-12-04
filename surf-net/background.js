@@ -9,8 +9,7 @@
 
 // What the browser says it is: navigator.userAgentData's high-entropy values, handed over by web.js (setIdent) as soon as it
 // knows them. Until then, the basic headers say what web.js guessed, and the detailed ones aren't sent.
-let ident = null;
-self.setIdent = (v) => { if (v && Array.isArray(v.brands)) ident = v; };
+let ident = null, baseHeaders = null, highHeaders = null;
 
 const sfStr = (s) => `"${String(s == null ? '' : s).replace(/[\\"]/g, '\\$&')}"`;       // a structured-header string, as Chrome writes it
 const sfList = (bs) => (Array.isArray(bs) ? bs : []).map((b) => `${sfStr(b.brand)};v=${sfStr(b.version)}`).join(', ');
@@ -26,22 +25,62 @@ const HIGH = {
   'sec-ch-ua-model': ['model', sfStr],
   'sec-ch-ua-form-factors': ['formFactors', (f) => [].concat(f).map(sfStr).join(', ')],
 };
-const asked = new Map();       // origin → the detailed headers it asked for with Accept-CH
+// Precompute header strings once when ident arrives so onBeforeSendHeaders does zero string building per request.
+self.setIdent = (v) => {
+  if (!v || !Array.isArray(v.brands)) return;
+  ident = v;
+  baseHeaders = [
+    ['sec-ch-ua', sfList(v.brands)],
+    ['sec-ch-ua-mobile', sfBool(v.mobile)],
+    ['sec-ch-ua-platform', sfStr(v.platform)],
+  ];
+  highHeaders = null;
+  if (v.known) {
+    const m = Object.create(null);
+    for (const [k, [field, write]] of Object.entries(HIGH)) if (v[field] !== undefined) m[k] = write(v[field]);
+    highHeaders = m;
+  }
+};
+const asked = new Map();       // origin → array of detailed header names it asked for with Accept-CH
 
-// The headers for one request: the three every Chrome sends, and those `want` (header names a site asked for) once known
-function hints(want) {
-  if (!ident) return {};
-  const h = { 'sec-ch-ua': sfList(ident.brands), 'sec-ch-ua-mobile': sfBool(ident.mobile), 'sec-ch-ua-platform': sfStr(ident.platform) };
-  if (ident.known && want) for (const k of want) { const [field, write] = HIGH[k] || []; if (field && ident[field] !== undefined) h[k] = write(ident[field]); }
-  return h;
-}
 const URLS = ['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'];       // (Chrome sends them only to secure origins)
-const originOf = (u) => { try { return new URL(u).origin; } catch { return ''; } };
+const originOf = (u) => {
+  const i = u.indexOf('://');
+  if (i < 0) return '';
+  const j = u.indexOf('/', i + 3);
+  return (j < 0 ? u : u.slice(0, j)).toLowerCase();
+};
 
 chrome.webRequest.onBeforeSendHeaders.addListener((d) => {
-  const h = d.requestHeaders, has = new Set(h.map((x) => x.name.toLowerCase()));       // (a page's own fetch() already carries the basic ones)
-  for (const [name, value] of Object.entries(hints(asked.get(originOf(d.url))))) if (!has.has(name)) h.push({ name, value });
-  return { requestHeaders: h };
+  if (!baseHeaders) return;
+  const h = d.requestHeaders;
+  let hasUa = false, hasMob = false, hasPlat = false;
+  const want = highHeaders && asked.size ? asked.get(originOf(d.url)) : null;
+  let has = null;
+  if (want) {
+    has = new Set();
+    for (let i = 0; i < h.length; i++) has.add(h[i].name.toLowerCase());
+  } else {
+    for (let i = 0; i < h.length; i++) {
+      const n = h[i].name;
+      if (n.length >= 9 && (n[0] === 's' || n[0] === 'S')) {
+        const l = n.toLowerCase();
+        if (l === 'sec-ch-ua') hasUa = true;
+        else if (l === 'sec-ch-ua-mobile') hasMob = true;
+        else if (l === 'sec-ch-ua-platform') hasPlat = true;
+      }
+    }
+  }
+  let changed = false;
+  if (want) {
+    for (let i = 0; i < baseHeaders.length; i++) { const [name, value] = baseHeaders[i]; if (!has.has(name)) { h.push({ name, value }); changed = true; } }
+    for (let i = 0; i < want.length; i++) { const name = want[i], value = highHeaders[name]; if (value !== undefined && !has.has(name)) { h.push({ name, value }); changed = true; } }
+  } else {
+    if (!hasUa) { h.push({ name: baseHeaders[0][0], value: baseHeaders[0][1] }); changed = true; }
+    if (!hasMob) { h.push({ name: baseHeaders[1][0], value: baseHeaders[1][1] }); changed = true; }
+    if (!hasPlat) { h.push({ name: baseHeaders[2][0], value: baseHeaders[2][1] }); changed = true; }
+  }
+  if (changed) return { requestHeaders: h };
 }, { urls: URLS }, ['blocking', 'requestHeaders', 'extraHeaders']);
 
 chrome.webRequest.onResponseStarted.addListener((d) => {
@@ -50,7 +89,7 @@ chrome.webRequest.onResponseStarted.addListener((d) => {
   if (!v) return;
   const o = originOf(d.url);
   if (!o) return;
-  const want = new Set(String(v.value || '').split(',').map((s) => s.trim().toLowerCase()).filter((s) => HIGH[s]));
+  const want = [...new Set(String(v.value || '').split(',').map((s) => s.trim().toLowerCase()).filter((s) => HIGH[s]))];
   asked.delete(o);
-  if (want.size) { asked.set(o, want); if (asked.size > 500) asked.delete(asked.keys().next().value); }
+  if (want.length) { asked.set(o, want); if (asked.size > 500) asked.delete(asked.keys().next().value); }
 }, { urls: URLS }, ['responseHeaders', 'extraHeaders']);

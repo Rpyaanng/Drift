@@ -16,21 +16,33 @@
     boxObserver.observe(el, { attributes: true, attributeFilter: ['type'] });
   }
   function scan(root) {
-    if (!root || !root.querySelectorAll) return;
-    if (isInput(root)) track(root);
-    for (const el of root.querySelectorAll('input[type="password" i]')) track(el);
+    if (!root) return;
+    const t = root.nodeType;
+    if (t === 1) {
+      if (root.tagName === 'INPUT') { track(root); return; }
+      if (!root.firstElementChild) return;       // leaf element (text/emote/icon): cannot contain an <input>
+      const inputs = root.getElementsByTagName('input');
+      for (let i = 0; i < inputs.length; i++) track(inputs[i]);
+    } else if (t === 9 || t === 11) {
+      for (const el of root.querySelectorAll('input[type="password" i]')) track(el);
+    }
   }
   // new password boxes, and boxes made into password boxes later
   new MutationObserver((list) => {
     for (const m of list) {
       if (m.type === 'attributes') { if (isInput(m.target) && String(m.target.getAttribute('type') || '').toLowerCase() === 'password') track(m.target); }
-      else for (const n of m.addedNodes) scan(n);
+      else for (const n of m.addedNodes) if (n.nodeType === 1 || n.nodeType === 11) scan(n);
     }
   }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['type'] });
   // A box inside a shadow root is found when someone uses it, or clicks anything in the same shadow root (its eye button,
   // say): these events cross shadow boundaries, and their path names the shadow roots they came through.
   const touch = (e) => {
-    const path = e.composedPath ? e.composedPath() : [e.target];
+    const t = e.target;
+    if (t && !t.shadowRoot && (!t.getRootNode || t.getRootNode() === document)) {
+      if (isInput(t)) { track(t); fix(t); }
+      return;
+    }
+    const path = e.composedPath ? e.composedPath() : [t];
     if (isInput(path[0])) { track(path[0]); fix(path[0]); }
     for (const n of path) if (n && n.nodeType === 11 && n.host) scan(n);
   };

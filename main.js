@@ -1099,7 +1099,7 @@ ipcMain.handle('artist-bio', (_e, artist) => {
 // colours from it. A picture not renewed for 9 s has gone (the page put away, the broadcast closed).
 const contentPics = { surf: null, broadcast: null };       // { url: a data: URL, at }
 function contentTick() {
-  if (state.palette !== 'content') return;
+  if (state.palette !== 'content' || allSurf()) return;
   const send = () => {
     const fresh = (k) => (contentPics[k] && Date.now() - contentPics[k].at < 9000 ? contentPics[k] : null);
     const from = fresh('surf') ? 'surf' : fresh('broadcast') ? 'broadcast' : '', url = from ? contentPics[from].url : '';
@@ -1218,6 +1218,7 @@ function spotifyLead() {
 // (it used to try every 10 s, so the stutter kept coming back).
 const STRAIN = [1, 0.8, 0.66, 0.5], VIDEO_SCENE_FPS = 30;
 let strain = 0, strainAt = 0, strainUpAt = 0, strainHold = 0, surfVidAt = 0, surfVidOff = null;
+const surfTabVid = new Map();       // tabId -> { at, late }: tracks each playing Surf tab so a smooth tab doesn't undo a lagging one's strain
 function strainStep(more) {       // the video's frames are coming late (more), or have been on time for a while
   const now = Date.now();
   if (now - strainAt < 1800) return;
@@ -1225,16 +1226,29 @@ function strainStep(more) {       // the video's frames are coming late (more), 
   if (!more && now < strainHold) return;
   const was = strain;
   strain = Math.max(0, Math.min(STRAIN.length - 1, strain + (more ? 1 : -1)));
-  if (strain !== was) { strainAt = now; if (!more) strainUpAt = now; pushState(); }
+  if (strain !== was) { strainAt = now; if (!more) strainUpAt = now; web.refreshRate(); pushState(); }
 }
-function surfVideo() { const w = web.info(); return w.open && Date.now() - surfVidAt < 5000 ? w.key : ''; }
+function surfVideo() { const k = web.openKey(); return k && Date.now() - surfVidAt < 5000 ? k : ''; }
 function surfVideoSeen(m) {
-  if (!m.playing || !web.info().open) return;
-  const was = surfVideo();
-  surfVidAt = Date.now(); clearTimeout(surfVidOff); surfVidOff = setTimeout(pushState, 5200);       // (no word for 5 s: it stopped)
+  if (!m.playing || !web.openKey()) return;
+  const now = Date.now(), was = surfVideo();
+  surfVidAt = now; clearTimeout(surfVidOff); surfVidOff = setTimeout(() => { surfTabVid.clear(); web.refreshRate(); pushState(); }, 5200);       // (no word for 5 s: it stopped)
+  const tid = m.tab || 0, prev = surfTabVid.get(tid);
+  surfTabVid.set(tid, { at: now, late: m.more === true ? true : m.more === false ? false : !!(prev && prev.late) });
+  for (const [k, v] of surfTabVid) if (now - v.at > 5000) surfTabVid.delete(k);
   if (!was) pushState();
-  if (m.more !== undefined) strainStep(m.more);
+  if (m.more === true) strainStep(true);
+  else if (m.more === false && ![...surfTabVid.values()].some((v) => v.late)) strainStep(false);
 }
+function surfCovers(key) {
+  const m = surfMode();
+  if (m === 'own') {
+    const k = web.openKey();
+    return !!k && (k === key || (!state.windowed && state.surfMirror) || surfAlso.has(key));
+  }
+  return surfShown && screenFor(surfKey) === key;
+}
+const allSurf = () => visWins.length > 0 && visWins.every((v) => v.win.isDestroyed() || v.covered || surfCovers(v.key));
 function sceneFps() {
   const sv = surfVideo();
   const shared = (cur() && !vpaused() && visWins.some((v) => showsVideo(v.key)) && visWins.some((v) => !showsVideo(v.key))) || (!!sv && visWins.some((v) => v.key !== sv));
@@ -1250,7 +1264,7 @@ function publicState() {
   const one = state.windowed ? { mode: state.mode === 'span' ? 'mirror' : state.mode, surfMirror: false, winBounds: undefined } : {};
   return { ...state, ...one, locked: lockedScenes(), video, subs: { ...state.subs, perFile: undefined }, subsInfo: subInfo, time: clock, nowPlaying, vclock,
     videoUrl: c ? (c.path ? pathToFileURL(c.path).href : c.src) : '', videoName: c ? c.name : '', videoPath: c ? c.path : '', videoLeader: lead && c ? lead.key : '',
-    sceneFps: sceneFps(), surfVideo: surfVideo(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: { ...appNow, show: appNowShown(), app: appName(appNow.id) }, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
+    sceneFps: sceneFps(), surfVideo: surfVideo(), needAudioLevels: !allSurf(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: { ...appNow, show: appNowShown(), app: appName(appNow.id) }, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
     xc: { ...xc, ...xcWant(), base: xcBase() }, encoders: xcoder.list(), canTonemap: !xcoder.ready() || xcoder.canTonemap(),
     p2p: { ...p2p.info(), ctrl: !remote || !!remote.ctrl, own: !!(c && c.remote && c.path), viaHost: viaHost(), quality: shareQuality(), waitingFor: heldFor || [], defaultName: shareName(true), file: remote ? remote.file || '' : '', music: remote ? remote.music : null, chatHub: sessionHub(), lan: createP2P.localAddrs().find((a) => a.includes('.')) || '' },
     mediaSolo: mediaSolo ? mediaSolo.text : '',       // why what this PC plays isn't on the hub's stream (mediaRefused)       // music: a friend's, playing here in place of ours; chatHub: the hub this session is in; lan: this PC's address on its network (Help)
@@ -1504,6 +1518,8 @@ const web = createWeb({
   },
   profile: () => path.join(app.getPath('userData'), 'browser-profile'),
   gpu: () => !!state.surfGpu,
+  strain: () => strain,
+  sharing: () => p2p.role() === 'host' && (p2p.info().peers || []).length > 0,
   gain: () => mixGain().surf,
   accent: () => appAccent,
   win: (key) => { const x = visWins.find((y) => y.key === key); return x && !x.win.isDestroyed() ? x.win : null; },
@@ -4184,8 +4200,12 @@ let coverProc = null;
 const hwndOf = (win) => { try { const b = win.getNativeWindowHandle(); return String(b.length >= 8 ? b.readBigUInt64LE(0) : b.readUInt32LE(0)); } catch { return ''; } };
 function coverSet(entry, on) {
   if (!!entry.covered === on || entry.win.isDestroyed()) return;
+  const wasAll = allSurf();
   entry.covered = on;
   entry.win.webContents.send('cmd', { type: 'covered', on });
+  web.setCovered(entry.win.webContents, on);
+  if (hubWeb) hubWeb.setCovered(entry.win.webContents, on);
+  if (allSurf() !== wasAll) pushStateSoon();
 }
 // which windows to look at (again whenever they're made anew)
 function coverWatch() {
@@ -4512,7 +4532,9 @@ const libKind = (k) => (k === 'audio' || k === 'media' ? k : 'video');
 ipcMain.handle('list-dir', (_e, dir, kind) => listDir(dir, libKind(kind)));
 ipcMain.handle('search-lib', (_e, kind, root, q) => searchLib(libKind(kind), root, q));
 ipcMain.on('patch', (_e, p) => { p = { ...(p || {}) }; delete p.tokens; delete p.unlocked; delete p.stats; patch(p, true); });       // (true: a slider dragged sends one each move, and the windows hear of them up to every 30 ms)       // (scene tokens, what's unlocked and the stats are main's to change: tokenWon, slotsSpin, statCount)
-ipcMain.on('levels', (_e, l) => broadcast('levels', l, false));
+ipcMain.on('levels', (_e, l) => {
+  for (const v of visWins) if (!v.win.isDestroyed() && !v.covered && !surfCovers(v.key)) v.win.webContents.send('levels', l);
+});
 ipcMain.on('now', (_e, n) => { nowPlaying = n; broadcast('now', n, false); p2p.sync(); syncLive(); });       // friends listening see the title too
 ipcMain.handle('read-file', async (_e, p) => {
   if (!state.music.playlist.includes(p)) throw new Error('not in playlist');

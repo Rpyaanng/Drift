@@ -205,16 +205,33 @@ module.exports = function createWeb(hooks, opts = {}) {
     netReady().catch(() => {});
     // uBlock Origin's scriptlets, for a page or frame that is starting (see surf-scriptlets.js). Its preload waits for them.
     // (Asked on the module's one handler, at the top, which finds this browser by the page's session.)
+    // Cached by hostname (uBO itself caches scriptlets per hostname) so subframes and repeat navigations don't block on a cross-process hop.
+    const TIMEOUT = Symbol();
+    const scHost = (u) => { try { return new URL(String(u)).hostname.toLowerCase(); } catch { return ''; } };
     const scriptlets = (e, u) => {
       if (!blocking || !loading) { e.returnValue = ''; return; }
+      const h = scHost(u);
+      if (h && scCache.has(h)) { e.returnValue = scCache.get(h); return; }
       Promise.race([
         loading.then((x) => (x.bg.isDestroyed() ? '' : x.bg.executeJavaScript(`self.driftScriptlets ? self.driftScriptlets(${JSON.stringify(String(u))}) : ''`))),
-        new Promise((r) => setTimeout(() => r(''), 3000)),       // (a page isn't held up for long)
-      ]).then((c) => { e.returnValue = typeof c === 'string' ? c : ''; }, () => { e.returnValue = ''; });
+        new Promise((r) => setTimeout(() => r(TIMEOUT), 3000)),       // (a page isn't held up for long)
+      ]).then((c) => {
+        if (c === TIMEOUT) { e.returnValue = ''; return; }
+        const code = typeof c === 'string' ? c : '';
+        if (h && blocking) { scCache.set(h, code); if (scCache.size > 400) scCache.delete(scCache.keys().next().value); }
+        e.returnValue = code;
+      }, () => { e.returnValue = ''; });
     };
     // video: a page of one of this browser's tabs says a video in it plays (surf-frames.js). The PC's own Surf only: the hub's draws
     // for its stream, which reaches this PC's monitors as a video of Drift's own.
-    const video = headless ? null : (wc, m) => { if (hooks.video && tabs.some((t) => live(t) && t.wc === wc)) hooks.video(m); };
+    const video = headless ? null : (wc, m) => {
+      const t = tabs.find((x) => live(x) && x.wc === wc);
+      if (!t) return;
+      const now = Date.now(), was = !!(t.vidAt && now - t.vidAt < 5000);
+      if (m.playing) t.vidAt = now;
+      if (!was && m.playing) painting();       // may restore 60 fps if this tab was stepped down as a non-video tab
+      if (hooks.video) hooks.video({ ...m, tab: t.id });
+    };
     browsers.set(ses, { scriptlets, gain, note: headless ? (_wc, what) => { if (hooks.note) hooks.note(what); } : null, video, menuPick });
     ses.registerPreloadScript({ type: 'frame', id: 'drift-scriptlets', filePath: path.join(__dirname, 'surf-scriptlets.js') });
     // In every page and frame: password boxes can't be turned into plain text, so nobody watching can read a password (see surf-guard.js)
@@ -642,6 +659,7 @@ module.exports = function createWeb(hooks, opts = {}) {
 
   // ---- advert blocking: uBlock Origin itself, as an extension (see surf-ublock.js) ----
   let loading = null, blocking = false;       // loading: resolves to { id, bg } once uBO is loaded and ready to filter
+  const scCache = new Map();                  // hostname -> scriptlets code (cleared when blocking or filters change)
   function loadUbo() {
     if (!loading) loading = (async () => {
       const dir = await ublock.prepare(hooks.ublockDir());
@@ -658,6 +676,7 @@ module.exports = function createWeb(hooks, opts = {}) {
   async function block() {
     const want = !!hooks.blockAds();
     blocking = want;
+    scCache.clear();
     if (!want && !loading) return;       // never loaded: nothing to switch off
     try {
       const { bg } = await loadUbo();
@@ -713,6 +732,7 @@ module.exports = function createWeb(hooks, opts = {}) {
     if (!blocking) return { error: 'Turn on Block adverts in Surf\'s settings (⋮ menu) to block things on pages.' };
     try {
       const { bg } = await loadUbo();
+      scCache.clear();       // element picker may add a filter that changes scriptlets
       await bg.executeJavaScript(`(() => { const µb = self.µBlock; µb.epickerArgs.mouse = false; µb.elementPickerExec(${t.wc.id}, 0); })()`);
       if (live(t)) t.wc.focus();       // (the picker takes clicks and Esc from the page)
       return { ok: true };
@@ -726,7 +746,7 @@ module.exports = function createWeb(hooks, opts = {}) {
     endOut(true); parked = false;
     for (const t of tabs) {
       if (!t.pending) t.pending = t.url || HOME;
-      drop(t); t.full = false; t.ready = false; t.sid = ''; t.out = null; t.drawn = null;
+      drop(t); t.full = false; t.ready = false; t.sid = ''; t.out = null; t.drawn = null; t.to = []; t.fps = 0; t.vidAt = 0;
       if (t.next) { t.next.release(); t.next = null; }
     }
     holder = null; outSid = ''; fresh.clear(); gpu = false;
@@ -777,7 +797,7 @@ module.exports = function createWeb(hooks, opts = {}) {
     if (headless) { if (!local) return; local = false; painting(); hooks.changed(); return; }       // the host looks away: the hub's members still have it
     if (!on || parked) return;
     endOut(true); parked = true;
-    for (const t of tabs) { t.sid = ''; t.drawn = null; if (live(t) && t.wc.drift) t.wc.stopPainting(); }
+    for (const t of tabs) { t.sid = ''; t.drawn = null; t.to = []; if (t.next) { t.next.release(); t.next = null; } if (live(t) && t.wc.drift) t.wc.stopPainting(); }
     hooks.changed();
   }
   function close() { if (!on && !tabs.length) return; on = false; local = false; unplace(); tabs.length = 0; views.clear(); hooks.changed(); }
@@ -794,7 +814,7 @@ module.exports = function createWeb(hooks, opts = {}) {
 
   // A tab waiting to load `u` (hold: brought back from last time, so it mustn't start playing by itself). sid names its stream;
   // out and next are its frames on their way to the windows (hand); drawn, the windows it was last drawn for (painting).
-  const makeTab = (u, hold) => ({ id: nextId++, wc: null, url: '', title: '', pending: u, full: false, ready: false, seq: 0, sid: '', out: null, next: null, drawn: null, hold: !!hold });
+  const makeTab = (u, hold) => ({ id: nextId++, wc: null, url: '', title: '', pending: u, full: false, ready: false, seq: 0, sid: '', out: null, next: null, drawn: null, to: [], fps: 0, vidAt: 0, hold: !!hold });
   // A new tab, next to view `v`'s, comes to the front for `v` alone (behind: it stays where it is)
   function newTab(u, behind, v) {
     if (tabs.length >= MAX_TABS) { hooks.say(`${MAX_TABS} tabs is the most Drift keeps open. Close one first.`); return; }
@@ -1295,7 +1315,10 @@ module.exports = function createWeb(hooks, opts = {}) {
     const page = win.webContents;
     page.drift = true;
     watch(page);       // its frames from other sites, for input to reach them (surf-route.js)
-    page.setFrameRate(headless ? 30 : Math.max(30, Math.min(240, Math.round(d.displayFrequency) || 60)));
+    const initFps = tabFps(t, 1);
+    t.fps = initFps;
+    page.setFrameRate(initFps);
+    page.stopPainting();       // stay paused until painting() sees a live viewer for this tab
     page.on('will-navigate', (e, u) => { if (!navOk(page, u)) e.preventDefault(); });
     page.on('paint', (e) => { const tex = e.texture; if (tex) paint(t, page, tex); });
     page.on('cursor-changed', (_e, type) => { if (t.wc === page) cursor(page, type); });
@@ -1331,20 +1354,57 @@ module.exports = function createWeb(hooks, opts = {}) {
     const [tw, th] = tabDips(t), [cw, ch] = pw.getContentSize();
     if (cw !== tw || ch !== th) pw.setContentSize(tw, th);
   }
+  // Windows currently covered by another app or minimised (main.js coverSet): excluded from offscreen painting and texture sends.
+  const covered = new Set();
+  function setCovered(wc, yes) {
+    if (!wc) return;
+    const had = covered.has(wc), onNow = !!yes;
+    if (onNow) covered.add(wc); else covered.delete(wc);
+    if (had !== onNow) painting();
+  }
+  // Frame rate for offscreen tab `t`: matches the fastest monitor actually viewing *this* tab (not always the primary Surf monitor).
+  // When multiple tabs paint at once (e.g. 60Hz + 120Hz + 60Hz all playing content), caps high-refresh tabs to 60 fps so one
+  // 120Hz+ tab doesn't double shared-texture/compositor traffic; under GPU strain, non-video tabs step down to 30 fps.
+  function tabFps(t, activeCount) {
+    if (headless) return 30;
+    const ks = shownOn(t);
+    let hz = 0;
+    for (const k of ks) { const fd = hooks.display(k); hz = Math.max(hz, Math.round((fd && fd.displayFrequency) || 60)); }
+    if (!hz) { const fd = hooks.display(key); hz = Math.round((fd && fd.displayFrequency) || 60); }
+    let fps = Math.max(30, Math.min(240, hz || 60));
+    const strain = hooks.strain ? hooks.strain() : 0;
+    if (activeCount > 1 || strain > 0) fps = Math.min(fps, 60);
+    if (activeCount > 1 && strain > 0 && !(t.vidAt && Date.now() - t.vidAt < 5000)) fps = Math.min(fps, 30);
+    return fps;
+  }
   // Only the tabs someone is looking at draw (each once, however many windows show it). This PC's own browser always draws the
-  // Surf monitor's tab (friends' capture, the content palette). The hub's browser draws only while a window of this PC shows it:
-  // its captures pull frames by themselves, spike S1 found, and a tab nobody watches and no window shows draws nothing.
+  // Surf monitor's tab (friends' capture, the content palette) unless that window is covered and not sharing. The hub's browser
+  // draws only while a window of this PC shows it: its captures pull frames by themselves, spike S1 found, and a tab nobody watches
+  // and no window shows draws nothing.
   // A tab is given a fresh frame (repaint) only when it starts drawing or a window starts showing it: another monitor changing
   // tab leaves the others' pages alone. (t.drawn: the windows it was last drawn for; null while it isn't drawing.)
   function painting() {
     if (!gpu) return;
     const want = new Set();
-    if (!headless && !parked) want.add(cur());
-    for (const [wc, v] of viewers) if (!wc.isDestroyed()) want.add(cur(v));
+    const hw = !headless && !parked ? hooks.win(key) : null;
+    const hostCovered = !!(hw && !hw.isDestroyed() && covered.has(hw.webContents));
+    if (!headless && !parked && (!hostCovered || (hooks.sharing && hooks.sharing()))) want.add(cur());
+    for (const [wc, v] of viewers) if (!wc.isDestroyed() && !covered.has(wc)) want.add(cur(v));
+    let activeCount = 0;
+    for (const t of tabs) if (live(t) && t.wc.drift && want.has(t)) activeCount++;
     for (const t of tabs) if (live(t) && t.wc.drift) {
-      if (!want.has(t)) { if (t.drawn) t.wc.stopPainting(); t.drawn = null; continue; }
+      if (!want.has(t)) {
+        if (t.drawn || t.wc.isPainting()) t.wc.stopPainting();
+        t.drawn = null; t.to = [];
+        if (t.next) { t.next.release(); t.next = null; }
+        continue;
+      }
       fitTab(t);
-      const now = new Set(drawing(t).map((wc) => wc.id)), gained = !t.drawn || [...now].some((id) => !t.drawn.has(id));
+      const fps = tabFps(t, activeCount);
+      if (t.fps !== fps) { t.fps = fps; t.wc.setFrameRate(fps); }
+      const to = drawing(t);
+      t.to = to;
+      const now = new Set(to.map((wc) => wc.id)), gained = !t.drawn || [...now].some((id) => !t.drawn.has(id));
       t.drawn = now;
       if (gained) repaint(t.wc);
     }
@@ -1352,8 +1412,8 @@ module.exports = function createWeb(hooks, opts = {}) {
   // A new frame now, even of a page that is standing still. (invalidate() isn't enough: on a still page its paint comes without a
   // texture. Stopping and starting painting again gives a whole new frame.)
   function repaint(page) { page.stopPainting(); page.startPainting(); }
-  // The windows drawing tab `t`
-  const drawing = (t) => { const list = []; for (const [wc, v] of viewers) if (!wc.isDestroyed() && cur(v) === t) list.push(wc); return list; };
+  // The non-covered windows drawing tab `t`
+  const drawing = (t) => { const list = []; for (const [wc, v] of viewers) if (!wc.isDestroyed() && !covered.has(wc) && cur(v) === t) list.push(wc); return list; };
   // Each frame goes to every window drawing its tab, one at a time: a frame that comes while the last is still on its way waits,
   // and is replaced by any newer one. (Each tab keeps its own: t.out, t.next.)
   function paint(t, page, tex) {
@@ -1362,7 +1422,7 @@ module.exports = function createWeb(hooks, opts = {}) {
     hand(t, tex);
   }
   function hand(t, tex) {
-    const to = live(t) ? drawing(t) : [];
+    const to = live(t) && t.to ? t.to.filter((v) => !v.isDestroyed()) : [];
     if (!to.length) { tex.release(); return; }
     let imp;
     try { imp = sharedTexture.importSharedTexture({ textureInfo: tex.textureInfo, allReferencesReleased: () => tex.release() }); } catch { tex.release(); return; }
@@ -1378,7 +1438,7 @@ module.exports = function createWeb(hooks, opts = {}) {
   // A Drift window starts (or stops) drawing a page: the page of its monitor's view `v` (in the hub's browser, always the host's).
   // A monitor that starts showing Surf starts on the Surf monitor's tab. It gets a frame straight away.
   function viewer(wc, yes, v) {
-    if (!yes) { if (viewers.delete(wc)) { painting(); hooks.changed(); } return; }
+    if (!yes) { covered.delete(wc); if (viewers.delete(wc)) { painting(); hooks.changed(); } return; }
     v = headless ? dflt() : String(!given(v) || v === '' ? key : v);
     if (!viewers.has(wc)) wc.once('destroyed', () => viewer(wc, false));
     pin(v);
@@ -1419,8 +1479,8 @@ module.exports = function createWeb(hooks, opts = {}) {
 
   return { home, suggest: (text) => (pages ? pages.suggest(text) : []), searchFor, host, attached, act, pick, show, hide, close, shared,
     nav: (d, v) => nav(d, usable(v)),
-    frame, source, input, info, blockChanged, forget, outside: goOutside, saved, restore, viewer, gpuChanged, resized, gainChanged,
+    frame, source, input, info, blockChanged, forget, outside: goOutside, saved, restore, viewer, gpuChanged, resized, gainChanged, setCovered, refreshRate: painting,
     pin, unview, gather, shows, rekey, sids, tabOf: (v) => { const t = cur(v); return t ? t.id : 0; },
     menuNow: (v) => { const m = alive(v) && menus.get(cur(v).wc); return m ? m.items : null; } /* the right-click menu open in a view's tab (tests) */,
-    start, captureFrame, audioChanged, pageWc: (v) => (on && !out && alive(v) ? cur(v).wc : null) /* a view's tab: main.js contentTick pictures it */, hover: (v) => (alive(v) ? hoverOf(cur(v).wc).who : ''), running: () => on, stop: () => { close(); if (lan) lan.close(); } };
+    start, captureFrame, audioChanged, openKey: () => (on && !parked ? hooks.screen(key) : ''), pageWc: (v) => (on && !out && alive(v) ? cur(v).wc : null) /* a view's tab: main.js contentTick pictures it */, hover: (v) => (alive(v) ? hoverOf(cur(v).wc).who : ''), running: () => on, stop: () => { close(); if (lan) lan.close(); } };
 };
