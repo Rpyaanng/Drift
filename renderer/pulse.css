@@ -1,0 +1,289 @@
+/* ---------- the Pulse scene's table (renderer/pulse.js, docs/plans/pulse.md) ----------
+   Theatrical neon Beat-Sweep puzzle & 4–16 player battle royale over Drift's 3D hyperspace WebGL shader + 3D canvas stage. */
+#plTable.on.live :is(.plStage, .plTargets, .plMenu, .plOverCard) { pointer-events: auto; }
+#plTable.on :is(.plSpecBar, .plLostBtn, .plRival.canWatch) { pointer-events: auto; }
+#plTable .plBg, #plTable .plFx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; display: block; }
+#plTable .plFx { z-index: 6; }
+
+/* Theatrical Main Menu (shown over live animated 3D background in lobby) */
+#plTable .plMenu { position: absolute; inset: 0 0 74px 0; z-index: 5; display: none; flex-direction: column; align-items: center;
+  justify-content: center; gap: 18px; padding: 24px; pointer-events: none; }
+#plTable .plMenu.on { display: flex; }
+#plTable .plMenu.on .plMenuCard, #plTable .plMenu.on .plModeBtn, #plTable .plMenu.on .plBotToggle { pointer-events: auto; }
+#plTable .plMenuCard { width: min(760px, 92vw); padding: 26px 28px 22px; border-radius: 22px; display: flex; flex-direction: column; align-items: center; gap: 18px;
+  background: radial-gradient(ellipse 90% 80% at 50% 0%, rgba(40, 22, 92, .72), rgba(7, 9, 24, .88) 72%);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, .75), inset 0 0 0 1.5px color-mix(in srgb, var(--bjAccent) 50%, rgba(255,255,255,.18)),
+    0 0 60px color-mix(in srgb, var(--bjHi) 28%, transparent); }
+#plTable .plHero { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+#plTable .plHeroLogo { font: 900 54px/0.95 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .26em; padding-left: .26em;
+  background: linear-gradient(95deg, #4df8ff 0%, #ffffff 42%, #ff5df2 76%, #ffe36e 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 0 22px rgba(77, 248, 255, .55)) drop-shadow(0 0 40px rgba(255, 93, 242, .4)); }
+#plTable .plHeroTag { font: 700 12px/1.3 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .28em; text-transform: uppercase;
+  color: rgba(255, 255, 255, .78); }
+
+#plTable .plModes { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+#plTable .plModeBtn { position: relative; border: 0; border-radius: 16px; padding: 16px 14px; text-align: left; cursor: pointer;
+  display: flex; flex-direction: column; gap: 6px; color: #fff; overflow: hidden;
+  background: linear-gradient(160deg, rgba(255, 255, 255, .08), rgba(10, 12, 28, .85));
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .14), 0 10px 28px rgba(0, 0, 0, .4);
+  transition: transform .14s ease, box-shadow .14s ease, background .14s ease; }
+#plTable .plModeBtn:hover:not(:disabled) { transform: translateY(-3px);
+  box-shadow: inset 0 0 0 1.5px var(--mc, #4df8ff), 0 14px 36px rgba(0, 0, 0, .55), 0 0 26px color-mix(in srgb, var(--mc, #4df8ff) 42%, transparent); }
+#plTable .plModeBtn:disabled { opacity: .42; cursor: not-allowed; }
+#plTable .plModeBtn.solo { --mc: #3cf4ff; }
+#plTable .plModeBtn.bots { --mc: #d66bff; }
+#plTable .plModeBtn.multi { --mc: #ffd84a; }
+#plTable .plModeKicker { font: 800 10px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .2em; text-transform: uppercase; color: var(--mc); }
+#plTable .plModeName { font: 900 18px/1.15 "Segoe UI Variable Display", "Segoe UI", system-ui; color: #fff; }
+#plTable .plModeDesc { font: 500 11.5px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255, 255, 255, .74); }
+#plTable .plModeBadge { margin-top: auto; padding-top: 6px; font: 800 10.5px/1 "Segoe UI Variable Display", "Segoe UI", system-ui;
+  letter-spacing: .08em; color: var(--mc); }
+
+#plTable .plLegend { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+#plTable .plLegItem { padding: 9px 11px; border-radius: 12px; background: rgba(255, 255, 255, .04);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); }
+#plTable .plLegItem b { display: block; font: 800 11px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .08em; color: #fff; margin-bottom: 3px; }
+#plTable .plLegItem span { display: block; font: 500 11px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255, 255, 255, .68); }
+
+#plTable .plLobbyRow { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px;
+  border-radius: 12px; background: rgba(255, 255, 255, .04); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); font-size: 12px; color: rgba(255, 255, 255, .82); }
+#plTable .plLobbyNames { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#plTable .plBotToggle { border: 0; border-radius: 999px; padding: 5px 12px; cursor: pointer; font: 700 11px/1 "Segoe UI Variable Text", "Segoe UI", system-ui;
+  color: #fff; background: rgba(255, 255, 255, .1); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
+#plTable .plBotToggle:hover { background: rgba(255, 255, 255, .18); }
+
+/* Active Gameplay Stage */
+#plTable .plStage { position: absolute; inset: 3vh 24px 86px; z-index: 3; display: grid; grid-template-columns: minmax(195px, 1fr) auto minmax(195px, 1fr);
+  align-items: center; justify-items: center; gap: 20px; pointer-events: none; transition: opacity .18s ease; }
+#plTable.inMenu .plStage { opacity: 0; pointer-events: none !important; }
+
+/* Center playfield shell */
+#plTable .plCenter { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+#plTable .plHudTop { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 14px;
+  border-radius: 14px; background: rgba(6, 8, 22, .76); backdrop-filter: blur(10px);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--bjAccent) 40%, rgba(255,255,255,.12)), 0 8px 26px rgba(0, 0, 0, .45); }
+#plTable .plTitle { display: flex; align-items: center; gap: 8px; font: 900 13.5px/1 "Segoe UI Variable Display", "Segoe UI", system-ui;
+  letter-spacing: .24em; color: #fff; text-shadow: 0 0 14px #4df8ff; }
+#plTable .plTitle svg { height: 16px; width: auto; }
+#plTable .plPhase { display: flex; align-items: center; gap: 8px; font: 800 11.5px/1 "Segoe UI Variable Display", "Segoe UI", system-ui;
+  letter-spacing: .14em; text-transform: uppercase; color: #ffe792; font-variant-numeric: tabular-nums; }
+#plTable .plPhaseDot { width: 8px; height: 8px; border-radius: 50%; background: #4df8ff; box-shadow: 0 0 12px #4df8ff; }
+#plTable .plAlive { font: 800 11.5px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; color: #fff;
+  padding: 4px 9px; border-radius: 999px; background: rgba(77, 248, 255, .16); box-shadow: inset 0 0 0 1px rgba(77, 248, 255, .38); font-variant-numeric: tabular-nums; }
+
+#plTable .plCore { position: relative; display: flex; align-items: stretch; gap: 10px; }
+
+/* Left rail: Hold piece + Incoming Static warning + Beat Streak */
+#plTable .plLeftRail { width: 104px; display: flex; flex-direction: column; gap: 8px; }
+#plTable .plHoldCanvas { width: 100%; height: 68px; display: block; }
+#plTable .plWarnBox { flex: 1; display: flex; flex-direction: column; gap: 6px; padding: 8px 9px; border-radius: 12px;
+  background: rgba(8, 10, 24, .78); backdrop-filter: blur(8px);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); }
+#plTable.soloMode .plWarnBox { display: none; }
+#plTable.warn .plWarnBox { background: rgba(54, 10, 26, .84);
+  box-shadow: inset 0 0 0 1.5px #ff4f86, 0 0 24px rgba(255, 55, 115, .45); }
+#plTable .plWarnTrack { flex: 1; min-height: 70px; border-radius: 8px; background: rgba(255, 255, 255, .06); overflow: hidden;
+  display: flex; flex-direction: column-reverse; padding: 3px; }
+#plTable .plWarnFill { width: 100%; height: 0%; border-radius: 6px; transition: height .14s ease-out;
+  background: linear-gradient(180deg, #ff99b8, #ff2d6a); box-shadow: 0 0 16px rgba(255, 45, 106, .9); }
+#plTable .plWarnTxt { font: 800 10.5px/1.25 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255, 255, 255, .7); }
+#plTable.warn .plWarnTxt { color: #ff9ab8; }
+
+/* Main glowing 12x14 playfield with kick/shake transform */
+#plTable .plWellWrap { position: relative; transition: transform .09s cubic-bezier(.2, .9, .3, 1.3); will-change: transform; }
+#plTable .plWell { position: relative; height: min(67vh, 610px); aspect-ratio: 12 / 14; border-radius: 16px; overflow: hidden;
+  background: radial-gradient(ellipse 90% 90% at 50% 50%, rgba(12, 14, 34, .82), rgba(4, 5, 16, .92));
+  backdrop-filter: blur(8px); touch-action: none; cursor: pointer;
+  box-shadow: 0 26px 70px rgba(0, 0, 0, .75),
+    inset 0 0 0 2px color-mix(in srgb, #4df8ff 52%, rgba(255, 255, 255, .25)),
+    0 0 44px rgba(77, 248, 255, .26), 0 0 90px rgba(255, 61, 240, .14); }
+#plTable.surge .plWell {
+  box-shadow: 0 26px 70px rgba(0, 0, 0, .75),
+    inset 0 0 0 2.5px #ffe566,
+    0 0 56px rgba(255, 229, 102, .68), 0 0 110px rgba(255, 93, 242, .4); }
+#plTable.danger .plWell {
+  box-shadow: 0 26px 70px rgba(0, 0, 0, .75),
+    inset 0 0 0 2.5px #ff3c73,
+    0 0 48px rgba(255, 60, 115, .58); }
+#plTable.underAtk .plWell {
+  animation: plWellDanger .55s ease-in-out infinite alternate; }
+@keyframes plWellDanger {
+  from { box-shadow: 0 26px 70px rgba(0, 0, 0, .75), inset 0 0 0 3px #ff2448, 0 0 38px rgba(255, 36, 72, .55); }
+  to   { box-shadow: 0 26px 70px rgba(0, 0, 0, .75), inset 0 0 0 3.5px #ff6680, 0 0 72px rgba(255, 36, 72, .95); }
+}
+#plTable .plCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+/* Right rail beside playfield: Next queue, Surge gauge, Stats */
+#plTable .plRightRail { width: 112px; display: flex; flex-direction: column; gap: 8px; }
+#plTable .plBox { padding: 8px 9px; border-radius: 12px; background: rgba(6, 8, 22, .78); backdrop-filter: blur(8px);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 30%, rgba(255, 255, 255, .1)); }
+#plTable .plLabel { font: 800 9.5px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .2em; text-transform: uppercase;
+  color: #6df6ff; margin-bottom: 6px; }
+#plTable .plNextCanvas { width: 100%; height: 158px; display: block; }
+
+#plTable .plSurgeBar { height: 11px; border-radius: 999px; background: rgba(255, 255, 255, .08); overflow: hidden; margin-bottom: 5px; }
+#plTable .plSurgeFill { height: 100%; width: 0%; border-radius: 999px; transition: width .14s ease-out;
+  background: linear-gradient(90deg, #3df5ff, #ff5df2); box-shadow: 0 0 12px #ff5df2; }
+#plTable.surgeReady .plSurgeFill, #plTable.surge .plSurgeFill {
+  background: linear-gradient(90deg, #ffe566, #ffffff); box-shadow: 0 0 18px #ffe566; }
+#plTable .plSurgeTxt { font: 800 10.5px/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255, 255, 255, .86); font-variant-numeric: tabular-nums; }
+#plTable.surgeReady .plSurgeTxt { color: #ffe566; }
+#plTable.dissonant .plSurgeFill { background: #ff3c73; box-shadow: 0 0 10px rgba(255, 60, 115, .7); }
+#plTable.dissonant .plSurgeTxt { color: #ff8aa6; }
+
+#plTable .plStat { display: flex; justify-content: space-between; align-items: baseline; font-size: 11.5px; color: rgba(255, 255, 255, .68); line-height: 1.55; }
+#plTable .plStat b { color: #fff; font-variant-numeric: tabular-nums; font-size: 12.5px; }
+#plTable .plBeatVal { color: #ffe566 !important; }
+#plTable .plKeys { font-size: 10px; line-height: 1.45; color: rgba(255, 255, 255, .56); white-space: pre-line; }
+
+/* Targeting selector strip, Spectator bar & live combat feed */
+#plTable .plTargets { display: flex; gap: 6px; padding: 4px; border-radius: 999px; background: rgba(6, 8, 22, .8);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
+#plTable.soloMode .plTargets, #plTable.spectating .plTargets { display: none; }
+#plTable .plSpecBar { display: none; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 999px;
+  background: rgba(6, 8, 22, .88); backdrop-filter: blur(10px);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--bjAccent) 55%, rgba(255,255,255,.18)), 0 10px 28px rgba(0,0,0,.55); }
+#plTable.spectating .plSpecBar { display: flex; }
+#plTable .plSpecBtn { border: 0; border-radius: 999px; padding: 5px 11px; cursor: pointer;
+  background: rgba(255, 255, 255, .1); color: #fff; font: 800 11px/1 "Segoe UI Variable Display", "Segoe UI", system-ui;
+  letter-spacing: .06em; transition: background .12s, transform .1s; }
+#plTable .plSpecBtn:hover:not(:disabled) { background: rgba(255, 255, 255, .2); }
+#plTable .plSpecBtn:disabled { opacity: .35; cursor: not-allowed; }
+#plTable .plSpecInfo { display: flex; align-items: center; gap: 7px; padding: 0 6px;
+  font: 800 11.5px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .08em; color: #fff; }
+#plTable .plSpecDot { width: 7px; height: 7px; border-radius: 50%; background: #4df8ff; box-shadow: 0 0 10px #4df8ff; }
+#plTable .plSpecRank { padding: 3px 8px; border-radius: 999px; font: 800 10px/1 "Segoe UI Variable Display", "Segoe UI", system-ui;
+  background: rgba(255, 59, 100, .24); color: #ff9cb0; box-shadow: inset 0 0 0 1px rgba(255, 80, 118, .45); }
+#plTable .plTgtBtn { border: 0; border-radius: 999px; padding: 5px 12px; cursor: pointer; background: transparent;
+  color: rgba(255, 255, 255, .74); font: 700 11px/1 "Segoe UI Variable Text", "Segoe UI", system-ui; letter-spacing: .04em;
+  transition: background .12s, color .12s; }
+#plTable .plTgtBtn:hover { color: #fff; background: rgba(255, 255, 255, .1); }
+#plTable .plTgtBtn.on { color: #070918; background: linear-gradient(135deg, #4df8ff, #ff5df2);
+  box-shadow: 0 0 16px rgba(77, 248, 255, .55); }
+
+#plTable .plFeed { width: 100%; max-width: 280px; display: flex; flex-direction: column; gap: 4px; }
+#plTable .plFeedRow { padding: 5px 9px; border-radius: 9px; font: 700 11px/1.25 "Segoe UI Variable Text", "Segoe UI", system-ui;
+  background: rgba(8, 10, 24, .78); color: rgba(255, 255, 255, .86);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); }
+#plTable .plFeedRow.atk { border-left: 3px solid #ff4f86; }
+#plTable .plFeedRow.sent { border-left: 3px solid #4df8ff; }
+#plTable .plFeedRow.ctr { border-left: 3px solid #ffe566; color: #fff4b8; }
+#plTable .plFeedRow.ko { border-left: 3px solid #ff5df2; color: #ffd4fa; }
+
+/* Rival mini-board wings */
+#plTable .plWing { width: 100%; max-width: 340px; max-height: 70vh; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+#plTable .plWingLeft { align-items: flex-end; }
+#plTable .plWingRight { align-items: flex-start; }
+#plTable .plWing .bjSign { position: static; width: 100%; max-width: 260px; }
+#plTable .plRivals { width: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(94px, 1fr)); gap: 8px; }
+#plTable .plRivals.big { grid-template-columns: repeat(auto-fill, minmax(126px, 1fr)); }
+#plTable .plRival { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px;
+  border-radius: 12px; background: rgba(7, 9, 24, .8); backdrop-filter: blur(8px); overflow: hidden;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, #4df8ff) 38%, rgba(255, 255, 255, .1)); transition: box-shadow .14s, transform .12s; }
+#plTable .plRival.canWatch { cursor: pointer; }
+#plTable .plRival.canWatch:hover { transform: translateY(-2px); box-shadow: inset 0 0 0 1.5px #fff, 0 8px 24px rgba(0, 0, 0, .55); }
+#plTable .plRival.watching { box-shadow: inset 0 0 0 2px #4df8ff, 0 0 24px rgba(77, 248, 255, .6); }
+#plTable .plRival.ko { opacity: .4; filter: grayscale(.75); }
+#plTable .plRival.crown { box-shadow: inset 0 0 0 1.5px #ffe566, 0 0 18px rgba(255, 229, 102, .4); }
+#plTable .plRival.hit { box-shadow: inset 0 0 0 2px #ff4f86, 0 0 22px rgba(255, 79, 134, .65); }
+#plTable .plRival.aiming { box-shadow: inset 0 0 0 1.5px rgba(255, 58, 88, .75), 0 0 16px rgba(255, 36, 72, .35); }
+#plTable .plRival.dangerAtk {
+  animation: plDangerCard .42s ease-in-out infinite alternate;
+  background: rgba(52, 8, 18, .92); }
+@keyframes plDangerCard {
+  from { box-shadow: inset 0 0 0 2.5px #ff1e42, 0 0 18px rgba(255, 30, 66, .75); }
+  to   { box-shadow: inset 0 0 0 3px #ff7a90, 0 0 34px rgba(255, 30, 66, 1); }
+}
+#plTable .plRivalDanger { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px; pointer-events: none; background: radial-gradient(circle, rgba(255, 20, 56, .28), rgba(110, 0, 20, .48)); }
+#plTable .plRival.dangerAtk .plRivalDanger { display: flex; }
+#plTable .plDangerPill { padding: 3px 8px; border-radius: 6px; background: #ff193c; color: #fff;
+  font: 900 10.5px/1.1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .16em; text-transform: uppercase;
+  box-shadow: 0 0 18px rgba(255, 25, 60, .95), inset 0 0 0 1px rgba(255, 255, 255, .6);
+  animation: plDangerBlink .45s ease-in-out infinite alternate; }
+#plTable .plDangerAmt { font: 900 10px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; color: #ffd4dc;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, .95); letter-spacing: .08em; }
+@keyframes plDangerBlink { from { transform: scale(.96); } to { transform: scale(1.06); } }
+#plTable .plRivalWatch { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); display: none;
+  padding: 2px 7px; border-radius: 999px; background: rgba(6, 16, 28, .92); color: #6df6ff; pointer-events: none;
+  font: 900 8.5px/1.15 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .14em;
+  box-shadow: inset 0 0 0 1px rgba(77, 248, 255, .75), 0 0 12px rgba(77, 248, 255, .5); }
+#plTable .plRival.watching .plRivalWatch { display: block; }
+#plTable .plRivalHead { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 11px; }
+#plTable .plRivalNm { font-weight: 700; color: color-mix(in srgb, var(--c, #fff) 68%, #fff); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#plTable .plRivalSc { font-variant-numeric: tabular-nums; font-size: 10px; color: rgba(255, 255, 255, .74); }
+#plTable .plMiniCanvas { width: 100%; aspect-ratio: 12 / 14; border-radius: 7px; display: block; background: rgba(4, 5, 16, .92); }
+#plTable .plRivalTag { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 2px 8px; border-radius: 999px;
+  font: 900 10px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .12em; color: #ff8aa6;
+  background: rgba(12, 8, 22, .9); box-shadow: 0 0 0 1px rgba(255, 120, 155, .4); display: none; }
+#plTable .plRival.ko .plRivalTag { display: block; }
+
+/* In-well countdown / victory / YOU LOST animation overlay */
+#plTable .plOverlay { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
+  padding: 18px; text-align: center; background: rgba(5, 7, 20, .82); backdrop-filter: blur(10px); gap: 10px; z-index: 3; }
+#plTable .plOverlay.on { display: flex; }
+#plTable .plOverlay.lost { background: radial-gradient(ellipse 90% 80% at 50% 45%, rgba(86, 8, 26, .86), rgba(8, 4, 14, .94)); }
+#plTable .plOverlay.lost .plOvTitle { color: #ff4d6d; text-shadow: 0 0 26px rgba(255, 36, 72, .95), 0 0 54px rgba(255, 20, 60, .6);
+  animation: plLostSlam .52s cubic-bezier(.18, .92, .28, 1.18) both; }
+#plTable .plLost { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
+  padding: 20px; text-align: center; gap: 10px; z-index: 4;
+  background: radial-gradient(ellipse 90% 80% at 50% 45%, rgba(92, 8, 28, .88), rgba(6, 4, 12, .94));
+  backdrop-filter: blur(8px); }
+#plTable .plLost.on { display: flex; animation: plLostFade .28s ease-out both; }
+#plTable .plLostFlash { position: absolute; inset: 0; pointer-events: none; background: rgba(255, 24, 62, .55);
+  animation: plFlashOut .55s ease-out forwards; }
+#plTable .plLostTitle { font: 900 40px/0.96 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .12em; color: #ff385c;
+  text-shadow: 0 0 28px rgba(255, 30, 68, .95), 0 0 60px rgba(255, 20, 60, .65), 0 4px 16px rgba(0, 0, 0, .9);
+  animation: plLostSlam .52s cubic-bezier(.18, .92, .28, 1.18) both; }
+#plTable .plLostRank { padding: 5px 14px; border-radius: 999px; font: 900 13px/1.1 "Segoe UI Variable Display", "Segoe UI", system-ui;
+  letter-spacing: .16em; color: #fff; background: rgba(255, 42, 82, .28);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 92, 122, .7), 0 0 22px rgba(255, 36, 72, .45);
+  animation: plLostRise .42s .12s ease-out both; }
+#plTable .plLostReason { font: 700 13px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255, 224, 232, .92);
+  animation: plLostRise .42s .18s ease-out both; }
+#plTable .plLostStats { font: 700 11.5px/1.3 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255, 255, 255, .72);
+  font-variant-numeric: tabular-nums; animation: plLostRise .42s .24s ease-out both; }
+#plTable .plLostBtn { margin-top: 6px; border: 0; border-radius: 999px; padding: 9px 20px; cursor: pointer;
+  font: 800 12px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .1em; text-transform: uppercase;
+  color: #061018; background: linear-gradient(135deg, #4df8ff, #9dfbff);
+  box-shadow: 0 0 24px rgba(77, 248, 255, .65); transition: transform .12s, box-shadow .12s;
+  animation: plLostRise .42s .28s ease-out both; }
+#plTable .plLostBtn:hover { transform: translateY(-2px); box-shadow: 0 0 32px rgba(77, 248, 255, .92); }
+#plTable .plLostHint { font: 600 10.5px/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255, 255, 255, .58);
+  animation: plLostRise .42s .32s ease-out both; }
+@keyframes plLostSlam {
+  0%   { opacity: 0; transform: scale(2.1) translateY(-12px); filter: blur(6px); }
+  55%  { opacity: 1; transform: scale(.93) translateY(2px); filter: blur(0); }
+  75%  { transform: scale(1.04); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes plLostFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes plLostRise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes plFlashOut { from { opacity: 1; } to { opacity: 0; } }
+#plTable .plOvTitle { font: 900 30px/1.05 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .12em; color: #fff;
+  text-shadow: 0 0 24px #4df8ff, 0 0 42px #ff5df2; }
+#plTable .plOvSub { font: 600 12.5px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(255, 255, 255, .82); max-width: 280px; }
+#plTable .plCount { font: 900 84px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; color: #fff;
+  text-shadow: 0 0 32px #4df8ff, 0 0 64px #ff5df2; }
+#plTable .plRoster { width: 100%; max-width: 290px; max-height: 190px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;
+  padding: 8px 10px; border-radius: 12px; background: rgba(255, 255, 255, .05); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); }
+#plTable .plRosRow { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: rgba(255, 255, 255, .9); }
+#plTable .plRosRow b { color: #6df6ff; font-variant-numeric: tabular-nums; }
+#plTable .plRosRow.win b { color: #ffe566; }
+#plTable .plTokBanner { display: none; padding: 7px 16px; border-radius: 999px; font: 900 12px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui;
+  letter-spacing: .16em; color: #1a1204; background: linear-gradient(135deg, #fff099, #ffb830);
+  box-shadow: 0 0 28px rgba(255, 216, 74, .8); }
+#plTable .plTokBanner.on { display: inline-block; }
+
+/* Theatrical in-well callout banner */
+#plTable .plShout { position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%); pointer-events: none; display: none;
+  flex-direction: column; align-items: center; gap: 3px; text-align: center; }
+#plTable .plShout.on { display: flex; animation: plPop .18s cubic-bezier(.2, .9, .3, 1.3) both; }
+#plTable .plShoutT { font: 900 30px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .08em; color: #fff;
+  text-shadow: 0 0 22px #4df8ff, 0 0 42px #ff5df2, 0 2px 10px rgba(0, 0, 0, .9); }
+#plTable .plShoutS { font: 800 11.5px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui; color: #ffe566; letter-spacing: .16em; text-transform: uppercase;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, .9); }
+@keyframes plPop { from { opacity: 0; transform: translate(-50%, -42%) scale(.68); } }
+@media (prefers-reduced-motion: reduce) { #plTable .plShout, #plTable .plLost, #plTable .plLostTitle, #plTable .plRival.dangerAtk, #plTable .plDangerPill, #plTable.underAtk .plWell { animation: none !important; } }

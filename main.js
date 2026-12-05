@@ -13,8 +13,8 @@ const createP2P = require('./p2p');
 const createChat = require('./chat');
 const { createTable: createBjTable } = require('./blackjack');
 const GAME_RULES = { roulette: require('./roulette').createTable, poker: require('./poker').createTable, sketch: require('./sketch').createTable, pachinko: require('./pachinko').createTable, crane: require('./crane').createTable,
-  pusher: require('./pusher').createTable, stacker: require('./stacker').createTable, scratch: require('./scratch').createTable, derby: require('./derby').createTable, mines: require('./mines').createTable };       // the Games room's other tables (gmMove)
-const GAME_SOLO = { roulette: true, poker: true, sketch: false, pachinko: true, crane: true, pusher: true, stacker: true, scratch: true, derby: true, mines: true };
+  pusher: require('./pusher').createTable, stacker: require('./stacker').createTable, scratch: require('./scratch').createTable, derby: require('./derby').createTable, mines: require('./mines').createTable, pulse: require('./pulse').createTable };       // the Games room's other tables (gmMove)
+const GAME_SOLO = { roulette: true, poker: true, sketch: false, pachinko: true, crane: true, pusher: true, stacker: true, scratch: true, derby: true, mines: true, pulse: true };
 const { createWallet } = require('./wallet');
 const SKETCH = require('./sketch');
 const SKETCH_SOLO = process.env.DRIFT_SKETCH_SOLO || '';       // dev: Sketch & Guess alone. =1: you always draw ("Practice" sits in); =guess: "Practice" draws and tells you the word, "Buddy" guesses too (sketchBots)       // can it be played alone (dealt here)? Sketch & Guess needs people: only at a hub
@@ -2401,6 +2401,7 @@ const GM_TOKENS = {
     return /^(Four of a kind|Straight flush|Royal flush)$/.test(me.best) || (me.best === 'Full house' && shown >= 3) ? 1 : 0;
   },
   pusher: tableTokens, stacker: tableTokens, scratch: tableTokens, derby: tableTokens, mines: tableTokens,
+  pulse: (a, b, mode) => (mode === 'hub' ? tableTokens(a, b) : 0),
   sketch(a, b, mode) {
     if (mode !== 'hub' || a.phase === 'over' || b.phase !== 'over' || !Array.isArray(b.standings) || !Array.isArray(b.players)) return 0;
     const me = b.players[b.you], st = b.standings.filter((s) => s && !/-bot$/.test(String(s.id)));
@@ -2549,6 +2550,32 @@ const GM_SOUNDS = {
     if (x.state === 'choose' && y.state === 'play') return ['stOn'];
     if ((y.stack || []).length > (x.stack || []).length) return [y.cut && (!x.cut || x.cut.seq !== y.cut.seq) ? 'stCut' : 'stDrop'];
     return [];
+  },
+  pulse(a, b) {       // Pulse Beat-Sweep BR: countdown launch, chord drops, pulse sweep detonations, chains, incoming Static, Surge, KO, and victory
+    const out = [];
+    if (a.phase !== 'countdown' && b.phase === 'countdown') out.push('plStart');
+    const mp = (v) => {
+      if (!v || !v.round || !Array.isArray(v.seats) || v.you < 0 || !v.seats[v.you]) return null;
+      const id = v.seats[v.you].id;
+      return (v.round.players || []).find((p) => p.id === id) || null;
+    };
+    const x = mp(a), y = mp(b);
+    if (a.phase !== 'over' && b.phase === 'over' && b.round && b.round.winner) {
+      if (y && b.round.winner.id === y.id) out.push('plWin');
+      return out;
+    }
+    if (x && y && a.round && b.round && a.round.n === b.round.n) {
+      const e0 = x.ev || {}, e1 = y.ev || {};
+      if (e1.u > (e0.u || 0)) out.push('plSurge');
+      if (e1.k > (e0.k || 0)) out.push('plKo');
+      else if (e1.c > (e0.c || 0) || e1.p > (e0.p || 0)) out.push('plChain');
+      else if (e1.x > (e0.x || 0)) out.push('plCounter');
+      else if (e1.s > (e0.s || 0)) out.push('plSweep');
+      else if (e1.b > (e0.b || 0)) out.push('plBeat');
+      else if (e1.d > (e0.d || 0)) out.push('plDrop');
+      if (e1.a > (e0.a || 0)) out.push('plAttack');
+    }
+    return out.slice(0, 2);
   },
   scratch(a, b) {       // your own card: bought, each panel (a pair showing: a little lift), how it came out; someone else's win, softly
     const out = [], c = (v) => (v && Array.isArray(v.seats) && v.you >= 0 && v.seats[v.you] ? v.seats[v.you].card : null), x = c(a), y = c(b);
@@ -2971,6 +2998,7 @@ const SFX_NAMES = new Set(['join', 'leave', 'peerJoin', 'peerLeave', 'mute', 'un
   'stStart', 'stDrop', 'stCut', 'stMiss', 'stLine', 'stOn', 'stCash', 'stTop',       // (Stacker's)
   'dyOff', 'dyStretch', 'dyLine', 'dyPhoto', 'dyDead', 'dyWin', 'dyLose', 'dyToken', 'dyRun',       // (Cat Derby's; its race music dyRun is a loop, GM_LOOPS: as a name, only tried in Settings)
   'cpDrop', 'cpPay', 'cpGold', 'cpTokenIn', 'cpTokenLost', 'cpToken', 'cpTokenOther',       // (the coin pusher's)
+  'plStart', 'plDrop', 'plBeat', 'plSweep', 'plChain', 'plAttack', 'plCounter', 'plSurge', 'plKo', 'plWin',       // (Pulse's)
   'slToken', 'slCoin', 'slLever', 'slReels', 'slTense', 'slReelStop', 'slThud', 'slR', 'slSR', 'slSSR', 'slWhoosh', 'slShine', 'slPower',
   'brIn', 'brHold', 'brOut', 'brRest']);       // (the breathing guide's: breathSchedule)       // (Scene Slots' summon, and a token won: tokenWon)
 let sfxWas = null, sfxJoinedAt = 0;
@@ -2978,7 +3006,7 @@ function sfxPlay(names, preview = false) {
   // the game tables' sounds have their own switch (Scenes → Sound → Game sounds): hub sounds off needn't hush the cards
   // the breathing guide's tones belong to it (its own switch, breathSchedule) and sit with the ambient music, at its volume
   const breath = names.every((n) => /^br[A-Z]/.test(String(n)));
-  const on = breath || (names.every((n) => /^(bj|rl|pk|sk|pa|cr|sl|cp|st|sc|dy|mn)[A-Z]/.test(String(n))) ? state.sfx.table !== false : state.sfx.on);
+  const on = breath || (names.every((n) => /^(bj|rl|pk|sk|pa|cr|sl|cp|st|sc|dy|mn|pl)[A-Z]/.test(String(n))) ? state.sfx.table !== false : state.sfx.on);
   if ((!on && !preview) || !winLive(audioWin)) return;
   const vol = breath ? (state.mixer.ambientMute ? 0 : mixGain().master * state.music.volume)
     : state.mixer.sfxMute ? 0 : mixGain().master * state.sfx.volume * state.sfx.volume;       // (squared, like the mixer's sliders: the slider feels even)
@@ -4525,10 +4553,10 @@ const SCENES = ['aurora', 'nebula', 'silk', 'water', 'stars', 'lava', 'ridges', 
   'sierpinski', 'sorting', 'life', 'maze', 'julia', 'hilbert', 'voronoi',
   'polyhedra', 'globe', 'tunnel', 'cubes', 'lattice', 'menger',
   'quasi', 'hyperbolic', 'apollonian', 'phyllotaxis', 'rose', 'chladni',
-  'lake', 'pines', 'dunes', 'seaside', 'meadow', 'canyon', 'rain', 'storm', 'snow', 'fog', 'wallpaper', 'blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'slots'];
+  'lake', 'pines', 'dunes', 'seaside', 'meadow', 'canyon', 'rain', 'storm', 'snow', 'fog', 'wallpaper', 'blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse', 'slots'];
 // The Games room's scenes (docs/plans/blackjack.md §1): picked from their tile only. Neither the automatic changes nor Next /
 // Previous land on one, and an automatic change never takes you away from one (you may be in the middle of a hand).
-const GAMES = ['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'slots'];
+const GAMES = ['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse', 'slots'];
 // Locked scenes (docs/plans/scene-slots.md): of the scenes that aren't games, only the first in each of the picker's sections
 // is open to begin with. The rest are unlocked one at a time, at random, by spending a scene token at Scene Slots (slotsSpin);
 // a token comes with the crane machine's grand prize or a Pachinko fever round filled (tokenWon). Test runs open them all

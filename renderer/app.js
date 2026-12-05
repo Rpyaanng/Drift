@@ -628,7 +628,7 @@
   const volIsSpotify = () => ctx() === 'spotify';
   const volIsSurf = () => ctx() === 'surf';       // on Surf: the browser's pages, all of them (the mixer's Surf level)
   // a game on screen: the bar's volume is the game's sounds (the hub's sounds' level, sfx.volume: the mixer's Sounds row)
-  const GAME_SCENES = ['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'slots'];
+  const GAME_SCENES = ['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse', 'slots'];
   const volIsGame = () => ctx() === 'scene' && GAME_SCENES.includes(sceneFor(S));
   const sfxVol = () => (S.sfx ? S.sfx.volume : 0.7);
   const volNow = () => (volIsSurf() ? S.mixer.surf : volIsGame() ? sfxVol() : volIsVideo() ? S.video.volume : volIsSpotify() ? ((S.spotify || {}).vol || 0) : S.music.volume);
@@ -1366,7 +1366,10 @@
     const needRender = thumbPalette !== palKey;
     if (needRender) { thumbPalette = palKey; sp.render(cols); }
     if (panel.classList.contains('show') && tab === 'scenes' && scViewNow === 'pick') {
-      for (const el of document.querySelectorAll('#tiles .tgroup.on .tile[data-id]')) if (needRender || el.dataset.thumb !== palKey) paintScenePic(el, el.dataset.id);
+      for (const el of document.querySelectorAll('#tiles .tgroup.on .tile[data-id]')) {
+        const sid = el.dataset.id === 'pulse' && !gamePic('pulse', gameMix()[0]) ? 'nebula' : el.dataset.id;
+        if (needRender || el.dataset.thumb !== palKey) paintScenePic(el, sid);
+      }
     }
     if (slOn) {
       for (const pic of document.querySelectorAll('#slTable .slPic')) if (needRender || pic.dataset.thumb !== palKey) { if (paintScenePic(pic, pic.parentNode.dataset.id)) pic.classList.remove('none'); }
@@ -2032,7 +2035,7 @@
     const dA = aTime - mbAT; mbAT = aTime;
     if (playing && !stillMotion.matches) { mbSpin = (mbSpin + dt * 200 + Math.max(0, Math.min(1, dA)) * 140) % 360; mbLabel.style.setProperty('--spin', mbSpin.toFixed(1) + 'deg'); }
   }
-  window.appUI = { toTable: (g) => { g = ['roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines'].includes(g) ? g : 'blackjack'; P(S.mode === 'mix' ? { perDisplay: { [me.key]: g } } : { scene: g }); window.appUI.setTab('scenes'); }, tab: () => tab, openTab: (t) => { showPanel(true); setTab(t); }, setTab: (t) => { if (panel.classList.contains('open')) setTab(t); else { tab = t; if (!SIDE_TABS.includes(t)) screenTab = t; pickScreen(t); tellTab(); syncUI(); } }, open: () => panel.classList.contains('open'), key: me.key };       // (a closed panel stays closed)       // (broadcast.js: its tab comes and goes)
+  window.appUI = { toTable: (g) => { g = ['roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse'].includes(g) ? g : 'blackjack'; P(S.mode === 'mix' ? { perDisplay: { [me.key]: g } } : { scene: g }); window.appUI.setTab('scenes'); }, tab: () => tab, openTab: (t) => { showPanel(true); setTab(t); }, setTab: (t) => { if (panel.classList.contains('open')) setTab(t); else { tab = t; if (!SIDE_TABS.includes(t)) screenTab = t; pickScreen(t); tellTab(); syncUI(); } }, open: () => panel.classList.contains('open'), key: me.key };       // (a closed panel stays closed)       // (broadcast.js: its tab comes and goes)
   panel.addEventListener('mouseenter', () => { overPanel = true; });
   panel.addEventListener('mouseleave', () => { overPanel = false; armHide(); });
   let lastMove = [0, 0];
@@ -2499,7 +2502,7 @@
   let gmPtrList = [], gmPtrAt = 0, gmPtrOut = false, gmHub = '';
   const GM = { roulette: { el: $('#rlTable'), make: window.driftRoulette }, poker: { el: $('#pkTable'), make: window.driftPoker }, sketch: { el: $('#skTable'), make: window.driftSketch }, pachinko: { el: $('#paTable'), make: window.driftPachinko }, crane: { el: $('#crTable'), make: window.driftCrane },
     pusher: { el: $('#cpTable'), make: window.driftPusher }, stacker: { el: $('#stTable'), make: window.driftStacker }, scratch: { el: $('#scTable'), make: window.driftScratch },
-    derby: { el: $('#dyTable'), make: window.driftDerby }, mines: { el: $('#mnTable'), make: window.driftMines } };       // (1.14.0's games: docs/plans/new-games-contract.md)
+    derby: { el: $('#dyTable'), make: window.driftDerby }, mines: { el: $('#mnTable'), make: window.driftMines }, pulse: { el: $('#plTable'), make: window.driftPulse } };       // (1.14.0's games: docs/plans/new-games-contract.md)
   for (const [g, x] of Object.entries(GM)) if (typeof x.make !== 'function' || !x.el) delete GM[g];       // (a game whose drawing didn't load: left out, not the others with it)
   for (const [g, x] of Object.entries(GM)) {
     x.on = false;

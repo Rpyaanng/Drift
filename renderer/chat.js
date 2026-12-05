@@ -899,8 +899,8 @@
   // ---- who's online in a hub, for the hub bar: in voice or not, what they share, and what they're looking at ----
   // share: their broadcast, or their watch-together. sees: someone's broadcast or watch-together they're watching, else the
   // screen their Drift shows (hub.js 'where': Scenes, Media, Surf, which in a hub is its shared browser, or Share).
-  const SCREEN_NAMES = { scenes: 'Scenes', media: 'Media', surf: 'Surf', broadcast: 'Share', blackjack: 'the Blackjack table', roulette: 'the Roulette table', poker: 'the Hold\'em table', sketch: 'Sketch & Guess', pachinko: 'the Pachinko machine', crane: 'the crane machine', pusher: 'the coin pusher', stacker: 'Stacker', scratch: 'Scratch Cards', derby: 'Cat Derby', mines: 'Mines', slots: 'Scene Slots' };
-  const AT_TABLE = new Set(['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines']);       // the Games room's tables ("At", and a click sits you down there)
+  const SCREEN_NAMES = { scenes: 'Scenes', media: 'Media', surf: 'Surf', broadcast: 'Share', blackjack: 'the Blackjack table', roulette: 'the Roulette table', poker: 'the Hold\'em table', sketch: 'Sketch & Guess', pachinko: 'the Pachinko machine', crane: 'the crane machine', pusher: 'the coin pusher', stacker: 'Stacker', scratch: 'Scratch Cards', derby: 'Cat Derby', mines: 'Mines', pulse: 'Pulse', slots: 'Scene Slots' };
+  const AT_TABLE = new Set(['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse']);       // the Games room's tables ("At", and a click sits you down there)
   function presence(x) {
     const bcs = x.bcs || [], lives = x.lives || [];
     return x.members.filter((m) => m.online).map((m) => {
@@ -1132,7 +1132,7 @@
     ];
   }
   // the little icon in the corner the mute badge takes (muted wins): the tab they're on, or what they're watching
-  const TAB_ICONS = { scenes: 'sparkle', media: 'film', surf: 'globe', broadcast: 'screen', blackjack: 'cards', roulette: 'cards', poker: 'cards', sketch: 'pencil', pachinko: 'cards', crane: 'cards', pusher: 'cards', stacker: 'cards', scratch: 'cards', derby: 'cards', mines: 'cards', slots: 'cards' };
+  const TAB_ICONS = { scenes: 'sparkle', media: 'film', surf: 'globe', broadcast: 'screen', blackjack: 'cards', roulette: 'cards', poker: 'cards', sketch: 'pencil', pachinko: 'cards', crane: 'cards', pusher: 'cards', stacker: 'cards', scratch: 'cards', derby: 'cards', mines: 'cards', pulse: 'sparkle', slots: 'cards' };
   const SEES_ICON = (s) => (s.kind === 'bc' ? 'screen' : s.kind === 'live' ? 'film' : TAB_ICONS[s.at]);
   async function jumpTo(x, p) {
     if (p.isMe) return;
@@ -1366,11 +1366,12 @@
     ['dyOff', 'They\'re off'], ['dyStretch', 'Home stretch'], ['dyLine', 'The line'], ['dyPhoto', 'Photo finish'], ['dyDead', 'Dead heat'], ['dyRun', 'Race music'], ['dyWin', 'Your bet wins'], ['dyLose', 'Your bet loses'], ['dyToken', 'Forecast token'],
     ['cpDrop', 'Coin in'], ['cpPay', 'Chips over'], ['cpGold', 'Gold chip'], ['cpTokenIn', 'Prize box in'], ['cpToken', 'Prize box won'], ['cpTokenOther', 'Someone\'s token'],
     ['mnStart', 'New grid'], ['mnGem', 'Gem'], ['mnGemHi', 'Gem, high'], ['mnBoom', 'Mine'], ['mnCash', 'Cash out'], ['mnBig', 'Big cash-out'], ['mnToken', 'Token reached'],
+    ['plStart', 'Match start'], ['plDrop', 'Chord drop'], ['plBeat', 'Beat sync'], ['plSweep', 'Pulse sweep'], ['plChain', 'Chain clear'], ['plAttack', 'Incoming static'], ['plCounter', 'Static counter'], ['plSurge', 'Harmonic surge'], ['plKo', 'K.O.'], ['plWin', 'Victory'],
     ['slToken', 'Scene token'], ['slLever', 'Lever'], ['slReels', 'Reels'], ['slReelStop', 'Reel stops'], ['slR', 'R win'], ['slSR', 'SR win'], ['slSSR', 'SSR win']];
   const tryBtns = (list) => list.map(([name, label]) => h('button.mini', { title: 'Play this sound', onclick: () => api.cmd({ type: 'sfx', name, preview: true }) }, '▶ ' + label));
   $('#sfxTry').replaceChildren(...tryBtns(SFX_TRY));
   // the games' samples, one game at a time (by the names' first two letters), picked from a row of chips like the scene categories
-  const SFX_GAMES = [['bj', 'Blackjack'], ['rl', 'Roulette'], ['pk', 'Hold\'em'], ['sk', 'Sketch & Guess'], ['pa', 'Pachinko'], ['cr', 'Crane'], ['cp', 'Coin Pusher'], ['st', 'Stacker'], ['sc', 'Scratch Cards'], ['dy', 'Cat Derby'], ['mn', 'Mines'], ['sl', 'Scene Slots']];
+  const SFX_GAMES = [['bj', 'Blackjack'], ['rl', 'Roulette'], ['pk', 'Hold\'em'], ['sk', 'Sketch & Guess'], ['pa', 'Pachinko'], ['cr', 'Crane'], ['cp', 'Coin Pusher'], ['st', 'Stacker'], ['sc', 'Scratch Cards'], ['dy', 'Cat Derby'], ['mn', 'Mines'], ['pl', 'Pulse'], ['sl', 'Scene Slots']];
   const sfxGame = (g) => {
     for (const b of $('#sfxGames').children) { const on = b.dataset.g === g; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); }
     $('#sfxTryGame').replaceChildren(...tryBtns(SFX_TRY_GAME.filter(([n]) => n.startsWith(g))));

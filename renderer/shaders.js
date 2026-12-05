@@ -66,6 +66,7 @@ window.SCENES = [
   { id: 'scratch', name: 'Scratch Cards', group: 'games', game: true },       // (scratch.js)
   { id: 'derby', name: 'Cat Derby', group: 'games', game: true },       // (one race everyone bets on: derby.js)
   { id: 'mines', name: 'Mines', group: 'games', game: true },       // (everyone their own grid: mines.js)
+  { id: 'pulse', name: 'Pulse', group: 'multi', game: true },       // (Beat-Sweep battle royale for 4–16 players or solo practice: pulse.js)
   { id: 'slots', name: 'Scene Slots', group: 'games', game: true },       // (always your own: a scene token in, a locked scene unlocked: renderer/slots.js)
 ];
 
@@ -2623,3 +2624,42 @@ vec3 scene(vec2 uv, vec2 p){
 // Roulette's and Hold'em's rooms are the Blackjack table's: the same lamp over a different table (renderer/roulette.js, renderer/poker.js)
 SCENE_SRC.roulette = SCENE_SRC.poker = SCENE_SRC.sketch = SCENE_SRC.pachinko = SCENE_SRC.crane = SCENE_SRC.slots = SCENE_SRC.blackjack;
 SCENE_SRC.pusher = SCENE_SRC.stacker = SCENE_SRC.scratch = SCENE_SRC.derby = SCENE_SRC.mines = SCENE_SRC.blackjack;       // (1.14.0's games, under the same lamp)       // (Sketch & Guess too: its drawing board under the same lamp)
+// Pulse: calm obsidian black -> system-palette horizon grid & soft drifting bokeh (Tetris Effect-inspired)
+SCENE_SRC.pulse = `
+vec3 scene(vec2 uv, vec2 p){
+  vec2 c = p;
+  c.x /= pow(max(1.0, uAspect / 1.78), 0.7);
+  float t = uTime * 0.28 + uATime * 0.22;
+
+  // Calm near-black base with a whisper of Drift's active system palette
+  vec3 sysMain = pal(0.62);
+  vec3 sysHi   = pal(0.9);
+  vec3 col = mix(vec3(0.008, 0.009, 0.014), pal(0.08) * 0.14, 0.35);
+
+  // Whisper-soft scrolling perspective grid floor (subtle & unobtrusive)
+  if (c.y < -0.02) {
+    float depth = 0.24 / max(-c.y, 0.03);
+    vec2 gp = vec2(c.x * depth * 1.15, depth * 1.25 - t * 1.1);
+    vec2 gFrac = abs(fract(gp - 0.5) - 0.5);
+    float lineX = smoothstep(0.028, 0.005, gFrac.x);
+    float lineZ = smoothstep(0.034, 0.006, gFrac.y);
+    float grid = max(lineX, lineZ);
+    float fog = exp(-depth * 0.32) * smoothstep(0.02, 0.16, -c.y);
+    col += mix(sysMain, sysHi, 0.25) * grid * fog * (0.18 + 0.22 * uAudio.x);
+  }
+
+  // Soft horizon glow in the system color
+  float hBand = exp(-abs(c.y) * 9.5);
+  col += sysMain * hBand * (0.09 + 0.16 * uAudio.x);
+
+  // Gentle floating bokeh motes in the peripheral field
+  vec2 sp = c * rot(t * 0.025);
+  float flank = smoothstep(0.12, 0.72, abs(c.x));
+  col += sysHi * stars(sp * 1.4 + vec2(0.0, -t * 0.05), 16.0) * 0.32 * (0.4 + 0.6 * flank);
+
+  // Subtle audio-reactive beat ring expanding softly from center
+  float bp = beatRings(c, vec2(0.0), 0.38);
+  col += mix(sysMain, sysHi, 0.5) * bp * 0.18;
+
+  return max(col, 0.0);
+}`;
