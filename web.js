@@ -241,6 +241,7 @@ module.exports = function createWeb(hooks, opts = {}) {
     ses.registerPreloadScript({ type: 'frame', id: 'drift-password-guard', filePath: path.join(__dirname, 'surf-guard.js') });
     ses.registerPreloadScript({ type: 'frame', id: 'drift-select', filePath: path.join(__dirname, 'surf-select.js') });       // (does nothing outside offscreen pages)
     ses.registerPreloadScript({ type: 'frame', id: 'drift-menu', filePath: path.join(__dirname, 'surf-menu.js') });       // the right-click menu (see "the right-click menu")
+    ses.registerPreloadScript({ type: 'frame', id: 'drift-autoscroll', filePath: path.join(__dirname, 'surf-autoscroll.js') });       // scrolling with the middle button
     // The volume mixer's Surf level, in every page and frame (see surf-volume.js): asked for as each one starts, and sent on when it changes
     ses.registerPreloadScript({ type: 'frame', id: 'drift-volume', filePath: path.join(__dirname, 'surf-volume.js') });
     // A video playing in a page, and its frames coming late (see surf-frames.js): Drift's other screens then go easier on the GPU

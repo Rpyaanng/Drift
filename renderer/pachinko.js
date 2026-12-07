@@ -50,7 +50,11 @@
     let power = 60, holding = false, powerSent = 60;
     const me = () => (v && v.you >= 0 ? v.seats[v.you] : null);
     const canPlay = () => { const m = me(); return !!(m && !m.outMs && !m.left && m.chips >= (v.cost || 1)); };
-    const colorFor = (i) => (v && i === v.you ? selfColor : colorOf((v && v.seats[i] || {}).name || ''));
+    // With two or more at the machine, each seat's balls are a colour of their own (the same on every screen, and far apart, so
+    // you can tell whose is whose at a glance); alone, yours are chrome in your colour.
+    const SEAT_COLORS = ['#ff4f6d', '#3aa8ff', '#ffc531', '#3fd68a', '#b46bff', '#ff8a3a', '#2fe0e0', '#ff7ad9'];
+    const shared = () => !!(v && v.seats.filter(Boolean).length >= 2);
+    const colorFor = (i) => (shared() && i >= 0 ? SEAT_COLORS[i % SEAT_COLORS.length] : v && i === v.you ? selfColor : colorOf((v && v.seats[i] || {}).name || ''));
 
     // ---------- the handle: hold to send balls, the dial for how hard ----------
     function hold(on) {
@@ -177,19 +181,23 @@
         c.fillStyle = pg; c.beginPath(); c.arc(p[0], p[1], B.PIN, 0, 7); c.fill();
       }
     }
-    const sprites = new Map();       // a ball in each colour, drawn once: chrome, its owner's colour round it, a hard highlight
-    function ballSprite(col) {
-      let s = sprites.get(col); if (s) return s;
+    // a ball in each colour, drawn once: chrome with its owner's colour round it (alone), or a glossy ball in its seat's colour
+    // (two or more at the machine), and a hard highlight
+    const sprites = new Map();
+    function ballSprite(col, solid) {
+      const key = (solid ? 's' : 'c') + col;
+      let s = sprites.get(key); if (s) return s;
       const r = B.BALL * scale, n = Math.ceil(r * 2 + 8);
       s = document.createElement('canvas'); s.width = s.height = n;
       const c = s.getContext('2d'), m = n / 2;
       const halo = c.createRadialGradient(m, m, r * 0.8, m, m, r + 4); halo.addColorStop(0, hexA(col, 0.8)); halo.addColorStop(1, hexA(col, 0));
       c.fillStyle = halo; c.beginPath(); c.arc(m, m, r + 4, 0, 7); c.fill();
       const g = c.createRadialGradient(m - r * 0.35, m - r * 0.4, r * 0.05, m, m, r);
-      g.addColorStop(0, '#ffffff'); g.addColorStop(0.35, mix('#eef1f6', col, 0.15)); g.addColorStop(0.8, mix('#a3abbb', col, 0.3)); g.addColorStop(1, mix('#4a505c', col, 0.35));
+      if (solid) { g.addColorStop(0, '#ffffff'); g.addColorStop(0.3, mix(col, '#ffffff', 0.35)); g.addColorStop(0.75, col); g.addColorStop(1, mix(col, '#10121a', 0.55)); }
+      else { g.addColorStop(0, '#ffffff'); g.addColorStop(0.35, mix('#eef1f6', col, 0.15)); g.addColorStop(0.8, mix('#a3abbb', col, 0.3)); g.addColorStop(1, mix('#4a505c', col, 0.35)); }
       c.fillStyle = g; c.beginPath(); c.arc(m, m, r, 0, 7); c.fill();
       c.fillStyle = 'rgba(255,255,255,.9)'; c.beginPath(); c.ellipse(m - r * 0.35, m - r * 0.42, r * 0.28, r * 0.17, -0.6, 0, 7); c.fill();
-      sprites.set(col, s);
+      sprites.set(key, s);
       return s;
     }
     // pins near a ball light up and fade (found through a flat integer grid of the pins, as the table finds them)
@@ -288,7 +296,8 @@
       }
       trails(balls);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      for (const q of balls) { const s = ballSprite(colorFor(q.seat)); ctx.drawImage(s, q.x * scale - s.width / 2, q.y * scale - s.height / 2); }
+      const solid = shared();
+      for (const q of balls) { const s = ballSprite(colorFor(q.seat), solid); ctx.drawImage(s, q.x * scale - s.width / 2, q.y * scale - s.height / 2); }
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
       confetti(dt);
       bulbs(now, fever);

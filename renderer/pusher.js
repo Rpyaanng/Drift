@@ -446,7 +446,8 @@
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(back, 0, 0);
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      // back to front: the upper shelf's pusher and chips, the lower pusher going under the upper shelf's front edge, the lower chips
+      // back to front: the upper shelf's pusher, the lower pusher going under the upper shelf's front edge, that edge, then the
+      // upper shelf's chips (over its edge, so a chip hanging off it isn't cut by it) and the lower chips
       drawList.sort((p, q) => p.y - q.y);
       const discsOn = (upper) => {
         for (let i = 0; i < drawList.length; i++) {
@@ -457,9 +458,9 @@
         }
       };
       pusherUp(B.upperAt(T));
-      discsOn(true);
       pusher(B.pusherAt(T));
       upperFront();
+      discsOn(true);
       discsOn(false);
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(front, 0, 0); ctx.setTransform(scale, 0, 0, scale, 0, 0);
       fallsDraw(dt, now);
