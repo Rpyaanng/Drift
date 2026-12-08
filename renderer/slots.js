@@ -42,7 +42,7 @@
     // "Your casino" (main.js state.stats, kept on this PC only): where your tokens came from and how long you've played each game
     const statsEl = el('div', 'slStats');
     holder.append(lamp, rig, statsEl, bar, noteEl, stage);
-    const GAME_NAMES = { blackjack: 'Blackjack', roulette: 'Roulette', poker: 'Hold\'em', sketch: 'Sketch & Guess', pachinko: 'Pachinko', crane: 'Crane', pusher: 'Coin Pusher', stacker: 'Stacker', scratch: 'Scratch Cards', derby: 'Cat Derby', mines: 'Mines' };
+    const GAME_NAMES = { blackjack: 'Blackjack', roulette: 'Roulette', poker: 'Hold\'em', sketch: 'Sketch & Guess', pachinko: 'Pachinko', crane: 'Crane', pusher: 'Coin Pusher', stacker: 'Stacker', scratch: 'Scratch Cards', derby: 'Cat Derby', mines: 'Mines', pulse: 'Pulse' };
     let statsKey = '';
     function stats(q) {
       const k = JSON.stringify(q || {});

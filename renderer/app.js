@@ -628,7 +628,7 @@
   const volIsSpotify = () => ctx() === 'spotify';
   const volIsSurf = () => ctx() === 'surf';       // on Surf: the browser's pages, all of them (the mixer's Surf level)
   // a game on screen: the bar's volume is the game's sounds (the hub's sounds' level, sfx.volume: the mixer's Sounds row)
-  const GAME_SCENES = ['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'slots'];
+  const GAME_SCENES = ['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse', 'slots'];
   const volIsGame = () => ctx() === 'scene' && GAME_SCENES.includes(sceneFor(S));
   const sfxVol = () => (S.sfx ? S.sfx.volume : 0.7);
   const volNow = () => (volIsSurf() ? S.mixer.surf : volIsGame() ? sfxVol() : volIsVideo() ? S.video.volume : volIsSpotify() ? ((S.spotify || {}).vol || 0) : S.music.volume);
@@ -637,7 +637,7 @@
   const mixSurf = () => (S.mixer.surfMute ? 0 : mixMaster() * S.mixer.surf);
   const mixVideo = () => (S.mixer.mediaMute ? 0 : mixMaster() * S.video.volume);       // a video plays at the Media level
   const musicIsMedia = () => (theirMusic() ? theirMusic().src === 'files' : S.music.source === 'files');       // music from the Media tab, not Ambient
-  const volIsVideo = () => (ctx() === 'video' ? true : ctx() === 'music' ? musicIsMedia() : ctx() === 'spotify' ? false : videoOn() && S.video.sound);       // (the Media level: video.volume)
+  const volIsVideo = () => (ctx() === 'video' ? true : ctx() === 'music' ? musicIsMedia() : ctx() === 'spotify' ? false : videoOn());       // (the Media level: video.volume)
   // A video this screen can't show as it is (HDR on an SDR screen, a codec the player lacks, a smaller copy from a friend's PC)
   // arrives converted, as a live stream that begins at S.xc.start. A stream can't be searched: every jump is a new stream.
   const useX = () => { const x = S.xc || {}; return !!x.base && (x.all || (x.sdr && !myHdr())); };
@@ -645,6 +645,17 @@
   video.addEventListener('loadeddata', () => { if (xOn && xSetAt) { api.cmd({ type: 'xc-started', ms: performance.now() - xSetAt }); xSetAt = 0; } });
   const vTime = () => (xOn ? xStart : 0) + video.currentTime;
   const vDur = () => { const d = (S.videoInfo || {}).dur || 0; return !xOn && isFinite(video.duration) && video.duration > 0 ? video.duration : d; };
+  // Where the clock says the video is (as syncVideo's target), not where the picture has got to: quick skips each count from the
+  // last one, even before the picture has caught up
+  const vClockAt = () => {
+    const c = S.vclock || {};
+    let t = S.video.paused ? c.pos : (Date.now() - c.startedAt) / 1000;
+    if (!isFinite(t)) return vTime();
+    t = Math.max(0, t);
+    const d = vDur();
+    if (S.video.files.length === 1 && d > 1) t %= d;       // a single video loops
+    return t;
+  };
   // A friend's video comes over the network, where a jump takes a moment: aim ahead by about that long, then wait for the clock.
   const far = () => (S.p2p || {}).role === 'guest' && !S.p2p.own;
   let farLead = 0.8, farAt = 0;
@@ -665,7 +676,7 @@
     const lead = S.videoLeader === me.key;
     video.loop = !xOn && S.video.files.length === 1 && S.video.autoplay !== false;
     const converted = !xOn && S.videoAudio && S.videoAudio.mode === 'transcode' && !!S.audioBase;      // a converted stream carries its own sound
-    video.muted = !(lead && S.video.sound) || converted;
+    video.muted = !lead || converted;
     video.volume = mixVideo();
     // Fit: Auto keeps the whole picture when its shape doesn't match the screen (vertical phone video), and fills when it nearly does.
     const spanIt = S.mode === 'span';
@@ -689,6 +700,9 @@
     if (early) target = 0;
     if (S.video.files.length === 1 && dur > 1) target %= dur;       // a single video loops
     let hold = early, rate = 1, drift = 0;
+    // A new clock (a jump, a skip, a new video) is meant: it seeks straight away, whatever hold the last correction left
+    const jumped = S.vclock.seq !== lastTSeq;
+    if (jumped) { seekHold = 0; farAt = 0; }
     if (xOn) {
       drift = vTime() - target;
       if (playing && drift > 0.06) hold = true;                                    // ready before the clock got there: wait for it
@@ -700,7 +714,7 @@
       const d = video.duration;
       drift = video.currentTime - target;
       if (Math.abs(drift) > 0.3 && Math.abs(drift) < d - 0.3) {
-        if (far() && playing && drift > 0 && drift < 6 && !video.seeking) hold = true;
+        if (!jumped && far() && playing && drift > 0 && drift < 6 && !video.seeking) hold = true;       // (a skip back seeks rather than waiting for the clock)
         else if (now > seekHold) {
           const lead2 = far() && playing ? farLead : 0;
           video.currentTime = Math.min(Math.max(0, d - 0.2), target + lead2); seekHold = now + (lead2 ? 5000 : 2000); farAt = lead2 ? now : 0;
@@ -710,7 +724,7 @@
     lastTarget = target; lastTSeq = S.vclock.seq; lastTUrl = curUrl;
     if (!playing || hold) { if (!video.paused) video.pause(); } else if (video.paused && !video.ended) video.play().catch(() => {});
     video.playbackRate = rate;
-    syncSound(lead && S.video.sound && converted);       // after any jump above, so the sound starts from where the picture is going
+    syncSound(lead && converted);       // after any jump above, so the sound starts from where the picture is going
     clearTimeout(holdTimer);
     if (hold && !early && drift < 0.3) holdTimer = setTimeout(syncVideo, Math.max(10, drift * 1000));      // start again exactly when the clock arrives
   }
@@ -758,7 +772,7 @@
   let silentFor = '', silentAt = 0;
   function checkSilent() {
     const va = S.videoAudio || {};
-    if (va.ffmpeg !== false || S.videoLeader !== me.key || !S.video.sound || shown !== 'video' || video.paused) { silentAt = 0; return; }
+    if (va.ffmpeg !== false || S.videoLeader !== me.key || shown !== 'video' || video.paused) { silentAt = 0; return; }
     if (silentFor === S.videoUrl) return;
     if (!silentAt) { silentAt = performance.now(); return; }
     if (performance.now() - silentAt < 4000 || video.currentTime < 2) return;
@@ -1366,7 +1380,10 @@
     const needRender = thumbPalette !== palKey;
     if (needRender) { thumbPalette = palKey; sp.render(cols); }
     if (panel.classList.contains('show') && tab === 'scenes' && scViewNow === 'pick') {
-      for (const el of document.querySelectorAll('#tiles .tgroup.on .tile[data-id]')) if (needRender || el.dataset.thumb !== palKey) paintScenePic(el, el.dataset.id);
+      for (const el of document.querySelectorAll('#tiles .tgroup.on .tile[data-id]')) {
+        const sid = el.dataset.id === 'pulse' && !gamePic('pulse', gameMix()[0]) ? 'nebula' : el.dataset.id;
+        if (needRender || el.dataset.thumb !== palKey) paintScenePic(el, sid);
+      }
     }
     if (slOn) {
       for (const pic of document.querySelectorAll('#slTable .slPic')) if (needRender || pic.dataset.thumb !== palKey) { if (paintScenePic(pic, pic.parentNode.dataset.id)) pic.classList.remove('none'); }
@@ -1890,6 +1907,63 @@
   }
   mbSongWiki.addEventListener('click', (e) => { e.preventDefault(); if (mbBioNow) surf('go', { text: mbBioNow.bandUrl || mbBioNow.url }); });
   mbBioEl.querySelector('.mbWiki').addEventListener('click', (e) => { e.preventDefault(); if (mbBioNow) surf('go', { text: mbBioNow.url }); });
+  // Another app's song (main.js appNowWatch): its buttons and where it's up to, under the title, as far as the app allows them
+  // (sp.can). Each goes to that app through Windows' media controls (main.js appNowDo); between the app's reports the bar moves
+  // on by the clock (mbCtlTick, from tickMediaBack), and a drag along it seeks once it's let go.
+  const mbCtl = mbEl.querySelector('.mbCtl'), mbPlayBtn = mbCtl.querySelector('.mbPlay'), mbShufBtn = mbCtl.querySelector('.mbShuf');
+  const mbPrevBtn = mbCtl.querySelector('.mbPrev'), mbFwdBtn = mbCtl.querySelector('.mbFwd'), mbSeekEl = mbCtl.querySelector('.mbSeek'), mbTrack = mbCtl.querySelector('.mbTrack');
+  const mbT0 = mbCtl.querySelector('.mbT0'), mbT1 = mbCtl.querySelector('.mbT1');
+  let mbCtlFor = null, mbCtlK = '', mbDrag = -1, mbTP = '', mbT0s = '';
+  const appMedia = (action, value) => api.cmd({ type: 'app-media', action, value });
+  const clockOf = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
+  const appPos = (a) => Math.min(a.dur, a.playing ? a.pos + Math.max(0, Date.now() - a.at) : a.pos);
+  const canSeek = () => !!(mbCtlFor && mbCtlFor.dur > 0 && mbCtlFor.can.includes('s'));
+  function mbCtlSync(sp) {
+    mbCtlFor = sp && sp.can ? sp : null;
+    const k = mbCtlFor ? [sp.can, sp.playing, sp.shuffle, sp.dur].join() : '';
+    if (k === mbCtlK) return;
+    mbCtlK = k;
+    mbCtl.hidden = !mbCtlFor;
+    if (!mbCtlFor) return;
+    const can = sp.can;
+    mbPlayBtn.disabled = !can.includes('p'); mbPrevBtn.disabled = !can.includes('b'); mbFwdBtn.disabled = !can.includes('n');
+    mbPlayBtn.classList.toggle('on', !!sp.playing); mbPlayBtn.title = sp.playing ? 'Pause' : 'Play'; mbPlayBtn.setAttribute('aria-label', mbPlayBtn.title);
+    mbShufBtn.hidden = !can.includes('r'); mbShufBtn.setAttribute('aria-pressed', String(!!sp.shuffle)); mbShufBtn.title = sp.shuffle ? 'Shuffle is on' : 'Shuffle';
+    mbSeekEl.hidden = !(sp.dur > 0);       // (an app that doesn't say how long the song is: no bar)
+    mbTrack.classList.toggle('fixed', !can.includes('s'));
+    mbTrack.setAttribute('aria-valuemax', String(Math.round(sp.dur / 1000)));
+    mbT1.textContent = clockOf(sp.dur);
+    mbTP = mbT0s = '';       // (the bar and the time again on the next frame)
+  }
+  function mbCtlTick() {
+    const a = mbCtlFor;
+    if (!a || !(a.dur > 0)) return;
+    const ms = mbDrag >= 0 ? mbDrag * a.dur : appPos(a), p = (ms / a.dur).toFixed(3), t = clockOf(ms);
+    if (p !== mbTP) { mbTP = p; mbTrack.style.setProperty('--p', p); }
+    if (t !== mbT0s) { mbT0s = t; mbT0.textContent = t; mbTrack.setAttribute('aria-valuenow', String(Math.floor(ms / 1000))); mbTrack.setAttribute('aria-valuetext', `${t} of ${clockOf(a.dur)}`); }
+  }
+  mbPlayBtn.addEventListener('click', () => appMedia('toggle'));
+  mbPrevBtn.addEventListener('click', () => appMedia('prev'));
+  mbFwdBtn.addEventListener('click', () => appMedia('next'));
+  mbShufBtn.addEventListener('click', () => { if (mbCtlFor) appMedia('shuffle', !mbCtlFor.shuffle); });
+  const trackAt = (e) => { const r = mbTrack.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width))); };
+  mbTrack.addEventListener('pointerdown', (e) => { if (e.button !== 0 || !canSeek()) return; mbTrack.setPointerCapture(e.pointerId); mbTrack.classList.add('drag'); mbDrag = trackAt(e); });
+  mbTrack.addEventListener('pointermove', (e) => { if (mbDrag >= 0) mbDrag = trackAt(e); });
+  const endDrag = (e, go) => {
+    if (mbDrag < 0) return;
+    const f = go ? trackAt(e) : -1; mbDrag = -1; mbTrack.classList.remove('drag');
+    if (go && canSeek()) appMedia('seek', f * mbCtlFor.dur);
+  };
+  mbTrack.addEventListener('pointerup', (e) => endDrag(e, true));
+  mbTrack.addEventListener('pointercancel', (e) => endDrag(e, false));
+  mbTrack.addEventListener('keydown', (e) => {
+    if (!canSeek()) return;
+    const a = mbCtlFor, now = appPos(a);
+    const to = e.key === 'ArrowRight' ? now + 5000 : e.key === 'ArrowLeft' ? now - 5000 : e.key === 'Home' ? 0 : e.key === 'End' ? a.dur - 1000 : null;
+    if (to == null) return;
+    e.preventDefault(); e.stopPropagation();       // (the arrows seek here, not the toolbar's volume)
+    appMedia('seek', Math.max(0, Math.min(a.dur, to)));
+  });
   function syncMediaBack() {
     const surfUp = document.body.classList.contains('web');
     if (surfUp) screenTab = 'surf'; else if (bcHere()) screenTab = 'broadcast';       // (put up some other way: a link, a friend's broadcast)
@@ -1907,6 +1981,7 @@
     // playlist doesn't hide it) and it has played (appNowShown)
     const tm = theirMusic(), an = S.appNow, sp = !musicPlaying() && an && an.show && an.title ? an : null, music = musicOn() || !!sp;
     const playingNow = sp ? !!sp.playing : musicPlaying();
+    mbCtlSync(sp);
     const title = sp ? sp.title : tm ? (tm.src === 'files' ? tm.title || 'Music' : (PRESETS.find((x) => x.id === tm.preset) || { name: 'Ambient' }).name) : (S.nowPlaying || {}).title || 'Music';
     const artist = !music ? '' : sp ? sp.artist || '' : tm ? (tm.src === 'files' ? tm.artist || '' : '') : (S.nowPlaying || {}).artist || '';
     const list = !tm && filesOn() ? S.music.playlist : [], at = (S.nowPlaying || {}).index ?? -1;
@@ -1988,6 +2063,7 @@
       if (tb !== mbAt[1]) mbOrbs[1].style.translate = mbAt[1] = tb;
     }
     if (!mbEl.classList.contains('music')) return;
+    mbCtlTick();
     for (let i = 0; i < 32; i++) {
       const t = `scaleY(${(0.02 + 0.98 * Math.min(1, (specNow[i * 2] + specNow[i * 2 + 1]) / 510)).toFixed(3)})`;
       if (t !== mbBarPrev[i]) { mbBarPrev[i] = t; mbBars[31 - i].style.transform = t; mbBars[32 + i].style.transform = t; }
@@ -2032,7 +2108,7 @@
     const dA = aTime - mbAT; mbAT = aTime;
     if (playing && !stillMotion.matches) { mbSpin = (mbSpin + dt * 200 + Math.max(0, Math.min(1, dA)) * 140) % 360; mbLabel.style.setProperty('--spin', mbSpin.toFixed(1) + 'deg'); }
   }
-  window.appUI = { toTable: (g) => { g = ['roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines'].includes(g) ? g : 'blackjack'; P(S.mode === 'mix' ? { perDisplay: { [me.key]: g } } : { scene: g }); window.appUI.setTab('scenes'); }, tab: () => tab, openTab: (t) => { showPanel(true); setTab(t); }, setTab: (t) => { if (panel.classList.contains('open')) setTab(t); else { tab = t; if (!SIDE_TABS.includes(t)) screenTab = t; pickScreen(t); tellTab(); syncUI(); } }, open: () => panel.classList.contains('open'), key: me.key };       // (a closed panel stays closed)       // (broadcast.js: its tab comes and goes)
+  window.appUI = { toTable: (g) => { g = ['roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse'].includes(g) ? g : 'blackjack'; P(S.mode === 'mix' ? { perDisplay: { [me.key]: g } } : { scene: g }); window.appUI.setTab('scenes'); }, tab: () => tab, openTab: (t) => { showPanel(true); setTab(t); }, setTab: (t) => { if (panel.classList.contains('open')) setTab(t); else { tab = t; if (!SIDE_TABS.includes(t)) screenTab = t; pickScreen(t); tellTab(); syncUI(); } }, open: () => panel.classList.contains('open'), key: me.key };       // (a closed panel stays closed)       // (broadcast.js: its tab comes and goes)
   panel.addEventListener('mouseenter', () => { overPanel = true; });
   panel.addEventListener('mouseleave', () => { overPanel = false; armHide(); });
   let lastMove = [0, 0];
@@ -2049,7 +2125,7 @@
     if (e.target === vidEl || e.target === mirEl || (gpuEl && e.target === gpuEl) || surfBar.contains(e.target)) return;
     if ($('#bcView').contains(e.target)) { panel.classList.remove('open'); return; }       // the Broadcast scene's tiles and bar: a click is for them (it only puts the panel's page away)
     if ($('#wpStudio').contains(e.target)) { if (panel.classList.contains('open')) panel.classList.remove('open'); return; }       // Wallpaper Maker studio overlay handles its own clicks
-    if (e.target.closest('#mediaBack a, #mediaBack button')) return;       // the Media screen's links and arrows (mbPan)
+    if (e.target.closest('#mediaBack a, #mediaBack button, #mediaBack .mbTrack')) return;       // the Media screen's links, arrows (mbPan) and another app's song's controls (mbCtlSync)
     if (e.target.closest('#bjTable .bjFelt, #bjTable .bjBar, #rlTable .rlFelt, #rlTable .bjBar, #pkTable .pkFelt, #pkTable .bjBar, #skTable .skFelt, #skTable .bjBar, #paTable .paCab, #paTable .bjBar, #crTable .crCab, #crTable .bjBar')) return;       // a game's table and its buttons (the room around it still brings the panel)
     if (!panel.contains(e.target) && !confirmEl.contains(e.target) && !$('#mixer').contains(e.target)) { if (panel.classList.contains('open')) { panel.classList.remove('open'); } else showPanel(); } });
 
@@ -2155,7 +2231,7 @@
       : ambOn && S.music.playing && spLead() && sp.status === 'playing' ? 'Spotify is playing too. Choose Off to hear only Spotify.' : '';
     $('#stopMusic').style.display = S.music.source === 'files' ? '' : 'none';
     const sc = SCENES.find((x) => x.id === cur);
-    $('#videoFit').value = S.video.fit; $('#videoSound').checked = !!S.video.sound; $('#videoAuto').checked = S.video.autoplay !== false;
+    $('#videoFit').value = S.video.fit; $('#videoAuto').checked = S.video.autoplay !== false;
     $('#stopVideo').style.display = cur === 'video' ? '' : 'none';
     const va = S.videoAudio || {}, vi = S.videoInfo || {}, pp = S.p2p || {}, guest = pp.role === 'guest';
     syncSubUI(); syncShareUI(); syncConvertUI();
@@ -2499,7 +2575,7 @@
   let gmPtrList = [], gmPtrAt = 0, gmPtrOut = false, gmHub = '';
   const GM = { roulette: { el: $('#rlTable'), make: window.driftRoulette }, poker: { el: $('#pkTable'), make: window.driftPoker }, sketch: { el: $('#skTable'), make: window.driftSketch }, pachinko: { el: $('#paTable'), make: window.driftPachinko }, crane: { el: $('#crTable'), make: window.driftCrane },
     pusher: { el: $('#cpTable'), make: window.driftPusher }, stacker: { el: $('#stTable'), make: window.driftStacker }, scratch: { el: $('#scTable'), make: window.driftScratch },
-    derby: { el: $('#dyTable'), make: window.driftDerby }, mines: { el: $('#mnTable'), make: window.driftMines } };       // (1.14.0's games: docs/plans/new-games-contract.md)
+    derby: { el: $('#dyTable'), make: window.driftDerby }, mines: { el: $('#mnTable'), make: window.driftMines }, pulse: { el: $('#plTable'), make: window.driftPulse } };       // (1.14.0's games: docs/plans/new-games-contract.md)
   for (const [g, x] of Object.entries(GM)) if (typeof x.make !== 'function' || !x.el) delete GM[g];       // (a game whose drawing didn't load: left out, not the others with it)
   for (const [g, x] of Object.entries(GM)) {
     x.on = false;
@@ -4188,7 +4264,6 @@
   $('#shQuality').addEventListener('change', (e) => P({ share: { quality: e.target.value } }));
   $('#shOverlay').addEventListener('change', (e) => P({ share: { overlay: e.target.value } }));
   $('#videoFit').addEventListener('change', (e) => P({ video: { fit: e.target.value } }));
-  $('#videoSound').addEventListener('change', (e) => P({ video: { sound: e.target.checked } }));
   $('#videoAuto').addEventListener('change', (e) => P({ video: { autoplay: e.target.checked } }));
   $('#stopVideo').addEventListener('click', () => api.cmd({ type: 'stop-video', key: me.key }));
   $('#addVFolder').addEventListener('click', () => api.cmd({ type: 'add-video-folder' }));
@@ -4240,7 +4315,8 @@
   });
   // (a game's: turning it up also turns its sounds back on, Scenes → Sound → Game sounds, as the mixer's rows unmute)
   const setGameVol = (v) => P({ sfx: { volume: v, ...(v > 0 && S.sfx && S.sfx.table === false ? { table: true } : {}) }, ...(v > 0 && S.mixer.sfxMute ? { mixer: { sfxMute: false } } : {}) });
-  const setVol = (v) => { if (volIsSurf()) P({ mixer: { surf: v, ...(v > 0 ? { surfMute: false } : {}) } }); else if (volIsGame()) setGameVol(v); else if (volIsSpotify()) { if ((S.spotify || {}).volMode) { S.spotify.vol = v; api.cmd({ type: 'spotify-volume', value: v }); } } else P(volIsVideo() ? { video: { volume: v } } : { music: { volume: v } }); };
+  const setVideoVol = (v) => P({ video: { volume: v }, ...(v > 0 && S.mixer.mediaMute ? { mixer: { mediaMute: false } } : {}) });
+  const setVol = (v) => { if (volIsSurf()) P({ mixer: { surf: v, ...(v > 0 ? { surfMute: false } : {}) } }); else if (volIsGame()) setGameVol(v); else if (volIsSpotify()) { if ((S.spotify || {}).volMode) { S.spotify.vol = v; api.cmd({ type: 'spotify-volume', value: v }); } } else if (volIsVideo()) setVideoVol(v); else P({ music: { volume: v } }); };
   $('#qvol').addEventListener('input', (e) => { fill(e.target); setVol(+e.target.value); });
 
   // ---------- the volume mixer: the toolbar's speaker opens it, a row for each of Drift's sounds, as Windows' own mixer ----------
@@ -4256,7 +4332,7 @@
       set: (v) => P({ music: { volume: v }, ...(v > 0 && S.mixer.ambientMute ? { mixer: { ambientMute: false } } : {}) }), mute: () => P({ mixer: { ambientMute: !S.mixer.ambientMute } }) },
     { id: 'media', name: 'Media (videos and your music)', label: 'Media', icon: () => svg('<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10 9.2v5.6l4.8-2.8z" fill="currentColor"/>'),
       get: () => S.video.volume, muted: () => S.mixer.mediaMute,
-      set: (v) => P({ video: { volume: v }, ...(v > 0 && S.mixer.mediaMute ? { mixer: { mediaMute: false } } : {}) }), mute: () => P({ mixer: { mediaMute: !S.mixer.mediaMute } }) },
+      set: setVideoVol, mute: () => P({ mixer: { mediaMute: !S.mixer.mediaMute } }) },
     { id: 'surf', name: 'Surf (every web page)', label: 'Surf', icon: () => svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9s1.2-6.4 3.8-9z"/>'), get: () => S.mixer.surf, muted: () => S.mixer.surfMute,
       set: (v) => P({ mixer: { surf: v, ...(v > 0 ? { surfMute: false } : {}) } }), mute: () => P({ mixer: { surfMute: !S.mixer.surfMute } }) },
     { id: 'sounds', name: 'Sounds (games and the hub)', label: 'Sounds', icon: () => svg('<rect x="3" y="7.5" width="18" height="10" rx="5"/><path d="M8 10.5v4M6 12.5h4"/><circle cx="15.5" cy="11.3" r=".9" fill="currentColor"/><circle cx="17.3" cy="13.7" r=".9" fill="currentColor"/>'),
@@ -4357,7 +4433,7 @@
   // ← / →: 5 seconds through the video or the song up in Media; with neither (a scene, a page, Spotify), previous / next
   const ctxSkip = (dir) => {
     const c = ctx();
-    if (c === 'video' && videoOn() && vDur() > 0) api.cmd({ type: 'video-jump', pos: Math.max(0, Math.min(vDur() - 0.5, vTime() + 5 * dir)), final: true });
+    if (c === 'video' && videoOn() && vDur() > 0) api.cmd({ type: 'video-jump', pos: Math.max(0, Math.min(vDur() - 0.5, vClockAt() + 5 * dir)), final: true });
     else if (c === 'music' && musicBar()) {
       const t = Math.max(0, Math.min(musicPos.d - 0.5, musicPos.t + (S.music.playing ? (performance.now() - musicPos.at) / 1000 : 0) + 5 * dir));
       api.cmd({ type: 'music-seek', pos: t }); musicPos = { ...musicPos, t, at: performance.now() };

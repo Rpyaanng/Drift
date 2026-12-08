@@ -35,7 +35,7 @@ const { wire, ipBytes, ipText, localAddrs } = require('./p2p');
 const createTurn = require('./turn');
 const { createTable } = require('./blackjack');
 const GAME_RULES = { roulette: require('./roulette').createTable, poker: require('./poker').createTable, sketch: require('./sketch').createTable, pachinko: require('./pachinko').createTable, crane: require('./crane').createTable,
-  pusher: require('./pusher').createTable, stacker: require('./stacker').createTable, scratch: require('./scratch').createTable, derby: require('./derby').createTable, mines: require('./mines').createTable };       // the Games room's other tables (hub `games`)
+  pusher: require('./pusher').createTable, stacker: require('./stacker').createTable, scratch: require('./scratch').createTable, derby: require('./derby').createTable, mines: require('./mines').createTable, pulse: require('./pulse').createTable };       // the Games room's other tables (hub `games`)
 const { createWallet } = require('./wallet');
 
 const VERSION = 1;
@@ -919,7 +919,7 @@ module.exports = function createHub(opts) {
         return;
       }
       case 'where': {       // which screen this member's Drift shows: the hub bar jumps there when someone clicks them
-        const at = ['scenes', 'media', 'surf', 'broadcast', 'blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'slots'].includes(m.at) ? m.at : '';
+        const at = ['scenes', 'media', 'surf', 'broadcast', 'blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse', 'slots'].includes(m.at) ? m.at : '';
         if ((wheres.get(s.id) || '') === at) return;
         wheres.set(s.id, at);
         membersNews();
