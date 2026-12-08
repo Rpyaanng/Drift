@@ -186,6 +186,32 @@ body:has(#panel.open.show) #mediaBack .mbNext { visibility: hidden; }
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding-bottom: .06em; text-shadow: 0 4px 40px rgba(0,0,0,.35); }
 #mediaBack .mbArtist { margin-top: -4px; font: 600 clamp(16px, 1.7vw, 24px)/1.25 "Segoe UI Variable Display", "Segoe UI", system-ui; color: color-mix(in srgb, var(--accent) 55%, #eef1f6); overflow-wrap: anywhere; }
 #mediaBack .mbArtist:empty { display: none; }
+/* another app's song: its controls and where it's up to (app.js mbCtlSync; main.js appNowDo sends them to the app) */
+#mediaBack .mbCtl { display: flex; align-items: center; gap: 18px; max-width: 540px; margin: 2px 0 2px -6px; }
+#mediaBack .mbCtl[hidden], #mediaBack .mbCtl [hidden] { display: none; }
+#mediaBack .mbBtns { flex: none; display: flex; align-items: center; gap: 4px; }
+#mediaBack .mbBtns button { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: none; color: rgba(238,241,246,.82); cursor: pointer;
+  transition: background .15s ease, color .15s ease, opacity .15s ease, scale .1s ease; }
+#mediaBack .mbBtns button:hover { background: rgba(255,255,255,.09); color: #fff; }
+#mediaBack .mbBtns button:active { scale: .92; }
+#mediaBack .mbBtns button:disabled { opacity: .3; pointer-events: none; }
+#mediaBack .mbBtns svg { width: 20px; height: 20px; }
+#mediaBack .mbBtns .mbPlay { width: 52px; height: 52px; margin: 0 4px; color: #0b0d13; background: color-mix(in srgb, var(--accent) 85%, #fff); box-shadow: 0 6px 22px color-mix(in srgb, var(--accent) 40%, transparent); }
+#mediaBack .mbBtns .mbPlay:hover { color: #0b0d13; background: color-mix(in srgb, var(--accent) 65%, #fff); }
+#mediaBack .mbBtns .mbPlay svg { width: 22px; height: 22px; }
+#mediaBack .mbPlay .mbIcPause, #mediaBack .mbPlay.on .mbIcPlay { display: none; }
+#mediaBack .mbPlay.on .mbIcPause { display: block; }
+#mediaBack .mbShuf[aria-pressed="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+#mediaBack .mbSeek { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; font: 600 12px/1 "Segoe UI Variable Text", "Segoe UI", system-ui; font-variant-numeric: tabular-nums; color: rgba(238,241,246,.6); }
+#mediaBack .mbTrack { --p: 0; position: relative; flex: 1; min-width: 60px; height: 20px; cursor: pointer; outline: none; touch-action: none; }
+#mediaBack .mbTrack::before, #mediaBack .mbTrack i { content: ''; position: absolute; left: 0; top: 50%; width: 100%; height: 4px; margin-top: -2px; border-radius: 2px; }
+#mediaBack .mbTrack::before { background: rgba(255,255,255,.14); }
+#mediaBack .mbTrack i { transform-origin: left; transform: scaleX(var(--p)); background: linear-gradient(to right, var(--mb2, #22c08a), color-mix(in srgb, var(--accent) 70%, #fff)); }
+#mediaBack .mbTrack b { position: absolute; top: 50%; left: calc(var(--p) * 100%); width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.4);
+  opacity: 0; transition: opacity .15s ease; }
+#mediaBack .mbTrack:hover b, #mediaBack .mbTrack.drag b, #mediaBack .mbTrack:focus-visible b { opacity: 1; }
+#mediaBack .mbTrack.fixed { cursor: default; }
+#mediaBack .mbTrack.fixed b { display: none; }
 #mediaBack .mbNote { font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui; color: rgba(238,241,246,.6); max-width: 50ch;       /* (a few words on the song or its singer: app.js setMbNote) */
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
 body:has(#panel.open.show) #mediaBack .mbNote { -webkit-line-clamp: 3; }
@@ -213,6 +239,8 @@ body:has(#panel.open.show) #mediaBack .mbNote { -webkit-line-clamp: 3; }
   #mediaBack .mbNumsGrid { width: 100%; text-align: left; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
   #mediaBack .mbNum.wide { grid-column: auto; }
   #mediaBack .mbNext { width: 100%; text-align: left; }
+  #mediaBack .mbCtl { width: 100%; flex-direction: column; gap: 10px; margin: 2px 0; }
+  #mediaBack .mbSeek { width: 100%; }
 }
 canvas#c { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 video#v { position: absolute; display: none; }

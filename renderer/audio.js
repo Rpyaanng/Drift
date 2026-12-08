@@ -261,7 +261,7 @@
   // (analysis only, never recorded or replayed). A video's soundtrack plays in the window showing it, not through this window's
   // own sound graph, so the PC's sound is the only place the visuals can hear it. ----------
   // A page in Surf (Spotify's web player, YouTube…) plays in its own tab, so it is the same: only the PC's sound has it.
-  const hearPC = () => S.needAudioLevels !== false && (!!(S.spotify || {}).lead || (S.video.sound && !!S.videoLeader && !S.video.paused) || !!(S.web || {}).audible);
+  const hearPC = () => S.needAudioLevels !== false && (!!(S.spotify || {}).lead || (!!S.videoLeader && !S.video.paused) || !!(S.web || {}).audible);
   let pcStream = null, pcSrc = null, pcAnalyser = null, pcBusy = false, pcFailed = false, pcAgain = false;
   function dropPC() {
     if (pcSrc) { pcSrc.disconnect(); pcSrc = null; }
@@ -376,7 +376,7 @@
     if (gpc && gpc.connectionState === 'connected') gGood = now; else if (now - Math.max(gAsked, gGood) > 6000) ask();
   }, 2000);
   function syncShare(hush) {
-    const m = S.music, p = S.p2p || {}, t = T(), videoSound = S.video.sound && !!S.videoLeader && !S.video.paused;
+    const m = S.music, p = S.p2p || {}, t = T(), videoSound = !!S.videoLeader && !S.video.paused;
     if (p.role !== 'host') for (const id of [...pcs.keys()]) dropPeer(id);
     shareBus.gain.setTargetAtTime(m.playing && (m.source === 'files' || m.source === 'generative') && !hush ? 1 : 0, t, m.playing ? 0.1 : 0.35);       // when the music gives way here, it does for friends too
     const want = theirs() && p.status === 'connected';
@@ -406,7 +406,7 @@
   }
   function apply() {
     const m = S.music, t = T();
-    const videoSound = S.video.sound && !!S.videoLeader && !S.video.paused;   // the video's own soundtrack takes over from the music (while it plays: a paused video left on one monitor in Mix shouldn't silence it)
+    const videoSound = !!S.videoLeader && !S.video.paused;   // the video's own soundtrack takes over from the music (while it plays: a paused video left on one monitor in Mix shouldn't silence it)
     // Settings' "Pause ambient music for other media" (on unless turned off): the generated music waits while a video or a Surf
     // page plays sound. Off, it carries on underneath. Music from the library always gives way to a video.
     const yieldAmb = S.ambientYields !== false, other = videoSound || !!(S.web || {}).audible;

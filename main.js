@@ -100,7 +100,7 @@ const DEFAULTS = {
   sleepAt: 0,
   // hdr: auto = convert HDR videos to SDR on screens that aren't showing HDR | always | never; tone = how bright highlights are squeezed in;
   // enc = which ffmpeg encoder converts (auto = the fastest that works on this PC); xq = picture height of converted video (auto = the screen's)
-  video: { files: [], index: 0, fit: 'auto', paused: false, sound: true, autoplay: true, volume: 0.8, folders: [], foldersInit: false,
+  video: { files: [], index: 0, fit: 'auto', paused: false, autoplay: true, volume: 0.8, folders: [], foldersInit: false,
     hdr: 'auto', tone: 'hable', enc: 'auto', xq: 'auto', progress: {} },
   // watch together: internet = ask the router to let friends outside the home in; control = friends may play / pause / seek;
   // wait = pause for everyone while someone is loading; quality = picture size sent to (and asked from) friends
@@ -238,7 +238,7 @@ function loadSettings() {
     const pr = state.video.progress;
     state.video.progress = pr && typeof pr === 'object' && !Array.isArray(pr) ? Object.fromEntries(Object.entries(pr).filter(([, r]) => r && isFinite(r.pos)).slice(-PROGRESS_KEEP)) : {};
     if (!state.video.files.length) dropVideoScene();
-    if ((s.settingsVersion || 1) < 2) state.video.sound = true;     // video sound used to default to off, which read as "broken audio"
+    delete state.video.sound;     // videos always play their sound now (the old "Video sound" switch, left off, read as broken audio)
     if ((s.settingsVersion || 1) < 3) {       // fit used to hold the layout too
       const old = (s.video || {}).fit;
       state.video.fit = old === 'contain' || old === 'fill' ? old : 'auto';
@@ -903,6 +903,7 @@ function spotifyDo(action) {
   const key = { toggle: 179, next: 176, prev: 177 }[action];
   if (!key) return;
   if (spotify.status === 'closed') { shell.openExternal('spotify:').catch(() => {}); return; }
+  if (/spotify/i.test(appNow.id) && appNowDo(action)) return;       // straight to Spotify, through Windows' media controls (a key goes to whichever app Windows picks)
   const p = ps(`(New-Object -ComObject WScript.Shell).SendKeys([char]${key})`, { stdio: 'ignore' });
   p.on('error', () => {});
 }
@@ -913,9 +914,13 @@ function spotifyDo(action) {
 // current one if it's among them), else Windows' current one; never Drift itself (its own music and Surf pages are there too,
 // under its program's name: DRIFT_SELF). Compiled C#, as PowerShell can't read a picture's stream itself, against Windows' own
 // metadata (no SDK needed), waiting on each step by its status; PowerShell runs -MTA, where those steps can finish while it
-// waits. Each line: S|app|title|artist|album|status (base64, UTF-8); A|mime|picture (base64) when the picture's bytes change
-// (an app can set the cover a moment after the title), A|none| when it has none; or N| with nothing playing anywhere.
-let appNow = { id: '', title: '', artist: '', album: '', playing: false, had: false, key: 0 }, appArt = { key: 0, url: '' }, appNowProc = null;
+// waits. Each line: S|app|title|artist|album|status|can|shuffle|length|position|asOf (the texts base64, UTF-8; can: the controls
+// the app allows, p play/pause, b back, n next, s seek, r shuffle; times in ms, asOf when the app last gave the position, Unix
+// ms); A|mime|picture (base64) when the picture's bytes change (an app can set the cover a moment after the title), A|none| when
+// it has none; or N| with nothing playing anywhere. It also controls the app it shows: a line on its input, toggle, next, prev,
+// seek <ms> or shuffle <0|1> (appNowDo), and it looks again soon after, so the screen follows at once.
+let appNow = { id: '', title: '', artist: '', album: '', playing: false, had: false, key: 0, can: '', shuffle: false, dur: 0, pos: 0, at: 0 }, appArt = { key: 0, url: '' }, appNowProc = null;
+let appSeekAt = 0;       // when Drift last seeked (the app's own position catches up a moment later: appNowWatch keeps Drift's meanwhile)
 const APP_NOW = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $fw = [System.Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory(); $wm = "$env:SystemRoot\\System32\\WinMetadata"
@@ -929,6 +934,30 @@ public static class DriftNow {
   static uint lastArt;
   static string lastKey = ""; static int artLooks;       // the cover is read for a few looks after the song changes, not every look
   static string B(string s) { return Convert.ToBase64String(Encoding.UTF8.GetBytes(s ?? "")); }
+  static volatile GlobalSystemMediaTransportControlsSession shown;       // the one the last look picked: commands go to it
+  static AutoResetEvent poke = new AutoResetEvent(false);
+  // commands come in on their own thread, as Drift sends them; Drift gone (its end of the pipe closed), this goes too
+  public static void Listen() {
+    var t = new Thread(() => {
+      string l;
+      while ((l = Console.In.ReadLine()) != null) { try { Do(l.Trim()); } catch { } poke.Set(); }
+      Environment.Exit(0);
+    });
+    t.IsBackground = true; t.Start();
+  }
+  static void Do(string l) {
+    var s = shown; if (s == null) return;
+    var a = l.Split(' ');
+    if (a[0] == "toggle") {
+      if (s.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing) Wait(s.TryPauseAsync()); else Wait(s.TryPlayAsync());
+    }
+    else if (a[0] == "next") Wait(s.TrySkipNextAsync());
+    else if (a[0] == "prev") Wait(s.TrySkipPreviousAsync());
+    else if (a[0] == "seek" && a.Length > 1) Wait(s.TryChangePlaybackPositionAsync(s.GetTimelineProperties().StartTime.Ticks + long.Parse(a[1]) * 10000));
+    else if (a[0] == "shuffle" && a.Length > 1) Wait(s.TryChangeShuffleActiveAsync(a[1] == "1"));
+  }
+  // between looks: 1.5 s, or, after a command, long enough for the app to have done it
+  public static bool Nap(int ms) { if (!poke.WaitOne(ms)) return false; Thread.Sleep(400); return true; }
   static bool Mine(GlobalSystemMediaTransportControlsSession s, string self) {
     foreach (var x in (self ?? "").Split(',')) if (x.Length > 0 && s.SourceAppUserModelId.IndexOf(x, StringComparison.OrdinalIgnoreCase) >= 0) return true;
     return false;
@@ -943,9 +972,16 @@ public static class DriftNow {
       if (pick == null || (cur != null && s.SourceAppUserModelId == cur.SourceAppUserModelId)) pick = s;
     }
     if (pick == null) pick = cur;
+    shown = pick;
     if (pick == null) { lastArt = 0; lastKey = ""; return "N|"; }
     var p = Wait(pick.TryGetMediaPropertiesAsync());
-    var line = "S|" + B(pick.SourceAppUserModelId) + "|" + B(p.Title) + "|" + B(p.Artist) + "|" + B(p.AlbumTitle) + "|" + pick.GetPlaybackInfo().PlaybackStatus;
+    var info = pick.GetPlaybackInfo(); var c = info.Controls; var tl = pick.GetTimelineProperties();
+    var can = (c.IsPlayPauseToggleEnabled || c.IsPlayEnabled || c.IsPauseEnabled ? "p" : "") + (c.IsPreviousEnabled ? "b" : "") + (c.IsNextEnabled ? "n" : "")
+      + (c.IsPlaybackPositionEnabled ? "s" : "") + (c.IsShuffleEnabled ? "r" : "");
+    long at = 0; try { at = tl.LastUpdatedTime.ToUnixTimeMilliseconds(); } catch { }
+    var line = "S|" + B(pick.SourceAppUserModelId) + "|" + B(p.Title) + "|" + B(p.Artist) + "|" + B(p.AlbumTitle) + "|" + info.PlaybackStatus
+      + "|" + can + "|" + (info.IsShuffleActive == true ? "1" : "0") + "|" + (long)(tl.EndTime - tl.StartTime).TotalMilliseconds
+      + "|" + (long)(tl.Position - tl.StartTime).TotalMilliseconds + "|" + at;
     // (reading the picture, up to 8 MB, and hashing it every 1.5 s was most of this helper's work: now only for the first
     // eight looks, about 12 s, after the app or the song changes, as an app can set its cover a moment after its title)
     var key = pick.SourceAppUserModelId + "|" + p.Title + "|" + p.Artist + "|" + p.AlbumTitle;
@@ -974,20 +1010,22 @@ $cp.GenerateInMemory = $true
 $cp.ReferencedAssemblies.AddRange([string[]]@((Join-Path $fw 'System.Runtime.dll'), "$wm\\Windows.Foundation.winmd", "$wm\\Windows.Media.winmd", "$wm\\Windows.Storage.winmd"))
 $res = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromSource($cp, $src)
 if ($res.Errors.HasErrors) { [Console]::Out.WriteLine('E|' + ($res.Errors | Select-Object -First 1)); exit }
-$poll = $res.CompiledAssembly.GetType('DriftNow').GetMethod('Poll'); $self = [string]$env:DRIFT_SELF; $last = ''
+$t = $res.CompiledAssembly.GetType('DriftNow'); $poll = $t.GetMethod('Poll'); $nap = $t.GetMethod('Nap'); $self = [string]$env:DRIFT_SELF; $last = ''
+[void]$t.GetMethod('Listen').Invoke($null, @())
 while ($true) {
   $out = try { $poll.Invoke($null, @($self)) } catch { 'N|' }
   if ($out -ne $last) { $last = $out; [Console]::Out.WriteLine($out) }
-  Start-Sleep -Milliseconds 1500
+  if ($nap.Invoke($null, @(1500))) { $last = '' }       # (after a command it says again, even unchanged: Drift guessed its outcome meanwhile)
 }`;
 function appNowWatch(on) {
   if (process.platform !== 'win32') return;
   if (!on) { if (appNowProc) { try { appNowProc.kill(); } catch { /* gone */ } appNowProc = null; } return; }
   if (appNowProc) return;
   let buf = '';
-  const p = appNowProc = ps(APP_NOW, { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, DRIFT_SELF: path.basename(process.execPath) } }, ['-MTA']);
+  const p = appNowProc = ps(APP_NOW, { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, DRIFT_SELF: path.basename(process.execPath) } }, ['-MTA']);
   p.on('error', () => { if (appNowProc === p) appNowProc = null; });
   p.on('close', () => { if (appNowProc === p) appNowProc = null; });
+  p.stdin.on('error', () => {});
   p.stdout.setEncoding('utf8');
   const txt = (b) => { try { return Buffer.from(b || '', 'base64').toString('utf8').trim(); } catch { return ''; } };
   p.stdout.on('data', (d) => {
@@ -999,13 +1037,39 @@ function appNowWatch(on) {
         appArt = { key: appArt.key + 1, url: f[1] === 'none' ? '' : `data:${f[1].toLowerCase()};base64,${f[2]}` };
         appNow = { ...appNow, key: appArt.key }; changed = true;
       } else if (f[0] === 'S' || f[0] === 'N') {
-        const next = f[0] === 'S' ? { id: txt(f[1]), title: txt(f[2]), artist: txt(f[3]), album: txt(f[4]), playing: f[5] === 'Playing' } : { id: '', title: '', artist: '', album: '', playing: false };
+        const next = f[0] === 'S' ? { id: txt(f[1]), title: txt(f[2]), artist: txt(f[3]), album: txt(f[4]), playing: f[5] === 'Playing',
+          can: (f[6] || '').replace(/[^pbnsr]/g, ''), shuffle: f[7] === '1', dur: Math.max(0, +f[8] || 0), pos: Math.max(0, +f[9] || 0), at: +f[10] || 0 }
+          : { id: '', title: '', artist: '', album: '', playing: false, can: '', shuffle: false, dur: 0, pos: 0, at: 0 };
         next.had = next.playing || (appNow.had && !!next.id && next.id === appNow.id);       // it has played since Drift saw it (the same app)
-        if (['id', 'title', 'artist', 'album', 'playing', 'had'].some((k) => next[k] !== appNow[k])) { appNow = { ...appNow, ...next }; changed = true; }
+        // (an app that never says when it gave the position: from now. A position that agrees with Drift's, within a second, keeps
+        // Drift's: Spotify gives it again every few seconds, paused too, and each would redraw every window. Just after a seek of
+        // Drift's, for the same song, Drift's own position stands until the app's catches up)
+        if (!(next.at > 1e12 && next.at < Date.now() + 5000)) next.at = Date.now();
+        const same = next.title === appNow.title && next.dur === appNow.dur && next.playing === appNow.playing;
+        const off = next.playing ? (next.pos - next.at) - (appNow.pos - appNow.at) : next.pos - appNow.pos;
+        if (same && (Math.abs(off) < 1000 || Date.now() - appSeekAt < 1500)) { next.pos = appNow.pos; next.at = appNow.at; }
+        if (['id', 'title', 'artist', 'album', 'playing', 'had', 'can', 'shuffle', 'dur', 'pos', 'at'].some((k) => next[k] !== appNow[k])) { appNow = { ...appNow, ...next }; changed = true; }
       }
     }
     if (changed) pushState();
   });
+}
+// Media's music screen's buttons for the other app's song (and the toolbar's, for Spotify: spotifyDo). The screen shows the
+// outcome at once, Drift's guess, until the helper looks again a moment later (APP_NOW Nap) and says how it really went.
+function appNowDo(action, value) {
+  if (!appNowProc || !appNowProc.stdin.writable || !appNow.id) return false;
+  const now = Date.now(), at = (a) => (a.playing ? Math.min(a.dur || Infinity, a.pos + Math.max(0, now - a.at)) : a.pos);
+  let line = '';
+  if (action === 'toggle') { line = 'toggle'; appNow = { ...appNow, pos: at(appNow), at: now, playing: !appNow.playing, had: true }; }
+  else if (action === 'next' || action === 'prev') line = action;
+  else if (action === 'seek' && appNow.can.includes('s')) {
+    const ms = Math.round(Math.max(0, Math.min(appNow.dur || 0, +value || 0)));
+    line = 'seek ' + ms; appSeekAt = now; appNow = { ...appNow, pos: ms, at: now };
+  } else if (action === 'shuffle' && appNow.can.includes('r')) { line = 'shuffle ' + (value ? 1 : 0); appNow = { ...appNow, shuffle: !!value }; }
+  if (!line) return false;
+  try { appNowProc.stdin.write(line + '\n'); } catch { return false; }
+  pushState();
+  return true;
 }
 // Whether Media's music screen may show it: as for Spotify's controls (spotifyLead), something that has played, while none of
 // Drift's own music or a video plays. Only with an artist: Windows doesn't say music from video (a browser calls all of it
@@ -1424,7 +1488,7 @@ function cachedLan() {
 function audioStateOf(s) {
   return {
     music: s.music, mixer: s.mixer, ambientYields: s.ambientYields, needAudioLevels: s.needAudioLevels, reactivity: s.reactivity,
-    video: { volume: s.video.volume, sound: s.video.sound, paused: s.video.paused }, videoLeader: s.videoLeader,
+    video: { volume: s.video.volume, paused: s.video.paused }, videoLeader: s.videoLeader,
     spotify: { lead: !!(s.spotify && s.spotify.lead) }, web: { audible: !!(s.web && s.web.audible) },
     p2p: { role: s.p2p.role, status: s.p2p.status, music: s.p2p.music }, share: { internet: !!(s.share && s.share.internet) },
   };
@@ -1556,7 +1620,7 @@ function setPaused(v) {
 function sharedMusic(video) {
   const m = state.music;
   if (m.source !== 'files' && m.source !== 'generative') return null;
-  return { on: !!m.playing && !(video && state.video.sound), src: m.source, title: m.source === 'files' ? String(nowPlaying.title || '') : '', artist: m.source === 'files' ? String(nowPlaying.artist || '') : '', preset: m.preset };
+  return { on: !!m.playing && !video, src: m.source, title: m.source === 'files' ? String(nowPlaying.title || '') : '', artist: m.source === 'files' ? String(nowPlaying.artist || '') : '', preset: m.preset };
 }
 function shareSnapshot() {
   const on = !remote && visWins.some((v) => showsVideo(v.key)), c = on ? cur() : null;
@@ -5327,6 +5391,7 @@ ipcMain.on('cmd', async (e, c) => {
     }
     case 'show-viz': showVisualizer(); break;       // an Ambient preset or another music source was chosen
     case 'spotify': spotifyDo(c.action); break;
+    case 'app-media': appNowDo(String(c.action || ''), c.value); break;       // another app's song, from Media's music screen
     case 'spotify-volume': spotifyVolSet(c.value); break;
     case 'sub-select': selectSub(c.id); break;
     case 'sub-toggle': toggleSubs(); break;
@@ -5922,7 +5987,7 @@ async function runShots() {
     patch({ mode: 'span', video: { fit: 'auto' } });
     setVideos((await listDir(path.dirname(process.env.DRIFT_TESTVIDEO))).videos.map((v) => v.path)); await wait(7000); await snap('video-span');
     log.push('videoAudio: ' + JSON.stringify(videoAudio));
-    await snap('video-spanlayout'); patch({ mode: 'mirror', video: { fit: 'auto', sound: true } }); await wait(1500);
+    await snap('video-spanlayout'); patch({ mode: 'mirror', video: { fit: 'auto' } }); await wait(1500);
     ipcMain.emit('cmd', { sender: visWins[0].win.webContents }, { type: 'video-jump', pos: 9 }); await wait(1500); await snap('video-each');
   }
   if (process.env.DRIFT_TESTSUBS) {     // exercise subtitles: auto-pick, styling, timing, online lookup, on / off (run with DRIFT_TESTVIDEO)
