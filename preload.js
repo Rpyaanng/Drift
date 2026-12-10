@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('drift', {
   artistShows: (artist) => ipcRenderer.invoke('artist-shows', artist),       // their coming concerts from Ticketmaster (main.js artistShows)
   songStats: (title, artist) => ipcRenderer.invoke('song-stats', title, artist),       // the song's numbers from Deezer, or null (main.js deezerStats)
   songAbout: (title, artist) => ipcRenderer.invoke('song-about', title, artist),       // a sentence or two on the song from Wikipedia, '' for none (main.js songAbout)
+  songLyrics: (title, artist, dur) => ipcRenderer.invoke('song-lyrics', title, artist, dur),       // its words from LRCLIB, timed when it can be: { kind, lines } or null (main.js findLyrics)
   appArt: () => ipcRenderer.invoke('app-art'),       // { key, url }: the cover of what another app plays, a data: URL or '' (main.js appNowWatch)       // { title, artist, album, art: data: URL or '' } (tags.js)
   subCues: () => ipcRenderer.invoke('sub-cues'),
   subSearch: (q) => ipcRenderer.invoke('sub-search', q),

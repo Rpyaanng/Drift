@@ -1672,7 +1672,8 @@
   const SIDE_TABS = ['settings', 'hub'];       // tabs that leave what's on screen where it is (the browser, the Broadcast scene)
   // Mirror: every monitor shows what was last picked on any of them. Scenes and Media are each window's own screen (screenTab),
   // so a pick here is passed to the others (main.js screen-pick; they take it in the 'cmd' handler). Surf has surfMirror.
-  const pickScreen = (t) => { if (S.mode === 'mirror' && (t === 'scenes' || t === 'media')) api.cmd({ type: 'screen-pick', tab: t }); };
+  // Span is one screen across them all, so a pick there goes up on every monitor too (Media's scenes then fill the monitors around the song: mbSpan)
+  const pickScreen = (t) => { if ((S.mode === 'mirror' || S.mode === 'span') && (t === 'scenes' || t === 'media')) api.cmd({ type: 'screen-pick', tab: t }); };
   // ---- Media's own screen. Scenes, Media, Surf and Share each put something on this screen; picking Media with no video up used
   // to leave the scene showing, as if nothing had happened. Now it shows Media's backdrop: what's playing (music, with its
   // spectrum), or how to start. screenTab: the last of those four picked here (Hub and Settings don't change it). ----
@@ -1799,27 +1800,53 @@
       img.src = url;
     });
   }
-  // Three scenes side by side, the camera panning between them with the arrows at the screen's edges: the song's numbers on the
-  // left (mbStats: Deezer), the song in the middle, and who sings it on the right (mbBio: Wikipedia's page on the artist, or a
-  // band's lead singer, main.js artistBio). The links open their pages in Surf. A new song brings its own; a scene with nothing
-  // to show loses its arrow, and the camera comes back to the song. (Tour dates, set aside: docs/plans/tour-dates.md)
+  // Four scenes, the camera panning between them with the arrows at the screen's edges: the song's words on the left (mbLyrics:
+  // LRCLIB), the song in the middle, who sings it on the right (mbBio: Wikipedia's page on the artist, or a band's lead singer,
+  // main.js artistBio), and its numbers below (mbStats: Deezer). The links open their pages in Surf. A new song brings its own; a
+  // scene with nothing to show loses its arrow, and the camera comes back to the song (the lyrics stay put while the next song's
+  // are looked for, and say when it has none). (Tour dates, set aside: docs/plans/tour-dates.md)
+  // In Span, the monitors are one big screen: the song is on the middle monitor, and a monitor beside it to the left, to the right
+  // or below it holds that scene for good (no arrows there), as though the camera had pulled back to show them all. The middle
+  // monitor's arrows lead only to scenes with no monitor of their own.
+  const mbSpan = (() => {
+    const ps = init.peers || [], near = (a, c) => Math.abs(a - c) <= 2;
+    const mid = ps.find((p) => cx >= p.x && cx < p.x + p.width && cy >= p.y && cy < p.y + p.height);
+    if (!mid || ps.length < 2) return { mine: null, taken: new Set() };
+    const across = (p) => p.y < mid.y + mid.height && p.y + p.height > mid.y, under = (p) => p.x < mid.x + mid.width && p.x + p.width > mid.x;
+    const role = (p) => (p === mid ? 'song' : near(p.x + p.width, mid.x) && across(p) ? 'lyr' : near(p.x, mid.x + mid.width) && across(p) ? 'bio' : near(p.y, mid.y + mid.height) && under(p) ? 'nums' : null);
+    const mine = ps.find((p) => p.x === me.bounds.x && p.y === me.bounds.y && p.width === me.bounds.width && p.height === me.bounds.height);
+    return { mine: mine ? role(mine) : null, taken: new Set(ps.map(role).filter((r) => r && r !== 'song')) };
+  })();
+  const mbRole = () => (S.mode === 'span' ? mbSpan.mine : null);       // this monitor's own scene in Span ('song': the middle one), or null
+  const mbElsewhere = (s) => mbRole() === 'song' && mbSpan.taken.has(s);       // a scene that has a monitor of its own
+  let mbRoleWas = null;
   const mbWorldCard = mbEl.querySelector('.mbCard'), mbBioEl = mbEl.querySelector('.mbBio'), mbNumsEl = mbEl.querySelector('.mbNums'), mbSongWiki = mbEl.querySelector('.mbInfo .mbWiki');
-  const mbPanR = mbEl.querySelector('.mbPan.r'), mbPanL = mbEl.querySelector('.mbPan.l');
+  const mbLyrEl = mbEl.querySelector('.mbLyr');
+  const mbPanR = mbEl.querySelector('.mbPan.r'), mbPanL = mbEl.querySelector('.mbPan.l'), mbPanD = mbEl.querySelector('.mbPan.d');
   let mbBioFor = null, mbBioNow = null, mbStatsNow = null, mbScene = 'song';
-  mbBioEl.inert = mbNumsEl.inert = true;
+  let mbLyrFor = null, mbLyrNow = null, mbLyrAt = -2;       // (mbLyrics: whose words, the words, the line lit)
+  const mbLyrHas = () => !!(mbLyrNow && mbLyrNow.lines && mbLyrNow.lines.length);
+  mbBioEl.inert = mbNumsEl.inert = mbLyrEl.inert = true;
   const panBtn = (b, label, aria) => { b.hidden = !label; b.querySelector('span').textContent = label || ''; b.setAttribute('aria-label', aria || label || ''); };
   function mbPan(to) {
-    if ((to === 'bio' && !mbBioNow) || (to === 'nums' && !mbStatsNow)) to = 'song';
+    const fixed = mbRole() && mbRole() !== 'song' ? mbRole() : '';
+    if (fixed) to = fixed; else if (mbElsewhere(to)) to = 'song';
+    if ((to === 'bio' && !mbBioNow) || (to === 'nums' && !mbStatsNow) || (to === 'lyr' && !mbLyrHas() && !(mbScene === 'lyr' && mbEl.classList.contains('music')))) to = 'song';
     if (to === 'nums' && mbScene !== 'nums') for (const c of mbNumsEl.querySelectorAll('.mbNum')) { c.style.animation = 'none'; void c.offsetWidth; c.style.animation = ''; }       // (the cards come in again as the camera arrives)
+    if (to === 'lyr' && mbScene !== 'lyr') mbLyrAt = -2;       // (the line being sung is found and put in place again)
     mbScene = to;
-    mbEl.classList.toggle('bio', to === 'bio'); mbEl.classList.toggle('nums', to === 'nums');
-    for (const [el, s] of [[mbWorldCard, 'song'], [mbBioEl, 'bio'], [mbNumsEl, 'nums']]) { el.inert = to !== s; el.setAttribute('aria-hidden', String(to !== s)); }
-    if (to === 'song') { panBtn(mbPanR, mbBioNow && mbBioNow.name, mbBioNow && `About ${mbBioNow.name}`); panBtn(mbPanL, mbStatsNow && 'By the numbers'); }
-    else if (to === 'bio') { panBtn(mbPanR, ''); panBtn(mbPanL, 'The song'); }
-    else { panBtn(mbPanR, 'The song'); panBtn(mbPanL, ''); }
+    mbEl.classList.toggle('bio', to === 'bio'); mbEl.classList.toggle('nums', to === 'nums'); mbEl.classList.toggle('lyr', to === 'lyr');
+    for (const [el, s] of [[mbWorldCard, 'song'], [mbBioEl, 'bio'], [mbNumsEl, 'nums'], [mbLyrEl, 'lyr']]) { el.inert = to !== s; el.setAttribute('aria-hidden', String(to !== s)); }
+    const off = (s) => !!fixed || mbElsewhere(s);       // (no arrow: this monitor keeps its scene, or that one is on a monitor of its own)
+    if (to === 'song') { panBtn(mbPanR, !off('bio') && mbBioNow && mbBioNow.name, mbBioNow && `About ${mbBioNow.name}`); panBtn(mbPanL, !off('lyr') && mbLyrHas() && 'Lyrics'); panBtn(mbPanD, !off('nums') && mbStatsNow && 'By the numbers'); }
+    else if (fixed) { panBtn(mbPanR, ''); panBtn(mbPanL, ''); panBtn(mbPanD, ''); }
+    else if (to === 'bio') { panBtn(mbPanR, ''); panBtn(mbPanL, 'The song'); panBtn(mbPanD, ''); }
+    else if (to === 'lyr') { panBtn(mbPanR, 'The song'); panBtn(mbPanL, ''); panBtn(mbPanD, ''); }
+    else { panBtn(mbPanR, ''); panBtn(mbPanL, ''); panBtn(mbPanD, 'The song'); }
   }
   mbPanR.addEventListener('click', () => mbPan(mbScene === 'song' ? 'bio' : 'song'));
-  mbPanL.addEventListener('click', () => mbPan(mbScene === 'song' ? 'nums' : 'song'));
+  mbPanL.addEventListener('click', () => mbPan(mbScene === 'song' ? 'lyr' : 'song'));
+  mbPanD.addEventListener('click', () => mbPan(mbScene === 'song' ? 'nums' : 'song'));
   function mbBio(artist) {
     if (artist === mbBioFor) return;
     mbBioFor = artist; showBio(null);
@@ -1853,7 +1880,7 @@
     mbSongFor = k; mbSongText = '';
     if (k) api.songAbout(title, artist).then((t) => { if (mbSongFor === k) { mbSongText = t || ''; setMbNote(); } }).catch(() => {});
   }
-  // The scene at the left, the song by the numbers, from Deezer (main.js deezerStats): how popular it is there, its artist's fans,
+  // The scene below, the song by the numbers, from Deezer (main.js deezerStats): how popular it is there, its artist's fans,
   // when it came out, where it sits on its album, its genre, its length and, when Deezer knows it, its tempo. Each a card. A song
   // Deezer doesn't have has no arrow to it.
   let mbStatsFor = null;
@@ -1964,6 +1991,92 @@
     e.preventDefault(); e.stopPropagation();       // (the arrows seek here, not the toolbar's volume)
     appMedia('seek', Math.max(0, Math.min(a.dur, to)));
   });
+  // The scene to the song's left: its words (main.js findLyrics, from LRCLIB), asked for once Drift knows how long the song is (or
+  // after a couple of seconds without), so the version picked is timed for it. Timed, the line being sung is lit and held a little
+  // above the middle, each word filling in as it's sung when they're timed one by one (mbLyrTick, each frame while the scene is
+  // up), and a click on a line plays the song from there when it can be moved: Drift's own songs, and another app's that allows
+  // it. Words that aren't timed are all there to scroll through. For Drift's own songs and another app's, not a friend's.
+  const mbLyrView = mbLyrEl.querySelector('.mbLyrView'), mbLyrLines = mbLyrEl.querySelector('.mbLyrLines'), mbLyrNote = mbLyrEl.querySelector('.mbLyrNote');
+  const MB_LYR_LEAD = 150;       // (ms: each line and word lights this much early, as the eye's a little behind the ear)
+  let mbLyrAsk = null, mbLyrSp = null, mbLyrPath = '', mbLyrRows = [], mbLyrWi = -2, mbLyrW = '', mbLyrSeek = false;
+  function mbLyrics(title, artist) {
+    const k = title && artist ? title + '\n' + artist : '';
+    mbLyrEl.querySelector('.mbLyrTitle').textContent = title;
+    mbLyrEl.querySelector('.mbLyrArtist').textContent = artist;
+    if (k === mbLyrFor) { mbPan(mbScene); return; }       // (the music stopped: back to the song)
+    mbLyrFor = k; mbLyrNow = null; mbLyrAsk = k ? { title, artist, since: performance.now() } : null;
+    drawLyrics(k ? 'Looking for the words…' : '');
+  }
+  const mbLyrDur = () => (mbLyrSp ? (mbLyrSp.dur > 0 ? mbLyrSp.dur / 1000 : 0) : mbLyrPath && musicPos.path === mbLyrPath && musicPos.d > 0 ? musicPos.d : 0);       // (s; 0: not known yet)
+  function mbLyrPos() {       // where the song is up to, in ms (-1: not known)
+    if (mbLyrSp) return mbLyrSp.dur > 0 ? appPos(mbLyrSp) : -1;
+    if (!mbLyrPath || musicPos.path !== mbLyrPath || !(musicPos.d > 0)) return -1;
+    return (musicPos.t + (S.music.playing ? (performance.now() - musicPos.at) / 1000 : 0)) * 1000;
+  }
+  const mbLyrCanSeek = () => (mbLyrSp ? !!(mbLyrSp.dur > 0 && (mbLyrSp.can || '').includes('s')) : mbLyrPos() >= 0);
+  function drawLyrics(wait) {
+    const L = mbLyrNow, kind = (L && L.kind) || '', lines = (L && L.lines) || [], timed = kind === 'words' || kind === 'lines';
+    const line = (cls, text) => Object.assign(document.createElement('div'), { className: 'mbLyrLine' + (cls ? ' ' + cls : ''), textContent: text || '' });
+    const rows = [];       // { t, el, w: [{ t, e, s: its span }] or null, seek }: t in ms
+    if (timed) {
+      const first = lines.find((l) => l.text);
+      if (first && first.t > 4000) rows.push({ t: 0, el: line('gap', '• • •') });       // (the intro)
+      lines.forEach((l, i) => {
+        const next = lines[i + 1];
+        if (!l.text) { rows.push({ t: l.t, el: line('gap', '♪') }); return; }       // (a gap in the words, as the timed lines mark them)
+        const r = { t: l.t, el: line(l.w ? 'words' : '', l.w ? '' : l.text), w: null, seek: true };
+        if (l.w) { r.w = l.w.map(([t, e, text]) => ({ t, e, s: Object.assign(document.createElement('span'), { className: 'w', textContent: text }) })); r.el.append(...r.w.map((x) => x.s)); }
+        rows.push(r);
+        if (l.w && next && next.text && l.e && next.t - l.e > 6000) rows.push({ t: l.e, el: line('gap', '♪') });       // (word-timed lines don't mark gaps: a long wait gets one)
+      });
+    } else for (const l of lines) rows.push({ t: -1, el: line('', l.text) });
+    rows.forEach((r, i) => { r.el.dataset.i = String(i); });
+    mbLyrRows = rows; mbLyrAt = mbLyrWi = -2; mbLyrW = ''; mbLyrSeek = false;
+    mbLyrLines.classList.remove('seek'); mbLyrLines.style.transform = '';
+    mbLyrView.classList.toggle('plain', !timed);
+    mbLyrLines.replaceChildren(...rows.map((r) => r.el));
+    mbLyrView.scrollTop = 0;
+    mbLyrNote.textContent = wait || (kind === 'words' ? 'Each word lights up as it\'s sung.' : kind === 'lines' ? 'Each line lights up as it\'s sung.'
+      : kind === 'plain' ? 'These aren\'t timed to the song.' : kind === 'instrumental' ? 'No words: it\'s an instrumental.' : mbLyrFor ? 'No lyrics found for this song.'
+      : mbLyrEl.querySelector('.mbLyrTitle').textContent ? 'Its lyrics are looked up by its artist, and this song doesn\'t name one.' : '');
+    mbPan(mbScene);       // (its arrow: there are words now, or not)
+  }
+  mbLyrLines.addEventListener('click', (e) => {
+    const el = e.target.closest('.mbLyrLine'), r = el && mbLyrRows[+el.dataset.i];
+    if (!r || !r.seek || !mbLyrCanSeek()) return;
+    if (mbLyrSp) appMedia('seek', r.t);
+    else { api.cmd({ type: 'music-seek', pos: r.t / 1000 }); musicPos = { ...musicPos, t: r.t / 1000, at: performance.now() }; }
+  });
+  addEventListener('resize', () => { mbLyrAt = -2; }, { passive: true });       // (put in place again: the lines may wrap differently)
+  function mbLyrTick() {
+    if (mbLyrAsk && (mbLyrDur() > 0 || performance.now() - mbLyrAsk.since > 2000)) {
+      const a = mbLyrAsk, k = mbLyrFor; mbLyrAsk = null;
+      api.songLyrics(a.title, a.artist, mbLyrDur()).then((l) => { if (mbLyrFor === k) { mbLyrNow = l || null; drawLyrics(); } }).catch(() => { if (mbLyrFor === k) drawLyrics(); });
+    }
+    const rows = mbLyrRows;
+    if (mbScene !== 'lyr' || !rows.length || rows[0].t < 0) return;
+    const seek = mbLyrCanSeek();
+    if (seek !== mbLyrSeek) { mbLyrSeek = seek; mbLyrLines.classList.toggle('seek', seek); }
+    const ms = mbLyrPos(), now = ms < 0 ? -1 : ms + MB_LYR_LEAD;
+    let i = -1;
+    if (now >= 0) for (let j = 0; j < rows.length && rows[j].t <= now; j++) i = j;
+    if (i !== mbLyrAt) {
+      mbLyrAt = i; mbLyrWi = -2; mbLyrW = '';
+      rows.forEach((r, j) => { r.el.classList.toggle('past', j < i); r.el.classList.toggle('now', j === i); });
+      if (rows[i] && rows[i].w) for (const w of rows[i].w) { w.s.classList.remove('sung', 'on'); w.s.style.removeProperty('--w'); }       // (from the last time it was sung)
+      const at = rows[Math.max(0, i)].el;       // held 40% of the way down (before the first line: the first line there)
+      mbLyrLines.style.transform = `translateY(${Math.round(mbLyrView.clientHeight * 0.4 - at.offsetTop - at.offsetHeight / 2)}px)`;
+    }
+    const r = rows[i];
+    if (!r || !r.w) return;
+    let wi = -1;
+    for (let j = 0; j < r.w.length && r.w[j].t <= now; j++) wi = j;
+    if (wi !== mbLyrWi) { mbLyrWi = wi; mbLyrW = ''; r.w.forEach((w, j) => { w.s.classList.toggle('sung', j < wi); w.s.classList.toggle('on', j === wi); }); }
+    const w = r.w[wi];
+    if (!w) return;
+    const p = (Math.max(0, Math.min(1, (now - w.t) / Math.max(1, w.e - w.t))) * 100).toFixed(1) + '%';
+    if (p !== mbLyrW) { mbLyrW = p; w.s.style.setProperty('--w', p); }
+  }
   function syncMediaBack() {
     const surfUp = document.body.classList.contains('web');
     if (surfUp) screenTab = 'surf'; else if (bcHere()) screenTab = 'broadcast';       // (put up some other way: a link, a friend's broadcast)
@@ -1974,6 +2087,7 @@
     const on = screenTab === 'media' && !videoOn() && !surfUp && !bcHere();
     if (on !== mbOn) { mbOn = on; mbEl.classList.toggle('on', on); syncCanvas(); if (on) measureMbLean(); }
     if (!on) return;
+    if (mbRole() !== mbRoleWas) { mbRoleWas = mbRole(); mbPan(mbScene); }       // (into Span or out of it: this monitor's own scene, or the arrows back)
     // a video playing on another monitor shares the GPU with this screen: its drifting lights hold still meanwhile (tickMediaBack)
     const vidElsewhere = S.mode === 'mix' && !!S.videoUrl && !S.video.paused && Object.entries(S.perDisplay || {}).some(([k, v]) => k !== me.key && v === 'video');
     mbEl.classList.toggle('rest', vidElsewhere);
@@ -1987,6 +2101,7 @@
     const list = !tm && filesOn() ? S.music.playlist : [], at = (S.nowPlaying || {}).index ?? -1;
     sleeveArt(sp ? 'app:' + (sp.key || 0) : music && list.length && at >= 0 ? list[at] || '' : '');
     mbBio(artist);
+    mbLyrSp = sp; mbLyrPath = !sp && music && list.length && at >= 0 ? list[at] || '' : '';       // (whose clock the lyrics follow: mbLyrPos)
     const k = JSON.stringify([music, title, artist, playingNow, !!tm, !!sp, sp && sp.album, sp && sp.app, sp && spLead(), at, list.length, !!S.music.shuffle]);
     if (k === mbKey) return;
     mbKey = k;
@@ -2019,6 +2134,7 @@
     }
     mbSongNote(music && !tm ? title : '', music && !tm ? artist : '');
     mbStats(music && !tm ? title : '', music && !tm ? artist : '');
+    mbLyrics(music && !tm ? title : '', music && !tm ? artist : '');
     mbNoteBase = music ? (sp ?`Playing in ${sp.app || 'another app'}.${spLead() ? ' The toolbar\'s controls are Spotify\'s while it plays.' : ''} Pick a song or a video to play one of yours here instead.`
       : tm ? `${(S.p2p || {}).host || 'Your friend'}'s music, playing along with you` : 'Songs in the same folder play one after another. Pick a video to watch it here.')
       : 'Pick a video or a song in the panel to play it on this screen.';
@@ -2064,6 +2180,7 @@
     }
     if (!mbEl.classList.contains('music')) return;
     mbCtlTick();
+    mbLyrTick();
     for (let i = 0; i < 32; i++) {
       const t = `scaleY(${(0.02 + 0.98 * Math.min(1, (specNow[i * 2] + specNow[i * 2 + 1]) / 510)).toFixed(3)})`;
       if (t !== mbBarPrev[i]) { mbBarPrev[i] = t; mbBars[31 - i].style.transform = t; mbBars[32 + i].style.transform = t; }
@@ -2125,7 +2242,7 @@
     if (e.target === vidEl || e.target === mirEl || (gpuEl && e.target === gpuEl) || surfBar.contains(e.target)) return;
     if ($('#bcView').contains(e.target)) { panel.classList.remove('open'); return; }       // the Broadcast scene's tiles and bar: a click is for them (it only puts the panel's page away)
     if ($('#wpStudio').contains(e.target)) { if (panel.classList.contains('open')) panel.classList.remove('open'); return; }       // Wallpaper Maker studio overlay handles its own clicks
-    if (e.target.closest('#mediaBack a, #mediaBack button, #mediaBack .mbTrack')) return;       // the Media screen's links, arrows (mbPan) and another app's song's controls (mbCtlSync)
+    if (e.target.closest('#mediaBack a, #mediaBack button, #mediaBack .mbTrack, #mediaBack .mbLyrView')) return;       // the Media screen's links, arrows (mbPan), another app's song's controls (mbCtlSync) and the lyrics (a click plays from that line: mbLyrics)
     if (e.target.closest('#bjTable .bjFelt, #bjTable .bjBar, #rlTable .rlFelt, #rlTable .bjBar, #pkTable .pkFelt, #pkTable .bjBar, #skTable .skFelt, #skTable .bjBar, #paTable .paCab, #paTable .bjBar, #crTable .crCab, #crTable .bjBar')) return;       // a game's table and its buttons (the room around it still brings the panel)
     if (!panel.contains(e.target) && !confirmEl.contains(e.target) && !$('#mixer').contains(e.target)) { if (panel.classList.contains('open')) { panel.classList.remove('open'); } else showPanel(); } });
 
@@ -4201,7 +4318,7 @@
   $('#overlay').addEventListener('change', (e) => P({ overlay: e.target.value }));
   $('#algoInfo').addEventListener('change', (e) => P({ algoInfo: e.target.checked }));
   $('#modeHint').addEventListener('click', () => { setCat('display'); setTab('settings'); });       // (setCat: further down, a function declaration)
-  $('#mode').addEventListener('click', (e) => { const v = e.target.dataset.v; if (v) P(v === 'mirror' && S.mode !== 'mirror' ? { mode: v, mirrorFrom: { key: me.key, tab: screenTab } } : { mode: v }); });       // (into Mirror: every monitor takes what this one shows)
+  $('#mode').addEventListener('click', (e) => { const v = e.target.dataset.v; if (v) P((v === 'mirror' || v === 'span') && S.mode !== v ? { mode: v, mirrorFrom: { key: me.key, tab: screenTab } } : { mode: v }); });       // (into Mirror or Span: every monitor takes what this one shows)
   // Ambient sound, in Scenes: a preset, or Off. Music from the library takes over from it while it plays, and it comes back after.
   $('#presets').addEventListener('click', (e) => {
     const t = e.target.closest('.preset'); if (!t) return;
@@ -4749,8 +4866,8 @@
       contentLive = c.url ? { from: c.from, url: c.url } : null;
       syncContentPal();
     }
-    else if (c.type === 'screen-pick') {       // Mirror: Scenes or Media was picked on another monitor (pickScreen): this one shows it too
-      if (S.mode !== 'mirror' && !c.into) return;
+    else if (c.type === 'screen-pick') {       // Mirror and Span: Scenes or Media was picked on another monitor (pickScreen): this one shows it too
+      if (S.mode !== 'mirror' && S.mode !== 'span' && !c.into) return;
       screenTab = c.tab;
       if (tab !== c.tab && !SIDE_TABS.includes(tab)) { tab = c.tab; tellTab(); }       // (the panel follows, unless it's on Hub or Settings)
       syncUI();
@@ -4770,7 +4887,7 @@
       else if (selfCtx === 'ui' && (mouse.t === gpuEl || mouse.t === vidEl)) showSelf('ui', selfX, selfY, surfCur);
     }
     else if (c.type === 'cats') catAt = Array.isArray(c.at) ? c.at : [];
-    else if (c.type === 'music-pos') musicPos = { t: +c.t || 0, d: +c.d || 0, at: performance.now() };
+    else if (c.type === 'music-pos') musicPos = { t: +c.t || 0, d: +c.d || 0, path: String(c.path || ''), at: performance.now() };       // (path: which song, for the lyrics' clock)
     else if (c.type === 'ptrs') showPtrs(Array.isArray(c.list) ? c.list : []);
     else if (c.type === 'vptrs') showVptrs(Array.isArray(c.list) ? c.list : []);
     else if (c.type === 'bj') bjCmd(c);

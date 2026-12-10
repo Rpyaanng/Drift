@@ -1252,6 +1252,103 @@ ipcMain.handle('song-about', (_e, title, artist) => {
   }
   return songNotes.get(k).then((x) => x || '');
 });
+// The song's words for the Media screen's lyrics scene (renderer/app.js mbLyrics), from LRCLIB (lrclib.net: open, no key, the
+// lyrics its users add). Of the versions it has of that title by that artist, one as long as the song (within 3 s) when Drift
+// knows how long it is, so the times fit; of those, one timed word by word before one timed line by line before plain text.
+// Answers { kind: 'words' | 'lines' | 'plain', lines: [{ t, e, text, w: [[t, e, text], ...] }] } (times in ms; plain: t -1),
+// { kind: 'instrumental' }, or null for none.
+const songLyricsCache = new Map();
+const LRCLIB = process.env.DRIFT_LRCLIB || 'https://lrclib.net/api/';       // (scripts/test-lyrics.js points it at a stand-in)
+const lrcJson = async (path) => {
+  const r = await net.fetch(LRCLIB + path, { signal: AbortSignal.timeout(10000), headers: { 'User-Agent': 'Lyrics/1.0 (desktop music player)', Accept: 'application/json' } });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error('lrclib ' + r.status);
+  return r.json();
+};
+// "[00:27.39]I been tryna call" lines (several stamps to a line repeat it; [offset:+120] moves them all), sorted. Empty lines are the gaps.
+function parseLrc(s) {
+  const out = []; let off = 0;
+  for (const raw of String(s || '').split(/\r?\n/)) {
+    const o = /^\[offset:\s*([+-]?\d+)\]/i.exec(raw.trim());
+    if (o) { off = +o[1]; continue; }
+    const stamps = [], re = /\[(\d+):(\d+(?:[.:]\d+)?)\]/gy;
+    let m, end = 0;
+    re.lastIndex = raw.search(/\S|$/);
+    while ((m = re.exec(raw))) { stamps.push((+m[1] * 60 + +m[2].replace(':', '.')) * 1000); end = re.lastIndex; }
+    if (!stamps.length) continue;
+    const text = raw.slice(end).replace(/<\d+:\d+(?:[.:]\d+)?>/g, '').replace(/\s+/g, ' ').trim();       // (without any word stamps: "<00:27.39>I <00:27.55>been")
+    for (const t of stamps) out.push({ t: Math.round(t), e: 0, text, w: null });
+  }
+  for (const l of out) l.t = Math.max(0, l.t - off);       // (a positive offset: the words come sooner)
+  out.sort((a, b) => a.t - b.t);
+  return out;
+}
+// LRCLIB's "lyricsfile": YAML, lines each with its words and their times. Read for just that shape: a "- text:" at the lines'
+// indent starts a line and a deeper one a word; start_ms / end_ms belong to the word while one is open and indented under it.
+function parseLyricsfile(y) {
+  const val = (s) => {
+    s = s.trim();
+    if (s.startsWith('"')) { try { return JSON.parse(s); } catch { return s.slice(1, -1); } }
+    if (s.startsWith("'")) return s.slice(1, -1).replace(/''/g, "'");
+    return s;
+  };
+  const out = []; let at = -1, line = null, word = null, m;
+  for (const raw of String(y || '').split(/\r?\n/)) {
+    if ((m = /^(\s*)- text:(.*)$/.exec(raw))) {
+      const ind = m[1].length;
+      if (at < 0) at = ind;
+      if (ind === at) { line = { t: -1, e: 0, text: val(m[2]).trim(), w: [] }; word = null; out.push(line); }
+      else if (line) { word = [-1, 0, val(m[2])]; line.w.push(word); }
+    } else if (line && (m = /^(\s*)(start_ms|end_ms):\s*(\d+)/.exec(raw))) {
+      const ind = m[1].length, i = m[2] === 'start_ms' ? 0 : 1;
+      if (word && ind > at + 2) word[i] = +m[3];
+      else if (ind === at + 2) { word = null; if (i) line.e = +m[3]; else line.t = +m[3]; }
+    }
+  }
+  const ok = out.length && out.every((l) => l.t >= 0 && l.w.every((w) => w[0] >= 0));
+  if (!ok) return null;
+  out.sort((a, b) => a.t - b.t);
+  out.forEach((l, i) => {
+    const next = out[i + 1];
+    if (!(l.e > l.t)) l.e = next ? next.t : l.t + 4000;       // (end times are optional: a line runs to the next, a word to the next word)
+    if (!l.w.length) { l.w = null; return; }
+    l.w.forEach((w, j) => { if (!(w[1] > w[0])) w[1] = j + 1 < l.w.length ? l.w[j + 1][0] : Math.max(l.e, w[0] + 300); });
+  });
+  return out;
+}
+async function findLyrics(title, artist, dur) {
+  const t = plainTitle(title), a = firstArtist(artist);
+  if (!t || !a) return null;
+  const norm = (s) => String(s || '').toLowerCase().replace(/^the\s+/, '').replace(/[^\p{L}\p{N}]+/gu, '');
+  const nt = norm(t), na = norm(a);
+  const fits = (x) => { const xa = norm(x.artistName), xt = norm(plainTitle(x.trackName)); return xa && xt && (xa.includes(na) || na.includes(xa)) && (xt === nt || xt.startsWith(nt) || nt.startsWith(xt)); };
+  let hits = ((await lrcJson(`search?track_name=${encodeURIComponent(t)}&artist_name=${encodeURIComponent(a)}`)) || []).filter(fits);
+  if (!hits.length) hits = ((await lrcJson(`search?q=${encodeURIComponent(`${a} ${t}`)}`)) || []).filter(fits);
+  if (!hits.length) return null;
+  const near = dur > 0 ? hits.filter((x) => Math.abs((+x.duration || 0) - dur) <= 3) : [];
+  const pool = near.length ? near : hits;
+  for (const x of [...pool].sort((p, q) => (dur > 0 ? Math.abs(p.duration - dur) - Math.abs(q.duration - dur) : 0))) {       // (closest in length first)
+    if (!x.hasWordSync || !x.lyricsfile) continue;
+    const lines = parseLyricsfile(x.lyricsfile);
+    if (lines && lines.some((l) => l.w)) return { kind: 'words', lines };
+  }
+  const timed = pool.find((x) => x.syncedLyrics && parseLrc(x.syncedLyrics).some((l) => l.text));
+  if (timed) return { kind: 'lines', lines: parseLrc(timed.syncedLyrics) };
+  const plain = pool.find((x) => String(x.plainLyrics || '').trim());
+  if (plain) return { kind: 'plain', lines: String(plain.plainLyrics).replace(/\r/g, '').trim().split('\n').map((text) => ({ t: -1, e: 0, text: text.trim(), w: null })) };
+  return pool.some((x) => x.instrumental) ? { kind: 'instrumental' } : null;
+}
+ipcMain.handle('song-lyrics', (_e, title, artist, dur) => {
+  const k = `${title}\n${artist}`.toLowerCase();
+  if (!String(title || '').trim() || !String(artist || '').trim()) return null;
+  if (!songLyricsCache.has(k)) {
+    const p = findLyrics(title, artist, +dur || 0).catch(() => undefined);       // (undefined: it failed, try again in a while; null: none)
+    songLyricsCache.set(k, p);
+    p.then((x) => { if (x === undefined) setTimeout(() => { if (songLyricsCache.get(k) === p) songLyricsCache.delete(k); }, 5 * 60000); });
+    if (songLyricsCache.size > 30) songLyricsCache.delete(songLyricsCache.keys().next().value);
+  }
+  return songLyricsCache.get(k).then((x) => x || null);
+});
 // The Media screen's third scene, where they play next (renderer/app.js mbShows): Ticketmaster's Discovery API, with the user's own
 // key (state.concerts.key). The artist is the act Ticketmaster lists under exactly that name (not a tribute act whose name holds it):
 // the whole name first ("Tyler, The Creator"), then the first of several. Answers { shows: [{ date, time, tba, venue, city, region,
@@ -4369,6 +4466,7 @@ function initFor(wc) {
     key: v ? v.key : 'd0', index: v ? v.index : 0,
     bounds: v && !state.windowed ? v.bounds : act[0].bounds,       // (windowed: where the window is now, which is the whole "union" too)
     union: unionOf(act),
+    peers: act.map((d) => d.bounds),       // (every monitor in use, where it is: Span gives the ones around the middle one Media's other scenes, app.js mbPan)
     displays: allDisplays().map((d) => ({ index: d.index, key: d.key, width: d.bounds.width, height: d.bounds.height, primary: d.primary })),
     cats: catAt,
     state: v ? { ...publicState(), web: surfView(v.key) } : publicState(),
@@ -4770,6 +4868,8 @@ function patch(p, soon = false) {
     if (!('scene' in p) && was && was !== state.scene) { if (was === 'video' && state.scene !== 'video') state.prevScene = state.scene; state.scene = was; }
     if (['scenes', 'media'].includes(from.tab)) setImmediate(() => mirrorScreens(from.tab, key));
   }
+  // Into Span: one screen across them all, so the others take this monitor's too (Media's, with its scenes around the song: app.js mbSpan)
+  else if (prev.mode !== 'span' && state.mode === 'span' && from && ['scenes', 'media'].includes(from.tab)) setImmediate(() => mirrorScreens(from.tab, String(from.key || '')));
   // Into Mix: every monitor starts from the one scene (or video) Mirror or Span was showing, not what it had in Mix before
   if (prev.mode !== 'mix' && state.mode === 'mix' && !('perDisplay' in p)) {
     state.perDisplay = { ...state.perDisplay };
@@ -4795,9 +4895,9 @@ function patch(p, soon = false) {
   saveSoon();
 }
 
-// Mirror was just picked on monitor `key`: the others put up its screen (Scenes or Media), as a pick there would (app.js 'screen-pick')
+// Mirror (or Span) was just picked on monitor `key`: the others put up its screen (Scenes or Media), as a pick there would (app.js 'screen-pick')
 function mirrorScreens(tab, key) {
-  if (state.mode !== 'mirror') return;
+  if (state.mode !== 'mirror' && state.mode !== 'span') return;
   for (const x of visWins) if (x.key !== key && winLive(x.win)) x.win.webContents.send('cmd', { type: 'screen-pick', tab, into: true });       // (into: Mirror has started, even if the new state isn't there yet)
 }
 function setVideos(files, key, index = 0) {
@@ -5495,8 +5595,8 @@ ipcMain.on('cmd', async (e, c) => {
     case 'content-pic-in':       // a small picture of the broadcast this window is watching, for the "What's playing" colours (contentTick)
       if (typeof c.url === 'string' && c.url.length < 40000 && /^data:image\/(jpeg|png);base64,/.test(c.url)) contentPics.broadcast = { url: c.url, at: Date.now() };
       break;
-    case 'screen-pick': {       // Mirror: Scenes or Media picked on one monitor goes up on every monitor (app.js pickScreen)
-      if (state.mode !== 'mirror' || !['scenes', 'media'].includes(c.tab)) break;
+    case 'screen-pick': {       // Mirror and Span: Scenes or Media picked on one monitor goes up on every monitor (app.js pickScreen)
+      if ((state.mode !== 'mirror' && state.mode !== 'span') || !['scenes', 'media'].includes(c.tab)) break;
       for (const x of visWins) if (winLive(x.win) && x.win.webContents !== e.sender) x.win.webContents.send('cmd', { type: 'screen-pick', tab: c.tab });
       break;
     }
@@ -5796,6 +5896,76 @@ async function runShots() {
       tl('sleeveAfter', await back());
     } catch (e) { tl('error', String(e && e.stack || e)); }
     fs.writeFileSync(path.join(SHOT_DIR, 'covers.json'), JSON.stringify(res, null, 1)); fs.writeFileSync(path.join(SHOT_DIR, 'log.txt'), log.join('\n')); quitting = true; app.quit(); return;
+  }
+  if (process.env.DRIFT_TESTLYRICS) {     // the Media screen's lyrics (main.js findLyrics, renderer/app.js mbLyrics; scripts/test-lyrics.js), from a stand-in for LRCLIB (DRIFT_LRCLIB): DRIFT_TESTLYRICS is the folder with the songs
+    // (three monitors side by side, DRIFT_FAKE_DISPLAYS=3: in Mix the middle one is used alone, then Span gives the left one the lyrics)
+    const dir = process.env.DRIFT_TESTLYRICS, res = {}, all = visWins.map((v) => v.win.webContents), mid = Math.floor(all.length / 2), wc = all[mid];
+    const tl = (k, v) => { res[k] = v; log.push(`lyrics: ${k} ${JSON.stringify(v).slice(0, 400)}`); };
+    const need = (k, v) => { tl(k, v); if (!v) throw new Error('stopped early: ' + k); };
+    const until = async (f, ms = 15000) => { for (let t = 0; t < ms; t += 200) { if (await f()) return true; await wait(200); } return !!(await f()); };
+    const songAt = () => pageRun(audioWin.webContents, () => document.getElementById('player').currentTime);
+    const click = (side, w = wc) => pageRun(w, (s) => document.querySelector('#mediaBack .mbPan.' + s).click(), side);
+    const look = (w = wc) => pageRun(w, () => {
+      const m = document.querySelector('#mediaBack'), v = m.querySelector('.mbLyrView'), now = m.querySelector('.mbLyrLine.now');
+      const arrow = (s) => { const b = m.querySelector('.mbPan.' + s); return b.hidden ? '' : b.textContent; };
+      const vr = v.getBoundingClientRect(), nr = now && now.getBoundingClientRect(), on = now && now.querySelector('.w.on');
+      return { on: m.classList.contains('on'), scene: ['lyr', 'bio', 'nums'].find((s) => m.classList.contains(s)) || 'song', lyr: m.classList.contains('lyr'),
+        left: arrow('l'), right: arrow('r'), down: arrow('d'), note: m.querySelector('.mbLyrNote').textContent,
+        lines: m.querySelectorAll('.mbLyrLine').length, plain: v.classList.contains('plain'), seek: m.querySelector('.mbLyrLines').classList.contains('seek'),
+        now: now ? +now.dataset.i : -1, nowText: now ? now.textContent : '', past: m.querySelectorAll('.mbLyrLine.past').length, sung: now ? now.querySelectorAll('.w.sung').length : 0,
+        word: on ? on.textContent : '', fill: on ? on.style.getPropertyValue('--w') : '', mid: nr ? +((nr.top + nr.height / 2 - vr.top) / vr.height).toFixed(3) : -1 };
+    });
+    try {
+      need('threeMonitors', all.length === 3);
+      state.video.folders = [dir]; patch({ mode: 'mix', video: { folders: [dir] } });
+      wc.send('cmd', { type: 'show-panel', tab: 'media' }); await wait(500);
+      await pageRun(wc, () => window.appUI.setTab('media'));
+      for (const w of all) await pageRun(w, () => { document.querySelector('#panel').classList.remove('show', 'open'); const s = document.createElement('style'); s.textContent = '#mediaBack *{transition:none!important}'; document.head.append(s); });
+      const songs = ['timed.mp3', 'none.mp3'].map((f) => path.join(dir, f));
+      ipcMain.emit('cmd', { sender: wc }, { type: 'play-tracks', files: songs, index: 0 });
+      need('tagged', await until(() => nowPlaying.title === 'Lyric Test' && nowPlaying.artist === 'The Testers'));
+      need('playing', await until(async () => (await songAt()) > 0.3));
+      need('arrow', await until(async () => (await look()).left === 'Lyrics'));
+      await click('l');
+      need('scene', await until(async () => { const l = await look(); return l.lyr && l.right === 'The song'; }, 3000));
+      tl('framesIn2s', await pageRun(wc, () => new Promise((res) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 2000) requestAnimationFrame(f); else res(n); }; requestAnimationFrame(f); })));       // (a hidden window may draw seldom: the checks below wait for a frame)
+      tl('start', await look());
+      // the song is at 0-1 s: the intro (lines start at 2 s). Seek to the third line (8 s) by clicking it
+      await pageRun(wc, () => document.querySelectorAll('#mediaBack .mbLyrLine')[3].click());
+      tl('seeked', await until(async () => (await songAt()) > 7.5, 4000));
+      await until(async () => (await look()).now === 3, 3000);
+      tl('third', await look()); tl('thirdAt', await songAt());
+      await until(async () => (await songAt()) > 9.3, 4000);
+      tl('thirdLater', await look());
+      await until(async () => (await songAt()) > 11.4, 4000);
+      tl('fourth', await look()); tl('fourthAt', await songAt());
+      await click('r');
+      tl('back', await until(async () => !(await look()).lyr, 3000));
+      // the next song has none: no arrow to them; from the lyrics scene, it stays there and says so
+      await click('l');
+      ipcMain.emit('cmd', { sender: wc }, { type: 'play-tracks', files: songs, index: 1 });
+      need('nextTagged', await until(() => nowPlaying.title === 'Nothing Here'));
+      tl('none', await until(async () => /No lyrics/.test((await look()).note), 8000));
+      tl('noneLook', await look());
+      await click('r');
+      await wait(300);
+      tl('noneBack', await look());
+      // Span: Media goes up on every monitor, the song on the middle one, its lyrics for good on the one to its left (no arrows
+      // there), and the middle one no longer has an arrow to them. Back in Mix, each monitor is its own again.
+      ipcMain.emit('cmd', { sender: wc }, { type: 'play-tracks', files: songs, index: 0 });
+      need('againTagged', await until(() => nowPlaying.title === 'Lyric Test'));
+      need('againArrow', await until(async () => (await look()).left === 'Lyrics'));
+      patch({ mode: 'span', mirrorFrom: { key: visWins[mid].key, tab: 'media' } });
+      tl('spanAllUp', await until(async () => (await Promise.all(all.map((w) => look(w)))).every((l) => l.on), 6000));
+      tl('spanLeftLyrics', await until(async () => (await look(all[0])).lyr, 6000));
+      tl('span', await Promise.all(all.map((w) => look(w))));
+      await click('l', all[0]);       // (hidden: nothing happens)
+      tl('spanLeftStays', (await look(all[0])).lyr);
+      patch({ mode: 'mix' });
+      tl('mixArrow', await until(async () => (await look()).left === 'Lyrics', 4000));
+      tl('mix', await Promise.all(all.map((w) => look(w))));
+    } catch (e) { tl('error', String(e && e.stack || e)); }
+    fs.writeFileSync(path.join(SHOT_DIR, 'lyrics.json'), JSON.stringify(res, null, 1)); fs.writeFileSync(path.join(SHOT_DIR, 'log.txt'), log.join('\n')); quitting = true; app.quit(); return;
   }
   if (process.env.DRIFT_TESTMIC) {     // Options' microphone test (renderer/chat.js, mic.js; scripts/test-mic.js), with Chromium's stand-in microphone: Test opens it with the chosen noise suppression and shows a level, a new suppression reopens it, Stop closes it
     const res = {}, tl = (k, v) => { res[k] = v; log.push(`mic: ${k} ${JSON.stringify(v).slice(0, 400)}`); };
