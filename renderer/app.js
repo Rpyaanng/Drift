@@ -4361,9 +4361,24 @@
     + l.tracks.map((v, i) => `<button class="vt song" data-t="${i}" title="${esc(full ? v.path : v.name)}"><div class="th">♪<i></i></div><div class="nm">${esc(v.name.replace(/\.[^.]+$/, ''))}</div><div class="sz">${sizeStr(v.size)}</div></button>`).join('');
   const splitKinds = (files) => ({ videos: files.filter((f) => f.kind !== 'audio'), tracks: files.filter((f) => f.kind === 'audio') });
   const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  async function openDir(dir) {
+  // Back and forward through the folders opened, as in a file browser: ‹ › in the bar, Alt+← →, and the mouse's side buttons.
+  // Each step remembers its folder in the list down the side too. Going somewhere new drops what was ahead.
+  const libHist = []; let libAt = -1;
+  const histOk = (h) => !!h && (S.video.folders || []).includes(h.root);       // (a folder taken off the list is skipped)
+  const histStep = (d) => { for (let i = libAt + d; i >= 0 && i < libHist.length; i += d) if (histOk(libHist[i])) return i; return -1; };
+  function libGo(d) {
+    const i = histStep(d); if (i < 0) return false;
+    libAt = i; libRoot = libHist[i].root;
+    openDir(libHist[i].dir, true); renderFolders();
+    return true;
+  }
+  async function openDir(dir, fromHist) {
     if (!dir) return;
     clearTimeout(vTimer); $('#vsearch').value = '';
+    if (!fromHist) {
+      const h = libHist[libAt];
+      if (!h || h.dir !== dir || h.root !== libRoot) { libHist.splice(libAt + 1, Infinity, { root: libRoot, dir }); if (libHist.length > 60) libHist.shift(); libAt = libHist.length - 1; }
+    }
     libDir = dir; const job = ++libJob;
     libMessage('Opening folder…');
     const data = await api.listDir(dir, 'media').catch(() => null);
@@ -4371,13 +4386,19 @@
     if (!data || !data.dir || data.unavailable) { libMessage(libUnavailable); return; }
     lib = { ...data, ...splitKinds(data.videos) };
     const what = [lib.videos.length || !lib.tracks.length ? counted(lib.videos.length, 'video', 'videos') : '', lib.tracks.length ? counted(lib.tracks.length, 'song', 'songs') : ''].filter(Boolean).join(' · ');
-    $('#vcrumb').innerHTML = (data.parent ? '<button class="icon" aria-label="Back to parent folder" title="Back">‹</button>' : '') + `<b>${esc(data.name || '')}</b><span class="note" style="margin:0">${what}</span>`;
+    $('#vcrumb').innerHTML = histBtns() + (data.parent ? '<button class="icon" data-nav="up" aria-label="Up to the folder this one is in" title="Up a folder">↑</button>' : '') + `<b>${esc(data.name || '')}</b><span class="note" style="margin:0">${what}</span>`;
     $('#vgrid').innerHTML = (data.dirs.map((d) => `<button class="vt dir" data-dir="${esc(d.path)}" title="${esc(d.name)}"><div class="th">📁</div><div class="nm">${esc(d.name)}</div></button>`).join('') + fileTiles(lib, false))
       || '<p>No videos or music in this folder.</p>';
     markPlaying();
     if (tab === 'media' && panel.classList.contains('open')) $('#content').scrollTop = 0;
     makeVideoThumbs(job);
   }
+  const histBtns = () => {
+    const back = histStep(-1) >= 0, fwd = histStep(1) >= 0;
+    if (!back && !fwd) return '';
+    return `<button class="icon" data-nav="back" aria-label="Back" title="Back (Alt+←)"${back ? '' : ' disabled'}>‹</button>`
+      + `<button class="icon" data-nav="fwd" aria-label="Forward" title="Forward (Alt+→)"${fwd ? '' : ' disabled'}>›</button>`;
+  };
   async function searchVideos(q) {
     const job = ++libJob;
     libMessage('Searching this folder…');
@@ -4570,7 +4591,17 @@
     else if (t.dataset.t) api.cmd({ type: 'play-tracks', files: lib.tracks.map((v) => v.path), index: +t.dataset.t });
     else api.cmd({ type: 'play-videos', files: lib.videos.map((v) => v.path), index: +t.dataset.i, key: me.key });
   });
-  $('#vcrumb').addEventListener('click', (e) => { if (e.target.closest('button') && lib && lib.parent) openDir(lib.parent); });
+  $('#vcrumb').addEventListener('click', (e) => {
+    const nav = e.target.closest('button')?.dataset.nav;
+    if (nav === 'up' && lib && lib.parent) openDir(lib.parent);
+    else if (nav === 'back' || nav === 'fwd') libGo(nav === 'back' ? -1 : 1);
+  });
+  // Alt+← → while Media is up (not while typing in its search box, where Alt+arrows are the box's own)
+  addEventListener('keydown', (e) => {
+    if (!e.altKey || e.ctrlKey || e.shiftKey || e.metaKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+    if (tab !== 'media' || !panelOpen() || isTextEntry(e.target)) return;
+    if (libGo(e.key === 'ArrowLeft' ? -1 : 1)) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
   // right-click menus (menu.js) for what's in Media: a video, a song or a folder in the grid, and the folders down the side
   const fileMenu = (p) => [{ label: 'Show in folder', act: () => api.cmd({ type: 'show-file', path: p }) }, { label: 'Copy file path', act: () => api.cmd({ type: 'clip', text: p }) }];
   driftMenu.on('#vgrid .vt', (t) => {
@@ -5122,6 +5153,7 @@
     if (c.type === 'show-panel') { tab = c.tab === 'video' || c.tab === 'music' ? 'media' : c.tab; tellTab(); showPanel(true); clearTimeout(hideTimer); syncUI(); }
     else if (c.type === 'toast') { if (isCenter || panel.classList.contains('show')) toast(c.text, Math.max(3200, Math.min(9000, c.text.length * 70))); }     // one screen is enough
     else if (c.type === 'media-ask') askMedia(c);
+    else if (c.type === 'media-nav') { if (tab === 'media' && panelOpen()) libGo(c.dir < 0 ? -1 : 1); }       // the mouse's side buttons (main.js app-command)
     else if (c.type === 'content-pic') {       // the Surf page's or a broadcast's picture, for the "What's playing" colours (main.js contentTick)
       if ((contentLive ? contentLive.url : '') === (c.url || '')) return;
       contentLive = c.url ? { from: c.from, url: c.url } : null;

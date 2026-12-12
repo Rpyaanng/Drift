@@ -4514,7 +4514,12 @@ function buildWindows() {
     if (d.windowed) winWatch(win);
     else { let t = null; win.on('resize', () => { clearTimeout(t); t = setTimeout(() => { if (!win.isDestroyed()) web.resized(); }, 250); }); }       // (going full screen, from the window mode too: a page drawn offscreen takes the new size, not the window's it had)
     web.host(win.webContents);
-    win.on('app-command', (_e, c) => { if (c === 'browser-backward') web.nav(-1, d.key); else if (c === 'browser-forward') web.nav(1, d.key); });       // the mouse's side buttons (this monitor's tab)
+    win.on('app-command', (_e, c) => {       // the mouse's side buttons: Media's folders while that tab is up, else this monitor's Surf tab
+      const dir = c === 'browser-backward' ? -1 : c === 'browser-forward' ? 1 : 0;
+      if (!dir) return;
+      if (tabOf[d.key] === 'media') { if (winLive(win)) win.webContents.send('cmd', { type: 'media-nav', dir }); }
+      else web.nav(dir, d.key);
+    });
     if (process.env.DRIFT_MUTE) win.webContents.setAudioMuted(true);      // dev: silent runs
     const entry = { win, key: d.key, index: d.index, bounds: d.bounds, hdr: undefined };
     visWins.push(entry);
