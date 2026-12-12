@@ -599,11 +599,12 @@ function probe() {
 // ---- converted video: one live stream per video, started again whenever playback jumps ----------------
 let xcLead = 1500;        // ms ffmpeg needs before pictures arrive (measured as it goes); the shared clock waits this long so nothing is skipped
 const xcoder = createXcoder(ffmpegPath, { cachePath: () => path.join(app.getPath('userData'), 'xcoder-caps.json') });
-let xc = { epoch: 1, start: 0 }, xcTimer = null, xcFails = 0, encFallback = false;
+let xc = { epoch: 1, start: 0 }, xcFails = 0, encFallback = false;
+const xcReady = new Set();       // screens with a picture for this epoch
 const vpaused = () => (remote ? !!remote.paused : state.video.paused);
 const vcount = () => (remote ? remote.files.length : state.video.files.length);
 function vpos() {
-  let p = vpaused() ? vclock.pos : (Date.now() - vclock.startedAt) / 1000;
+  let p = vpaused() ? vclock.pos : Math.max(vclock.pos, (Date.now() - vclock.startedAt) / 1000);
   if (vcount() === 1 && videoInfo.dur > 1 && p > 0) p %= videoInfo.dur;      // a single video loops
   return p;
 }
@@ -664,18 +665,18 @@ function xcHeight() {
   return Math.max(480, Math.round(h * scale));
 }
 // Starts the stream again from where playback is (or from `from`). A stream can't be searched, so every jump needs a new one.
-function xcRestart(from, wait) {
-  clearTimeout(xcTimer);
-  const go = () => {
-    let pos = from !== undefined ? from : Math.max(0, vpos());
-    if (!vpaused() && xcActive()) {
-      if (remote) pos += (xcLead + 700) / 1000;                                    // a friend's clock can't be moved: start a little ahead and wait for it
-      else vclock = { ...vclock, startedAt: Date.now() + xcLead - pos * 1000 };     // hold the clock until pictures arrive
-    }
-    xc = { epoch: xc.epoch + 1, start: Math.round(pos * 100) / 100 };
-    pushState();
-  };
-  if (wait) xcTimer = setTimeout(go, wait); else go();
+function xcRestart(from) {
+  let pos = from !== undefined ? from : Math.max(0, vpos());
+  if (!vpaused() && xcActive()) {
+    if (remote) {       // aim ahead on a friend's clock, allowing for any time it's already held
+      const held = Math.max(0, vclock.startedAt + vclock.pos * 1000 - Date.now());
+      const ahead = Math.max(0, (xcLead + 200 - held) / 1000);
+      pos += videoInfo.dur ? Math.min(ahead, Math.max(0, videoInfo.dur - pos - 0.5)) : ahead;
+    } else vclock = { ...vclock, pos, startedAt: Date.now() + xcLead - pos * 1000 };
+  }
+  xcReady.clear();
+  xc = { epoch: xc.epoch + 1, start: Math.round(pos * 100) / 100 };
+  pushState();
 }
 // q: a friend's copy (QUALITY). Their "Original" is no bigger than this PC converts for its own screens: full 4K beside our own
 // stream left neither keeping up.
@@ -1347,7 +1348,7 @@ ipcMain.handle('song-lyrics', (_e, title, artist, dur) => {
     p.then((x) => { if (x === undefined) setTimeout(() => { if (songLyricsCache.get(k) === p) songLyricsCache.delete(k); }, 5 * 60000); });
     if (songLyricsCache.size > 30) songLyricsCache.delete(songLyricsCache.keys().next().value);
   }
-  return songLyricsCache.get(k).then((x) => x || null);
+  return songLyricsCache.get(k);       // keep a failed lookup distinct from a song with no lyrics
 });
 // The Media screen's third scene, where they play next (renderer/app.js mbShows): Ticketmaster's Discovery API, with the user's own
 // key (state.concerts.key). The artist is the act Ticketmaster lists under exactly that name (not a tribute act whose name holds it):
@@ -1709,7 +1710,7 @@ const shareName = (fallbackOnly) => (!fallbackOnly && state.share.name) || (() =
 let heldFor = null;       // names of friends the video is paused for while they load
 function setPaused(v) {
   if (v === state.video.paused) return;
-  if (v) vclock.pos = (Date.now() - vclock.startedAt) / 1000; else vclock.startedAt = Date.now() - vclock.pos * 1000;
+  if (v) vclock.pos = vpos(); else vclock.startedAt = Date.now() - vclock.pos * 1000;
   state.video.paused = v;
 }
 // The music friends hear too (Ambient or My music; Spotify isn't ours to send). It reaches them as a live stream from the
@@ -1732,8 +1733,8 @@ function videoJump(pos, play) {
   pos = Math.max(0, +pos || 0); vEnded = false;
   vclock = { startedAt: Date.now() - pos * 1000, pos, seq: (vclock.seq || 0) + 1 };
   if (play) state.video.paused = false;
-  pushState();
-  if (xcActive()) xcRestart(pos, 180);       // wait for the seek bar to settle before starting a new stream
+  // Publish the new clock and stream together. Every monitor and guest sees just one destination.
+  if (xcActive()) xcRestart(pos); else pushState();
 }
 function videoStep(dir) {
   const n = state.video.files.length; if (!n) return;
@@ -1811,7 +1812,8 @@ function onRemote(s, why) {
     const before = xcActive();
     probe();
     if (xcActive() && !before) { xcRestart(); return; }
-  } else if (remote.seq !== was.seq && xcActive()) { xcRestart(); return; }      // they jumped: converted video needs a new stream
+  }
+  if (was && remote.seq !== was.seq && xcActive()) { xcRestart(); return; }      // they jumped, possibly alongside new track information
   pushState();
 }
 function guestCmd(m) {
@@ -4778,7 +4780,7 @@ function patch(p, soon = false) {
   }
   const replay = !!(p.video && p.video.paused === false && vEnded && state.video.paused);
   if (p.video && p.video.paused !== undefined && p.video.paused !== state.video.paused) {   // pause / resume the shared video timeline
-    if (p.video.paused) vclock.pos = (Date.now() - vclock.startedAt) / 1000;
+    if (p.video.paused) vclock.pos = vpos();
     else vclock.startedAt = Date.now() - vclock.pos * 1000;
   }
   if (p.scene === 'video' && state.scene !== 'video') state.prevScene = state.scene;
@@ -4928,23 +4930,27 @@ const inLib = (kind, p) => { const r = path.resolve(p); return libFolders(kind).
 const inLibrary = (p) => inLib('video', p);
 // Browsing, searching and adding a folder of music all walk folders. They do it without blocking (fs.promises): done
 // synchronously, a big library or one on a sleeping drive or the network froze every monitor until it was through.
-const readDir = (dir) => fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
+const readDir = (dir, fallback = []) => fs.promises.readdir(dir, { withFileTypes: true }).catch(() => fallback);
 const fileInfo = async (full) => { let size = 0; try { size = (await fs.promises.stat(full)).size; } catch { /* ignore */ } return { name: path.basename(full), path: full, url: pathToFileURL(full).href, size, kind: isVideo(full) ? 'video' : 'audio' }; };
-let searchSeq = 0;       // a newer search stops an older one still walking (the panel only shows the newest anyway)
-async function searchLib(kind, root, query) {
-  const q = String(query || '').toLowerCase().trim(), found = [], match = libMatch(kind), seq = ++searchSeq;
+const libSearches = new WeakMap();       // supersede searches on this monitor only
+async function searchLib(kind, root, query, sender) {
+  const q = String(query || '').toLowerCase().trim(), found = [], match = libMatch(kind), job = Symbol();
+  if (sender) libSearches.set(sender, job);
+  const stale = () => sender && libSearches.get(sender) !== job;
   if (!q || !root || !inLib(kind, root)) return [];
   const words = q.split(/\s+/);
   const walk = async (dir, depth) => {
-    if (depth > 7 || found.length >= 300 || seq !== searchSeq) return;
-    for (const e of await readDir(dir)) {
-      if (found.length >= 300 || seq !== searchSeq) return;
+    if (depth > 7 || found.length >= 300 || stale()) return;
+    const entries = await readDir(dir, depth ? [] : null);       // skip unreadable subfolders, report an unavailable root
+    if (!entries) return false;
+    for (const e of entries) {
+      if (found.length >= 300 || stale()) return;
       const full = path.join(dir, e.name);
       if (e.isDirectory()) { if (!e.name.startsWith('.') && !e.name.startsWith('$')) await walk(full, depth + 1); }
       else if (match(e.name)) { const n = e.name.toLowerCase(); if (words.every((w) => n.includes(w))) found.push(full); }
     }
   };
-  await walk(root, 0);
+  if (await walk(root, 0) === false) return null;
   return Promise.all(found.map(fileInfo));
 }
 async function hasVideo(dir, depth, budget, isVideo) {
@@ -4960,7 +4966,8 @@ async function hasVideo(dir, depth, budget, isVideo) {
 async function listDir(dir, kind = 'video') {
   const isVideo = libMatch(kind);
   if (!dir || !inLib(kind, dir)) return { dir: '', parent: null, dirs: [], videos: [] };
-  const entries = await readDir(dir);
+  const entries = await readDir(dir, null);
+  if (!entries) return { dir, unavailable: true, parent: null, dirs: [], videos: [] };
   const cmp = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
   const budget = { n: 4000 };       // (shared by the folders, looked into side by side: a limit on the work, not an exact count)
   const subs = entries.filter((e) => e.isDirectory() && !e.name.startsWith('.') && !e.name.startsWith('$')).map((e) => ({ name: e.name, path: path.join(dir, e.name) }));
@@ -5004,7 +5011,7 @@ function addTracks(paths) {
 ipcMain.handle('init', (e) => initFor(e.sender));
 const libKind = (k) => (k === 'audio' || k === 'media' ? k : 'video');
 ipcMain.handle('list-dir', (_e, dir, kind) => listDir(dir, libKind(kind)));
-ipcMain.handle('search-lib', (_e, kind, root, q) => searchLib(libKind(kind), root, q));
+ipcMain.handle('search-lib', (e, kind, root, q) => searchLib(libKind(kind), root, q, e.sender));
 ipcMain.on('patch', (_e, p) => { p = { ...(p || {}) }; delete p.tokens; delete p.unlocked; delete p.stats; patch(p, true); });       // (true: a slider dragged sends one each move, and the windows hear of them up to every 30 ms)       // (scene tokens, what's unlocked and the stats are main's to change: tokenWon, slotsSpin, statCount)
 ipcMain.on('levels', (_e, l) => {
   for (const v of visWins) if (winLive(v.win) && !v.covered && !screenOpaque(v.key)) v.win.webContents.send('levels', l);
@@ -5444,7 +5451,19 @@ ipcMain.on('cmd', async (e, c) => {
     }
     case 'share-copy': if (p2p.info().code && !p2p.info().settling) { clipboard.writeText(p2p.info().code); say('Invite code copied — send it to your friend'); } break;
     case 'share-paste': e.sender.send('cmd', { type: 'share-code', code: (await clipText()).trim().slice(0, 300) }); break;
-    case 'xc-started': if (c.ms > 0) xcLead = Math.round(Math.max(1500, Math.min(7000, Math.max(c.ms * 1.25 + 300, xcLead * 0.8)))); break;      // how long a stream took to show its first picture
+    case 'xc-started': {
+      if (c.epoch !== xc.epoch || !(c.ms > 0)) break;
+      xcLead = Math.round(Math.max(300, Math.min(7000, Math.max(c.ms * 1.25 + 150, xcLead * 0.8))));
+      // The estimate is a deadline. Start sooner once every converted screen has a frame.
+      if (remote || vpaused() || Date.now() >= vclock.startedAt + vclock.pos * 1000) break;
+      xcReady.add(e.sender.id);
+      const w = xcWant();
+      if (visWins.every((v) => !showsVideo(v.key) || !(w.all || (w.sdr && !v.hdr)) || xcReady.has(v.win.webContents.id))) {
+        vclock.startedAt = Date.now() - vclock.pos * 1000;
+        pushState();
+      }
+      break;
+    }
     case 'share-ready': if (remote) p2p.ready(!!c.ok, remote.file || ''); break;       // this PC has (or hasn't) loaded enough to play
     case 'hdr': {       // a window saying whether its screen is showing HDR right now
       const v = visWins.find((x) => x.win.webContents === e.sender);
@@ -6239,6 +6258,78 @@ async function runShots() {
     await pageJs(wc, "document.querySelector('#panel').classList.remove('show')"); await wait(800); await snap('custom-scene');
     spotifyVolSet(0.5); log.push('spotify vol off-Windows: ' + JSON.stringify(spotify));
   }
+  if (process.env.DRIFT_TESTSEEK) {     // scripts/test-video-seek.js
+    const file = process.env.DRIFT_TESTSEEK, screens = visWins.map((v) => v.win.webContents), wc = screens[0], res = {};
+    const need = (k, ok) => { res[k] = ok; if (!ok) throw new Error('stopped early: ' + k); };
+    const until = async (fn) => { for (let i = 0; i < 80; i++) { if (await fn()) return true; await wait(75); } return false; };
+    const positions = (converted) => Promise.all(screens.map((w) => pageRun(w, (converted) => {
+      const v = document.querySelector('#v');
+      if (v.readyState < 2 || v.seeking || !v.currentSrc) return -1;
+      const url = new URL(v.currentSrc);
+      return url.searchParams.has('t') === converted ? Number(url.searchParams.get('t')) + v.currentTime : -1;
+    }, converted)));
+    try {
+      patch({ music: { source: 'off' }, video: { folders: [path.dirname(file)] } });
+      setVideos([file]);
+      wc.send('cmd', { type: 'show-panel', tab: 'media' });
+      for (const converted of [false, true]) {
+        const mode = converted ? 'converted' : 'direct';
+        if (converted) { videoInfo.force = true; videoJump(2, true); }
+        need(mode + ' playing', await until(async () => !probing && xcActive() === converted && (await positions(converted)).every((p) => p > (converted ? 2.1 : 1))));
+        for (const action of ['forward', 'burst', 'back', 'drag']) {
+          if (action === 'burst') { patch({ video: { paused: true } }); await wait(150); }
+          const name = mode + ' ' + action, seq = vclock.seq, epoch = xc.epoch, before = vpos();
+          const delta = { forward: 5, burst: 15, back: -5 }[action], goal = action === 'drag' ? 30 : before + delta;
+          const m = await pageRun(wc, async (action, goal) => {
+            const v = document.querySelector('#v'), bar = document.querySelector('#seek'), still = document.querySelector('#vStill');
+            const key = (key) => (action === 'back' ? bar : document.body).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+            const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+            let feedback, kept = false;
+            if (action === 'drag') {
+              bar.dispatchEvent(new PointerEvent('pointerdown'));
+              for (const t of [7, 12, 30]) { bar.value = t; bar.dispatchEvent(new Event('input')); await delay(170); }
+              const tip = document.querySelector('#seekTime');
+              feedback = !tip.hidden && tip.textContent === '0:30' && document.querySelector('#vcur').textContent === '0:30';
+            }
+            const start = performance.now();
+            const loading = () => { kept = !still.hidden && still.width > 0; };
+            let readyMs = -1;
+            const ready = () => { readyMs = Math.round(performance.now() - start); };
+            v.addEventListener('loadstart', loading);
+            v.addEventListener('loadeddata', ready); v.addEventListener('seeked', ready);
+            const frame = new Promise((resolve) => {
+              const watch = (_, md) => {
+                const at = v.currentSrc ? Number(new URL(v.currentSrc).searchParams.get('t')) + md.mediaTime : -1;
+                if (Math.abs(at - goal) < 0.8) { clearTimeout(timer); resolve(Math.round(performance.now() - start)); }
+                else id = v.requestVideoFrameCallback(watch);
+              };
+              let id = v.requestVideoFrameCallback(watch);
+              const timer = setTimeout(() => { v.cancelVideoFrameCallback(id); resolve(-1); }, 3000);
+            });
+            if (action === 'drag') bar.dispatchEvent(new Event('change'));
+            else if (action === 'burst') { key('ArrowRight'); key('ArrowRight'); await delay(45); key('ArrowRight'); }
+            else key(action === 'back' ? 'ArrowLeft' : 'ArrowRight');
+            if (action !== 'drag') feedback = Math.abs(+bar.value - goal) < 0.2
+              && document.querySelector('#toast').textContent.startsWith({ forward: '+5s', burst: '+15s', back: '−5s' }[action]);
+            const ms = await frame;
+            v.removeEventListener('loadstart', loading);
+            v.removeEventListener('loadeddata', ready); v.removeEventListener('seeked', ready);
+            return { ms, readyMs, feedback, kept: kept && still.hidden };
+          }, action, goal);
+          await wait(250);
+          const at = await positions(converted);
+          res[name] = { ...m, goal: +goal.toFixed(2), at: at.map((t) => +t.toFixed(2)), jumps: vclock.seq - seq, streams: xc.epoch - epoch };
+          res[name + ' ok'] = m.feedback && (!converted || m.kept) && m.ms >= 0 && vclock.seq === seq + 1 && xc.epoch === epoch + Number(converted)
+            && at.every((t) => Math.abs(t - vpos()) < 0.35) && Math.abs(vclock.pos - goal) < 0.2;
+        }
+      }
+      videoJump(12, true);
+      patch({ video: { paused: true } });
+      res['pause during conversion'] = vclock.pos === 12 && await until(async () => (await positions(true)).every((p) => Math.abs(p - 12) < 0.1));
+    } catch (e) { res.error = String(e.stack || e); }
+    fs.writeFileSync(path.join(SHOT_DIR, 'seek.json'), JSON.stringify(res));
+    fs.writeFileSync(path.join(SHOT_DIR, 'log.txt'), log.join('\n')); quitting = true; app.quit(); return;
+  }
   if (process.env.DRIFT_TESTXC) {     // exercise live conversion: HDR to SDR, jumping, pausing, changing settings (DRIFT_FAKE_HDR=0 / 1 picks the kind of screen)
     const f = process.env.DRIFT_TESTXC, wc = visWins[0].win.webContents;
     state.video.folders = [path.dirname(f)]; patch({ music: { source: 'off' }, video: { hdr: 'auto', tone: 'hable', xq: 'auto', enc: 'auto' } });
@@ -6566,10 +6657,20 @@ async function runShots() {
   if (process.env.DRIFT_TESTNOTES) {     // What's new (renderer/whatsnew.js), one copy of Drift (scripts/test-whats-new.js): as if it had just been updated from
     // 1.8.6, it opens by itself on the main monitor with what changed since, pictures and all; then the keys, the pictures, the
     // Settings button, and that it doesn't open by itself again. Writes notes.json in DRIFT_SHOTS.
-    const wc = visWins[0].win.webContents, res = {}, tl = (k, v) => { res[k] = v; log.push(`notes: ${k} ${JSON.stringify(v)}`); };
+    const wc = visWins.find((v) => v.key === screenFor('')).win.webContents;
+    const res = {}, tl = (k, v) => { res[k] = v; log.push(`notes: ${k} ${JSON.stringify(v)}`); };
+    const need = (k, ok) => {
+      tl(k, ok);
+      if (!ok) {
+        fs.writeFileSync(path.join(SHOT_DIR, 'notes.json'), JSON.stringify(res, null, 1));
+        fs.writeFileSync(path.join(SHOT_DIR, 'log.txt'), log.join('\n'));
+        app.exit(1);
+        throw new Error('stopped early: ' + k);
+      }
+    };
     const until = async (f, ms = 15000) => { for (let t = 0; t < ms; t += 200) { if (await f()) return true; await wait(200); } return !!(await f()); };
     const wn = () => pageRun(wc, () => (window.whatsNew ? window.whatsNew.state() : null));
-    const key = (k) => pageRun(wc, (kk) => { const r = document.querySelector('.wn'); if (r) r.dispatchEvent(new KeyboardEvent('keydown', { key: kk, bubbles: true })); }, k);
+    const key = (k) => pageRun(wc, (kk) => { document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: kk, bubbles: true, cancelable: true })); }, k);
     const pick = (v) => pageRun(wc, (vv) => { const b = document.querySelector(`.wnVer[data-v="${vv}"]`); if (b) b.click(); return !!b; }, v);
     const pics = async () => { await until(async () => { const s = await wn(); return !!s && s.pics.every((p) => p.done); }, 8000); return (await wn()).pics; };
     const now = app.getVersion(), list = notesList();
@@ -6584,7 +6685,7 @@ async function runShots() {
     await pageRun(wc, () => document.head.append(Object.assign(document.createElement('style'), { textContent: '.wn *, .wn { transition: none !important; animation: none !important; }' })));       // (a hidden window never runs them)
     state.notesSeen = '1.8.6';       // as if this copy had just been updated from 1.8.6
     notesCheck();
-    tl('updated: it opens by itself', await until(async () => !!(await wn()), 10000));
+    need('updated: it opens by itself', await until(async () => !!(await wn()), 10000));
     let s = await wn();
     log.push('notes: opened ' + JSON.stringify(s));
     const want = list.filter((n) => require('./updater').newer(n.version, '1.8.6') && !require('./updater').newer(n.version, now)).map((n) => n.version);
@@ -6595,14 +6696,16 @@ async function runShots() {
     tl('it counts as seen now, so it won\'t open by itself again', await until(() => state.notesSeen === now, 5000));
     let p = await pics();
     log.push('notes: pictures ' + JSON.stringify(p));
-    tl('its hero picture and the picture in its notes load', p.length >= 2 && p.every((x) => x.w > 0));
+    tl('any pictures in this release load', p.every((x) => x.w > 0));
     s = await wn();
-    tl('its sections and cards are drawn', s.sections.some((x) => /New/.test(x)) && s.cards >= 3);
+    const headings = [...list.find((n) => n.version === now).text.matchAll(/^## (.+)$/gm)].map((m) => m[1].trim());
+    tl('its sections and cards are drawn', JSON.stringify(s.sections) === JSON.stringify(headings) && s.cards >= 3);
     const geo = await pageRun(wc, () => { const c = document.querySelector('.wnCard').getBoundingClientRect(), r = document.querySelector('.wnRail').getBoundingClientRect(); return { l: c.left, t: c.top, r: c.right, b: c.bottom, w: innerWidth, h: innerHeight, rail: Math.round(r.width), z: getComputedStyle(document.querySelector('.wn')).zIndex }; });
     log.push('notes: geometry ' + JSON.stringify(geo));
     tl('it sits inside the screen, over everything, with the rail beside the notes', geo.l >= 0 && geo.t >= 0 && geo.r <= geo.w && geo.b <= geo.h && geo.rail === 272 && +geo.z >= 9998);
     await key('ArrowLeft');
     s = await wn();
+    log.push('notes: after Left ' + s.version);
     tl('← goes to the version before', s.version === list[list.findIndex((n) => n.version === now) + 1].version);
     await key('ArrowRight');
     tl('→ comes back', (await wn()).version === now);
@@ -6615,8 +6718,10 @@ async function runShots() {
     const plain = list.find((n) => !/^hero:/m.test(n.text));
     await pick(plain.version);
     tl(`a version with no picture (${plain.version}) gets art of its own`, await pageRun(wc, () => !!document.querySelector('.wnHero.noimg .wnHeroArt .wnHeroNum')));
-    await pick(now);
-    await until(async () => (await wn()).pics.every((x) => x.done), 5000);
+    // This release has both a hero and a figure, even when the newest notes are text only.
+    need('can open illustrated notes', await pick('1.9.1'));
+    p = await pics();
+    need('the hero picture and the picture in the notes load', p.length >= 2 && p.every((x) => x.w > 0));
     await pageRun(wc, () => document.querySelector('.wnFigBtn').click());
     tl('a picture opens bigger', await until(() => pageRun(wc, () => !!document.querySelector('.wnLight img')), 3000));
     await key('Escape');
@@ -6628,7 +6733,7 @@ async function runShots() {
     tl('starting again, it doesn\'t open by itself', !(await wn()));
     wc.send('cmd', { type: 'show-panel', tab: 'settings' }); await wait(600);
     await pageRun(wc, () => document.querySelector('#wnBtn').click());
-    tl('Settings → What\'s new opens it, on this version', await until(async () => { const x = await wn(); return !!x && x.version === now && !x.auto; }, 5000));
+    need('Settings → What\'s new opens it, on this version', await until(async () => { const x = await wn(); return !!x && x.version === now && !x.auto; }, 5000));
     await pageRun(wc, () => document.querySelector('.wnOk').click());
     tl('Close closes it', await until(async () => !(await wn()), 3000));
     fs.writeFileSync(path.join(SHOT_DIR, 'notes.json'), JSON.stringify(res, null, 1));
@@ -8466,7 +8571,7 @@ async function runShots() {
   if (process.env.DRIFT_TESTTUNE) {     // exercise listening to music together, the same way: =host or =guest, DRIFT_TESTCODE as above. The guest's own music is off, so any sound it reports came from the host
     const role = process.env.DRIFT_TESTTUNE, codeFile = process.env.DRIFT_TESTCODE, wc = visWins[0].win.webContents, cmd = (c) => ipcMain.emit('cmd', { sender: wc }, c);
     const heard = () => { const l = lastLevels || {}; lastLevels = null; return 'loudest band=' + Math.max(0, ...(l.s || [0])); };
-    const ui = () => pageJs(wc, "JSON.stringify({ now: document.querySelector('#play').dataset.now, play: document.querySelector('#play').textContent, note: document.querySelector('#mShare').textContent.slice(0, 90) })").catch((e) => 'failed: ' + e.message);
+    const ui = () => pageJs(wc, "JSON.stringify({ now: document.querySelector('#play').dataset.now, play: document.querySelector('#play').getAttribute('aria-label'), note: document.querySelector('#mShare').textContent.slice(0, 90) })").catch((e) => 'failed: ' + e.message);
     patch({ share: { internet: false, wait: true, control: true, quality: 'original', name: role === 'host' ? 'Hosty' : 'Guesty' } });
     wc.send('cmd', { type: 'show-panel', tab: 'music' });
     if (role === 'host') {

@@ -542,7 +542,7 @@ module.exports = function createWeb(hooks, opts = {}) {
     bind(t, f.page, hostWc);
   }
   function bind(t, page, hostWc) {
-    t.wc = page; t.full = false; t.ready = false; t.target = ''; holder = hostWc;
+    t.wc = page; t.full = false; t.ready = false; t.target = ''; t.loadError = ''; holder = hostWc;
     const mine = () => t.wc === page;
     page.setAudioMuted(tabMuted(t));
     if (headless) {
@@ -561,11 +561,21 @@ module.exports = function createWeb(hooks, opts = {}) {
       ready(); hooks.changed();
     };
     page.on('did-navigate', moved);
+    page.on('did-fail-load', (_e, code, _description, url, main) => {
+      // Cancelled navigations (including downloads) and embedded frames don't replace the page.
+      if (!mine() || headless || !main || code === -3 || !isWeb(url)) return;
+      t.url = url; t.title = ''; t.icon = '';
+      t.loadError = code === -106 ? 'You’re offline. Reconnect and reload this page.'
+        : code === -105 ? 'Can’t find this site. Check the address or your connection.'
+        : 'This page couldn’t load. Check the address or try reloading.';
+      hooks.changed();
+    });
     page.on('did-start-loading', () => { if (mine() && !t.loading) { t.loading = true; hooks.changed(); } });       // the tab's spinner and the bar's stop button
     page.on('did-stop-loading', () => { if (!mine()) return; const was = t.loading; t.loading = false; if (!t.ready) ready(); if (was || !t.ready) hooks.changed(); });
     page.on('did-start-navigation', (e, u, inPage, main) => {       // another site: its icon, not the last one's
       const d = e && e.url !== undefined ? { u: e.url, inPage: e.isSameDocument, main: e.isMainFrame } : { u, inPage, main };
       if (mine() && d.main && !d.inPage) {
+        if (t.loadError) { t.loadError = ''; hooks.changed(); }
         if (t.target) { t.target = ''; targetOut(t); }
         if (t.icon && site(d.u) !== site(t.url)) { t.icon = ''; hooks.changed(); }
       }
@@ -1486,7 +1496,8 @@ module.exports = function createWeb(hooks, opts = {}) {
   // downloads, Ctrl+F's matches, bookmarks bar, recently closed tabs and the search engine's name (the address box's hint)
   function ownView(v) {
     const t = cur(v), z = live(t) && !out ? Math.round(t.wc.getZoomFactor() * 100) : 100, bmOn = !!pages.settings().bmBar;
-    return { star: !!t && isWeb(t.url) && pages.marked(t.url), canStar: !!t && isWeb(t.url) && !out, canPage: !!t && isWeb(t.url) && !out,
+    const loadError = live(t) && !out ? t.loadError : '';
+    return { loadError, star: !!t && isWeb(t.url) && pages.marked(t.url), canStar: !!t && isWeb(t.url) && !out, canPage: !!t && isWeb(t.url) && !out && !loadError,
       muted: !!(t && t.muted), zoom: z, dl: dlSummary(), bmBar: bmOn, bookmarks: bmOn ? pages.listMarks().slice(0, 40) : [],
       closed: closed.slice(-6).reverse(),
       find: finding && finding.wc === (t && t.wc) ? { q: finding.q, n: finding.n, of: finding.of } : null, engine: pages.engine().name };

@@ -15,7 +15,7 @@
 <link rel="stylesheet" href="wallpaper.css">
 </head>
 <body>
-<div id="stage"><canvas id="c"></canvas><canvas id="vbg"></canvas><video id="v" playsinline muted></video></div>
+<div id="stage"><canvas id="c"></canvas><canvas id="vbg"></canvas><video id="v" playsinline muted></video><canvas id="vStill" hidden aria-hidden="true"></canvas><div id="vNotice" hidden><span></span><progress></progress></div></div>
 <div id="wpStudio"></div>
 <div id="bjTable"></div><div id="bjPtrs"></div><div id="rlTable"></div><div id="pkTable"></div><div id="skTable"></div><div id="paTable"></div><div id="crTable"></div><div id="cpTable"></div><div id="stTable"></div><div id="scTable"></div><div id="dyTable"></div><div id="mnTable"></div><div id="plTable"></div><div id="slTable"></div><div id="gmPtrs"></div>
 <div id="mediaBack"><div class="mbBackArt" aria-hidden="true"></div><div class="mbOrb a" aria-hidden="true"></div><div class="mbOrb b" aria-hidden="true"></div><div class="mbFlash" aria-hidden="true"></div>
@@ -85,6 +85,7 @@
 <div id="bcView"><div id="bcGrid"></div><div id="bcEmpty"></div><div id="bcTop"></div><div id="bcPtrs"></div><div id="bcBar" class="glass"></div></div>
 <div id="webEdge"></div>
 <div id="surfEdge"></div>
+<div id="sbLoadError"></div>
 <div id="surfBar">
   <div class="sbTop"><div id="sbTabs"></div></div>
   <div class="sbNav">
@@ -93,7 +94,7 @@
     <button class="sbBtn" id="sbReload" title="Reload (Ctrl+R)" aria-label="Reload"><svg class="sbReloadIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg><svg class="sbStopIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button>
     <button class="sbBtn" id="sbHome" title="Start page" aria-label="Start page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/></svg></button>
     <label class="sbOmni" id="sbOmni">
-      <button class="sbChip" id="sbChip" type="button"></button>
+      <button class="sbChip" id="sbChip" aria-label="Site information" type="button"></button>
       <span class="sbField"><input type="search" id="sbUrl" placeholder="Search or type a web address" spellcheck="false" autocomplete="off" aria-label="Address and search bar"><span class="sbUrlView" id="sbUrlView" aria-hidden="true"></span></span>
       <button class="sbIn sbZoom" id="sbZoom" title="Zoom: click to reset (Ctrl+0)" aria-label="Reset zoom" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.4-4.4M8.5 11h5M11 8.5v5"/></svg><span></span></button>
       <button class="sbIn" id="sbStar" title="Bookmark this page (Ctrl+D)" aria-label="Bookmark this page" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg></button>
@@ -124,7 +125,7 @@
   <button id="sbFindX" title="Close (Esc)" aria-label="Close find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
 </div>
 <div id="sbStatus" aria-live="off" hidden></div>
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
 <!-- Windowed (Settings → Show Drift → In a window): Drift's own title bar, over the top of the scene. It comes with the panel when the mouse moves and goes with it (app.js syncWinBar) -->
 <div id="winBar" aria-label="Drift window">
   <div class="wbId"><svg class="wbMark" viewBox="10 160 492 190" aria-hidden="true"><defs><linearGradient id="wbmark-tealTop" x1="16" y1="0" x2="496" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0.000" stop-color="#03767c" stop-opacity="0"/><stop offset="0.113" stop-color="#03767c" stop-opacity="0.75"/><stop offset="0.211" stop-color="#018b85"/><stop offset="0.380" stop-color="#009a8d"/><stop offset="0.549" stop-color="#01a196"/><stop offset="0.662" stop-color="#00959f"/><stop offset="0.775" stop-color="#03728a"/><stop offset="0.887" stop-color="#054b5f" stop-opacity="0.8"/><stop offset="1.000" stop-color="#054b5f" stop-opacity="0"/></linearGradient><linearGradient id="wbmark-tealBottom" x1="16" y1="0" x2="496" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0.000" stop-color="#026c74" stop-opacity="0"/><stop offset="0.113" stop-color="#026c74" stop-opacity="0.75"/><stop offset="0.211" stop-color="#00a69c"/><stop offset="0.380" stop-color="#06dcbd"/><stop offset="0.479" stop-color="#11eacb"/><stop offset="0.592" stop-color="#05ddd6"/><stop offset="0.718" stop-color="#01bdd4"/><stop offset="0.831" stop-color="#0088aa"/><stop offset="0.915" stop-color="#01708f" stop-opacity="0.7"/><stop offset="1.000" stop-color="#01708f" stop-opacity="0"/></linearGradient><linearGradient id="wbmark-purpleTop" x1="16" y1="0" x2="496" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0.000" stop-color="#5c64a8" stop-opacity="0"/><stop offset="0.113" stop-color="#5c64a8" stop-opacity="0.7"/><stop offset="0.211" stop-color="#7583d3"/><stop offset="0.352" stop-color="#7c8ae2"/><stop offset="0.493" stop-color="#7171e3"/><stop offset="0.577" stop-color="#564bd7"/><stop offset="0.662" stop-color="#4732c9"/><stop offset="0.775" stop-color="#2c259d" stop-opacity="0.9"/><stop offset="0.915" stop-color="#2c259d" stop-opacity="0"/></linearGradient><linearGradient id="wbmark-purpleBottom" x1="16" y1="0" x2="496" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0.000" stop-color="#555b9d" stop-opacity="0"/><stop offset="0.113" stop-color="#555b9d" stop-opacity="0.7"/><stop offset="0.211" stop-color="#9fa4e5"/><stop offset="0.324" stop-color="#c4c6fa"/><stop offset="0.408" stop-color="#c9befc"/><stop offset="0.493" stop-color="#b895fe"/><stop offset="0.577" stop-color="#9c6cfb"/><stop offset="0.662" stop-color="#814ef9"/><stop offset="0.789" stop-color="#4d2fd1" stop-opacity="0.9"/><stop offset="0.915" stop-color="#4d2fd1" stop-opacity="0"/></linearGradient><filter id="wbmark-glow" x="-20%" y="-30%" width="140%" height="160%"><feGaussianBlur stdDeviation="9"/></filter><g id="wbmark-waves"><path d="M16.0 293.2 C26.0 284.3 56.0 256.6 76.0 240.1 C96.0 223.7 116.0 206.2 136.0 194.6 C156.0 183.1 176.0 173.2 196.0 170.9 C216.0 168.5 236.0 173.1 256.0 180.7 C276.0 188.3 296.0 204.8 316.0 216.4 C336.0 228.0 356.0 244.7 376.0 250.4 C396.0 256.2 416.0 257.2 436.0 251.0 C456.0 244.9 486.0 219.7 496.0 213.4 C486.0 220.4 456.0 246.5 436.0 255.4 C416.0 264.3 396.0 268.6 376.0 266.9 C356.0 265.1 336.0 254.3 316.0 245.0 C296.0 235.7 276.0 219.5 256.0 210.9 C236.0 202.3 216.0 194.0 196.0 193.5 C176.0 193.0 156.0 199.2 136.0 207.7 C116.0 216.2 96.0 230.4 76.0 244.7 C56.0 258.9 26.0 285.1 16.0 293.2 Z" fill="url(#wbmark-tealTop)"/><path d="M16.0 293.2 C26.0 285.1 56.0 258.9 76.0 244.7 C96.0 230.4 116.0 216.2 136.0 207.7 C156.0 199.2 176.0 193.0 196.0 193.5 C216.0 194.0 236.0 202.3 256.0 210.9 C276.0 219.5 296.0 235.7 316.0 245.0 C336.0 254.3 356.0 265.1 376.0 266.9 C396.0 268.6 416.0 264.3 436.0 255.4 C456.0 246.5 486.0 220.4 496.0 213.4 C486.0 221.5 456.0 250.2 436.0 261.7 C416.0 273.2 396.0 280.6 376.0 282.5 C356.0 284.4 336.0 279.8 316.0 273.0 C296.0 266.3 276.0 251.4 256.0 242.1 C236.0 232.8 216.0 220.6 196.0 217.2 C176.0 213.8 156.0 215.7 136.0 221.5 C116.0 227.4 96.0 240.5 76.0 252.4 C56.0 264.3 26.0 286.4 16.0 293.2 Z" fill="url(#wbmark-tealBottom)"/><path d="M16.0 340.5 C25.2 332.2 52.6 305.5 70.9 290.6 C89.2 275.6 107.5 259.5 125.9 250.9 C144.2 242.3 162.5 238.0 180.8 238.9 C199.1 239.9 217.4 248.6 235.7 256.7 C254.0 264.7 272.3 279.0 290.6 287.4 C309.0 295.8 327.3 304.9 345.6 306.9 C363.9 308.9 382.2 305.4 400.5 299.5 C418.8 293.6 446.3 276.2 455.4 271.5 C446.3 277.1 418.8 296.4 400.5 304.8 C382.2 313.3 363.9 320.8 345.6 322.3 C327.3 323.7 309.0 319.5 290.6 313.4 C272.3 307.3 254.0 294.1 235.7 285.7 C217.4 277.2 199.1 266.1 180.8 262.7 C162.5 259.4 144.2 260.1 125.9 265.5 C107.5 271.0 89.2 283.0 70.9 295.5 C52.6 308.0 25.2 333.0 16.0 340.5 Z" fill="url(#wbmark-purpleTop)"/><path d="M16.0 340.5 C25.2 333.0 52.6 308.0 70.9 295.5 C89.2 283.0 107.5 271.0 125.9 265.5 C144.2 260.1 162.5 259.4 180.8 262.7 C199.1 266.1 217.4 277.2 235.7 285.7 C254.0 294.1 272.3 307.3 290.6 313.4 C309.0 319.5 327.3 323.7 345.6 322.3 C363.9 320.8 382.2 313.3 400.5 304.8 C418.8 296.4 446.3 277.1 455.4 271.5 C446.3 278.2 418.8 300.6 400.5 311.4 C382.2 322.2 363.9 332.0 345.6 336.5 C327.3 341.1 309.0 342.1 290.6 338.7 C272.3 335.4 254.0 324.8 235.7 316.5 C217.4 308.2 199.1 294.9 180.8 289.1 C162.5 283.3 144.2 279.4 125.9 281.8 C107.5 284.2 89.2 293.8 70.9 303.6 C52.6 313.4 25.2 334.4 16.0 340.5 Z" fill="url(#wbmark-purpleBottom)"/></g></defs><use href="#wbmark-waves" filter="url(#wbmark-glow)" opacity=".45"/><use href="#wbmark-waves"/></svg><b class="wbName">Drift</b>
@@ -133,10 +134,10 @@
   </div>
   <div class="wbBtns">
     <span class="wbCtl" id="wbCtl" role="group" aria-label="Controls" hidden>
-      <button class="wbBtn" id="wbPrev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg></button>
-      <button class="wbBtn" id="wbPlay"><svg class="pz" viewBox="0 0 16 16" fill="currentColor"><rect x="4.4" y="3.5" width="2.4" height="9" rx=".8"/><rect x="9.2" y="3.5" width="2.4" height="9" rx=".8"/></svg><svg class="pl" viewBox="0 0 16 16" fill="currentColor"><path d="M5.2 3.6v8.8a.6.6 0 0 0 .9.5l6.9-4.4a.6.6 0 0 0 0-1L6.1 3.1a.6.6 0 0 0-.9.5z"/></svg></button>
-      <button class="wbBtn" id="wbReload" title="Reload" hidden><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12.8 8a4.8 4.8 0 1 1-1.4-3.4M12.8 2.8v2.6h-2.6"/></svg></button>
-      <button class="wbBtn" id="wbNext"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg></button>
+      <button class="wbBtn" id="wbPrev" aria-label="Previous"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg></button>
+      <button class="wbBtn" id="wbPlay" aria-label="Play or pause"><svg class="pz" viewBox="0 0 16 16" fill="currentColor"><rect x="4.4" y="3.5" width="2.4" height="9" rx=".8"/><rect x="9.2" y="3.5" width="2.4" height="9" rx=".8"/></svg><svg class="pl" viewBox="0 0 16 16" fill="currentColor"><path d="M5.2 3.6v8.8a.6.6 0 0 0 .9.5l6.9-4.4a.6.6 0 0 0 0-1L6.1 3.1a.6.6 0 0 0-.9.5z"/></svg></button>
+      <button class="wbBtn" id="wbReload" aria-label="Reload" title="Reload" hidden><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12.8 8a4.8 4.8 0 1 1-1.4-3.4M12.8 2.8v2.6h-2.6"/></svg></button>
+      <button class="wbBtn" id="wbNext" aria-label="Next"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg></button>
     </span>
     <i class="wbSep wbCtlSep" aria-hidden="true"></i>
     <button class="wbBtn" id="wbTop" title="Stay above other windows" aria-label="Stay above other windows"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9.6 2.2l4.2 4.2-1.6.4-2.3 2.3-.3 3-1.3 1.3L5.7 10.3 2.4 13.6M5.7 10.3L3.1 7.7l1.3-1.3 3-.3 2.3-2.3z"/></svg></button>
@@ -208,7 +209,7 @@
 <div id="algo"></div>
 <div id="confirm" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmNote"><div class="box"><b id="confirmTitle">Close Drift?</b><p id="confirmNote"></p><code id="confirmDetail" hidden></code><div class="row"><button class="btn" id="confirmNo">Stay</button><button class="btn ghost" id="confirmMon" title="Turn Drift off on this monitor only. Turn it back on in Settings.">Close this monitor</button><button class="btn" id="confirmAlt" hidden></button><button class="btn danger" id="confirmYes">Close Drift</button></div></div></div>
 
-<div id="panel">
+<div id="panel" role="region" aria-label="Drift controls">
   <div id="contentClip"><!-- eased from one height to the next by panel-motion.js -->
   <div id="content">
     <section data-tab="scenes">
@@ -230,13 +231,13 @@
         <div>
           <div class="optCard">
             <h3>Colour</h3>
-            <div id="palettes"></div>
+            <div id="palettes" role="group" aria-label="Colour palette"></div>
             <div id="customRow">
               <label class="cc"><input type="color" data-i="0"><span>Background</span></label>
               <label class="cc"><input type="color" data-i="1"><span>Shadows</span></label>
               <label class="cc"><input type="color" data-i="2"><span>Main colour</span></label>
               <label class="cc"><input type="color" data-i="3"><span>Highlights</span></label>
-              <button id="customDark" title="Pick only the main colour and let Drift choose the other three to match">Match to main colour</button>
+              <button id="customDark" class="btn ghost" title="Pick only the main colour and let Drift choose the other three to match">Match to main colour</button>
             </div>
             <div class="optRow"><div class="optText"><b>Colour cycle speed</b><em>Used when ↻ cycling is picked above.</em></div><select id="cycleSecs" aria-label="Colour cycle speed"><option value="10">Every 10 s</option><option value="30">Every 30 s</option><option value="60">Every minute</option><option value="180">Every 3 minutes</option><option value="600">Every 10 minutes</option></select></div>
           </div>
@@ -360,7 +361,7 @@
                 <label>My language<select id="subPref" title="Drift picks subtitles in this language when a video has them"></select></label>
                 <label>Size <output id="o-subSize"></output><input type="range" id="subSize" min="0.5" max="2.5" step="0.05"></label>
                 <label>Height on screen <output id="o-subLift"></output><input type="range" id="subLift" min="0" max="70" step="1"></label>
-                <label>Style<span class="substy"><select id="subBg"><option value="outline">Outline</option><option value="shadow">Soft shadow</option><option value="box">Dark box</option></select><input type="color" id="subColor" title="Text colour"></span></label>
+                <label>Style<span class="substy"><select id="subBg"><option value="outline">Outline</option><option value="shadow">Soft shadow</option><option value="box">Dark box</option></select><input type="color" id="subColor" aria-label="Subtitle text colour" title="Text colour"></span></label>
               </div>
               <div class="row" id="subTiming">
                 <span class="sublbl">Timing</span>
@@ -409,8 +410,8 @@
           <div id="chHead"><b id="chTitle"></b><span id="chSub"></span></div>
           <div id="chList"></div>
           <div id="chTyping"></div>
-          <div id="chBar"><span id="chBarText"></span><button class="icon" id="chBarX" title="Cancel (Esc)">✕</button></div>
-          <div id="chAttach"><span id="chAttachPic"></span><span id="chAttachText"></span><button class="icon" id="chAttachX" title="Don't send it (Esc)">✕</button></div>
+          <div id="chBar"><span id="chBarText"></span><button class="icon" id="chBarX" aria-label="Cancel reply or edit" title="Cancel (Esc)">✕</button></div>
+          <div id="chAttach"><span id="chAttachPic"></span><span id="chAttachText"></span><button class="icon" id="chAttachX" aria-label="Remove attachment" title="Don't send it (Esc)">✕</button></div>
           <div id="chCompose">
             <button class="chTool" id="chFileBtn" title="Send a picture, or offer any file from this PC (or paste or drop one)" aria-label="Send a picture or file"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
             <input type="file" id="chFile" hidden>
@@ -652,9 +653,9 @@
             <h3>Watching<span class="bcCount" id="bcMineCount"></span></h3>
             <div id="bcMineWho"></div>
             <div class="bcOpt"><b>Sound</b>
-              <div class="seg" id="bcSoundLive"><button data-v="off">Off</button><button data-v="on">On</button></div><em id="bcSoundLiveNote"></em></div>
+              <div class="seg" id="bcSoundLive" role="group" aria-label="Sound"><button data-v="off">Off</button><button data-v="on">On</button></div><em id="bcSoundLiveNote"></em></div>
             <div class="bcOpt"><b>Viewers' pointers</b>
-              <div class="seg" id="bcPtrsLive"><button data-v="show">Show on my screen</button><button data-v="hide">Don't show</button></div>
+              <div class="seg" id="bcPtrsLive" role="group" aria-label="Viewers’ pointers"><button data-v="show">Show on my screen</button><button data-v="hide">Don't show</button></div>
               <em>Viewers who share their cursor can point at things on your screen. It's only a picture: they can't click or type. Over a game, set it to borderless or windowed to see them.</em></div>
           </aside>
         </div>
@@ -672,13 +673,14 @@
             <div class="bcSel" id="bcSel"><img id="bcSelThumb" alt=""></div>
             <b class="bcSelName" id="bcPicked">Pick a screen or an application.</b>
             <div class="bcActs"><button class="btn primary" id="bcStart" disabled>Go live</button><button class="btn ghost" id="bcSwitchCancel">Cancel</button></div>
+            <p class="warn" id="bcStartWarn" hidden></p>
             <div class="bcOpts">
               <div class="bcOpt"><b>Quality</b>
-                <div class="seg" id="bcQuality"><button data-v="auto">Auto</button><button data-v="detail">Text and detail</button><button data-v="motion">Smooth</button></div><em id="bcQNote"></em></div>
+                <div class="seg" id="bcQuality" role="group" aria-label="Quality"><button data-v="auto">Auto</button><button data-v="detail">Text and detail</button><button data-v="motion">Smooth</button></div><em id="bcQNote"></em></div>
               <div class="bcOpt"><b>Sound</b>
-                <div class="seg" id="bcSound"><button data-v="off">Off</button><button data-v="on">On</button></div><em id="bcSoundNote"></em></div>
+                <div class="seg" id="bcSound" role="group" aria-label="Sound"><button data-v="off">Off</button><button data-v="on">On</button></div><em id="bcSoundNote"></em></div>
               <div class="bcOpt"><b>Viewers' pointers</b>
-                <div class="seg" id="bcPtrsGo"><button data-v="show">Show on my screen</button><button data-v="hide">Don't show</button></div>
+                <div class="seg" id="bcPtrsGo" role="group" aria-label="Viewers’ pointers"><button data-v="show">Show on my screen</button><button data-v="hide">Don't show</button></div>
                 <em>Friends watching can share their cursor to point at things. It's only a picture: they can't click or type.</em></div>
             </div>
           </aside>
@@ -715,16 +717,16 @@
             <h3>Monitors</h3>
             <div class="optRow" id="winRow">
               <div class="optText"><b>Show Drift</b><em id="winNote"></em></div>
-              <div class="seg" id="windowed">
+              <div class="seg" id="windowed" role="group" aria-label="Show Drift">
                 <button data-v="full" title="Edge to edge on your monitors, laid out below">Full screen</button>
                 <button data-v="win" title="One window you can move, resize and put beside other things">In a window</button>
               </div>
             </div>
-            <div id="monitors"></div>
+            <div id="monitors" role="group" aria-label="Monitors"></div>
             <p class="note monNote">Turn a monitor off here to keep it free for other things.</p>
             <div class="optRow" id="modeRow">
               <div class="optText"><span class="optTitle"><b>Across monitors</b><button class="infoBtn" type="button" data-info="info-mode" aria-expanded="false" aria-controls="info-mode" aria-label="More info about Across monitors" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em id="modeNote"></em></div>
-              <div class="seg" id="mode">
+              <div class="seg" id="mode" role="group" aria-label="Across monitors">
                 <button data-v="span" title="One scene or video stretched across every monitor">Span</button>
                 <button data-v="mirror" title="The same scene or video repeated on each monitor">Mirror</button>
                 <button data-v="mix" title="A different scene or video per monitor — pick from the panel on each one">Mix</button>
@@ -902,38 +904,39 @@
 
   <div id="vbar">
     <span id="vcur">0:00</span>
-    <input type="range" id="seek" min="0" max="1" step="0.01" value="0" title="Drag to move through the video">
+    <input type="range" id="seek" aria-label="Playback position" min="0" max="1" step="0.01" value="0">
+    <span id="seekTime" hidden aria-hidden="true"></span>
     <span id="vdur">0:00</span>
   </div>
   <div id="bar">
     <div class="tabs">
       <span class="tabGroup" role="group" aria-label="What this screen shows">
-        <button data-tab="scenes" title="Show a scene on this screen"><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5l1.6 4.6 4.6 1.6-4.6 1.6L10 15.9l-1.6-4.6L3.8 9.7l4.6-1.6z"/><path d="M17.5 13.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg><span>Scenes</span></button>
-        <button data-tab="media" title="Your videos and music, on this screen"><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10 9.2v5.6l4.8-2.8z" fill="currentColor"/></svg><span>Media</span></button>
-        <button data-tab="surf" title="Browse the web on this screen, in tabs"><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9s1.2-6.4 3.8-9z"/></svg><span>Surf</span></button>
-        <button data-tab="broadcast" title="Share a screen or an application with friends in your hub, and watch theirs on this screen" hidden><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12.5" rx="2.2"/><path d="M8.5 20.5h7M12 17v3.5"/><path d="M9.2 12.2a4 4 0 0 1 5.6 0M7.4 10a6.5 6.5 0 0 1 9.2 0"/></svg><span>Share</span></button>
+        <button aria-label="Scenes" data-tab="scenes" title="Show a scene on this screen"><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5l1.6 4.6 4.6 1.6-4.6 1.6L10 15.9l-1.6-4.6L3.8 9.7l4.6-1.6z"/><path d="M17.5 13.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg><span>Scenes</span></button>
+        <button aria-label="Media" data-tab="media" title="Your videos and music, on this screen"><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10 9.2v5.6l4.8-2.8z" fill="currentColor"/></svg><span>Media</span></button>
+        <button aria-label="Surf" data-tab="surf" title="Browse the web on this screen, in tabs"><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9s1.2-6.4 3.8-9z"/></svg><span>Surf</span></button>
+        <button aria-label="Share" data-tab="broadcast" title="Share a screen or an application with friends in your hub, and watch theirs on this screen" hidden><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12.5" rx="2.2"/><path d="M8.5 20.5h7M12 17v3.5"/><path d="M9.2 12.2a4 4 0 0 1 5.6 0M7.4 10a6.5 6.5 0 0 1 9.2 0"/></svg><span>Share</span></button>
         <i class="tabInk" aria-hidden="true"></i>
       </span>
       <i class="tabSep" aria-hidden="true"></i>
       <span class="tabSide" role="group" aria-label="Panels">
-        <button data-tab="hub" title="Your hub: chat with friends, and watch a video with them in step (what's on screen stays)"><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8.5" r="3.2"/><path d="M3.2 19.5a5.8 5.8 0 0 1 11.6 0"/><circle cx="17" cy="9.5" r="2.5"/><path d="M16.4 14.1a4.6 4.6 0 0 1 4.6 4.6"/></svg><span>Hub</span></button>
-        <button data-tab="settings" title="Settings (what's on screen stays)"><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg><span>Settings</span><svg class="updIcon" id="updTabIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M5 20h14"/></svg></button>
+        <button aria-label="Hub" data-tab="hub" title="Your hub: chat with friends, and watch a video with them in step (what's on screen stays)"><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8.5" r="3.2"/><path d="M3.2 19.5a5.8 5.8 0 0 1 11.6 0"/><circle cx="17" cy="9.5" r="2.5"/><path d="M16.4 14.1a4.6 4.6 0 0 1 4.6 4.6"/></svg><span>Hub</span></button>
+        <button aria-label="Settings" data-tab="settings" title="Settings (what's on screen stays)"><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg><span>Settings</span><svg class="updIcon" id="updTabIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M5 20h14"/></svg></button>
       </span>
     </div>
     <div class="quick">
       <span class="transport" role="group" aria-label="Playback">
       <span id="ctxTag"></span>
-      <button class="icon" id="prevTrack" title="Previous (,)">⏮</button>
-      <button class="icon" id="play" title="Play / pause (Space)"></button>
-      <button class="icon" id="nextTrack" title="Next (N)">⏭</button>
-      <button class="icon" id="eject" title="Eject"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 5.5l6.5 7.5h-13z"/><rect x="5.5" y="15.5" width="13" height="2.6" rx="1"/></svg></button>
+      <button class="icon" id="prevTrack" aria-label="Previous" title="Previous (,)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 5.5L9.5 12l8.5 6.5z"/><path d="M6 5.5v13"/></svg></button>
+      <button class="icon" id="play" aria-label="Play or pause" title="Play / pause (Space)"><svg class="icPlay" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 5.5l10.5 6.5-10.5 6.5z"/></svg><svg class="icPause" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="5.5" width="3.5" height="13" rx=".8"/><rect x="14" y="5.5" width="3.5" height="13" rx=".8"/></svg></button>
+      <button class="icon" id="nextTrack" aria-label="Next" title="Next (N)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5.5l8.5 6.5L6 18.5z"/><path d="M18 5.5v13"/></svg></button>
+      <button class="icon" id="eject" aria-label="Eject" title="Eject"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 5.5l6.5 7.5h-13z"/><rect x="5.5" y="15.5" width="13" height="2.6" rx="1"/></svg></button>
       </span>
-      <button class="icon" id="vcc" title="Subtitles on / off (S)">CC</button>
-      <button class="icon" id="mixBtn" title="Volume mixer" aria-haspopup="true" aria-expanded="false"></button>
-      <input type="range" id="qvol" min="0" max="1" step="0.01">
+      <button class="icon" id="vcc" aria-label="Subtitles" title="Subtitles on / off (S)">CC</button>
+      <button class="icon" id="mixBtn" aria-label="Volume mixer" title="Volume mixer" aria-haspopup="dialog" aria-controls="mixer" aria-expanded="false"></button>
+      <input type="range" id="qvol" aria-label="Volume" min="0" max="1" step="0.01">
       <i class="sep"></i>
       <time id="barClock" aria-label="Time"></time>
-      <button class="icon exit" id="exit" title="Exit (Esc)">✕</button>
+      <button class="icon exit" id="exit" aria-label="Exit Drift" title="Exit (Esc)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button>
     </div>
   </div>
 </div>

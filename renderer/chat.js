@@ -155,7 +155,7 @@
       const click = () => {
         const now = Date.now(), twice = lastHubClick.id === x.id && now - lastHubClick.at < 400;
         lastHubClick = twice ? { id: '', at: 0 } : { id: x.id, at: now };
-        if (twice && canWake) call('reconnect', x.id);
+        if (twice && canWake) call('reconnect', x.id).then((r) => { if (r.error) toast(r.error); });
         pick(x.id, open ? sel.ch : (x.channels[0] || {}).id || 0);
       };
       box.append(h('div.chHubRow', {}, h('button.chHub' + (open ? '.on' : ''), { title: x.note || (canWake ? `Double-click to go online in ${x.name || 'this hub'}` : ''), onclick: click },
@@ -164,7 +164,6 @@
         menu ? h('button.chMenuBtn' + (menuHub === x.id ? '.on' : ''), { title: 'More for this hub', onclick: (e) => { e.stopPropagation(); menuHub = menuHub === x.id ? '' : x.id; drawSide(); } }, '⋯') : null));
       if (!open) continue;
       if (menuHub === x.id && menu) box.append(hubMenu(x));
-      if (x.status === 'gone' || (x.status !== 'connected' && x.status !== 'away' && x.note)) box.append(h('p.note.chNote', {}, x.note));
       if (x.status === 'connected') {       // what the hub said about people that didn't check out
         for (const w of x.suspect || []) box.append(h('p.warn', {}, `⚠ The hub sent a key for ${w.name} that doesn't belong to them, so Drift is ignoring it. The hub may be interfering.`));
         for (const w of x.lookalikes || []) box.append(h('p.warn', {}, `⚠ This ${w.name} has a different key from the ${w.name} you met here before. It may be a new PC, or the hub pretending. Click their name in People and compare safety numbers.`));
@@ -192,6 +191,7 @@
           box.append(who);
           if (profile === p.id && !isMe) box.append(drawProfile(x, p));
         }
+        if (!people.some((p) => p.id !== info.me.id)) box.append(h('p.note.chNote', {}, 'Just you here. Send a friend an invite.'));
         box.append(h('button.chChan.add', { title: 'Copies a code friends paste into their Drift. It works for 7 days.', onclick: () => invite(x) }, '+ Copy an invite'));
       }
     }
@@ -215,7 +215,7 @@
   }
   const hubMenu = (x) => h('div.chMenu', {}, ...hubMenuItems(x));
   document.addEventListener('click', (e) => { if (menuHub && !e.target.closest('.chMenu, .chMenuBtn')) { menuHub = ''; drawSide(); } });
-  document.addEventListener('keydown', (e) => { if (menuHub && e.key === 'Escape') { menuHub = ''; drawSide(); } });
+  document.addEventListener('keydown', (e) => { if (menuHub && e.key === 'Escape') { e.preventDefault(); menuHub = ''; drawSide(); } });       // (only the menu: app.js leaves a handled Escape alone)
 
   // ---- the hub's look, which its host picks (hub.js cleanLook): a banner over the chat, a style for the whole tab and a colour ----
   // The banner is a picture the hub checked and main.js keeps (fetched once per id); only a data: URL of one of three raster types
@@ -246,7 +246,7 @@
     el.style.backgroundImage = url ? `url("${url}")` : '';
     el.classList.toggle('pic', !!url);
     el.dataset.look = l.style;
-    if (l.accent) el.style.setProperty('--accent', l.accent); else el.style.removeProperty('--accent');
+    window.driftSetAccent(el, l.accent);
     nameEl.textContent = name;
     tagEl.textContent = l.tagline;
   }
@@ -255,7 +255,7 @@
     const x = hubNow(), l = lookOf(x), el = $('#chBanner');
     // the style and colour are the open hub's, for its side and its chat (Options and Help stay yours)
     $('#chat').dataset.look = x ? l.style : 'calm';
-    for (const e of [$('#chSide'), $('#chMain'), $('#hubLook')]) { if (x && l.accent) e.style.setProperty('--accent', l.accent); else e.style.removeProperty('--accent'); }
+    for (const e of [$('#chSide'), $('#chMain'), $('#hubLook')]) window.driftSetAccent(e, x && l.accent);
     el.hidden = !x || !(l.banner || l.tagline);
     if (!el.hidden) paintBanner(el, $('#chBnName'), $('#chBnTag'), x, l, x.name || 'Hub');
   }
@@ -363,13 +363,15 @@
     if (!hubTabVisible()) { hubDirty = true; return; }
     const x = hubNow(), c = chanNow();
     $('#chTitle').textContent = c ? '# ' + c.name : x ? x.name : 'Chat';
-    $('#chSub').textContent = !x ? 'Join a friend\'s hub with their invite code, or host one of your own.'
+    const sub = $('#chSub');
+    sub.textContent = !x ? 'Join with an invite or host your own hub.'
       : x.mine && info.canHost ? 'Not hosting. Press Host to start it.'
-      : x.status !== 'connected' ? (x.note || 'Connecting…')
+      : x.status !== 'connected' ? ''
       : x.mine ? 'Messages are kept on this PC until Drift closes.' : `Messages are kept on the host's PC (${(x.members.find((m) => m.host) || {}).name || 'the host'}) until their Drift closes, not encrypted from them.`;
+    sub.title = sub.textContent;
     const input = $('#chInput');
-    input.disabled = !c || !x || x.status !== 'connected';
-    input.placeholder = c ? `Message #${c.name}` : '';
+    input.disabled = sending || !c || !x || x.status !== 'connected';
+    input.placeholder = input.disabled ? '' : `Message #${c.name}`;
     for (const b of ['#chFileBtn', '#chGifBtn', '#chEmojiBtn']) $(b).disabled = input.disabled;
     if (input.disabled && pickOpen) closePick();
   }
@@ -408,23 +410,29 @@
     ];
     return row;
   }
+  const list = $('#chList');
+  const nearEnd = () => list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+  let follow = true;
   function drawList(stick) {
-    if (!hubTabVisible()) { hubDirty = true; return; }
-    const list = $('#chList'), x = hubNow(), c = chanNow(), k = c && keyOf(x.id, c.id), got = k && cache.get(k);
-    const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+    if (stick) follow = true;
+    if (!looking()) { hubDirty = true; return; }
+    const x = hubNow(), c = chanNow(), k = c && keyOf(x.id, c.id), got = k && cache.get(k);
+    const top = list.scrollTop;
     listWas = listKey();
     list.replaceChildren();
     if (!x || x.status !== 'connected') { list.append(drawIntro(x)); return; }       // not online in a hub: say what one is
-    if (!got) return;
+    if (!c) { list.append(h('p.note', {}, 'Choose New channel to start a conversation.')); return; }
+    if (!got || (!got.msgs.length && got.loading)) { list.append(h('p.note', {}, 'Loading messages…')); return; }
+    if (got.error) list.append(h('p.warn', {}, got.error), h('button.btn.ghost.chMore', { onclick: () => load(x.id, c.id) }, 'Try again'));
     if (got.more && got.msgs.length) list.append(h('button.btn.ghost.chMore', { onclick: () => older(x.id, c.id) }, got.loading ? 'Loading…' : 'Show older messages'));
-    if (!got.msgs.length && !got.loading) list.append(h('p.note', {}, `This is the start of #${c.name}.`));
+    if (!got.msgs.length && !got.error) list.append(h('p.note', {}, `No messages in #${c.name} yet. Say hello!`));
     const byId = new Map(got.msgs.map((y) => [y.id, y]));
     let prev = null;
     for (const m of got.msgs) {
       list.append(buildMsgRow(x, m, prev, byId));
       prev = m;
     }
-    if (stick || atEnd) list.scrollTop = list.scrollHeight;
+    list.scrollTop = follow ? list.scrollHeight : top;
   }
   const picWord = (m) => (m.file ? (m.file.mime === 'image/gif' ? '(a GIF)' : '(a picture)') : m.offer ? `(a file: ${m.offer.name})` : '');
 
@@ -654,7 +662,7 @@
     useEmoji(e);
     if (input.disabled) return;
     const a = input.selectionStart ?? input.value.length, b = input.selectionEnd ?? a;
-    input.setRangeText(e, a, b, 'end'); fit(); input.focus();
+    input.setRangeText(e, a, b, 'end'); input.focus();
   }
   const GIF_OK = /^https:\/\/[a-z0-9]+\.giphy\.com\//;
   function drawGif() {
@@ -706,6 +714,7 @@
     if (!f || !x || x.status !== 'connected' || !chanNow()) return;
     const p = api.pathOf ? api.pathOf(f) : '';
     if (!p) { toast('Drift couldn\'t tell where that file is. Drop it from a folder, or press + to pick it.'); return; }
+    if (attach) dropAttach();
     attach = { file: true, path: p, name: f.name, size: f.size, sending: false };
     $('#chAttachPic').replaceChildren(h('span.chFileIco', {}, (f.name.match(/\.([A-Za-z0-9]{1,5})$/) || ['', 'file'])[1].toUpperCase()));
     $('#chAttachText').textContent = `${f.name} · ${sizeText(f.size)} · Enter offers it: it stays on this PC and friends download it from you${f.size > RELAY_MAX ? ' (directly, so whoever downloads it sees your IP address)' : ''}`;
@@ -713,8 +722,8 @@
     input.focus();
   }
   async function prepPicture(f) {
-    const x = hubNow();
-    if (!f || !x || x.status !== 'connected' || !chanNow()) return;
+    const x = hubNow(), target = sel, previous = attach;
+    if (sending || !f || !x || x.status !== 'connected' || !chanNow()) return;
     if (!/^image\/(png|jpeg|webp|gif|bmp)$/.test(f.type) || f.size > 64 * 1024 * 1024) { prepFile(f); return; }
     let bmp = null;
     try { bmp = await createImageBitmap(f); } catch { toast('That picture couldn\'t be opened.'); return; }
@@ -732,6 +741,7 @@
       }
     }
     bmp.close();
+    if (target !== sel || sending || attach !== previous || hubNow()?.status !== 'connected') return;
     if (bytes.length > 4 * 1024 * 1024) { prepFile(f); return; }       // (a big GIF: offered from this PC instead of kept on the hub)
     if (attach && attach.previewUrl) URL.revokeObjectURL(attach.previewUrl);
     const kind = moving ? f.type : 'image/webp', previewUrl = URL.createObjectURL(new Blob([bytes], { type: kind }));
@@ -760,21 +770,24 @@
     if (e.dataTransfer.files.length > 1) toast('One at a time: drop the others after this one is sent.');
     if (f) prepPicture(f);
   });
+  function connectionNote(x) {
+    if (x.status === 'away') return `Double-click ${x.name || 'the hub'} to go online.`;
+    if (x.status === 'gone') return x.note || 'Ask a friend for a new invite.';
+    if (x.status === 'offline') return x.note === 'Reconnecting...' ? 'Reconnecting…' : x.note || 'The host may be offline.';
+    return x.note || 'Connecting…';
+  }
   // What fills the middle while you aren't online in a hub: what a hub is, and the next step to get into one.
   function drawIntro(x) {
     const item = (ico, title, text) => h('div.chIntroItem', {}, icon(ico), h('div', {}, h('b', {}, title), h('span', {}, text)));
-    const next = !x ? 'Paste a friend\'s invite code on the left and press Join, or host a hub of your own.'
-      : x.mine && info.canHost ? 'Press Host to open your hub, then Copy an invite and send the code to your friends. It works for 7 days.'
-      : x.status === 'away' ? `Double-click ${x.name || 'the hub'} on the left to go online in it.`
-      : x.status === 'gone' ? (x.note || 'This hub is gone. Ask a friend for a new invite.')
-      : x.status === 'offline' ? (x.note || `Can't reach ${x.name || 'the hub'} right now. The host may be offline.`)
-      : `Drift is reaching ${x.name || 'the hub'}. If it takes a while, the host may be offline.`;
+    if (x && !(x.mine && info.canHost)) return h('p.chIntroNext', {}, connectionNote(x));
+    const next = !x ? 'Paste a friend’s invite code and press Join, or press Host to start your own hub.'
+      : 'Press Host, then Copy an invite and send the code to your friends. It works for 7 days.';
     return h('div.chIntro', {},
       h('h2', {}, 'A hub is a place for your friends'),
       h('p.lead', {}, 'It runs in the host\'s Drift, with no server or accounts. Once you\'re online in one:'),
       h('div.chIntroGrid', {},
         item('chat', 'Chat', 'Channels anyone can make, with replies, edits and history kept on the host\'s PC.'),
-        item('mic', 'Voice room', 'You\'re in it as soon as you\'re online, listening. Press Talk to be heard.'),
+        item('mic', 'Voice room', 'Join voice opens your microphone. Press Mute to listen without talking.'),
         item('film', 'Watch together', 'Play a video or music in Media and everyone online sees it in step.'),
         item('globe', 'Surf together', 'The Surf tab becomes one browser the whole hub shares and can click in.')),
       h('p.chIntroSafe', {}, icon('lock'), 'Voice is end-to-end encrypted, and streams go straight from PC to PC.'),
@@ -838,9 +851,9 @@
   const activeHubId = () => (voiceSet.pin && info.hubs.some((y) => y.id === voiceSet.pin) ? voiceSet.pin : info.voiceHub || sel.hub);
   // The Voice part of an open hub: who's listening and talking, Talk and Listen, keeping voice in this hub.
   function drawVoice(box, x) {
-    const list = x.voice || [], listening = list.filter((v) => v.listen).length, talking = list.filter((v) => v.talk).length;
+    const list = x.voice || [], listening = list.filter((v) => v.listen).length, talking = list.filter((v) => v.talk && v.mic).length;
     const here = activeHubId() === x.id, pinnedHere = voiceSet.pin === x.id, live = inRoomHere(x);
-    box.append(h('h3.sub', {}, 'Voice' + (list.length ? ` · ${listening} listening${talking ? ` · ${talking} talking` : ''}` : '')));
+    box.append(h('h3.sub', {}, 'Voice' + (list.length ? ` · ${listening} listening${talking ? ` · ${talking} unmuted` : ''}` : '')));
     if (!here) {
       const other = info.hubs.find((y) => y.id === activeHubId());
       box.append(h('p.note.vcNote', {}, `You're in ${other ? other.name : 'another hub'}'s voice room${voiceSet.pin ? ' (kept there)' : ''}. Only one at a time.`),
@@ -849,8 +862,9 @@
     }
     if (x.room && x.room.note) box.append(h('p.warn', {}, x.room.note));
     if (info.voiceNote) box.append(h('p.warn', {}, info.voiceNote));
-    if (voiceSet.deaf) box.append(h('p.note.vcNote', {}, 'You\'re not in voice. Join to hear and talk; you stay in the chat either way.'));
+    if (voiceSet.deaf) box.append(h('p.note.vcNote', {}, 'Voice is off. Joining opens your microphone.'));
     else if (live) {
+      if (voiceSet.talk && info.live?.mic === 'none') box.append(h('p.warn', {}, 'Mic unavailable. Check microphone access in Windows Settings, then test your mic in Options.'));
       const n = e2eNote(x);
       box.append(h('p.vcNote' + (n.ok ? '.ok' : ''), {}, n.text));
       for (const id of info.call.want || []) { const l = lockOf(x, id); if (l && l.kind === 'bad') box.append(h('p.warn', {}, l.text)); }       // said in words, not only as a ⚠ in People
@@ -863,14 +877,16 @@
   // Join voice / Disconnect: in or out of the hub's voice room. Out of it you're still online in the hub and its chat.
   function joinButton(cls, x) {
     const out = !!voiceSet.deaf;
-    return h(`button.${cls}.vcJoin${out ? '.join' : '.hang'}`, { title: out ? `Join ${x.name || 'the hub'}'s voice: hear everyone in it and talk. Press Mute to close your microphone.` : 'Leave voice: hear nobody and close your microphone. You stay in the hub and its chat.',
+    return h(`button.${cls}.vcJoin${out ? '.join' : '.hang'}`, { title: out ? `Join voice in ${x.name || 'the hub'} and open your microphone` : 'Leave voice and close your microphone. Chat stays open.',
       onclick: () => api.patch({ voice: { deaf: !out } }) }, icon(out ? 'join' : 'hangup'), out ? 'Join voice' : 'Leave voice');
   }
   // Mute / Unmute: your microphone, while you're in voice.
   function talkButton(cls) {
-    const on = !!voiceSet.talk;
-    return h(`button.${cls}.vcMute${on ? '.open' : '.muted'}`, { title: on ? 'Mute: close your microphone' : `Unmute: open your microphone${voiceSet.ptt ? `, then hold ${KEY_NAMES[voiceSet.pttKey] || 'the key'} to talk` : ''}`, onclick: () => api.patch({ voice: { talk: !on } }) },
-      icon(on ? 'mic' : 'micOff'), on ? 'Mute' : 'Unmute');
+    const on = !!voiceSet.talk, failed = on && info.live?.mic === 'none';
+    const title = failed ? 'Mic unavailable. Mute, then unmute to try again.' : on ? 'Mute your microphone'
+      : `Your mic is muted. Unmute${voiceSet.ptt ? `, then hold ${KEY_NAMES[voiceSet.pttKey] || 'the key'} to talk` : ' to talk'}.`;
+    return h(`button.${cls}.vcMute${on && !failed ? '.open' : '.muted'}`, { title, onclick: () => api.patch({ voice: { talk: !on } }) },
+      icon(on && !failed ? 'mic' : 'micOff'), on ? 'Mute' : 'Unmute');
   }
   // What a person's row in People says about voice: talking, not listening, a lock and a volume.
   function voiceBits(x, p) {
@@ -879,7 +895,7 @@
     if (!v || !v.listen) return [h('span.vcTag', { title: v ? 'They turned listening off' : 'Not in this hub\'s voice room (their voice is in another hub, or off)' }, 'not listening')];
     const lock = inRoomHere(x) && !isMe ? lockOf(x, p.id) : null, vol = (voiceSet.volumes || {})[p.id];
     return [
-      v.talk ? h('span.vcMic' + (v.mic ? '' : '.none'), { title: v.mic ? 'Their microphone is open' : 'They pressed Talk, but have no working microphone' }, '🎙') : null,
+      v.talk ? h('span.vcMic' + (v.mic ? '' : '.none'), { title: v.mic ? 'Their microphone is open' : 'Their microphone is unavailable' }, '🎙') : null,
       lock ? h('span.lock.' + lock.kind, { title: lock.text }, lock.kind === 'ok' ? '🔒' : lock.kind === 'bad' ? '⚠' : '…') : null,
       lock && lock.kind !== 'bad' ? h('input.vcVol', { type: 'range', min: '0', max: '100', value: String(Math.round((vol ?? 1) * 100)), title: `${p.name}'s volume, for you only`,
         oninput: (e) => api.patch({ voice: { volumes: { [p.id]: +e.target.value / 100 } } }) }) : null,
@@ -1158,6 +1174,7 @@
   function drawCall() {
     const bar = $('#callBar'), c = info.call, live = info.live, x = info.hubs.find((y) => y.id === activeHubId() && y.status === 'connected');
     const inRoom = !!(x && x.room && x.room.in), watching = p2p.role === 'host' || p2p.role === 'guest';
+    window.driftSetAccent(bar, lookOf(x).accent);
     if (!inRoom && !watching) { pinned = ''; bar.classList.remove('on', 'hot', 'flyPin'); bar.replaceChildren(); setCbw(0); seen = null; cardFor = ''; drawCard(); placeBubbles(); return; }
     // A rail down the left edge (style.css #callBar): the hub's monogram, who's in voice, then the buttons (icons; each one's
     // title says what it does), then what's being shared. Hovering it opens a card beside it that says it all in words.
@@ -1172,7 +1189,11 @@
     if (inRoom) {
       const n = c && c.hub === x.id ? e2eNote(x) : { text: '' };
       const inVoice = (x.voice || []).filter((v) => v.listen);       // everyone in voice, a red ring and a slashed mic on whoever is muted
-      const mic = !voiceSet.talk ? '' : live && live.mic === 'none' ? 'No microphone' : live && live.mic === 'open' ? `Hold ${KEY_NAMES[voiceSet.pttKey] || 'the key'} to talk` : '';
+      const mic = voiceSet.deaf ? 'Voice off' : !voiceSet.talk ? 'Microphone muted'
+        : live?.mic === 'none' ? 'Mic unavailable · Check Hub options'
+        : live?.mic === 'open' ? `Hold ${KEY_NAMES[voiceSet.pttKey] || 'the key'} to talk`
+        : live?.mic === 'live' ? 'Microphone on' : info.voiceNote || x.room.note || 'Connecting to voice…';
+      const micOpen = voiceSet.talk && live?.micOk;
       // everyone online in the hub, in voice or not: sharing first, then those in voice, then the rest (blocked people left out)
       const people = presence(x).filter((p) => !info.blocked.includes(p.id)), rank = (p) => (p.share ? 0 : p.voice ? 1 : 2);
       people.sort((a, b) => rank(a) - rank(b) || (a.id === info.me.id) - (b.id === info.me.id));
@@ -1186,7 +1207,7 @@
         h('span.cbLine', {}, icon('users'), `${people.length} online`),
         h('span.cbLine', {}, icon('join'), inVoice.length ? `${inVoice.length} in voice` : 'Nobody in voice'),
         inVoice.length && n.text ? h('span.cbLine.cfNote' + (n.ok ? '.ok' : ''), {}, icon('lock'), h('span', {}, n.text.replace(/^🔒\s*/u, ''))) : null,
-        mic ? h('span.cbLine.cbMic', {}, icon('mic'), mic) : null);
+        h('span.cbLine.cbMic' + (micOpen ? '.open' : ''), {}, icon(micOpen ? 'mic' : 'micOff'), mic));
       if (people.length) acts.push(h('span.cbFaces', {}, shown.map((p) => personFace(x, p)),
         many ? h('span.cbMore', { title: people.slice(5).map((p) => p.who).join('\n') }, '+' + (people.length - 5)) : null), h('span.cbSep'));
       acts.push(joinButton('cbBtn', x),
@@ -1281,9 +1302,15 @@
     drawMicTest();
     if (!on) return;
     const x = mt = { key: micKey(), ctx: new AudioContext({ sampleRate: 48000 }), mic: null };       // (RNNoise's rate)
+    drawMicTest();
     let mic;
     try { mic = await window.driftMic.open(x.ctx, { mic: voiceSet.mic, ns: voiceSet.ns || 'strong' }); } catch (e) {
-      if (mt === x) { mt = null; x.ctx.close().catch(() => {}); drawMicTest(/NotFound|Overconstrained/.test(e.name) ? 'No microphone found.' : 'Couldn\'t open your microphone: ' + e.message); }
+      if (mt === x) {
+        mt = null; x.ctx.close().catch(() => {});
+        drawMicTest(/NotAllowed|Security/.test(e.name) ? 'Allow desktop apps to use your microphone in Windows Settings, then try again.'
+          : /NotFound|Overconstrained/.test(e.name) ? 'No microphone found. Connect one or choose another input.'
+          : 'Couldn’t open your microphone. Check the device or try another input.');
+      }
       return;
     }
     if (mt !== x) { mic.close(); return; }       // stopped while it opened
@@ -1401,32 +1428,38 @@
     const k = keyOf(hub, ch);
     if (!ch || (cache.get(k) || {}).loading) return;
     const got = cache.get(k) || { msgs: [], more: true, loading: false };
-    got.loading = true; cache.set(k, got);
+    got.loading = true; got.error = ''; cache.set(k, got);
+    if (sel.hub === hub && sel.ch === ch) drawList(true);
     const r = await call('history', hub, ch, { limit: 50 });
+    if (cache.get(k) !== got) return;
     got.loading = false;
-    if (r.error) { drawList(); return; }
-    got.msgs = r.msgs; got.more = r.msgs.length >= 50;
+    if (r.error) { got.error = 'Couldn’t load messages.'; got.more = false; }
+    else { got.msgs = r.msgs; got.more = r.msgs.length >= 50; }
     if (sel.hub === hub && sel.ch === ch) drawList(true);
   }
   async function older(hub, ch) {
     const got = cache.get(keyOf(hub, ch));
     if (!got || got.loading || !got.msgs.length) return;
     got.loading = true; drawList();
-    const list = $('#chList'), from = list.scrollHeight - list.scrollTop;
     const r = await call('history', hub, ch, { before: got.msgs[0].id, limit: 50 });
+    if (cache.get(keyOf(hub, ch)) !== got) return;
     got.loading = false;
     if (!r.error) { got.msgs = [...r.msgs, ...got.msgs]; got.more = r.msgs.length >= 50; }
-    drawList(); list.scrollTop = list.scrollHeight - from;
+    if (sel.hub !== hub || sel.ch !== ch) return;
+    const from = list.scrollHeight - list.scrollTop;
+    drawList();
+    if (r.error) toast('Couldn’t load older messages. Try again.');
+    else if (looking()) list.scrollTop = list.scrollHeight - from;
   }
   let toldHub = null;
   const tellHub = () => { if (sel.hub !== toldHub) { toldHub = sel.hub; call('voiceHub', sel.hub); } };       // the hub open here is your active hub (unless one is kept)
   function pick(hub, ch) {
-    sel = { hub, ch }; keep(); mode = null; tellHub(); noteCh(hub, ch);
-    if (attach) dropAttach();
-    if (pickOpen) closePick();
-    unread.delete(keyOf(hub, ch));
+    $('#chat').classList.remove('opts', 'help', 'look');
+    if (hub !== sel.hub || ch !== sel.ch) sel = { hub, ch };
+    syncComposer(); keep(); tellHub(); noteCh(hub, ch);
+    if (looking()) unread.delete(keyOf(hub, ch));
     drawAll(true);
-    if (ch && !cache.has(keyOf(hub, ch))) load(hub, ch);
+    if (ch && hubNow()?.status === 'connected' && !cache.has(keyOf(hub, ch))) load(hub, ch);
   }
   function reload() { cache.clear(); refresh().then(() => { if (sel.ch) load(sel.hub, sel.ch); }); }
   async function refresh() {
@@ -1434,12 +1467,20 @@
     if (!r.error && r.hubs) onInfo(r);
   }
   function onInfo(next) {
+    const previous = hubNow();
     info = next;
+    for (const k of unread.keys()) if (!info.hubs.some((h) => k.startsWith(h.id + ':'))) unread.delete(k);
     document.body.classList.toggle('inHub', info.hubs.some((y) => y.status === 'connected'));       // (Surf's bar shows its chat button)
     drawHelp();
     if (!hubNow() && info.hubs.length) sel = { hub: info.hubs[0].id, ch: 0 };
     const x = hubNow();
-    if (x && !x.channels.some((c) => c.id === sel.ch)) sel.ch = (x.channels[0] || {}).id || 0;
+    if (looking() && previous?.status === 'connected' && x?.status === 'connected' && previous.id === x.id) {
+      const online = new Set(x.members.filter((p) => p.online).map((p) => p.id));
+      const left = previous.members.filter((p) => p.online && p.id !== info.me.id && !info.blocked.includes(p.id) && !online.has(p.id));
+      if (left.length) toast(left.length === 1 ? `${left[0].name} went offline.` : `${left.length} friends went offline.`);
+    }
+    if (x && !x.channels.some((c) => c.id === sel.ch)) sel = { hub: x.id, ch: (x.channels[0] || {}).id || 0 };
+    syncComposer();
     liveKey = JSON.stringify(info.live && { mic: info.live.mic, peers: info.live.peers });
     keep(); tellHub(); drawSide(); drawBanner(); drawLook(); drawLives(); drawHead(); drawTyping(); drawMe(); drawCall(); drawVote();
     if (x && sel.ch && !cache.has(keyOf(x.id, sel.ch)) && x.status === 'connected') load(x.id, sel.ch);
@@ -1469,25 +1510,25 @@
         else if (!got.msgs.length || m.msg.id > got.msgs[got.msgs.length - 1].id) { prev = got.msgs[got.msgs.length - 1] || null; got.msgs.push(m.msg); kind = 'append'; }
       }
       const t = typing.get(k); if (t && !m.again) t.delete(m.msg.from);
-      const here = hub === sel.hub && m.msg.ch === sel.ch && looking();
+      const here = hub === sel.hub && m.msg.ch === sel.ch && looking() && follow;
       let unreadChanged = false;
       if (!here && m.msg.from !== info.me.id && !m.msg.edited && !m.again) { unread.set(k, (unread.get(k) || 0) + 1); unreadChanged = true; }
       if (hub === sel.hub && m.msg.ch === sel.ch) {
-        if (!hubTabVisible()) { hubDirty = true; }
+        if (!looking()) { hubDirty = true; }
         else {
-          const list = $('#chList'), x = hubNow();
-          const stick = m.msg.from === info.me.id, atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+          const x = hubNow();
+          if (kind === 'append' && m.msg.from === info.me.id && !m.again) follow = true;
           if (kind === 'append' && x && x.status === 'connected' && got && got.msgs.length > 1) {
             const byId = m.msg.reply ? new Map(got.msgs.map((y) => [y.id, y])) : null;
             list.append(buildMsgRow(x, m.msg, prev, byId));
-            if (stick || atEnd) list.scrollTop = list.scrollHeight;
           } else if (kind === 'edit' && x && x.status === 'connected' && got) {
             const oldEl = list.querySelector(`.chMsg[data-id="${m.msg.id}"]`);
             if (oldEl) {
               const byId = m.msg.reply ? new Map(got.msgs.map((y) => [y.id, y])) : null;
               oldEl.replaceWith(buildMsgRow(x, m.msg, prev, byId));
-            } else drawList(stick);
-          } else drawList(stick);
+            } else drawList();
+          } else drawList();
+          if (follow) list.scrollTop = list.scrollHeight;
           drawTyping();
         }
       }
@@ -1506,6 +1547,7 @@
             const fresh = reactRow(x, msg);
             if (old) old.replaceWith(fresh); else row.insertBefore(fresh, row.querySelector('.chTools'));
           } else if (old) old.remove();
+          if (follow) list.scrollTop = list.scrollHeight;
         } else drawList();
       }
       return;
@@ -1513,7 +1555,7 @@
     if (m.t === 'gone') {
       const got = cache.get(keyOf(hub, m.ch));
       if (got) got.msgs = got.msgs.filter((y) => y.id !== m.id);
-      if (mode && mode.msg.id === m.id) setMode(null);
+      if (hub === sel.hub && m.ch === sel.ch && mode && mode.msg.id === m.id) setMode(null);
       if (hub === sel.hub && m.ch === sel.ch) {
         if (!hubTabVisible()) { hubDirty = true; return; }
         const row = $(`#chList .chMsg[data-id="${m.id}"]`);
@@ -1546,25 +1588,34 @@
 
   // ---- writing ----
   const input = $('#chInput');
+  let composerKey = '';
+  function syncComposer() {
+    const k = keyOf(sel.hub, sel.ch);
+    if (composerKey === k) return;
+    composerKey = k;
+    if (mode?.kind === 'edit' || sending) input.value = '';
+    mode = null; input.dataset.editing = ''; drawMode();
+    if (attach) dropAttach();
+    if (pickOpen) closePick();
+  }
   function setMode(kind, msg) {
     mode = kind ? { kind, msg } : null;
     if (kind === 'edit') input.value = msg.text;
     else if (!kind && input.dataset.editing) input.value = '';
     input.dataset.editing = kind === 'edit' ? '1' : '';
-    drawMode(); fit(); input.focus();
+    drawMode(); input.focus();
   }
   function drawMode() {
     const bar = $('#chBar');
     bar.classList.toggle('on', !!mode);
     if (mode) $('#chBarText').textContent = mode.kind === 'edit' ? 'Editing your message · Enter saves, Esc cancels' : `Replying to ${nameOf(hubNow(), mode.msg.from)} · Esc cancels`;
   }
-  const fit = () => { input.style.height = 'auto'; input.style.height = Math.min(140, input.scrollHeight) + 'px'; };
-  let lastTyped = 0;
+  let lastTyped = 0, sending = false;
   input.addEventListener('input', () => {
-    fit();
     if (Date.now() - lastTyped > 2500 && input.value.trim() && !mode?.kind?.startsWith('edit')) { lastTyped = Date.now(); call('typing', sel.hub, sel.ch); }
   });
   input.addEventListener('keydown', async (e) => {
+    if (e.isComposing || sending) return;
     if (e.key === 'Escape' && attach) { e.preventDefault(); dropAttach(); return; }
     if (e.key === 'Escape' && mode) { e.preventDefault(); setMode(null); return; }
     if (e.key === 'ArrowUp' && !input.value) {       // the last thing you said, to fix
@@ -1576,27 +1627,33 @@
     e.preventDefault();
     const text = input.value.trim(), m = mode, a = m && m.kind === 'edit' ? null : attach;
     if (!text && !a) { if (m && m.kind === 'edit') setMode(null); return; }
-    input.disabled = true;
+    const target = sel;
+    sending = true; drawHead();
     if (a) { $('#chAttachText').textContent = a.file ? `Reading ${a.name} to make its check…` : 'Sending…'; a.sending = true; }
     const r = m && m.kind === 'edit' ? await call('edit', sel.hub, m.msg.id, text)
       : a && a.file ? await call('offerFile', sel.hub, sel.ch, a.path, text, m && m.kind === 'reply' ? m.msg.id : undefined)
       : a ? await call('sendFile', sel.hub, sel.ch, a.bytes, a.w, a.h, text, m && m.kind === 'reply' ? m.msg.id : undefined)
       : await call('send', sel.hub, sel.ch, text, m && m.kind === 'reply' ? m.msg.id : undefined);
-    input.disabled = false; input.focus();
+    sending = false; drawHead();
+    if (target === sel && looking() && document.activeElement === document.body) input.focus();
     if (a) a.sending = false;
     if (r.error) { toast(r.error); if (a && attach === a) $('#chAttachText').textContent = 'Not sent · Enter tries again, Esc drops it'; return; }
     if (a && attach === a) dropAttach();
-    input.value = ''; mode = null; input.dataset.editing = ''; fit(); drawMode();
+    if (target !== sel || mode !== m || input.value.trim() !== text) return;
+    input.value = ''; mode = null; input.dataset.editing = ''; drawMode();
   });
   $('#chBarX').addEventListener('click', () => setMode(null));
 
   // ---- hubs: joining, hosting, inviting ----
   async function join() {
-    const code = $('#chCode').value.trim();
-    if (!code) { $('#chCode').focus(); return; }
+    const field = $('#chCode'), button = $('#chJoin'), code = field.value.trim();
+    if (button.disabled) return;
+    if (!code) { field.focus(); return; }
+    button.disabled = field.disabled = true; button.textContent = 'Joining…';
     const r = await call('join', code);
-    if (r.error) { toast(r.error); return; }
-    $('#chCode').value = '';
+    button.disabled = field.disabled = false; button.textContent = 'Join';
+    if (r.error) { toast(r.error); field.focus(); field.select(); return; }
+    field.value = '';
     if (r.watching) return;       // an old watch-together code: joined their video, no hub
     sel = { hub: r.id, ch: 0 }; keep(); refresh();
   }
@@ -1624,7 +1681,7 @@
   });
   async function invite(x) {
     const r = await call('invite', x.id);
-    toast(r.error || 'Invite copied. Friends paste it into Drift\'s Chat tab. It works for 7 days.');
+    toast(r.error || 'Invite copied. Friends can paste it in the Hub tab for 7 days.');
   }
   async function withdraw(x) {
     if (!(await ask({ title: 'Withdraw every invite?', note: 'Every invite code made so far stops working. People already in the hub stay.', yes: 'Withdraw invites' }))) return;
@@ -1660,9 +1717,18 @@
       hubDirty = false;
       drawSide(); drawBanner(); drawLook(); drawLives(); drawHead(); drawList(); drawTyping(); drawMe();
     }
-    if (looking() && sel.ch && unread.delete(keyOf(sel.hub, sel.ch))) drawSide();
+    if (looking() && follow && sel.ch && hubNow()?.status === 'connected' && unread.delete(keyOf(sel.hub, sel.ch))) drawSide();
   };
   const markRead = onHubVis;
+  list.addEventListener('scroll', () => {
+    if (!looking() || !list.clientHeight) return;
+    follow = nearEnd();
+    if (follow && unread.has(keyOf(sel.hub, sel.ch))) markRead();
+  });
+  // Keep the latest message visible as the composer grows or the panel changes size.
+  new ResizeObserver(() => {
+    if (looking() && follow) list.scrollTop = list.scrollHeight;
+  }).observe(list);
   new MutationObserver(onHubVis).observe($('section[data-tab="hub"]'), { attributes: true, attributeFilter: ['class'] });
   new MutationObserver(onHubVis).observe($('#panel'), { attributes: true, attributeFilter: ['class'] });
 

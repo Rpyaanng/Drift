@@ -3,6 +3,17 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const api = window.drift;
+  // Hub colours can override the scene accent. Keep both properties together, even before init resolves.
+  window.driftSetAccent = (el, accent) => {
+    if (!accent) {
+      el.style.removeProperty('--accent');
+      el.style.removeProperty('--on-accent');
+      return;
+    }
+    const light = luminance(accent) + .05, dark = luminance('#0b0d13') + .05;
+    el.style.setProperty('--accent', accent);
+    el.style.setProperty('--on-accent', light / dark >= 1.05 / light ? '#0b0d13' : '#fff');
+  };
   const init = await api.init();
   let S = init.state;
   const me = { key: init.key, index: init.index, bounds: init.bounds, union: init.union };
@@ -439,6 +450,10 @@
   // the controls take the palette's main colour, lifted when it is too dim to see on the panel (the Dark palette)
   const accentHex = () => { const c = currentColors()[2], m = Math.max(...c, 0.001); return toHex(m < 0.6 ? c.map((v) => Math.min(1, v * 0.6 / m)) : c); };
   const toHex = (c) => '#' + c.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+  function luminance(colour) {
+    const [r, g, b] = hex(colour).map((v) => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+    return .2126 * r + .7152 * g + .0722 * b;
+  }
   // The accent goes to main too, for Surf's start page, which takes it by default (surf-home.js /api/accent), with the palette's
   // lightest colour as its second (Aurora's two are the start page's own green and lilac). Only a change is sent.
   let accentSent = '', accentDomKey = '';
@@ -451,7 +466,7 @@
     const domKey = a + '|' + mbCols.join(',');
     if (domKey !== accentDomKey) {
       accentDomKey = domKey;
-      document.documentElement.style.setProperty('--accent', a);
+      window.driftSetAccent(document.documentElement, a);
       const mbSt = $('#mediaBack').style;
       mbSt.setProperty('--mbr0', mbCols[0]); mbSt.setProperty('--mbr1', mbCols[1]); mbSt.setProperty('--mbr2', mbCols[2]); mbSt.setProperty('--mbr3', mbCols[3]);
       if (window.Cats && window.Cats.sync) window.Cats.sync(false);
@@ -596,7 +611,7 @@
       vbgCtx.drawImage(video, (w - vw * k) / 2, (h - vh * k) / 2, vw * k, vh * k);
     } catch { /* frame not ready */ }
   }, 120);
-  let seekHold = 0, curUrl = '', lastSeq, seeking = false, lastJump = 0;
+  let seekHold = 0, curUrl = '', seeking = false, lastJump = 0;
   // the song from the library: the audio window says where it is (music-pos); the bar shows it when no video is up
   let musicPos = { t: 0, d: 0, at: 0 };
   const musicBar = () => !videoOn() && filesOn() && !theirMusic() && musicPos.d > 0 && ctx() !== 'surf';
@@ -642,14 +657,43 @@
   // arrives converted, as a live stream that begins at S.xc.start. A stream can't be searched: every jump is a new stream.
   const useX = () => { const x = S.xc || {}; return !!x.base && (x.all || (x.sdr && !myHdr())); };
   let xOn = false, xStart = 0, xBehind = 0, holdTimer = 0, xSetAt = 0, lastTarget = 0, lastTSeq, lastTUrl = '';
-  video.addEventListener('loadeddata', () => { if (xOn && xSetAt) { api.cmd({ type: 'xc-started', ms: performance.now() - xSetAt }); xSetAt = 0; } });
+  const vNotice = $('#vNotice'), still = $('#vStill');
+  let sourceVideo = '';
+  // Keep one frame across a stream replacement. No copying during normal playback.
+  function clearStill() {
+    if (still.hidden) return;
+    still.hidden = true; still.width = still.height = 0;
+  }
+  function keepStill() {
+    if (video.readyState < 2 || !video.videoWidth || !still.hidden) return;
+    const k = Math.min(1, 1920 / video.videoWidth, 1080 / video.videoHeight);
+    still.width = Math.round(video.videoWidth * k); still.height = Math.round(video.videoHeight * k);
+    try {
+      still.getContext('2d').drawImage(video, 0, 0, still.width, still.height);
+      still.hidden = false;
+    } catch { /* no picture left */ }
+  }
+  let vNoticeTimer = 0;
+  function videoNotice(text, busy = false) {
+    clearTimeout(vNoticeTimer);       // (a waiting "Opening video…" never lands on top of a newer notice, an error say)
+    vNotice.querySelector('span').textContent = text;
+    vNotice.classList.toggle('busy', busy);
+    vNotice.hidden = !text || video.style.display !== 'block';
+  }
+  // (only when it takes a moment: every jump in a converted video is a new stream, and a notice on each would flash)
+  video.addEventListener('loadstart', () => { clearTimeout(vNoticeTimer); vNoticeTimer = setTimeout(() => videoNotice(xOn ? 'Converting video…' : 'Opening video…', true), 500); });
+  video.addEventListener('loadeddata', () => {
+    if (!video.requestVideoFrameCallback) clearStill();
+    clearTimeout(vNoticeTimer);
+    videoNotice('');
+    if (xOn && xSetAt) { api.cmd({ type: 'xc-started', epoch: S.xc.epoch, ms: performance.now() - xSetAt }); xSetAt = 0; }
+  });
   const vTime = () => (xOn ? xStart : 0) + video.currentTime;
   const vDur = () => { const d = (S.videoInfo || {}).dur || 0; return !xOn && isFinite(video.duration) && video.duration > 0 ? video.duration : d; };
-  // Where the clock says the video is (as syncVideo's target), not where the picture has got to: quick skips each count from the
-  // last one, even before the picture has caught up
+  // The clock stays at the jump position while the converter starts, even for a jump into the middle of a file.
   const vClockAt = () => {
     const c = S.vclock || {};
-    let t = S.video.paused ? c.pos : (Date.now() - c.startedAt) / 1000;
+    let t = S.video.paused ? c.pos : Math.max(c.pos, (Date.now() - c.startedAt) / 1000);
     if (!isFinite(t)) return vTime();
     t = Math.max(0, t);
     const d = vDur();
@@ -668,11 +712,19 @@
   function syncVideo() {
     const on = shown === 'video' && !!S.videoUrl;
     const wantDisp = on ? 'block' : 'none';
-    if (video.style.display !== wantDisp) video.style.display = wantDisp;
+    if (video.style.display !== wantDisp) {
+      video.style.display = wantDisp;
+      vNotice.hidden = !on || !vNotice.querySelector('span').textContent;
+      if (!on && video.error) curUrl = '';       // opening the file again should retry it
+    }
     syncCanvas();
-    if (!on) { if (!video.paused) video.pause(); syncSound(false); if (vbg.style.display !== 'none') vbg.style.display = 'none'; bgOn = false; vidStyleKey = ''; return; }
+    if (!on) { clearStill(); if (!video.paused) video.pause(); syncSound(false); if (vbg.style.display !== 'none') vbg.style.display = 'none'; bgOn = false; vidStyleKey = ''; return; }
     const x = useX(), url = x ? `${S.xc.base}&t=${S.xc.start}&e=${S.xc.epoch}` : S.videoUrl;
-    if (curUrl !== url) { curUrl = url; xOn = x; xStart = x ? S.xc.start : 0; xBehind = 0; farAt = 0; video.src = url; seekHold = 0; xSetAt = x ? performance.now() : 0; lastBgTime = -1; }
+    if (curUrl !== url) {
+      if (x && sourceVideo === S.videoUrl) keepStill(); else clearStill();
+      sourceVideo = S.videoUrl; curUrl = url; xOn = x; xStart = x ? S.xc.start : 0; xBehind = 0; farAt = 0;
+      video.src = url; seekHold = 0; xSetAt = x ? performance.now() : 0; lastBgTime = -1;
+    }
     const lead = S.videoLeader === me.key;
     video.loop = !xOn && S.video.files.length === 1 && S.video.autoplay !== false;
     const converted = !xOn && S.videoAudio && S.videoAudio.mode === 'transcode' && !!S.audioBase;      // a converted stream carries its own sound
@@ -681,7 +733,7 @@
     // Fit: Auto keeps the whole picture when its shape doesn't match the screen (vertical phone video), and fills when it nearly does.
     const spanIt = S.mode === 'span';
     const ta = spanIt ? me.union.width / me.union.height : innerWidth / innerHeight;
-    const va = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : ta;
+    const va = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : !still.hidden ? still.width / still.height : ta;
     let fit = S.video.fit;
     if (fit === 'auto') fit = spanIt ? (va < 1 ? 'contain' : 'cover') : (Math.max(va / ta, ta / va) > 1.15 ? 'contain' : 'cover');
     bgOn = fit === 'contain' && Math.max(va / ta, ta / va) > 1.02; bgAspect = ta;
@@ -689,16 +741,14 @@
     const sk = `${fit}|${bgOn}|${spanIt}|${spanIt ? `${U.x - b.x},${U.y - b.y},${U.width},${U.height}` : 'full'}`;
     if (sk !== vidStyleKey) {
       vidStyleKey = sk;
-      video.style.objectFit = fit;
+      video.style.objectFit = still.style.objectFit = fit;
       vbg.style.display = bgOn ? 'block' : 'none';
       const box = spanIt ? { left: U.x - b.x + 'px', top: U.y - b.y + 'px', width: U.width + 'px', height: U.height + 'px' } : { left: 0, top: 0, width: '100%', height: '100%' };
-      Object.assign(video.style, box); Object.assign(vbg.style, box);
+      Object.assign(video.style, box); Object.assign(vbg.style, box); Object.assign(still.style, box);
     }
-    const playing = !S.video.paused, now = performance.now(), dur = vDur();
-    let target = playing ? (Date.now() - S.vclock.startedAt) / 1000 : S.vclock.pos;
-    const early = playing && target < 0;        // the clock is being held back a moment so every screen (and friend) starts together
-    if (early) target = 0;
-    if (S.video.files.length === 1 && dur > 1) target %= dur;       // a single video loops
+    const playing = !S.video.paused, now = performance.now();
+    const target = vClockAt();
+    const early = playing && Date.now() < S.vclock.startedAt + S.vclock.pos * 1000;
     let hold = early, rate = 1, drift = 0;
     // A new clock (a jump, a skip, a new video) is meant: it seeks straight away, whatever hold the last correction left
     const jumped = S.vclock.seq !== lastTSeq;
@@ -713,10 +763,10 @@
     } else if (isFinite(video.duration) && video.duration > 0 && (video.loop || target < video.duration)) {      // (past the end: wait for the next one)
       const d = video.duration;
       drift = video.currentTime - target;
-      if (Math.abs(drift) > 0.3 && Math.abs(drift) < d - 0.3) {
+      if (jumped ? Math.abs(drift) > 0.01 : Math.abs(drift) > 0.3 && Math.abs(drift) < d - 0.3) {
         if (!jumped && far() && playing && drift > 0 && drift < 6 && !video.seeking) hold = true;       // (a skip back seeks rather than waiting for the clock)
         else if (now > seekHold) {
-          const lead2 = far() && playing ? farLead : 0;
+          const lead2 = far() && playing && !early ? farLead : 0;
           video.currentTime = Math.min(Math.max(0, d - 0.2), target + lead2); seekHold = now + (lead2 ? 5000 : 2000); farAt = lead2 ? now : 0;
         }
       } else if (Math.abs(drift) > 0.012 && Math.abs(drift) < 1) rate = Math.max(0.94, Math.min(1.06, 1 - drift * 0.6));
@@ -726,7 +776,8 @@
     video.playbackRate = rate;
     syncSound(lead && converted);       // after any jump above, so the sound starts from where the picture is going
     clearTimeout(holdTimer);
-    if (hold && !early && drift < 0.3) holdTimer = setTimeout(syncVideo, Math.max(10, drift * 1000));      // start again exactly when the clock arrives
+    if (early) holdTimer = setTimeout(syncVideo, Math.max(10, S.vclock.startedAt + S.vclock.pos * 1000 - Date.now()));
+    else if (hold && drift < 0.3) holdTimer = setTimeout(syncVideo, Math.max(10, drift * 1000));      // start again exactly when the clock arrives
   }
   // Watching with a friend: tell their PC when this one has loaded enough to play, so it can wait for us (or carry on).
   let rdySent = '', rdyBadAt = 0;
@@ -833,6 +884,7 @@
   for (const ev of ['pause', 'play', 'seeking', 'seeked', 'emptied', 'ratechange']) video.addEventListener(ev, vfReset);
   function onVideoFrame(now, md) {
     if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(onVideoFrame);
+    if (!still.hidden && video.readyState >= 2) clearStill();       // the replacement has reached the compositor
     if (!vfPrev) { vfPrev = { t: now, m: md.mediaTime }; return; }
     const media = md.mediaTime - vfPrev.m, wall = (now - vfPrev.t) / 1000;
     vfPrev = { t: now, m: md.mediaTime };
@@ -854,14 +906,20 @@
   setInterval(syncVideo, 250);
   video.addEventListener('loadedmetadata', syncVideo);
   video.addEventListener('ended', () => {
-    if (xOn && vDur() - vTime() > 4) { api.cmd({ type: 'xc-trouble', index: S.video.index, hard: true }); return; }      // the converted stream stopped short
+    if (xOn && vDur() - vTime() > 4) { videoNotice('The converted video stopped early.'); api.cmd({ type: 'xc-trouble', index: S.video.index, hard: true }); return; }
     if (S.videoLeader === me.key) api.cmd({ type: 'video-next', index: S.video.index, stream: xOn });
   });
   video.addEventListener('error', () => {
-    if (!video.getAttribute('src')) return;
+    if (!video.getAttribute('src') || !videoOn()) return;
+    videoNotice(xOn ? 'Couldn’t convert this video. Try another file.' : 'Couldn’t play this video. Check the file or try another.');
     if (xOn) { api.cmd({ type: 'xc-trouble', index: S.video.index, hard: true }); return; }
     const code = (video.error || {}).code;
-    if (far() && (code === 2 || (S.p2p || {}).status !== 'connected')) { setTimeout(() => { curUrl = ''; syncVideo(); }, 2000); return; }     // the connection dropped: try again shortly
+    if (far() && (code === 2 || (S.p2p || {}).status !== 'connected')) {
+      videoNotice('Reconnecting to the video…', true);
+      const failed = curUrl;
+      setTimeout(() => { if (curUrl === failed && video.error && videoOn()) { curUrl = ''; syncVideo(); } }, 2000);
+      return;
+    }
     if (S.videoLeader === me.key) api.cmd({ type: 'video-failed', index: S.video.index });       // the main process converts it if it can, or moves on
   });
 
@@ -1298,9 +1356,9 @@
     panel.classList.toggle('hasmusic', barMusic);
     if (panel.classList.contains('show') && (barMusic || (videoOn() && vDur() > 0))) {
       const dur = barMusic ? musicPos.d : vDur();
-      const now = barMusic ? musicPos.t + (S.music.playing ? (performance.now() - musicPos.at) / 1000 : 0) : vTime();
+      const now = barMusic ? musicPos.t + (S.music.playing ? (performance.now() - musicPos.at) / 1000 : 0) : jumpPos ?? vTime();
       // (each frame while the panel is up: only what changed is written)
-      const sk = seekBar, at = Math.min(dur, now), title = barMusic ? 'Drag to move through the song' : 'Drag to move through the video';
+      const sk = seekBar, at = Math.min(dur, now), title = barMusic ? 'Drag to move through the song' : '';
       if (+sk.max !== dur) sk.max = dur;
       if (sk.title !== title) sk.title = title;
       if (!seeking) { sk.value = at; const c = clockStr(at); if (vcurEl.textContent !== c) vcurEl.textContent = c; }
@@ -1443,7 +1501,46 @@
 
   // ---------- panel ----------
   const panel = $('#panel');
+  const panelOpen = () => panel.matches('.show.open');
+  function setPressed(button, on, cls = 'active') {
+    button.classList.toggle(cls, on);
+    button.ariaPressed = String(on);
+  }
+  const inControls = (el) => el?.closest?.('#panel, #mixer, #surfBar, #winBar');
+  // Is the user moving through the controls with the keyboard? Tab turns it on, any pointer press turns it off. A button clicked
+  // with the mouse keeps focus too, so "focus is in the panel" alone would hold the panel up and steal Space, arrows and Escape.
+  let kbNav = false;
+  addEventListener('pointerdown', () => { kbNav = false; }, true);
+  const kbIn = (el) => kbNav && inControls(el);
+  function focusPanelTab() {
+    const buttons = $$('.tabs button', panel).filter((b) => !b.hidden && !b.disabled && b.checkVisibility({ visibilityProperty: true }));
+    (buttons.find((b) => b.matches('.active')) || buttons.find((b) => b.matches('.showing')) || buttons[0])?.focus();
+  }
+  function syncSideButtons() {
+    for (const b of $$('.tabSide button', panel)) b.ariaPressed = String(panelOpen() && b.dataset.tab === tab);
+  }
   let hideTimer = null, overPanel = false;
+  // Share updates its own segmented controls independently of syncUI.
+  const shareChoices = new MutationObserver((changes) => {
+    for (const { target } of changes) target.ariaPressed = String(target.classList.contains('active'));
+  });
+  for (const b of $$('#content [data-tab="broadcast"] .seg button')) {
+    b.ariaPressed = String(b.classList.contains('active'));
+    shareChoices.observe(b, { attributeFilter: ['class'] });
+  }
+  // The Hub rebuilds these rows and pickers independently of the panel.
+  function nameHubIcons(root) {
+    const icons = 'button:is(.chMenuBtn, .chReact.add, .emoMini, .emo, .emoTabs button)[title]:not([aria-label])';
+    if (root.matches(icons)) root.ariaLabel = root.title;
+    for (const b of $$(icons, root)) b.ariaLabel = b.title;
+  }
+  const hubIcons = new MutationObserver((changes) => {
+    for (const change of changes) for (const node of change.addedNodes) if (node instanceof Element) nameHubIcons(node);
+  });
+  for (const root of $$('#chHubs, #chList, #chPick')) {
+    nameHubIcons(root);
+    hubIcons.observe(root, { childList: true, subtree: true });
+  }
   // After the monitors change, the windows are made again: carry on with the tab this screen was on. Surf if the browser is here;
   // Surf's tab without its browser (that monitor went off and the browser moved) falls back to Scenes.
   const TAB_IDS = ['scenes', 'media', 'surf', 'hub', 'broadcast', 'settings'];
@@ -1451,7 +1548,12 @@
   let tab = webHere() ? 'surf' : TAB_IDS.includes(init.tab) && init.tab !== 'surf' ? init.tab : 'scenes';
   // (a game has no rotation tick: the automatic changes never pick one, main.js GAMES. A scene can be locked, S.locked: it shows
   // dimmed under a padlock until a scene token unlocks it at Scene Slots, docs/plans/scene-slots.md)
-  const tileHtml = (s) => { const i = SCENES.indexOf(s); return `<button class="tile${s.game ? ' game' : ''}" data-id="${s.id}"${s.game ? ` style="background-image:url(games/${s.id}.aurora.jpg)"` : ''}>${s.game ? '' : '<i class="rot" role="checkbox" aria-checked="true" title="Include in automatic scene changes"></i><i class="lock" aria-hidden="true"></i>'}<kbd>${i < 9 ? i + 1 : ''}</kbd><span>${s.name}</span></button>`; };
+  const tileHtml = (s) => {
+    const i = SCENES.indexOf(s);
+    const tile = `<button class="tile${s.game ? ' game' : ''}" data-id="${s.id}"${s.game ? ` style="background-image:url(games/${s.id}.aurora.jpg)"` : ''}>${s.game ? '' : '<i class="lock" aria-hidden="true"></i>'}<kbd>${i < 9 ? i + 1 : ''}</kbd><span>${s.name}</span></button>`;
+    if (s.game) return tile;
+    return `<div class="sceneTile">${tile}<button class="rot" role="checkbox" aria-checked="true" aria-label="Include ${s.name} in automatic scene changes" title="Include in automatic scene changes"></button></div>`;
+  };
   const isLocked = (id) => (S.locked || []).includes(id);
   const lockedSay = () => toast('Locked. Win a scene token at any game in the Games room and spend it at Scene Slots.', 4200);
   // The scenes, one category at a time: a chip for each above the tiles (the one with the scene that's on wears a dot). Each
@@ -1490,10 +1592,10 @@
   $('#scView').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (b) scView(b.dataset.v); });
   window.driftScView = (v, g) => { scView(v); if (g) scCat(g); };       // (main.js's tests: the view, and category, a picture is of)
   const CYCLED = SCENES.filter((s) => !s.game);       // the scenes the automatic changes, and Next / Previous, go through
-  $('#palettes').innerHTML = Object.entries(PALETTES).map(([id, p]) => `<button class="sw" data-id="${id}" title="${p.name}" style="background:linear-gradient(90deg,${p.c.join(',')})"></button>`).join('')
-    + `<button class="sw cyc" data-id="cycle" title="Cycle through every colour" style="background:linear-gradient(90deg,${Object.values(PALETTES).map((p) => p.c[2]).join(',')})">↻</button>`
-    + `<button class="sw art" data-id="content" title="What's playing: colours from the cover of the song that's on">♪</button>`
-    + `<button class="sw cus" data-id="custom" title="Your own colours">✎</button>`;
+  $('#palettes').innerHTML = Object.entries(PALETTES).map(([id, p]) => `<button class="sw" data-id="${id}" aria-label="${p.name}" title="${p.name}" style="background:linear-gradient(90deg,${p.c.join(',')})"></button>`).join('')
+    + `<button class="sw cyc" aria-label="Cycle through every colour" data-id="cycle" title="Cycle through every colour" style="background:linear-gradient(90deg,${Object.values(PALETTES).map((p) => p.c[2]).join(',')})">↻</button>`
+    + `<button class="sw art" aria-label="Use colours from the current cover art" data-id="content" title="What's playing: colours from the cover of the song that's on">♪</button>`
+    + `<button class="sw cus" aria-label="Your own colours" data-id="custom" title="Your own colours">✎</button>`;
   // each a tile with a little picture of its mood (style.css .pArt), drawn from the palette, like the scene tiles
   $('#presets').innerHTML = PRESETS.map((p) => `<button class="preset" role="radio" data-id="${p.id}"><i class="pArt" aria-hidden="true"></i><b>${p.name}</b><span>${p.desc}</span></button>`).join('')
     + '<button class="preset off" role="radio" data-id="off"><i class="pArt" aria-hidden="true"></i><b>Off</b><span>Silence, or just nature sounds</span></button>';
@@ -1547,7 +1649,7 @@
   function syncWinBar(a) {
     const on = !!S.windowed;
     document.body.classList.toggle('windowed', on);
-    $$('#windowed button').forEach((x) => x.classList.toggle('active', x.dataset.v === (on ? 'win' : 'full')));
+    $$('#windowed button').forEach((x) => setPressed(x, x.dataset.v === (on ? 'win' : 'full')));
     $('#winNote').textContent = on ? 'One window you can move and resize. Monitor layouts come back in full screen.'
       : init.displays.length > 1 ? 'Edge to edge on every monitor that\'s on.' : 'Edge to edge on your monitor.';
     if (a) wbLast = a;
@@ -1563,16 +1665,16 @@
     const ctl = k.ctl || '';
     $('#wbCtl').dataset.ctl = ctl; $('#wbCtl').hidden = !ctl;
     const surfing = ctl === 'surf';
-    $('#wbPrev').title = surfing ? 'Back' : k.ctx === 'scene' ? 'Previous scene' : 'Previous';
-    $('#wbNext').title = surfing ? 'Forward' : k.ctx === 'scene' ? 'Next scene' : 'Next';
+    $('#wbPrev').title = $('#wbPrev').ariaLabel = surfing ? 'Back' : k.ctx === 'scene' ? 'Previous scene' : 'Previous';
+    $('#wbNext').title = $('#wbNext').ariaLabel = surfing ? 'Forward' : k.ctx === 'scene' ? 'Next scene' : 'Next';
     $('#wbPrev').disabled = surfing && !w.back; $('#wbNext').disabled = surfing && !w.fwd;
     $('#wbPlay').hidden = surfing; $('#wbReload').hidden = !surfing;
     $('#wbPlay').classList.toggle('paused', !wbLast.playing);
-    $('#wbPlay').title = wbLast.playing ? (k.ctx === 'scene' ? 'Pause the scene' : 'Pause') : (k.ctx === 'scene' ? 'Play the scene' : 'Play');
-    $('#wbTop').classList.toggle('lit', !!S.onTop);
+    $('#wbPlay').title = $('#wbPlay').ariaLabel = wbLast.playing ? (k.ctx === 'scene' ? 'Pause the scene' : 'Pause') : (k.ctx === 'scene' ? 'Play the scene' : 'Play');
+    setPressed($('#wbTop'), !!S.onTop, 'lit');
     $('#wbTop').title = S.onTop ? 'Staying above other windows. Click to stop' : 'Stay above other windows';
   }
-  new MutationObserver(() => { if (S.windowed) syncWinBar(); }).observe(panel, { attributes: true, attributeFilter: ['class'] });       // Settings or the Hub opened or put away
+  new MutationObserver(() => { syncSideButtons(); if (S.windowed) syncWinBar(); }).observe(panel, { attributes: true, attributeFilter: ['class'] });       // Settings or the Hub opened or put away
   $('#wbPrev').addEventListener('click', () => ($('#wbCtl').dataset.ctl === 'surf' ? surf('back') : ctxStep(-1)));
   $('#wbNext').addEventListener('click', () => ($('#wbCtl').dataset.ctl === 'surf' ? surf('fwd') : ctxStep(1)));
   $('#wbPlay').addEventListener('click', () => ctxToggle());
@@ -1610,10 +1712,18 @@
     if (thumbsWanted()) makeThumbs();
     armHide();
   }
-  function hidePanel() { panel.classList.remove('show'); if (!window.WallpaperStudio?.isOpen()) document.body.classList.add('idle'); $('#mixer').classList.remove('open'); $('#mixBtn').classList.remove('lit'); }
+  function hidePanel() {
+    clearTimeout(hideTimer);
+    panel.classList.remove('show'); mixOpen(false);
+    if (!window.WallpaperStudio?.isOpen()) document.body.classList.add('idle');
+  }
+  function closePanel() {
+    document.activeElement?.blur();
+    panel.classList.remove('open'); hidePanel(); syncUI();
+  }
   function armHide() {
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => { if (overPanel || window.WallpaperStudio?.isHovering() || window.driftMenu?.isOpen() || document.activeElement?.tagName === 'SELECT' || document.activeElement?.tagName === 'TEXTAREA') armHide(); else hidePanel(); }, 3500);       // (not while choosing from a list or typing a message)
+    hideTimer = setTimeout(() => { if (overPanel || kbIn(document.activeElement) || window.WallpaperStudio?.isHovering() || window.driftMenu?.isOpen() || isTextEntry(document.activeElement)) armHide(); else hidePanel(); }, 3500);       // (not while choosing from a list or typing a message)
   }
   function setTab(t, toggle) {
     const same = t === tab && panel.classList.contains('open'), bcWas = bcHere();
@@ -1642,7 +1752,7 @@
     if (!on) return;
     let name = (S.videoName || 'Video').replace(/\.[^.\s]{2,4}$/, '');
     if (!/\s/.test(name)) name = name.replace(/[._]+/g, ' ').trim();
-    const pp = S.p2p || {}, d = vDur(), at = Math.min(vTime(), d || Infinity);
+    const pp = S.p2p || {}, d = vDur(), at = Math.min(jumpPos ?? vTime(), d || Infinity);
     const meta = [d > 0 ? `${clockStr(at)} of ${clockStr(d)}` : '', pp.role === 'guest' ? `Shared by ${pp.host || 'a friend'}` : ''].filter(Boolean).join('  ·  ');
     const nm = vtEl.querySelector('.vtName'), mt = vtEl.querySelector('.vtMeta');
     if (nm.textContent !== name) nm.textContent = name;
@@ -2038,7 +2148,7 @@
     mbLyrView.scrollTop = 0;
     mbLyrNote.textContent = wait || (kind === 'words' ? 'Each word lights up as it\'s sung.' : kind === 'lines' ? 'Each line lights up as it\'s sung.'
       : kind === 'plain' ? 'These aren\'t timed to the song.' : kind === 'instrumental' ? 'No words: it\'s an instrumental.' : mbLyrFor ? 'No lyrics found for this song.'
-      : mbLyrEl.querySelector('.mbLyrTitle').textContent ? 'Its lyrics are looked up by its artist, and this song doesn\'t name one.' : '');
+      : mbLyrEl.querySelector('.mbLyrTitle').textContent ? 'This song needs an artist name to look up lyrics.' : '');
     mbPan(mbScene);       // (its arrow: there are words now, or not)
   }
   mbLyrLines.addEventListener('click', (e) => {
@@ -2051,7 +2161,11 @@
   function mbLyrTick() {
     if (mbLyrAsk && (mbLyrDur() > 0 || performance.now() - mbLyrAsk.since > 2000)) {
       const a = mbLyrAsk, k = mbLyrFor; mbLyrAsk = null;
-      api.songLyrics(a.title, a.artist, mbLyrDur()).then((l) => { if (mbLyrFor === k) { mbLyrNow = l || null; drawLyrics(); } }).catch(() => { if (mbLyrFor === k) drawLyrics(); });
+      api.songLyrics(a.title, a.artist, mbLyrDur()).catch(() => undefined).then((lyrics) => {
+        if (mbLyrFor !== k) return;
+        mbLyrNow = lyrics || null;
+        drawLyrics(lyrics === undefined ? 'Couldn’t reach the lyrics service. Check your connection.' : '');
+      });
     }
     const rows = mbLyrRows;
     if (mbScene !== 'lyr' || !rows.length || rows[0].t < 0) return;
@@ -2279,23 +2393,24 @@
     const cur = sceneFor(S);
     syncWallpaperImg();
     $$('.tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
+    syncSideButtons();
     $$('#content section').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
     panel.classList.toggle('notab', tab === 'surf');
-    $$('.tile').forEach((x) => x.classList.toggle('active', x.dataset.id === cur));
+    $$('.tile').forEach((x) => setPressed(x, x.dataset.id === cur));
     { const g = groupOf(cur); $$('#scCats button').forEach((x) => { x.classList.toggle('playing', x.dataset.g === g); x.title = x.classList.contains('playing') ? 'The scene that\'s on is in here' : ''; }); }
     const skip = S.cycleSkip || [];                  // ticks for which scenes the automatic changes may pick
     $('#tiles').classList.toggle('rotating', S.autoCycle > 0);
     $('#cycleShuffle').disabled = !(S.autoCycle > 0);       // (shuffle only means something while the scenes change by themselves)
-    $$('.tile[data-id]').forEach((x) => { const on = !skip.includes(x.dataset.id), lk = isLocked(x.dataset.id); x.classList.toggle('skip', !on); x.classList.toggle('locked', lk); x.title = lk ? 'Locked: unlock it with a scene token at Scene Slots' : ''; const r = x.querySelector('.rot'); if (r) r.setAttribute('aria-checked', String(on)); });
+    $$('.tile[data-id]').forEach((x) => { const on = !skip.includes(x.dataset.id), lk = isLocked(x.dataset.id); x.classList.toggle('skip', !on); x.classList.toggle('locked', lk); x.title = lk ? 'Locked: unlock it with a scene token at Scene Slots' : ''; const r = x.nextElementSibling; if (r?.matches('.rot')) r.setAttribute('aria-checked', String(on)); });
     const open = CYCLED.filter((s) => !isLocked(s.id)), ticked = open.filter((s) => !skip.includes(s.id)).length;       // (the rotation goes through the open ones only)
     $('#rotNote').textContent = S.autoCycle > 0 ? (ticked < 2 ? 'Tick at least two scenes to rotate between.' : `Rotating through ${ticked} of ${open.length} scenes. Untick a scene to leave it out. Games and locked scenes are never picked.`) : '';
-    $$('.sw').forEach((x) => x.classList.toggle('active', x.dataset.id === S.palette));
+    $$('.sw').forEach((x) => setPressed(x, x.dataset.id === S.palette));
     const cc = customNow();
     $('.sw.cus').style.background = `linear-gradient(90deg,${cc.join(',')})`;
     $('.sw.art').style.background = contentHex ? `linear-gradient(90deg,${contentHex.join(',')})` : '';       // (style.css's rainbow until a cover has been read)
     $('#customRow').classList.toggle('on', S.palette === 'custom');
     $$('#customRow input').forEach((el) => { if (document.activeElement !== el) el.value = cc[+el.dataset.i]; });
-    $$('#mode button').forEach((x) => x.classList.toggle('active', x.dataset.v === S.mode));
+    $$('#mode button').forEach((x) => setPressed(x, x.dataset.v === S.mode));
     const multi = !S.windowed && init.displays.filter((d) => !S.displaysOff.includes(d.index)).length > 1;       // (windowed: one window, so nothing is across monitors)
     $('#modeHint').textContent = S.mode === 'span' ? 'Spanned across monitors' : S.mode === 'mirror' ? 'Mirrored on each monitor' : 'Mix: picking for this monitor';
     $('#modeHint').style.display = multi ? '' : 'none';
@@ -2306,7 +2421,7 @@
     const ambOn = !S.music.ambientOff && S.music.source !== 'off';       // the ambient choice (it waits while your music plays)
     $$('.preset').forEach((x) => { const on = x.dataset.id === (ambOn ? S.music.preset : 'off'); x.classList.toggle('active', on); x.setAttribute('aria-checked', String(on)); });
     $('#presets').classList.toggle('waiting', S.music.source === 'files' || !!theirMusic());
-    $$('.mon').forEach((x) => x.classList.toggle('on', !S.displaysOff.includes(+x.dataset.i)));
+    $$('.mon').forEach((x) => setPressed(x, !S.displaysOff.includes(+x.dataset.i), 'on'));
     for (const k of ['speed', 'brightness', 'reactivity']) setVal($('#' + k), S[k]);
     setVal($('#volume'), S.music.volume);
     $$('[data-nature]').forEach((x) => { setVal(x, S.music.nature[x.dataset.nature]); syncNat(x); });
@@ -2354,6 +2469,7 @@
     syncSubUI(); syncShareUI(); syncConvertUI();
     const from = guest ? ` (shared by ${pp.host || 'a friend'})` : '';
     $('#vnote').textContent = !videoOn() ? (guest ? `${pp.host || 'Your friend'} isn't playing a video right now.`
+      : filesOn() && S.nowPlaying.failed ? 'Couldn’t play this music. Check the files or choose another song.'
       : filesOn() && S.nowPlaying.title ? `Music: ${S.nowPlaying.title}${S.music.playing ? '' : ' (paused)'} — the scene and its visualizer play along. Songs in the same folder play one after another.`
       : 'Pick a video or a song to play it. Videos fill your monitors; music plays over the scene.' + (S.video.autoplay !== false ? ' Files in the same folder play one after another.' : ' Video autoplay is off, so each video stops when it ends.'))
       : useX() ? `Now playing: ${S.videoName}${from} — ${pp.viaHost ? `${pp.host}'s PC is sending a ${pp.quality === 'original' ? 'converted' : pp.quality + 'p'} copy.`
@@ -2365,7 +2481,7 @@
     panel.classList.toggle('hasvideo', videoOn()); panel.classList.toggle('surf', ctx() === 'surf');
     syncMixer();
     setVal($('#qvol'), volNow());
-    $('#qvol').title = volIsSurf() ? 'Surf volume (every web page)' : volIsGame() ? 'Game sounds volume' : volIsVideo() ? 'Media volume (videos and your music)' : !volIsSpotify() ? 'Ambient volume (music and nature sounds)' : sp.volMode === 'app' ? 'Spotify volume' : sp.volMode === 'system' ? 'PC volume (Spotify is not playing yet)' : 'Spotify volume is not available';
+    $('#qvol').title = $('#qvol').ariaLabel = volIsSurf() ? 'Surf volume (every web page)' : volIsGame() ? 'Game sounds volume' : volIsVideo() ? 'Media volume (videos and your music)' : !volIsSpotify() ? 'Ambient volume (music and nature sounds)' : sp.volMode === 'app' ? 'Spotify volume' : sp.volMode === 'system' ? 'PC volume (Spotify is not playing yet)' : 'Spotify volume is not available';
     const c = ctx();
     $('#ctxTag').textContent = { scene: 'Scene', video: 'Video', music: 'Music', surf: 'Surf', spotify: 'Spotify' }[c];
     // in the tabs' pill, the one on this screen now: a broadcast being watched here, else what the bar's controls are for
@@ -2373,28 +2489,32 @@
     if (window.WallpaperStudio) window.WallpaperStudio.sync(S, cur === 'wallpaper' && !mbOn && !webUp && !bcOn);
     slSync();
     const onScreen = S.bcView && S.bcView.key === me.key ? 'broadcast' : c === 'surf' ? 'surf' : mbOn ? 'media' : c === 'scene' && cur !== 'video' ? 'scenes' : 'media';
-    $$('.tabGroup button').forEach((x) => x.classList.toggle('showing', x.dataset.tab === onScreen));
+    for (const b of $$('.tabGroup button')) setPressed(b, b.dataset.tab === onScreen, 'showing');
     placeInk();
     $('#play').style.display = c === 'surf' ? 'none' : '';
     // Eject: put away your own video or music and go back to Media's "Nothing playing" screen (not a friend's shared video or
     // music: that's theirs, and stopping their video would leave their session)
     const ej = c === 'video' ? (videoOn() && (S.p2p || {}).role !== 'guest' ? 'video' : '') : c === 'music' && filesOn() && !theirMusic() ? 'music' : '';
     $('#eject').style.display = ej ? '' : 'none'; $('#eject').dataset.what = ej;
-    $('#eject').title = ej === 'video' ? 'Eject: close the video' : 'Eject: stop the music';
-    $('#prevTrack').title = (c === 'surf' ? 'Back' : 'Previous') + keyHint('prev'); $('#nextTrack').title = (c === 'surf' ? 'Forward' : 'Next') + keyHint('next');       // (the keys as set in Settings → Shortcuts)
+    $('#eject').title = $('#eject').ariaLabel = ej === 'video' ? 'Eject: close the video' : 'Eject: stop the music';
+    const prevLabel = c === 'surf' ? 'Back' : 'Previous', nextLabel = c === 'surf' ? 'Forward' : 'Next';
+    $('#prevTrack').title = prevLabel + keyHint('prev'); $('#prevTrack').setAttribute('aria-label', prevLabel);
+    $('#nextTrack').title = nextLabel + keyHint('next'); $('#nextTrack').setAttribute('aria-label', nextLabel);       // (the keys as set in Settings → Shortcuts)
     syncPausedTitle(cur);
     const noStep = c === 'scene' && cur === 'video';       // on Scenes with a video on screen: no scene playing to step from
     const wb = S.web || {};       // (on Surf: Back and Forward, when the page has somewhere to go)
     $('#prevTrack').disabled = noStep || (c === 'surf' && !wb.back); $('#nextTrack').disabled = noStep || (c === 'surf' && !wb.fwd);
     const tm = theirMusic(), tmName = tm ? (tm.src === 'files' ? tm.title || 'Music' : (PRESETS.find((x) => x.id === tm.preset) || { name: 'Ambient' }).name) : '';
     const playing = c === 'scene' ? !S.frozen : c === 'video' ? videoOn() && !S.video.paused : c === 'surf' ? false : spOn ? sp.status === 'playing' : musicPlaying();
-    $('#play').textContent = playing ? '⏸' : '▶';
+    $('#play').classList.toggle('playing', !!playing);
     // what the controls are on: no longer written on the bar (it's on screen), but in Play's tooltip (and data-now, for the tests)
     const nowName = c === 'scene' ? (cur === 'video' ? 'My Video' : sc ? sc.name : '')
       : c === 'video' ? (S.videoName ? S.videoName.replace(/\.[^.]+$/, '') : 'No video chosen')
       : c === 'surf' ? ((S.web || {}).has ? (S.web.title || S.web.url || 'New tab') : 'No page open')
       : spOn ? (sp.title || 'Spotify (paused)') : tm ? `${tmName} · from ${S.p2p.host || 'your friend'}` : filesOn() ? (S.nowPlaying.title || 'Music') : 'No music chosen';
-    $('#play').dataset.now = nowName; $('#play').title = (playing ? 'Pause' : 'Play') + (nowName ? `: ${nowName}` : '') + keyHint('play');
+    const playLabel = playing ? 'Pause' : 'Play';
+    $('#play').dataset.now = nowName; $('#play').title = playLabel + (nowName ? `: ${nowName}` : '') + keyHint('play');
+    $('#play').setAttribute('aria-label', playLabel);
     syncWinBar({ cur, c, nowName, playing, tm, tmName });
     const pp2 = S.p2p || {}, mine = S.music.source === 'files' || S.music.source === 'generative';
     $('#mShare').textContent = tm ? `You are listening to ${pp2.host || 'your friend'}'s music${tm.on ? '' : ' (paused)'}: ${tmName}. Your own music waits until you leave${pp2.ctrl ? '. Play, pause and skip work on theirs' : `. Only ${pp2.host || 'your friend'} can change it`}.`
@@ -2576,6 +2696,9 @@
   }
   // Fast cursor kind detection without toggling html.selfPtr (which invalidated styles across the entire document on every new hovered element)
   const TEXT_INPUT = /^(text|search|url|email|password|number|tel|)$/;
+  function isTextEntry(t) {
+    return t && (t.isContentEditable || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && TEXT_INPUT.test(t.type)));
+  }
   function uiKind(t) {
     if (!t || t.nodeType !== 1) return 'default';
     if (t === gpuEl || t === vidEl) return surfCur;
@@ -2822,7 +2945,7 @@
       el.title = ids.map((id) => ui.nameOf(w.hubId, id)).join(', ');
     }
   }
-  const tabsHtml = (w) => (w.tabs || []).map((t) => `<button class="sbTab${t.id === w.active ? ' active' : ''}${t.pinned ? ' pinned' : ''}" data-id="${t.id}" data-pin="${t.pinned ? 1 : 0}" title="${esc(t.title)}" role="tab" aria-selected="${t.id === w.active}">`
+  const tabsHtml = (w) => (w.tabs || []).map((t) => `<button class="sbTab${t.id === w.active ? ' active' : ''}${t.pinned ? ' pinned' : ''}" data-id="${t.id}" data-pin="${t.pinned ? 1 : 0}" title="${esc(t.title)}" aria-label="${esc(t.title || t.url || 'New tab')}" role="tab" aria-selected="${t.id === w.active}">`
     + `<span class="sbFav${t.loading ? ' spin' : ''}">${sbIcon(t)}</span><span class="sbTitle">${esc(t.title)}</span>${sbHere(w, t)}`
     + `${t.audible || t.muted ? `<span class="sbAudBtn${t.muted ? ' muted' : ''}" data-mute="1" title="${t.muted ? 'Unmute tab (Ctrl+M)' : 'Mute tab (Ctrl+M)'}">${t.muted ? SB_MUTED : SB_AUDIO}</span>` : ''}`
     + `<i data-x="1" title="Close tab (Ctrl+W)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" pointer-events="none"><path d="M6 6l12 12M18 6L6 18"/></svg></i></button>`).join('');
@@ -2844,19 +2967,32 @@
   const bmEl = $('#sbMarks'), sitePop = $('#sbSitePop');
   function syncSurfBar() {
     const w = S.web || {}, k = JSON.stringify([w.tabs, w.active, w.hubId]);
-    if (k !== sbKey) { sbKey = k; $('#sbTabs').innerHTML = tabsHtml(w) + '<button class="sbAdd" data-new="1" title="New tab (Ctrl+T)" aria-label="New tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>'; sbFaces(w); }
-    $('#sbBack').classList.toggle('off', !w.back); $('#sbFwd').classList.toggle('off', !w.fwd);
+    if (k !== sbKey) {
+      sbKey = k;
+      const strip = $('#sbTabs'), changed = strip.dataset.active !== String(w.active);
+      strip.dataset.active = String(w.active);
+      strip.innerHTML = tabsHtml(w) + '<button class="sbAdd" data-new="1" title="New tab (Ctrl+T)" aria-label="New tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>';
+      sbFaces(w);
+      if (changed) strip.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    for (const [id, available] of [['#sbBack', w.back], ['#sbFwd', w.fwd]]) {
+      const button = $(id);
+      button.classList.toggle('off', !available); button.disabled = !available;
+    }
+    const loadError = w.loadError || '';
+    if ($('#sbLoadError').textContent !== loadError) $('#sbLoadError').textContent = loadError;
     const front = (w.tabs || []).find((t) => t.id === w.active) || {}, busy = !!front.loading && !w.out;
     const rb = $('#sbReload');       // reload, or stop while the page is loading
     rb.classList.toggle('stop', busy); rb.title = busy ? 'Stop loading this page' : 'Reload (Ctrl+R)'; rb.setAttribute('aria-label', busy ? 'Stop' : 'Reload');
     surfBar.classList.toggle('loading', busy);
     // what kind of page it is, at the start of the address bar: the start page (a search), a secure page, one that isn't, or one open in the PC's browser
     const raw = w.url || '', isHome = /^drift:\/\/home\//i.test(raw) || !raw;
-    const chip = w.out ? ['ext', `In ${w.out}`, `Open in ${w.out}`] : isHome ? ['search', '', 'Search the web or type an address']
+    const chip = loadError ? ['warn', '', loadError]
+      : w.out ? ['ext', `In ${w.out}`, `Open in ${w.out}`] : isHome ? ['search', '', 'Search the web or type an address']
       : /^drift:/i.test(raw) ? ['drift', 'Drift', 'One of Surf\'s own pages']
       : /^https:/i.test(raw) ? ['lock', '', 'Connection is secure'] : /^http:/i.test(raw) ? ['warn', 'Not secure', 'Your connection to this site is not secure'] : ['search', '', ''];
     const ck = chip.join('|') + '|' + (w.canPage && !w.stream && !w.hub ? 1 : 0);
-    if (ck !== sbChipKey) { sbChipKey = ck; const c = $('#sbChip'); const can = !!(w.canPage && !w.stream && !w.hub); c.className = 'sbChip' + (chip[0] === 'warn' ? ' warn' : chip[0] === 'ext' || chip[0] === 'drift' ? ' ext' : '') + (can ? ' can' : '') + (!sitePop.hidden ? ' lit' : ''); c.innerHTML = SB_CHIP[chip[0]] + (chip[1] ? `<span>${esc(chip[1])}</span>` : ''); c.title = can ? `${chip[2]} · Click for site info` : chip[2]; }
+    if (ck !== sbChipKey) { sbChipKey = ck; const c = $('#sbChip'); const can = !!(w.canPage && !w.stream && !w.hub); c.className = 'sbChip' + (chip[0] === 'warn' ? ' warn' : chip[0] === 'ext' || chip[0] === 'drift' ? ' ext' : '') + (can ? ' can' : '') + (!sitePop.hidden ? ' lit' : ''); c.innerHTML = SB_CHIP[chip[0]] + (chip[1] ? `<span>${esc(chip[1])}</span>` : ''); c.ariaLabel = can ? `Site information, ${chip[2]}` : chip[2]; c.title = can ? `${chip[2]} · Click for site info` : chip[2]; }
     const ob = $('#sbOut');       // open the page in the PC's own browser: for the host, when there is one
     ob.hidden = !!w.stream || !w.ext;
     ob.title = w.out ? `Open in ${w.out}: close its window to come back to Surf` : `Open this page in ${w.ext || 'your browser'} (for sign-ins Surf can't do, like Google). Friends watch it but can't click in it`;
@@ -2947,7 +3083,7 @@
     const z = +w.zoom || 100, adOn = !!(S.share || {}).adblock;
     sitePop.innerHTML = `<div class="spHead"><span class="spBadge${sec ? '' : ' warn'}">${sec ? SB_CHIP.lock : SB_CHIP.warn}</span>`
       + `<div class="spTitle"><b>${esc(host)}</b><small>${sec ? 'Connection is secure (HTTPS)' : 'Connection is not secure (HTTP)'}</small></div></div>`
-      + `<div class="spRow"><span>Zoom</span><span class="spZoom"><button data-sp="z-1" title="Zoom out">−</button><span data-sp="z0" title="Reset zoom">${z}%</span><button data-sp="z1" title="Zoom in">+</button></span></div>`
+      + `<div class="spRow"><span>Zoom</span><span class="spZoom"><button data-sp="z-1" aria-label="Zoom out" title="Zoom out">−</button><span data-sp="z0" title="Reset zoom">${z}%</span><button data-sp="z1" aria-label="Zoom in" title="Zoom in">+</button></span></div>`
       + `<button class="spBtn" data-sp="mute">${w.muted ? SB_MUTED : SB_AUDIO}<span>${w.muted ? 'Unmute this tab' : 'Mute this tab'}</span></button>`
       + (adOn ? `<button class="spBtn" data-sp="pick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M4 15v4a1 1 0 0 0 1 1h4"/><path d="M12.5 12.5l2.6 7.5 1.4-3.1 3.1-1.4z"/></svg><span>Block an element on this page</span></button>` : '')
       + `<button class="spBtn danger" data-sp="clear"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5"/></svg><span>Clear cookies &amp; site data</span></button>`
@@ -3063,7 +3199,7 @@
   // ---- Ctrl+F: the find box (web.js find). It stays put while the bar comes and goes, until Esc or its ✕ ----
   const findEl = $('#sbFind'), findQ = $('#sbFindQ'), findMcBtn = $('#sbFindMc');
   let findT = null, findMc = false;
-  const doFind = (dir) => surf('find', { text: findQ.value, dir, matchCase: findMc });
+  const doFind = (dir) => { clearTimeout(findT); surf('find', { text: findQ.value, dir, matchCase: findMc }); };
   function openFind(dir) {
     const w = S.web || {};
     if (w.stream || w.hub) { toast('Find in page is in your own Surf, not on the hub\'s Surf stream.'); return; }
@@ -3082,10 +3218,10 @@
     if (!document.body.classList.contains('surfing') || (S.web || {}).stream || (S.web || {}).hub) { closeFind(false); return; }
     if (findEl.hidden) return;
     const n = $('#sbFindN'), q = findQ.value;
-    n.textContent = !q ? '' : f && f.q === q ? `${f.of ? f.n : 0}/${f.of}` : '';
+    n.textContent = !q || f?.q !== q ? '' : f.of ? `${f.n}/${f.of}` : 'No matches';
     findEl.classList.toggle('none', !!q && !!f && f.q === q && !f.of);
   }
-  findQ.addEventListener('input', () => { clearTimeout(findT); findT = setTimeout(() => doFind('next'), 120); });
+  findQ.addEventListener('input', () => { syncFind(null); clearTimeout(findT); findT = setTimeout(() => doFind('next'), 120); });
   findQ.addEventListener('keydown', (e) => {
     e.stopPropagation();
     if (e.key === 'Escape') { e.preventDefault(); closeFind(); return; }
@@ -3227,6 +3363,11 @@
     else if (b) surf(e.target.closest('[data-x]') ? 'close' : 'tab', { id: +b.dataset.id });
   };
   $('#sbTabs').addEventListener('click', tabClick);
+  $('#sbTabs').addEventListener('wheel', (e) => {
+    const strip = e.currentTarget;
+    if (e.ctrlKey || e.deltaX || strip.scrollWidth <= strip.clientWidth) return;
+    e.preventDefault(); strip.scrollLeft += e.deltaY;
+  }, { passive: false });
   $('#sbTabs').addEventListener('auxclick', (e) => { const b = e.target.closest('[data-id]'); if (b && e.button === 1) surf('close', { id: +b.dataset.id }); });       // middle click closes
   // ---- Back / Forward: click, long-press or right-click for tab history list, middle-click to open prev/next in new tab ----
   let navHistMode = 'menu', navHoldT = 0, navHoldSkip = 0;
@@ -3668,7 +3809,7 @@
     }
     bcBarEl.replaceChildren(...[back, where, vol, bcBtn('bcBtn stop', 'Stop watching', `Stop watching ${t.who}'s broadcast`, () => bcAct('bcUnwatch', t.bc))].filter(Boolean));
   }
-  addEventListener('keydown', (e) => { if (bcOn && bcFull && e.key === 'Escape' && !panel.classList.contains('open')) { e.preventDefault(); e.stopImmediatePropagation(); bcBack(); } }, true);
+  addEventListener('keydown', (e) => { if (bcOn && bcFull && e.key === 'Escape' && !panel.classList.contains('open') && !window.driftMenu?.isOpen() && !inControls(e.target)) { e.preventDefault(); e.stopImmediatePropagation(); bcBack(); } }, true);
   // ---- the grid ----
   // Every tile the same size (16:9) and as large as it can be on this screen: each way of splitting them into rows and
   // columns is tried and the biggest wins. Names and buttons sit over the bottom of each tile, so no room goes on labels.
@@ -4091,7 +4232,7 @@
     const si = S.subsInfo || { tracks: [] }, sb = S.subs || {}, box = $('#subBox'), tracks = si.tracks || [];
     box.classList.toggle('on', videoOn());
     const vcc = $('#vcc');
-    vcc.style.display = videoOn() && tab === 'media' ? '' : 'none'; vcc.classList.toggle('on', !!si.sel);       // (subtitles are the Media tab's)
+    vcc.style.display = videoOn() && tab === 'media' ? '' : 'none'; setPressed(vcc, !!si.sel, 'on');       // (subtitles are the Media tab's)
     if (si.file !== subFor) {       // a different video: start the online search over with its name filled in
       subFor = si.file; subRes = null; subJob++; renderSubResults();
       const g = si.guess || {};
@@ -4113,6 +4254,7 @@
   }
   function renderSubResults() {
     const box = $('#subResults'), row = $('#subMatchRow');
+    $('#subGo').disabled = $('#subLang').disabled = !!subRes?.busy;
     row.style.display = 'none';
     if (!subRes) { box.innerHTML = ''; return; }
     if (subRes.busy) { box.innerHTML = '<p class="note">Searching…</p>'; return; }
@@ -4133,32 +4275,45 @@
     box.innerHTML = subRes.subs.map((s, i) => `<button class="subres" data-i="${i}" title="Use these subtitles"><b>${esc(s.langName)}</b><span>${esc(s.name)}</span>${s.score >= 4 ? '<em>Likely match</em>' : ''}</button>`).join('');
   }
   async function subSearch(id, type) {
+    if (subRes?.busy) return;
     const text = $('#subQ').value.trim();
     if (!text) { toast('Type the name of the film or show first', 2400); return; }
     const job = ++subJob;
     subRes = { busy: true }; renderSubResults();
-    const r = await api.subSearch({ text, season: parseInt($('#subS').value, 10) || 0, episode: parseInt($('#subE').value, 10) || 0, lang: $('#subLang').value, id, type });
+    const r = await api.subSearch({ text, season: parseInt($('#subS').value, 10) || 0, episode: parseInt($('#subE').value, 10) || 0, lang: $('#subLang').value, id, type }).catch(() => null);
     if (job !== subJob) return;
-    subRes = r; renderSubResults();
+    subRes = r || { error: 'Couldn’t search for subtitles. Try again in a moment.' }; renderSubResults();
   }
   $('#subTrack').addEventListener('change', (e) => { api.cmd({ type: 'sub-select', id: e.target.value }); e.target.blur(); });
   $('#subFile').addEventListener('click', () => api.cmd({ type: 'sub-file' }));
   $('#subFind').addEventListener('click', () => { const b = $('#subBox'); b.classList.remove('look'); if (b.classList.toggle('find')) $('#subQ').focus(); });
   $('#subMore').addEventListener('click', () => { const b = $('#subBox'); b.classList.remove('find'); b.classList.toggle('look'); });
   $('#subGo').addEventListener('click', () => subSearch());
+  $('#subOnline').addEventListener('input', (e) => {
+    if (subRes && e.target.matches('input')) { subJob++; subRes = null; renderSubResults(); }
+  });
   for (const id of ['#subQ', '#subS', '#subE']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') subSearch(); });
   $('#subLang').addEventListener('change', () => { if (subRes && !subRes.busy && $('#subQ').value.trim()) subSearch(subRes.picked && subRes.picked.id, subRes.picked && subRes.picked.type); });
   $('#subMatch').addEventListener('change', (e) => subSearch(e.target.value, e.target.selectedOptions[0].dataset.type));
   $('#subResults').addEventListener('click', async (e) => {
-    const el = e.target.closest('.subres'); if (!el || !subRes || !subRes.subs) return;
+    const el = e.target.closest('.subres'); if (!el || el.disabled || !subRes || !subRes.subs) return;
     const it = subRes.subs[+el.dataset.i]; if (!it) return;
-    el.classList.add('busy');
-    const r = await api.subDownload({ id: it.id, url: it.url, name: it.name, lang: it.lang });
-    el.classList.remove('busy');
+    const job = subJob, label = el.querySelector('span');
+    for (const b of $$('#subResults .subres')) b.disabled = true;
+    label.textContent = 'Downloading…';
+    const r = await api.subDownload({ id: it.id, url: it.url, name: it.name, lang: it.lang }).catch(() => null);
+    if (job !== subJob) return;
+    for (const b of $$('#subResults .subres')) b.disabled = false;
+    label.textContent = it.name;
     if (r && r.ok) { $$('.subres.done').forEach((x) => x.classList.remove('done')); el.classList.add('done'); toast('Subtitles added — now showing', 2600); }
     else toast((r && r.error) || 'The download failed.', 5000);
   });
-  $('#subPref').addEventListener('change', (e) => { api.cmd({ type: 'sub-lang', lang: e.target.value }); $('#subLang').value = e.target.value; });
+  $('#subPref').addEventListener('change', (e) => {
+    api.cmd({ type: 'sub-lang', lang: e.target.value });
+    if ($('#subLang').value !== e.target.value) {
+      $('#subLang').value = e.target.value; subJob++; subRes = null; renderSubResults();
+    }
+  });
   $('#subSize').addEventListener('input', (e) => { fill(e.target); api.patch({ subs: { size: +e.target.value } }); });
   $('#subLift').addEventListener('input', (e) => { fill(e.target); api.patch({ subs: { lift: +e.target.value } }); });
   $('#subBg').addEventListener('change', (e) => api.patch({ subs: { bg: e.target.value } }));
@@ -4174,23 +4329,32 @@
   };
 
   // ---------- video library (folders -> videos, with thumbnails) ----------
-  let libRoot = '', libDir = '', lib = null, libJob = 0, folderKey = '';
+  let libRoot = '', libDir = '', lib = null, libJob = 0, folderKey = null, vTimer;
   const thumbs = new Map();          // path -> { img, dur }
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const sizeStr = (b) => (b > 1e9 ? (b / 1073741824).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB');
   const folderName = (p) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+  function libMessage(message) {
+    lib = null;
+    $('#vcrumb').textContent = '';
+    $('#vgrid').replaceChildren(Object.assign(document.createElement('p'), { textContent: message }));
+  }
+  const libUnavailable = 'Can’t open this folder. Check the drive or connection, then select the folder again.';
   function renderFolders() {
-    const fs = S.video.folders || [];
-    if (!fs.includes(libRoot)) { libRoot = fs[0] || ''; libDir = ''; }
-    const key = fs.join('|');
+    const fs = S.video.folders || [], key = fs.join('|');
+    if (key !== folderKey && !fs.includes(libRoot)) {
+      clearTimeout(vTimer); libJob++;
+      libRoot = fs[0] || ''; libDir = '';
+      $('#vsearch').value = ''; $('#vsearch').hidden = !libRoot;
+      libMessage(libRoot ? 'Opening folder…' : 'Add a folder to see your videos and music here, or open a file to play it now.');
+    }
     if (key !== folderKey) {
       folderKey = key;
-      $('#vfolders').innerHTML = fs.length ? fs.map((f) => `<div class="vf" data-p="${esc(f)}" title="${esc(f)}">📁<span>${esc(folderName(f))}</span><button title="Remove from this list (files are not deleted)">✕</button></div>`).join('')
+      $('#vfolders').innerHTML = fs.length ? fs.map((f) => `<div class="vf" data-p="${esc(f)}" title="${esc(f)}">📁<span>${esc(folderName(f))}</span><button aria-label="Remove ${esc(folderName(f))} from this list" title="Remove from this list (files are not deleted)">✕</button></div>`).join('')
         : '<p class="note">No folders yet.</p>';
     }
     $$('#vfolders .vf').forEach((x) => x.classList.toggle('active', x.dataset.p === libRoot));       // every time: choosing a folder doesn't wait for new state
     if (tab === 'media' && panel.classList.contains('open') && libRoot && !libDir) openDir(libRoot);
-    if (!libRoot && lib) { lib = null; $('#vgrid').innerHTML = '<p>Add a folder to see your videos here.</p>'; $('#vcrumb').innerHTML = ''; }
   }
   // A folder's (or a search's) files, split into videos and music. Each kind plays as its own list.
   const fileTiles = (l, full) => l.videos.map((v, i) => `<button class="vt" data-i="${i}" title="${esc(full ? v.path : v.name)}"><div class="th">▶<i></i><b class="pg"></b></div><div class="nm">${esc(v.name.replace(/\.[^.]+$/, ''))}</div><div class="sz">${sizeStr(v.size)}</div></button>`).join('')
@@ -4198,23 +4362,31 @@
   const splitKinds = (files) => ({ videos: files.filter((f) => f.kind !== 'audio'), tracks: files.filter((f) => f.kind === 'audio') });
   const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   async function openDir(dir) {
+    if (!dir) return;
+    clearTimeout(vTimer); $('#vsearch').value = '';
     libDir = dir; const job = ++libJob;
-    const data = await api.listDir(dir, 'media');
+    libMessage('Opening folder…');
+    const data = await api.listDir(dir, 'media').catch(() => null);
     if (job !== libJob) return;
+    if (!data || !data.dir || data.unavailable) { libMessage(libUnavailable); return; }
     lib = { ...data, ...splitKinds(data.videos) };
     const what = [lib.videos.length || !lib.tracks.length ? counted(lib.videos.length, 'video', 'videos') : '', lib.tracks.length ? counted(lib.tracks.length, 'song', 'songs') : ''].filter(Boolean).join(' · ');
-    $('#vcrumb').innerHTML = (data.parent ? '<button class="icon" title="Back">‹</button>' : '') + `<b>${esc(data.name || '')}</b><span class="note" style="margin:0">${what}</span>`;
+    $('#vcrumb').innerHTML = (data.parent ? '<button class="icon" aria-label="Back to parent folder" title="Back">‹</button>' : '') + `<b>${esc(data.name || '')}</b><span class="note" style="margin:0">${what}</span>`;
     $('#vgrid').innerHTML = (data.dirs.map((d) => `<button class="vt dir" data-dir="${esc(d.path)}" title="${esc(d.name)}"><div class="th">📁</div><div class="nm">${esc(d.name)}</div></button>`).join('') + fileTiles(lib, false))
       || '<p>No videos or music in this folder.</p>';
-    markPlaying(); $('#content').scrollTop = 0;
+    markPlaying();
+    if (tab === 'media' && panel.classList.contains('open')) $('#content').scrollTop = 0;
     makeVideoThumbs(job);
   }
   async function searchVideos(q) {
-    const job = ++libJob, res = await api.searchLib('media', libRoot, q);
+    const job = ++libJob;
+    libMessage('Searching this folder…');
+    const res = await api.searchLib('media', libRoot, q).catch(() => null);
     if (job !== libJob) return;
+    if (!res) { libMessage(libUnavailable); return; }
     lib = { dir: libRoot, name: `Results for "${q}"`, parent: null, dirs: [], ...splitKinds(res) }; libDir = libRoot;
     $('#vcrumb').innerHTML = `<b>${esc(lib.name)}</b><span class="note" style="margin:0">${res.length}${res.length >= 300 ? '+' : ''} found</span>`;
-    $('#vgrid').innerHTML = fileTiles(lib, true) || '<p>Nothing matches.</p>';
+    $('#vgrid').innerHTML = fileTiles(lib, true) || '<p>No matching videos or songs. Try a shorter file name.</p>';
     markPlaying(); makeVideoThumbs(job);
   }
 
@@ -4252,12 +4424,14 @@
   // one hidden player grabs a frame from each file in turn; results are cached while the app runs
   const tv = document.createElement('video'); tv.muted = true; tv.preload = 'metadata';
   const tcv = document.createElement('canvas'); tcv.width = 320; tcv.height = 180;
+  let cancelGrab;
   function grab(url) {
+    cancelGrab?.();       // the previous folder's timeout mustn't unload the next thumbnail
     return new Promise((res) => {
       let done = false; const out = { img: '', dur: 0 };
-      const fin = () => { if (done) return; done = true; clearTimeout(to); tv.onloadedmetadata = tv.onseeked = tv.onerror = null; tv.removeAttribute('src'); tv.load(); res(out); };
+      const fin = () => { if (done) return; done = true; clearTimeout(to); cancelGrab = tv.onloadedmetadata = tv.onseeked = tv.onerror = null; tv.removeAttribute('src'); tv.load(); res(out); };
       const to = setTimeout(fin, 7000);
-      tv.onerror = fin;
+      cancelGrab = tv.onerror = fin;
       tv.onloadedmetadata = () => { out.dur = isFinite(tv.duration) ? tv.duration : 0; tv.currentTime = Math.min((out.dur || 10) * 0.12, 90); };
       tv.onseeked = () => {
         try {
@@ -4277,6 +4451,7 @@
       if (!t) {
         const song = sel.startsWith('data-t');
         const [g, tags] = await Promise.all([grab(v.url), song ? api.songTags(v.path).catch(() => null) : null]);
+        if (job !== libJob) return;
         t = tags ? { ...g, img: tags.art || '', title: tags.title, artist: tags.artist } : g;
         thumbs.set(v.path, t);
         if (thumbs.size > 200) thumbs.delete(thumbs.keys().next().value);
@@ -4286,14 +4461,14 @@
   }
 
   // wiring
-  document.addEventListener('change', (e) => { if (e.target.type === 'range') e.target.blur(); });
+  document.addEventListener('change', (e) => { if (e.target.type === 'range' && !e.target.matches(':focus-visible')) e.target.blur(); });
   const P = (p) => api.patch(p);
   $$('.tabs button').forEach((x) => x.addEventListener('click', () => setTab(x.dataset.tab, true)));
   $('#tiles').addEventListener('click', (e) => {
     const r = e.target.closest('.rot');
     if (r && S.autoCycle > 0) {                       // the corner tick: in or out of the rotation, without switching to the scene
       e.stopPropagation();
-      const id = r.closest('.tile').dataset.id, skip = S.cycleSkip || [];
+      const id = r.previousElementSibling.dataset.id, skip = S.cycleSkip || [];
       P({ cycleSkip: skip.includes(id) ? skip.filter((x) => x !== id) : [...skip, id] });
       return;
     }
@@ -4386,8 +4561,8 @@
   $('#addVFolder').addEventListener('click', () => api.cmd({ type: 'add-video-folder' }));
   $('#vfolders').addEventListener('click', (e) => {
     const f = e.target.closest('.vf'); if (!f) return;
-    if (e.target.tagName === 'BUTTON') { if (libRoot === f.dataset.p) { libRoot = ''; libDir = ''; } api.cmd({ type: 'remove-video-folder', path: f.dataset.p }); }
-    else { libRoot = f.dataset.p; $('#vsearch').value = ''; openDir(libRoot); renderFolders(); }
+    if (e.target.tagName === 'BUTTON') api.cmd({ type: 'remove-video-folder', path: f.dataset.p });
+    else { libRoot = f.dataset.p; openDir(libRoot); renderFolders(); }
   });
   $('#vgrid').addEventListener('click', (e) => {
     const t = e.target.closest('.vt'); if (!t || !lib) return;
@@ -4406,7 +4581,7 @@
     return [{ label: t.dataset.t ? 'Play' : 'Play video', act: () => t.click() }, { sep: true }, ...fileMenu(item.path)];
   });
   driftMenu.on('#vfolders .vf', (f) => [
-    { label: 'Open', act: () => { libRoot = f.dataset.p; $('#vsearch').value = ''; openDir(libRoot); renderFolders(); } },
+    { label: 'Open', act: () => { libRoot = f.dataset.p; openDir(libRoot); renderFolders(); } },
     ...fileMenu(f.dataset.p),
     { sep: true },
     { label: 'Remove from list', danger: true, act: () => f.querySelector('button').click() },
@@ -4464,7 +4639,7 @@
     const row = document.createElement('div');
     row.className = 'mixRow' + (r.id === 'master' ? ' master' : ''); row.dataset.id = r.id;
     row.title = r.name;
-    row.innerHTML = `<button class="mixIco"></button><div class="mixMain"><div class="mixTop"><b>${r.label}</b>${r.note ? `<em>${r.note}</em>` : ''}<output></output></div><input type="range" min="0" max="1" step="0.01" aria-label="${r.name} volume"></div>`;
+    row.innerHTML = `<button class="mixIco" aria-label="${r.name}"></button><div class="mixMain"><div class="mixTop"><b>${r.label}</b>${r.note ? `<em>${r.note}</em>` : ''}<output></output></div><input type="range" min="0" max="1" step="0.01" aria-label="${r.name} volume"></div>`;
     const ico = row.querySelector('.mixIco'), sl = row.querySelector('input'), out = row.querySelector('output');
     if (r.nomute) ico.disabled = true; else ico.addEventListener('click', () => r.mute());
     sl.addEventListener('input', () => { fill(sl); out.textContent = Math.round(sl.value * 100) + '%'; r.set(+sl.value); });
@@ -4481,7 +4656,7 @@
       const off = r.muted(), ri = r.icon();
       if (r.ico.dataset.ico !== ri) { r.ico.dataset.ico = ri; r.ico.innerHTML = ri; }
       r.ico.classList.toggle('muted', off);
-      r.ico.title = r.nomute ? `${r.name} (its own volume)` : `${off ? 'Unmute' : 'Mute'} ${r.name}`;
+      r.ico.title = r.ico.ariaLabel = r.nomute ? `${r.name} (its own volume)` : `${off ? 'Unmute' : 'Mute'} ${r.name}`;
       r.row.classList.toggle('off', off);
       setVal(r.sl, r.get()); if (document.activeElement !== r.sl) r.out.textContent = Math.round(r.get() * 100) + '%';
     }
@@ -4501,22 +4676,66 @@
   panel.addEventListener('transitionend', placeMixer);       // (the panel slides a little as it comes up)
   mixEl.addEventListener('mouseenter', () => { overPanel = true; });       // over the mixer is over the panel: it stays up
   mixEl.addEventListener('mouseleave', () => { overPanel = false; armHide(); });
-  mixBtn.addEventListener('click', () => mixOpen(!mixEl.classList.contains('open')));
+  mixBtn.addEventListener('click', (e) => {
+    mixOpen(!mixEl.classList.contains('open'));
+    if (!e.detail && mixEl.classList.contains('open')) mixEl.querySelector('button:enabled')?.focus();
+  });
   addEventListener('mousedown', (e) => { if (mixEl.classList.contains('open') && !mixEl.contains(e.target) && !mixBtn.contains(e.target)) mixOpen(false); }, true);
   mixEl.addEventListener('keydown', (e) => {       // its keys are its own: arrows move a slider, not the toolbar's volume
     if (e.key === 'Escape') { mixOpen(false); mixBtn.focus(); }
     if (['Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) e.stopPropagation();
   });
-  const seekEl = $('#seek');
-  seekEl.addEventListener('pointerdown', () => { seeking = true; });
-  seekEl.addEventListener('input', () => {
-    fill(seekEl); $('#vcur').textContent = clockStr(+seekEl.value);
-    if (performance.now() - lastJump > 140) { lastJump = performance.now(); api.cmd(musicBar() ? { type: 'music-seek', pos: +seekEl.value } : { type: 'video-jump', pos: +seekEl.value }); }
+  // A burst has one destination. Keep showing it until the shared clock comes back, including over the network.
+  let jumpPos = null, skipFrom = 0, skipTimer = 0, jumpExpiry = 0;
+  function clearJump() {
+    clearTimeout(skipTimer); clearTimeout(jumpExpiry); skipTimer = 0; jumpPos = null;
+  }
+  function jumpTo(pos) {
+    clearJump();
+    if (S.p2p.ctrl) { jumpPos = pos; jumpExpiry = setTimeout(clearJump, 2000); }
+    api.cmd({ type: 'video-jump', pos, final: true });
+  }
+  function skipVideo(dir) {
+    if (!S.p2p.ctrl) { toast(`Only ${S.p2p.host || 'the host'} can move through the video`); return; }
+    if (!skipTimer) skipFrom = jumpPos ?? vClockAt();
+    const pos = Math.max(0, Math.min(vDur() - 0.5, (jumpPos ?? skipFrom) + 5 * dir));
+    clearJump();
+    const delta = Math.round(pos - skipFrom);
+    toast((delta ? (delta > 0 ? '+' : '−') + Math.abs(delta) + 's  ·  ' : '') + clockStr(pos), 750, true);
+    if (!seeking && panel.classList.contains('show')) {
+      seekBar.max = vDur(); seekBar.value = pos; fill(seekBar); vcurEl.textContent = clockStr(pos);
+    }
+    if (Math.abs(pos - skipFrom) < 0.001) return;
+    jumpPos = pos;
+    skipTimer = setTimeout(() => jumpTo(pos), 110);
+  }
+  const seekTime = $('#seekTime');
+  function previewTime(e) {
+    if (!videoOn() || !vDur()) return;
+    const r = seekBar.getBoundingClientRect(), width = Math.max(1, r.width - 14);       // 14px thumb
+    const f = seeking ? +seekBar.value / +seekBar.max : Math.max(0, Math.min(1, (e.clientX - r.left - 7) / width));
+    seekTime.textContent = clockStr(seeking ? +seekBar.value : f * +seekBar.max);
+    seekTime.style.left = seekBar.offsetLeft + 7 + f * width + 'px'; seekTime.hidden = false;
+  }
+  seekBar.addEventListener('pointermove', previewTime);
+  seekBar.addEventListener('pointerleave', () => { if (!seeking) seekTime.hidden = true; });
+  seekBar.addEventListener('pointerdown', (e) => { if (!e.button) { clearJump(); seeking = true; } });
+  const endSeek = () => { seeking = false; seekTime.hidden = true; };
+  seekBar.addEventListener('pointerup', endSeek);
+  seekBar.addEventListener('pointercancel', endSeek);
+  seekBar.addEventListener('input', () => {
+    fill(seekBar); vcurEl.textContent = clockStr(+seekBar.value);
+    if (seeking && videoOn()) previewTime();
+    if (musicBar() && performance.now() - lastJump > 140) { lastJump = performance.now(); api.cmd({ type: 'music-seek', pos: +seekBar.value }); }
   });
-  seekEl.addEventListener('change', () => {
-    if (musicBar()) { api.cmd({ type: 'music-seek', pos: +seekEl.value }); musicPos = { ...musicPos, t: +seekEl.value, at: performance.now() }; }
-    else api.cmd({ type: 'video-jump', pos: +seekEl.value, final: true });
-    setTimeout(() => { seeking = false; }, 400);
+  seekBar.addEventListener('change', () => {
+    if (musicBar()) { api.cmd({ type: 'music-seek', pos: +seekBar.value }); musicPos = { ...musicPos, t: +seekBar.value, at: performance.now() }; }
+    else if (videoOn()) jumpTo(Math.max(0, Math.min(+seekBar.value, vDur() - 0.2)));
+    endSeek();
+  });
+  seekBar.addEventListener('keydown', (e) => {
+    if (!videoOn() || !vDur() || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    e.preventDefault(); skipVideo(e.key === 'ArrowRight' ? 1 : -1);
   });
   // play / pause: whatever the toolbar is on (see ctx): the scene, the video, the music, or Spotify
   const ctxToggle = () => {
@@ -4539,8 +4758,8 @@
     else if (c === 'surf') { if ((S.web || {}).open) surf(dir < 0 ? 'back' : 'fwd'); }
     else if (c === 'video') {
       if (!videoOn()) toast('Pick a video in the Media tab first', 1800);
-      else if (dir < 0 && vTime() > 4) api.cmd({ type: 'video-jump', pos: 0, final: true });      // first press of "previous" restarts the video
-      else api.cmd({ type: 'video-step', dir });
+      else if (dir < 0 && (jumpPos ?? vTime()) > 4) jumpTo(0);      // first press of "previous" restarts the video
+      else { clearJump(); api.cmd({ type: 'video-step', dir }); }
     }
     else if (c === 'spotify') api.cmd({ type: 'spotify', action: dir > 0 ? 'next' : 'prev' });
     else if (theirMusic()) hostMusic(dir > 0 ? 'next' : 'prev');
@@ -4550,15 +4769,18 @@
   // ← / →: 5 seconds through the video or the song up in Media; with neither (a scene, a page, Spotify), previous / next
   const ctxSkip = (dir) => {
     const c = ctx();
-    if (c === 'video' && videoOn() && vDur() > 0) api.cmd({ type: 'video-jump', pos: Math.max(0, Math.min(vDur() - 0.5, vClockAt() + 5 * dir)), final: true });
+    if (c === 'video' && videoOn()) { if (vDur() > 0) skipVideo(dir); }
     else if (c === 'music' && musicBar()) {
       const t = Math.max(0, Math.min(musicPos.d - 0.5, musicPos.t + (S.music.playing ? (performance.now() - musicPos.at) / 1000 : 0) + 5 * dir));
       api.cmd({ type: 'music-seek', pos: t }); musicPos = { ...musicPos, t, at: performance.now() };
     }
     else ctxStep(dir);
   };
-  let vTimer;
-  $('#vsearch').addEventListener('input', (e) => { clearTimeout(vTimer); vTimer = setTimeout(() => { const q = e.target.value.trim(); if (q) searchVideos(q); else openDir(libRoot); }, 250); });
+  $('#vsearch').addEventListener('input', (e) => {
+    clearTimeout(vTimer); libJob++;
+    const q = e.target.value.trim();
+    vTimer = setTimeout(() => { if (q) searchVideos(q); else openDir(libRoot); }, 250);
+  });
   $('#reset').addEventListener('click', async () => {       // (main.js 'reset': the settings only; hubs, chat and Surf's data are their own)
     if (await question({ title: 'Reset everything?', note: 'Every setting goes back to how it started, on every monitor, and sharing stops. Your playlist, folders and name stay, and so do your hubs and Surf.', yes: 'Reset everything' })) api.cmd({ type: 'reset' });
   });
@@ -4671,11 +4893,13 @@
   // Only changed ones are saved (main.js keys); Reset puts them all back.
   let keyWant = '';       // the action waiting for its new key
   function drawKeys() {
+    const focused = document.activeElement?.closest('.keyBtn')?.dataset.act;
     const grid = (vid) => KEY_ACTS.filter((a) => !!a.vid === vid).map((a) => {
       const s = document.createElement('span'), b = document.createElement('button');
       b.className = 'keyBtn' + (keyWant === a.id ? ' want' : ''); b.type = 'button'; b.dataset.act = a.id;
       b.title = keyWant === a.id ? 'Press the new key (Esc: keep it, Backspace: no key)' : `Change the key for ${a.name}`;
       const ks = keyWant === a.id ? ['Press a key'] : keysOf(a.id).length ? keysOf(a.id).map(keyLabel) : ['None'];
+      b.ariaLabel = `${a.name}: ${ks.join(' or ')}`;
       for (const t of ks) { const k = document.createElement('kbd'); k.textContent = t; b.append(k); }
       s.append(b, a.name); return s;
     });
@@ -4683,6 +4907,7 @@
     for (const el of $$('[data-keyof]')) { const ks = keysOf(el.dataset.keyof); el.textContent = ks.map(keyLabel).join(' / '); el.closest('em').hidden = !ks.length; }
     $('#vcc').title = `Subtitles on / off${keysOf('subs').length ? ` (${keyLabel(keysOf('subs')[0])})` : ''}`;
     const box = $('#setFind'); if (box.value) box.dispatchEvent(new Event('input'));       // (a search running: the new rows are looked through too)
+    if (focused) $(`.keyBtn[data-act="${focused}"]`)?.focus({ preventScroll: true });
   }
   let keysWas = '';
   const syncKeys = () => { const k = JSON.stringify(S.keys || {}); if (k !== keysWas) { keysWas = k; drawKeys(); } };
@@ -4694,6 +4919,7 @@
   addEventListener('pointerdown', (e) => { if (keyWant && !e.target.closest('.keyBtn')) { keyWant = ''; drawKeys(); } }, true);       // (a click anywhere else: nothing changes)
   addEventListener('keydown', (e) => {
     if (!keyWant) return;
+    if (e.key === 'Tab') { keyWant = ''; drawKeys(); return; }
     e.preventDefault(); e.stopImmediatePropagation();       // the key is the new shortcut, not a shortcut (and not a meow)
     const k = e.key, a = KEY_ACTS.find((x) => x.id === keyWant);
     if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'NumLock', 'Dead', 'Unidentified', 'Process'].includes(k)) return;       // (still waiting for a real key)
@@ -4763,7 +4989,7 @@
     }));
     if (list.length) heldTick = setTimeout(() => drawHeld(heldList), 1000);
   }
-  function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), ms); }
+  function toast(msg, ms = 2600, skip = false) { const t = $('#toast'); t.textContent = msg; t.classList.toggle('skip', skip); t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), ms); }
 
   let meow = '';
   // four kitten meows, made with Web Audio: a buzzy voice through two "mouth" filters that open and close as the pitch
@@ -4787,7 +5013,7 @@
   addEventListener('keydown', (e) => {
     if (confirmEl.classList.contains('on')) {       // the question is up: only it gets keys
       e.preventDefault();
-      if (e.key === 'Enter') { const b = document.activeElement; if (b && b.matches('#confirm .btn')) b.click(); else $('#confirmYes').click(); }
+      if (e.key === 'Enter' || e.key === ' ') { const b = document.activeElement; if (b && b.matches('#confirm .btn')) b.click(); else $('#confirmYes').click(); }
       else if (e.key === 'Escape') closeAsk();
       else if (e.key === 'Tab' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {      // move between the buttons that are showing
         const bs = $$('#confirm .btn').filter((b) => b.offsetParent), i = bs.indexOf(document.activeElement);
@@ -4795,19 +5021,47 @@
       }
       return;
     }
-    if (e.target.tagName === 'SELECT') return;
-    if (e.key.length === 1 && e.target.type !== 'search' && e.target.tagName !== 'TEXTAREA' && tab === 'settings' && panel.classList.contains('open')) {
+    if (e.defaultPrevented || e.isComposing) return;
+    const k = e.key;
+    if (k === 'Tab') {
+      // Once inside the controls, even reducing the panel to its bar leaves Tab to the browser.
+      const opening = !panelOpen() && !inControls(e.target) && !isTextEntry(e.target);
+      kbNav = true;
+      if (opening) keyDo('panel', e);
+      return;
+    }
+    if (isTextEntry(e.target)) {
+      // Escape in a box only leaves the box; a second Escape closes the panel
+      if (k === 'Escape') { e.preventDefault(); e.target.blur(); }
+      return;
+    }
+    if (k === 'Escape' && !window.WallpaperStudio?.isOpen() && (panelOpen() || kbIn(e.target))) {
+      e.preventDefault(); closePanel(); return;
+    }
+    // Leave activation and range adjustments to the control the keyboard is on, ahead of playback shortcuts. (Not one last clicked
+    // with the mouse, and not the tab that's already on, where the keyboard lands on opening: Space there still plays or pauses.)
+    if ((k === ' ' || k === 'Enter') && kbIn(e.target) && !(k === ' ' && e.target.closest?.('.tabs') && e.target.ariaPressed === 'true')
+      && e.target.closest?.('button, input, a[href], summary, [role="button"], [role="checkbox"]')) return;
+    if (e.target.matches?.('input[type=range], [role="slider"]') && /^(Arrow|Home|End|Page)/.test(k)) return;
+    if (kbIn(e.target) && e.target.matches?.('#panel [role="tab"], #panel [role="radio"], #panel .tabs button') && /^(ArrowLeft|ArrowRight|Home|End)$/.test(k)) {
+      const choices = $$('button:enabled', e.target.parentElement).filter((b) => !b.hidden && b.checkVisibility({ visibilityProperty: true }));
+      const i = choices.indexOf(e.target), n = choices.length;
+      if (i < 0) return;
+      e.preventDefault();
+      const next = choices[k === 'Home' ? 0 : k === 'End' ? n - 1 : (i + (k === 'ArrowLeft' ? -1 : 1) + n) % n];
+      next.focus();
+      if (!next.closest('.tabs')) next.click();       // (the panel's own tabs only take focus: Enter or Space picks one, as Hub and Settings open over the page)
+      return;
+    }
+    if (e.key.length === 1 && tab === 'settings' && panel.classList.contains('open')) {
       // in Settings, M E O W each meow like a kitten; typing "meow" unlocks more cats (Summon the cats, and how many)
       const ch = e.key.toLowerCase();
       if (MEOWS[ch]) mew(ch);
       meow = (meow + ch).slice(-4);
       if (meow === 'meow' && !S.catsUnlocked) { P({ catsUnlocked: true }); toast('🐈 🐈 🐈  More cats', 2200); }
     }
-    if (e.target.type === 'search' || e.target.tagName === 'TEXTAREA') { if (e.key === 'Escape' && !e.defaultPrevented) e.target.blur(); return; }   // typing in a search box or a message
-    const k = e.key;
-    if (k === 'Escape') { if (window.WallpaperStudio?.isOpen()) { window.WallpaperStudio.close(); } else if (panel.classList.contains('show') && panel.classList.contains('open')) { panel.classList.remove('open'); syncUI(); } else if (document.body.classList.contains('surf-full') && (!(S.web || {}).stream || (S.share || {}).cursor !== false)) { surf('unfull'); } else askQuit(); }
+    if (k === 'Escape') { if (window.WallpaperStudio?.isOpen()) { window.WallpaperStudio.close(); } else if (document.body.classList.contains('surf-full') && (!(S.web || {}).stream || (S.share || {}).cursor !== false)) { surf('unfull'); } else askQuit(); }
     else if (k === 'F11' && S.windowed) { e.preventDefault(); api.cmd({ type: 'win', op: 'full' }); }       // the window fills its own monitor, and back
-    else if (k === 'Tab') keyDo('panel', e);
     else if (/^[1-9]$/.test(k) && SCENES[+k - 1] && (ctx() === 'scene' || tab === 'scenes') && isLocked(SCENES[+k - 1].id)) lockedSay();
     else if (/^[1-9]$/.test(k) && SCENES[+k - 1] && (ctx() === 'scene' || tab === 'scenes')) P(S.mode === 'mix' ? { perDisplay: { [me.key]: SCENES[+k - 1].id } } : { scene: SCENES[+k - 1].id });
     else if (!e.ctrlKey && !e.altKey && !e.metaKey) {       // (Ctrl+C is a copy, not the clock)
@@ -4817,7 +5071,11 @@
   });
   // what each changeable shortcut does (KEY_ACTS)
   function keyDo(id, e) {
-    if (id === 'panel') { e.preventDefault(); if (panel.classList.contains('show') && panel.classList.contains('open')) hidePanel(), panel.classList.remove('open'); else { showPanel(true); syncUI(); } }
+    if (id === 'panel') {
+      e.preventDefault();
+      if (panelOpen()) closePanel();
+      else { showPanel(true); syncUI(); focusPanelTab(); }
+    }
     else if (id === 'next') ctxStep(1);
     else if (id === 'prev') ctxStep(-1);
     else if (id === 'fwd' || id === 'back') { e.preventDefault(); ctxSkip(id === 'fwd' ? 1 : -1); }
@@ -4840,6 +5098,9 @@
   // ---------- state sync ----------
   api.on('state', (ns) => {
     const prevPal = S.palette + (S.customColors || []).join('');
+    if (S.videoUrl !== ns.videoUrl || S.p2p.file !== ns.p2p.file || sceneFor(S) !== sceneFor(ns) || S.p2p.ctrl !== ns.p2p.ctrl) { clearJump(); endSeek(); }
+    // A different jump supersedes a pending burst. A guest can also get the previous burst's echo while typing the next.
+    else if (S.vclock.seq !== ns.vclock.seq && !(skipTimer && Math.abs(ns.vclock.pos - skipFrom) < 0.01)) clearJump();
     S = ns; resize(); syncWeb(); syncBcView(); selfSync(); syncKeys();
     if (sceneFor(S) !== shown) setScene(sceneFor(S));
     syncVideo();

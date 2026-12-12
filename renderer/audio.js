@@ -221,6 +221,12 @@
   // what's playing, for the panel, the Media screen and friends listening: the song's own title and artist from its tags
   // (main.js song-tags), the file's name until they're read or when it has none
   let curTags = null;
+  function clearTrack() {
+    loadSeq++;       // ignore late file reads, tags and play() replies after eject or failure
+    player.pause(); player.removeAttribute('src'); player.load();
+    if (url) URL.revokeObjectURL(url);
+    url = ''; cur = -1; curPath = ''; curTags = null; errors = 0;
+  }
   const sayNow = () => api.now({ title: (curTags && curTags.title) || title(curPath), artist: (curTags && curTags.artist) || '', index: cur });
   async function playIndex(i) {
     const pl = S.music.playlist; if (!pl.length) return;
@@ -235,17 +241,26 @@
       url = URL.createObjectURL(new Blob([data], { type: mime }));
       player.src = url;
       if (S.music.playing && S.music.source === 'files') await player.play();
-      errors = 0;
-    } catch (e) { if (seq === loadSeq) skipBroken(); }
+    } catch (e) { if (seq === loadSeq && e.name !== 'AbortError') skipBroken(); }
   }
-  function skipBroken() { if (++errors <= S.music.playlist.length) step(1); else { api.now({ title: 'Could not play these files', index: -1 }); } }
+  function skipBroken() {
+    // A decode failure can both reject play() and fire error. Retire this source once.
+    if (++errors < S.music.playlist.length) {
+      player.removeAttribute('src'); player.load();
+      playIndex(cur + 1); return;
+    }
+    clearTrack();
+    if (S.music.source === 'files') api.patch({ music: { playing: false } });
+    api.now({ title: 'Couldn’t play this music', index: -1, failed: true });
+  }
   function step(dir) {
     const n = S.music.playlist.length; if (!n) return;
     if (S.music.shuffle && n > 1 && dir > 0) { let j; do { j = Math.floor(Math.random() * n); } while (j === cur); playIndex(j); }
     else playIndex(cur + dir);
   }
   player.addEventListener('ended', () => step(1));
-  player.addEventListener('error', () => { if (player.src) skipBroken(); });
+  player.addEventListener('playing', () => { errors = 0; });
+  player.addEventListener('error', () => { if (player.src && player.error) skipBroken(); });
   // the panel's progress bar: where the song is, twice a second (and right away when it changes)
   let lastPos = '';
   const sendPos = () => {
@@ -422,7 +437,7 @@
     syncNatureBranches();
     // files
     const wantFiles = m.source === 'files' && m.playing && m.playlist.length > 0 && !theirs();
-    if (curPath && !m.playlist.includes(curPath)) { player.pause(); player.removeAttribute('src'); player.load(); cur = -1; curPath = ''; api.now({ title: '', index: -1 }); }
+    if (curPath && !m.playlist.includes(curPath)) { clearTrack(); api.now({ title: '', index: -1 }); }
     else if (curPath) { const i = m.playlist.indexOf(curPath); if (i !== cur) { cur = i; sayNow(); } }
     if (wantFiles) { if (!curPath) playIndex(0); else if (player.paused && player.src) player.play().catch(() => {}); }
     else if (!player.paused) player.pause();

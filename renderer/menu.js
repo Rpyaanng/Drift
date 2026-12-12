@@ -11,20 +11,25 @@
 // driftMenu.open(x, y, items) opens one anywhere (a button can open its own); driftMenu.isOpen() says whether one is up.
 (() => {
   const providers = [];       // [selector, fn]
-  let box = null, cover = null, list = [], at = -1;
+  let box = null, cover = null, list = [], at = -1, opener = null;
   const api = () => window.drift;
   const edit = (op) => api() && api().cmd({ type: 'edit', op });       // main.js runs it on this window's focused box (webContents.copy() and the rest)
 
   function close() {
     if (!box) return;
-    box.remove(); box = null; list = []; at = -1;
-    removeEventListener('keydown', keys, true);
+    const back = opener;
+    box.remove(); box = null; list = []; at = -1; opener = null;
+    // Restore the editing target before an action like Paste runs.
+    if (back?.isConnected) back.focus({ preventScroll: true });
   }
   function uncover() { if (cover) { cover.remove(); cover = null; } }
   function mark(i) {
-    if (at === i) return;
+    if (at === i && document.activeElement === box.children[i]) return;
+    box.children[at]?.classList.remove('on');
     at = i;
-    if (box) for (const el of box.children) el.classList.toggle('on', +el.dataset.i === i);
+    const el = box.children[i];
+    el.classList.add('on');
+    el.focus({ preventScroll: true });
   }
   function pick(i) {
     const it = list[i];
@@ -35,6 +40,7 @@
   function keys(e) {
     if (!box) return;
     const k = e.key;
+    if (k === 'Tab') { e.stopImmediatePropagation(); close(); uncover(); return; }
     e.preventDefault(); e.stopImmediatePropagation();       // (nothing else in the window hears keys while it's up: Esc closes it, not the panel)
     if (k === 'Escape') { close(); uncover(); return; }
     if (k === 'Enter' || k === ' ') { if (at >= 0) pick(at); return; }
@@ -43,15 +49,17 @@
     const now = rows.indexOf(at);
     const next = k === 'Home' ? 0 : k === 'End' ? rows.length - 1 : now < 0 ? (k === 'ArrowDown' ? 0 : rows.length - 1) : (now + (k === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
     mark(rows[next]);
+    box.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
   }
 
-  function open(x, y, items) {
+  function open(x, y, items, trigger) {
     close(); uncover();
     list = (items || []).filter(Boolean);
     while (list.length && list[0].sep) list.shift();
     while (list.length && list[list.length - 1].sep) list.pop();
     list = list.filter((it, i) => !(it.sep && list[i - 1] && list[i - 1].sep));
     if (!list.length) return;
+    opener = trigger || document.activeElement;
     // a click anywhere else closes it and goes no further, as the OS's own menus do; a right-click elsewhere opens that place's menu
     cover = document.createElement('div');
     cover.id = 'driftMenuCover';
@@ -66,18 +74,22 @@
     box = document.createElement('div');
     box.id = 'driftMenu';
     box.setAttribute('role', 'menu');
+    box.setAttribute('aria-label', opener?.getAttribute('aria-label') || 'Actions');
+    box.tabIndex = -1;
     list.forEach((it, i) => {
       const el = document.createElement('div');
       if (it.sep) { el.className = 'dmSep'; el.setAttribute('role', 'separator'); box.append(el); return; }
       el.className = 'dmItem' + (it.off ? ' off' : '') + (it.danger ? ' danger' : '');
       el.dataset.i = i;
       el.setAttribute('role', 'menuitem');
+      el.tabIndex = -1;
+      if (it.off) el.setAttribute('aria-disabled', 'true');
       const t = document.createElement('span'); t.textContent = String(it.label || ''); el.append(t);
       if (it.key) { const k = document.createElement('kbd'); k.textContent = it.key; el.append(k); }
       box.append(el);
     });
     box.addEventListener('pointermove', (e) => { const el = e.target.closest('.dmItem'); if (el && !el.classList.contains('off')) mark(+el.dataset.i); });
-    box.addEventListener('pointerdown', (e) => e.preventDefault());       // (the text box keeps its focus and selection: Paste goes where it was clicked)
+    box.addEventListener('pointerdown', (e) => e.preventDefault());
     box.addEventListener('click', (e) => { const el = e.target.closest('.dmItem'); if (el) pick(+el.dataset.i); });
     box.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); const el = e.target.closest('.dmItem'); if (el) pick(+el.dataset.i); });
     document.body.append(cover, box);
@@ -87,7 +99,9 @@
     box.style.top = Math.max(4, up ? y - h : y) + 'px';
     box.style.setProperty('--pop-at', (up ? 'bottom ' : 'top ') + (left ? 'right' : 'left'));       // (it grows out of the pointer's corner: style.css "Menus and popups")
     if (up) box.style.setProperty('--pop-y', '4px');
-    addEventListener('keydown', keys, true);
+    const first = list.findIndex((it) => !it.sep && !it.off);
+    if (first < 0) box.focus({ preventScroll: true });
+    else mark(first);
   }
 
   // ---- a text box's menu ----
@@ -133,13 +147,15 @@
     if (href) items = [{ label: 'Copy link address', act: () => api() && api().cmd({ type: 'clip', text: href }) }, { sep: true }, ...items];
     const s = String(getSelection() || '').trim();
     if (s && t.closest && !t.closest('button')) items = [{ label: 'Copy', key: 'Ctrl+C', act: () => edit('copy') }, { sep: true }, ...items];
-    open(x, y, items);
+    open(x, y, items, t.closest('button:enabled, a[href], [tabindex]'));
   }
   addEventListener('contextmenu', (e) => {
     if (e.defaultPrevented) return;
     e.preventDefault();
     menuFor(e.target, e.clientX, e.clientY, e);
   });
+  // Register before the window's shortcuts so Escape dismisses only the menu.
+  addEventListener('keydown', keys, true);
   addEventListener('blur', () => { close(); uncover(); });
   addEventListener('resize', () => { close(); uncover(); });
 

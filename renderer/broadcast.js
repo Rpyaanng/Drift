@@ -27,7 +27,7 @@
   };
 
   let S = {}, live = null, sources = { screens: [], apps: [] }, picked = '', busy = false, fetched = 0, fetching = false;
-  let switching = false;
+  let switching = false, sourceError = false, startError = '', pickerHub = '';
   const tabBtn = $('.tabs button[data-tab="broadcast"]'), section = $('section[data-tab="broadcast"]');
   const info = () => (ui() ? ui().info() : { hubs: [], me: {} });
   // The hub you broadcast in: your active hub, while you're in its voice room
@@ -36,7 +36,12 @@
   const mineNow = () => (info().bc && info().bc.mine) || null;
 
   function draw() {
-    const x = hubNow(), I = info(), mine = mineNow();
+    const x = hubNow(), mine = mineNow();
+    if (pickerHub !== (x?.id || '')) {
+      pickerHub = x?.id || '';
+      switching = false; picked = ''; startError = '';
+    }
+    window.driftSetAccent(section, x?.look?.accent);
     tabBtn.hidden = !x;
     tabBtn.classList.toggle('onair', !!mine);
     $('#bcOff').style.display = x ? 'none' : '';
@@ -45,11 +50,10 @@
       if (window.appUI && window.appUI.tab() === 'broadcast') window.appUI.setTab('hub');
       return;
     }
-    if (!mine) switching = false;
+    if (!mine && switching) { switching = false; picked = ''; startError = ''; }
     $('#bcMine').style.display = mine && !switching ? '' : 'none';       // (Switch source puts the picker in its place, until Switch or Cancel)
     $('#bcGo').style.display = !mine || switching ? '' : 'none';
     $('#bcGoHead').textContent = switching ? 'Switch to' : 'Pick what to show';
-    $('#bcStart').textContent = switching ? 'Switch' : 'Go live';
     $('#bcSwitchCancel').style.display = switching ? '' : 'none';
     $('#bcGo .bcOpts').style.display = switching ? 'none' : '';       // (while live, Sound and pointers are on the live page)
     if (!showing()) return;
@@ -98,7 +102,7 @@
   $('#bcStop').addEventListener('click', stop);
   $('#bcPause').addEventListener('click', async () => { const r = await call('bcPause', !(live && live.paused)); if (r.error) toast(r.error); });
   $('#bcSwitch').addEventListener('click', () => { switching = true; picked = ''; srcIdsKey = ''; fetched = 0; draw(); refreshSources(); });
-  $('#bcSwitchCancel').addEventListener('click', () => { switching = false; draw(); });
+  $('#bcSwitchCancel').addEventListener('click', () => { switching = false; picked = ''; startError = ''; draw(); });
   $('#bcSoundLive').addEventListener('click', (e) => { const v = e.target.closest('button'); if (v) api.patch({ broadcast: { sound: v.dataset.v === 'on' } }); });
   $('#bcPtrsLive').addEventListener('click', (e) => { const v = e.target.closest('button'); if (v) api.patch({ broadcast: { pointers: v.dataset.v === 'show' } }); });
 
@@ -107,15 +111,19 @@
   function drawGo() {
     if (!showing()) return;
     const all = [...sources.screens, ...sources.apps];
-    if (picked && !all.some((s) => s.id === picked)) picked = '';       // that window closed
-    const idsKey = JSON.stringify([!!fetched, sources.screens.map((s) => [s.id, !!s.drift]), sources.apps.map((s) => [s.id, !!s.icon])]);
+    if (picked && !all.some((s) => s.id === picked)) {
+      picked = '';
+      startError = sourceError ? '' : 'That source is no longer available. Pick another screen or window.';
+    }
+    const idsKey = JSON.stringify([!!fetched, sourceError, sources.screens.map((s) => [s.id, !!s.drift]), sources.apps.map((s) => [s.id, !!s.icon])]);
     if (idsKey !== srcIdsKey) {
       srcIdsKey = idsKey;
-      const tile = (s) => h('button.bcSrc' + (s.id === picked ? '.on' : ''), { 'data-src': s.id, title: s.title, onclick: () => { picked = s.id; drawGo(); } },
+      const tile = (s) => h('button.bcSrc' + (s.id === picked ? '.on' : ''), { 'data-src': s.id, title: s.title, onclick: () => { if (!busy) { picked = s.id; startError = ''; drawGo(); } } },
         h('img.thumb', { src: s.thumb, alt: '' }),
         h('span', {}, s.icon ? h('img', { src: s.icon, alt: '' }) : null, h('b', {}, s.title), s.drift ? h('em', { title: 'Broadcasting this monitor shows your Drift scene' }, 'Drift is here') : null));
-      $('#bcScreens').replaceChildren(...(sources.screens.length ? sources.screens.map(tile) : [h('p.bcEmpty', {}, fetched ? 'No monitors found.' : 'Looking…')]));
-      $('#bcApps').replaceChildren(...(sources.apps.length ? sources.apps.map(tile) : [h('p.bcEmpty', {}, fetched ? 'No other application windows are open (minimised ones can\'t be shown).' : 'Looking…')]));
+      const pending = sourceError ? 'Retrying…' : !fetched ? 'Looking…' : '';
+      $('#bcScreens').replaceChildren(...(sources.screens.length ? sources.screens.map(tile) : [h('p.bcEmpty', {}, pending || 'No monitors found.')]));
+      $('#bcApps').replaceChildren(...(sources.apps.length ? sources.apps.map(tile) : [h('p.bcEmpty', {}, pending || 'Open or restore an application window to share it.')]));
     } else {
       const byId = new Map(all.map((s) => [s.id, s]));
       for (const el of section.querySelectorAll('.bcSrc[data-src]')) {
@@ -130,12 +138,17 @@
       }
     }
     const p = all.find((s) => s.id === picked);
-    $('#bcPicked').textContent = p ? `Showing: ${p.title}` : 'Pick a screen or an application.';
+    $('#bcPicked').textContent = p ? p.title : 'Pick a screen or an application.';
     $('#bcPicked').classList.toggle('none', !p);
     $('#bcPicked').title = p ? p.title : '';
     $('#bcSel').classList.toggle('on', !!p);
     if (p && $('#bcSelThumb').getAttribute('src') !== p.thumb) $('#bcSelThumb').src = p.thumb;
     $('#bcStart').disabled = !p || busy;
+    $('#bcStart').textContent = switching ? (busy ? 'Switching…' : 'Switch') : (busy ? 'Starting…' : 'Go live');
+    $('#bcSwitchCancel').disabled = busy;
+    const warning = $('#bcStartWarn');
+    warning.textContent = sourceError ? 'Couldn’t list screens or windows. Drift will try again.' : startError;
+    warning.hidden = !warning.textContent;
     drawOpts();
   }
   function drawOpts() {
@@ -154,11 +167,17 @@
   $('#bcPtrsGo').addEventListener('click', (e) => { const v = e.target.closest('button'); if (v) api.patch({ broadcast: { pointers: v.dataset.v === 'show' } }); });
   $('#bcStart').addEventListener('click', async () => {
     const p = [...sources.screens, ...sources.apps].find((s) => s.id === picked);
-    if (!p || busy) return;
-    busy = true; drawGo();
+    if (!p || busy || !hubNow()) return;
+    const target = pickerHub;
+    busy = true; startError = ''; drawGo();
     const r = await call(switching ? 'bcSwitch' : 'bcStart', p.id);
     busy = false;
-    if (r.error) { toast(r.error); drawGo(); return; }
+    if (target !== pickerHub) { if (r.error) toast(r.error); draw(); return; }
+    if (r.error) {
+      startError = r.error;
+      if (!showing() || !hubNow()) toast(r.error);
+      drawGo(); return;
+    }
     picked = ''; switching = false;
     draw();
   });
@@ -169,7 +188,8 @@
     fetching = true;
     const r = await call('bcSources');
     fetching = false; fetched = Date.now();
-    if (!r.error) sources = { screens: r.screens || [], apps: r.apps || [] };
+    sourceError = !!r.error;
+    sources = { screens: r.screens || [], apps: r.apps || [] };
     if (!mineNow() || switching) drawGo();
   }
   let wasShowing = false, wasVisible = false;

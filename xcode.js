@@ -137,12 +137,12 @@ module.exports = function createXcoder(ffmpegPath, opts = {}) {
     const a = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
     if (plan.hw) a.push('-hwaccel', 'auto');
     if (/^https?:/i.test(spec.input)) a.push('-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '4');
-    if (spec.start > 0) a.push('-ss', spec.start.toFixed(3));
+    if (spec.start > 0) a.push('-ss', spec.start.toFixed(3));       // input seek: decode from the preceding keyframe to the exact target
     a.push('-i', spec.input, '-map', '0:V:0', '-map', '0:a:0?', '-sn', '-dn', '-vf', filters(spec, plan.tm), '-c:v', enc.id, ...enc.speed,
       ...(spec.rate ? ['-b:v', kbps + 'k', '-maxrate', kbps + 'k', '-bufsize', kbps * 2 + 'k'] : enc.quality(20, kbps)));
     if (enc.tag) a.push('-tag:v', enc.tag);
     a.push('-g', String(Math.round(Math.min(120, Math.max(10, info.fps || 30)) * 2)), '-c:a', 'aac', '-ac', '2', '-b:a', spec.rate && spec.rate < 2500 ? '128k' : '192k',
-      '-max_muxing_queue_size', '2048', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-frag_duration', '500000', '-f', 'mp4', 'pipe:1');
+      '-max_muxing_queue_size', '2048', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-frag_duration', '200000', '-f', 'mp4', 'pipe:1');
     return a;
   }
 
@@ -206,7 +206,13 @@ module.exports = function createXcoder(ffmpegPath, opts = {}) {
     }
     const c = { res, at: 0, sent: 0, waiting: false, head: false };
     s.clients.add(c); clearTimeout(s.idle);
-    res.on('close', () => { s.clients.delete(c); if (!s.clients.size && !s.dead) s.idle = setTimeout(() => drop(s), 2500); else flow(s); });
+    res.on('close', () => {
+      s.clients.delete(c);
+      if (s.clients.size || s.dead) { flow(s); return; }
+      // A seek gives all local screens a new URL. Stop encoding the abandoned stream while allowing a reconnect.
+      if (s.kid) s.kid.stdout.pause();
+      s.idle = setTimeout(() => drop(s), s.done || s.key.startsWith('share|') ? 2500 : 250);
+    });
     pump(s, c); flow(s);
   }
   const stopAll = () => { for (const s of [...sessions.values()]) drop(s); };

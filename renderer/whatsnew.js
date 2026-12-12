@@ -146,7 +146,7 @@
   function catEl() { const el = h('span.wnHeroCat'); el.innerHTML = CAT; return el; }       // (a fixed string above, never anything from a notes file)
   function body(x) {
     const v = x.version, out = h('div.wnBody');
-    let sec = out, n = 0;
+    let sec = out;
     for (const b of x.parsed.blocks) {
       if (b.t === 'h' && b.level === 2) {
         sec = h('section.wnSec.' + b.kind, {}, h('h2', {}, h('span.wnChip', {}, icon(b.kind, 15)), b.kind === 'other' ? b.text : SECTION[b.kind] || b.text));
@@ -162,14 +162,14 @@
         if (leads * 2 >= b.items.length) {       // mostly "**Title.** text": cards
           const grid = h('div.wnItems');
           for (const it of b.items) {
-            grid.append(h('div.wnItem', { style: `--d:${Math.min(12, n++) * 45}ms` },
+            grid.append(h('div.wnItem', {},
               it.lead ? h('h4', {}, runs(it.lead)) : null,
               it.c.length ? h('p', {}, runs(it.c)) : null,
               it.sub.length ? h('ul', {}, it.sub.map((s) => h('li', {}, s.lead ? h('strong', {}, runs(s.lead)) : null, s.lead ? ' ' : null, runs(s.c)))) : null));
           }
           sec.append(grid);
         } else {       // plain lines
-          sec.append(h('ul.wnPlain', {}, b.items.map((it) => h('li', { style: `--d:${Math.min(12, n++) * 45}ms` }, it.lead ? h('strong', {}, runs(it.lead)) : null, it.lead ? ' ' : null, runs(it.c),
+          sec.append(h('ul.wnPlain', {}, b.items.map((it) => h('li', {}, it.lead ? h('strong', {}, runs(it.lead)) : null, it.lead ? ' ' : null, runs(it.c),
             it.sub.length ? h('ul', {}, it.sub.map((s) => h('li', {}, s.lead ? h('strong', {}, runs(s.lead)) : null, s.lead ? ' ' : null, runs(s.c)))) : null))));
         }
       }
@@ -211,7 +211,7 @@
     document.body.classList.remove('wnOpen');
     el.removeEventListener('keydown', onKey);
     if (now || matchMedia('(prefers-reduced-motion: reduce)').matches) el.remove();
-    else { el.classList.remove('in'); el.classList.add('out'); setTimeout(() => el.remove(), 380); }
+    else { el.classList.remove('in'); el.classList.add('out'); setTimeout(() => el.remove(), 180); }
     if (lastFocus && lastFocus.focus) try { lastFocus.focus({ preventScroll: true }); } catch { /* gone */ }
   }
   // (window-wide: Esc reaches it even when focus wandered off the window)
