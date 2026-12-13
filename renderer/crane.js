@@ -378,7 +378,7 @@
       if (!v) { holder.classList.remove('live'); return; }
       holder.classList.add('live');
       if (v.board && v.board !== B.rev) note('This machine is from a different Drift: its prizes may not sit where you see them. Update Drift to play it properly.');
-      sign.firstChild.textContent = mode === 'hub' ? 'Hub machine' : 'Just you';
+      sign.firstChild.textContent = mode === 'hub' ? 'Room machine' : 'Just you';
       sign.lastChild.textContent = `${fmt(v.cost)} chips a try · one seat`;
       const payKey = `${v.pays.plush}:${v.pays.big}:${v.pays.grand}`;
       if (payList.dataset.k !== payKey) {

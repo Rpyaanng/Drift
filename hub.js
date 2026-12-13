@@ -224,19 +224,19 @@ module.exports = function createHub(opts) {
   if (!certPem) { certPem = selfSigned(hubKey, 'Drift hub'); setMeta.run('cert', certPem); }
   const pin = pinOf(certPem);
   const owner = Buffer.from(opts.owner), ownerId = memberId(owner);
-  let hubName = cleanName(opts.name) || (meta('name') && Buffer.from(meta('name')).toString()) || 'Drift hub';
+  let hubName = cleanName(opts.name) || (meta('name') && Buffer.from(meta('name')).toString()) || 'Drift room';
   setMeta.run('name', hubName);
   let look = cleanLook(null), banner = '', bannerId = '';
   try { look = cleanLook(JSON.parse(Buffer.from(meta('look')).toString())); } catch { /* never set */ }
   if (meta('banner')) { banner = cleanBanner(Buffer.from(meta('banner')).toString()) || ''; bannerId = avatarId(banner); }
   const lookOut = () => ({ ...look, banner: bannerId });       // (banner: the picture's id; members fetch it with banner-get)
-  // Messages last one session of the host's Drift: wiped when it closes (clearMessages) and, in case it didn't close
-  // cleanly, when it first hosts again (opts.fresh). Channels, members and invites stay.
+  // Messages are kept in SQLite by default, or wiped between sessions when the host disables keeping chat logs (opts.fresh / clearMessages).
   let totalFileBytes = 0;
-  function clearMessages() {
+  function clearMessages(notify = false) {
     db.exec('DELETE FROM files; DELETE FROM offers; DELETE FROM reactions; DELETE FROM messages');
     totalFileBytes = 0;
     try { db.exec('PRAGMA wal_checkpoint(TRUNCATE); VACUUM'); } catch { /* still wiped; the file shrinks next time */ }
+    if (notify && sessions.size) everyone({ t: 'cleared' });
   }
   if (opts.fresh) clearMessages();
   if (!q('SELECT 1 FROM channels LIMIT 1').get()) q('INSERT INTO channels (name, made_by, at) VALUES (?, ?, ?)').run('general', ownerId, Date.now());
@@ -656,7 +656,7 @@ module.exports = function createHub(opts) {
     const s = { id: null, nonce: crypto.randomBytes(24).toString('base64url'), wire: null, acts: { msg: [], other: [], live: [], sig: [], bc: [], react: [], part: [], offer: [], ft: [], bj: [], game: [] }, typed: 0, upload: null, place: placeOf(sock.remoteAddress) };
     sessions.add(s);
     const login = setTimeout(() => { if (!s.id) s.wire.close(); }, 15000);
-    s.wire = wire(sock, null, (m) => { try { onMessage(s, m); } catch (e) { reply(s, m, { error: 'Something went wrong on the hub.' }); if (opts.log) opts.log('hub: ' + (e && e.stack || e)); } }, () => {
+    s.wire = wire(sock, null, (m) => { try { onMessage(s, m); } catch (e) { reply(s, m, { error: 'Something went wrong in the room.' }); if (opts.log) opts.log('hub: ' + (e && e.stack || e)); } }, () => {
       clearTimeout(login); sessions.delete(s); s.upload = null;
       if (opts.log) opts.log(`hub: ${s.id || 'someone not signed in'} disconnected`);
       if (s.id && online.has(s.id)) {
@@ -689,7 +689,7 @@ module.exports = function createHub(opts) {
       try { raw = Buffer.from(String(m.key), 'base64url'); ok = raw.length === 32 && crypto.verify(null, loginText(pin, s.nonce), keyFromRaw(raw), Buffer.from(String(m.sig), 'base64url')); } catch { ok = false; }
       if (!ok) { reply(s, m, { error: 'That sign-in didn\'t check out.' }); s.wire.close(); return; }
       const id = memberId(raw), known = memberCache.get(id);
-      if (known && known.banned) { reply(s, m, { error: 'The host has removed you from this hub.', gone: true }); s.wire.close(); return; }
+      if (known && known.banned) { reply(s, m, { error: 'The host has removed you from this room.', gone: true }); s.wire.close(); return; }
       if (!known) {
         let inv = null;
         try { inv = m.invite && S.invite.get(Buffer.from(String(m.invite), 'base64url')); } catch { inv = null; }
@@ -822,7 +822,7 @@ module.exports = function createHub(opts) {
         const name = cleanChannel(m.name);
         if (!name) return reply(s, m, { error: 'Channel names use letters, numbers and dashes.' });
         if (S.channelNamed.get(name)) return reply(s, m, { error: `There's already a #${name}.` });
-        if (S.channelCount.get().n >= LIMITS.channels) return reply(s, m, { error: 'This hub has as many channels as it can hold.' });
+        if (S.channelCount.get().n >= LIMITS.channels) return reply(s, m, { error: 'This room has as many channels as it can hold.' });
         if (slow(s, 'other')) return reply(s, m, { error: 'Slow down a little.' });
         const r = S.addChannel.run(name, s.id, Date.now());
         everyone({ t: 'channels', list: channelList() });
@@ -832,7 +832,7 @@ module.exports = function createHub(opts) {
         const c = S.channel.get(+m.ch);
         if (!c) return reply(s, m, { error: 'No such channel.' });
         if (!isHost && c.made_by !== s.id) return reply(s, m, { error: 'Only the host or whoever made a channel can delete it.' });
-        if (S.channelCount.get().n <= 1) return reply(s, m, { error: 'A hub needs at least one channel.' });
+        if (S.channelCount.get().n <= 1) return reply(s, m, { error: 'A room needs at least one channel.' });
         S.dropChannel.run(c.id);
         totalFileBytes = S.fileBytes.get().n;
         everyone({ t: 'channels', list: channelList() });
@@ -936,10 +936,10 @@ module.exports = function createHub(opts) {
         return;
       }
       case 'look': {       // the host changes how the hub looks: its name, banner ('' takes it away), tagline, style and colour; whatever is given
-        if (!isHost) return reply(s, m, { error: 'Only the host can change how the hub looks.' });
+        if (!isHost) return reply(s, m, { error: 'Only the host can change how the room looks.' });
         if (slow(s, 'other')) return reply(s, m, { error: 'Slow down a little.' });
         const name = m.name !== undefined ? cleanName(m.name) : hubName;
-        if (!name) return reply(s, m, { error: 'Give the hub a name.' });
+        if (!name) return reply(s, m, { error: 'Give the room a name.' });
         const b = m.banner !== undefined ? (m.banner ? cleanBanner(m.banner) : '') : banner;
         if (b === null) return reply(s, m, { error: 'That banner can\'t be used. Banners are WebP, JPEG or PNG pictures under 150 KB.' });
         hubName = name; banner = b; bannerId = avatarId(banner); look = cleanLook({ ...look, ...(m.look && typeof m.look === 'object' ? m.look : {}) });
@@ -1011,7 +1011,7 @@ module.exports = function createHub(opts) {
         for (const [dest, d] of bent.signal(s.id, to, m.d)) { const x = voice.get(dest); if (x) x.s.wire.send({ t: 'bc-signal', from: s.id, bc: b.id, d }); }
         return;
       }
-      default: return reply(s, m, { error: 'The hub doesn\'t know how to do that.' });
+      default: return reply(s, m, { error: 'The room doesn\'t know how to do that.' });
     }
   }
 
@@ -1060,11 +1060,11 @@ module.exports = function createHub(opts) {
     if (h === s) return reply(s, m, { error: 'That file is on this PC already.' });
     if (!live(h)) return reply(s, m, { error: `${nameOf(o.author)}'s PC with that file isn't online right now.`, offline: true });
     if (relay && o.size > LIMITS.relayMax) return reply(s, m, { error: `Files over ${LIMITS.relayMax / 1024 / 1024} MB need a direct connection.`, direct: true });
-    if (relay && !turn) return reply(s, m, { error: 'The hub\'s relay isn\'t running, so files can only go directly.', direct: true });
+    if (relay && !turn) return reply(s, m, { error: 'The room\'s relay isn\'t running, so files can only go directly.', direct: true });
     const all = [...xfers.values()];
     if (all.filter((t) => t.fs === h).length >= LIMITS.ftSend) return reply(s, m, { error: `${nameOf(o.author)} is already sending ${LIMITS.ftSend} files. Try again in a little while.`, busy: true });
     if (all.filter((t) => t.ts === s).length >= LIMITS.ftRecv) return reply(s, m, { error: `You can download ${LIMITS.ftRecv} files at once. Wait for one to finish.`, busy: true });
-    if (relay && all.filter((t) => t.relay).length >= LIMITS.ftRelayed) return reply(s, m, { error: `The hub's relay is carrying ${LIMITS.ftRelayed} files already. Try again in a little while.`, busy: true });
+    if (relay && all.filter((t) => t.relay).length >= LIMITS.ftRelayed) return reply(s, m, { error: `The room's relay is carrying ${LIMITS.ftRelayed} files already. Try again in a little while.`, busy: true });
     if (slow(s, 'ft')) return reply(s, m, { error: 'Slow down a little.' });
     const t = { x, offer: o.id, from: o.author, fs: h, to: s.id, ts: s, relay, since: Date.now() };
     xfers.set(x, t);
@@ -1114,7 +1114,7 @@ module.exports = function createHub(opts) {
     if (talk && !(was && was.s === s && was.talk) && [...voice.values()].filter((v) => v.talk).length >= LIMITS.talkers) return reply(s, m, { error: `${LIMITS.talkers} people are already talking. Wait for one of them to stop.`, talkers: true });
     if (!was || was.s !== s) {
       if (slow(s, 'other')) return reply(s, m, { error: 'Slow down a little.' });
-      if (was) { was.s.wire.send({ t: 'voice-ended', why: 'You\'re in this hub\'s voice room on another PC now.' }); bcLeave(s.id, 'They moved to another PC.'); }       // the same person on two PCs: the newer one wins
+      if (was) { was.s.wire.send({ t: 'voice-ended', why: 'You\'re in this room\'s voice chat on another PC now.' }); bcLeave(s.id, 'They moved to another PC.'); }       // the same person on two PCs: the newer one wins
       if (!voice.size) roomId = crypto.randomBytes(16).toString('base64url');
       if (turn) turn.drop(s.id);       // anything left from before
     }
@@ -1152,14 +1152,14 @@ module.exports = function createHub(opts) {
   const BC_ID = /^[A-Za-z0-9_-]{16,64}$/;
   const cleanTitle = (t) => cleanText(t).replace(/\s+/g, ' ').trim().slice(0, LIMITS.bcTitle);
   function bcStart(s, m) {       // start one, or (the same id again) rename it or turn its sound on or off
-    if (!inRoom(s)) return reply(s, m, { error: 'Join this hub\'s voice room to broadcast.' });
+    if (!inRoom(s)) return reply(s, m, { error: 'Join this room\'s voice chat to broadcast.' });
     const id = String(m.id || ''), was = bcs.get(id);
     if (!BC_ID.test(id) || (was && was.from !== s.id)) return reply(s, m, { error: 'That broadcast id can\'t be used.' });
     if (slow(s, 'bc')) return reply(s, m, { error: 'Slow down a little.' });
     const kind = m.kind === 'window' ? 'window' : 'screen', title = cleanTitle(m.title) || (kind === 'window' ? 'A window' : 'A screen');
     if (!was) {
       if ([...bcs.values()].some((b) => b.from === s.id)) return reply(s, m, { error: 'You\'re already broadcasting. Stop that one first.', mine: true });
-      if (bcs.size >= LIMITS.broadcasts) return reply(s, m, { error: `${LIMITS.broadcasts} people are already broadcasting in this hub. Wait for one of them to stop.`, full: true });
+      if (bcs.size >= LIMITS.broadcasts) return reply(s, m, { error: `${LIMITS.broadcasts} people are already broadcasting in this room. Wait for one of them to stop.`, full: true });
     }
     bcs.set(id, { id, from: s.id, title, kind,       // (Switch source may go from a screen to a window)
       audio: !!m.audio, since: was ? was.since : Date.now(), viewers: was ? was.viewers : new Set(), thumb: was ? was.thumb : null, thumbAt: was ? was.thumbAt : 0 });
@@ -1183,7 +1183,7 @@ module.exports = function createHub(opts) {
       if (b && b.viewers.delete(s.id)) { relayCheck(s.id); bcNews(); }
       return reply(s, m, {});
     }
-    if (!inRoom(s)) return reply(s, m, { error: 'Join this hub\'s voice room to watch.' });
+    if (!inRoom(s)) return reply(s, m, { error: 'Join this room\'s voice chat to watch.' });
     if (!b) return reply(s, m, { error: 'That broadcast has ended.', ended: true });
     if (b.from === s.id) return reply(s, m, { error: 'That\'s your own broadcast.' });
     if (!b.viewers.has(s.id)) {

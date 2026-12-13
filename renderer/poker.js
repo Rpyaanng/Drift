@@ -62,7 +62,7 @@
       if (!v) { holder.classList.remove('live'); return; }
       holder.classList.add('live');
       if (v.hand !== shownHand && v.phase === 'preflop') seen = new Set([...seen].filter((k) => k.startsWith(v.hand + ':')));
-      sign.firstChild.textContent = mode === 'hub' ? 'Hub table' : 'Just you';
+      sign.firstChild.textContent = mode === 'hub' ? 'Room table' : 'Just you';
       sign.lastChild.textContent = `Blinds ${v.small} / ${v.big} · No limit`;
       boardCards.replaceChildren(...[0, 1, 2, 3, 4].map((k) => (v.board[k] ? card(v.board[k], `${v.hand}:b:${k}:${v.board[k]}`, k < 3 ? k * 90 : 0) : el('div', 'pkSlot'))));
       const winners = new Set((v.pots || []).flatMap((p) => p.winners));

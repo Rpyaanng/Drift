@@ -108,7 +108,7 @@
       if (!v) { holder.classList.remove('live'); return; }
       holder.classList.add('live');
       if (v.round !== lastRound) { lastRound = v.round; seen = new Set([...seen].filter((k) => k.startsWith(v.round + ':'))); }
-      felt.querySelector('.bjMode').textContent = mode === 'hub' ? 'Hub table' : 'Just you';
+      felt.querySelector('.bjMode').textContent = mode === 'hub' ? 'Room table' : 'Just you';
       limits.textContent = `Min ${fmt(v.min)} · ${v.max ? 'Max ' + fmt(v.max) : 'No limit'}`;       // (an older hub's table has no top limit)
       discard.firstChild.style.height = Math.round(100 * (1 - v.shoe.left / v.shoe.size)) + '%';
       cards(dCards, v.dealer.cards, `${v.round}:d`);

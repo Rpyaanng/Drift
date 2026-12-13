@@ -335,7 +335,7 @@
       holder.classList.add('live');
       if (pickRace !== v.race) { pick = []; pickRace = v.race; }
       lineCheck();
-      sign.children[0].textContent = mode === 'hub' ? 'Hub table' : 'Just you';
+      sign.children[0].textContent = mode === 'hub' ? 'Room table' : 'Just you';
       sign.children[1].textContent = `Min ${v.min} · Max ${fmt(v.spot)} a bet`;
       statusDraw();
       oddsDraw();

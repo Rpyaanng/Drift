@@ -104,7 +104,7 @@ const DEFAULTS = {
     hdr: 'auto', tone: 'hable', enc: 'auto', xq: 'auto', progress: {} },
   // watch together: internet = ask the router to let friends outside the home in; control = friends may play / pause / seek;
   // wait = pause for everyone while someone is loading; quality = picture size sent to (and asked from) friends
-  share: { name: '', internet: true, control: true, wait: true, quality: 'original', port: 47800, adblock: true, overlay: 'all', cursor: true },       // overlay: whose chat messages go over what you're watching (all / unheard / off); cursor: others see your pointer over broadcasts and a paused shared video (the hub bar's toggle)
+  share: { name: '', internet: true, control: true, wait: true, quality: 'original', port: 47800, adblock: true, overlay: 'all', cursor: true, keepLogs: true, onlineNotify: true },       // overlay: whose chat messages go over what you're watching (all / unheard / off); cursor: others see your pointer over broadcasts and a paused shared video (the hub bar's toggle); keepLogs: keep hosted room chat history across restarts; onlineNotify: toast when someone in your rooms goes online
   // voice: direct = connect straight to the others (lower delay, but they see this PC's address) instead of through the
   // hub's relay; ptt = hold a key to talk (pttKey, see VOICE_KEYS); talk = your microphone is open (closed at every start
   // unless keepMic); deaf = out of the voice room (set at every start; Join voice clears it); pin = the hub whose voice room you stay in ('' = whichever is open in
@@ -302,6 +302,7 @@ function cleanBj(q) {
 const QUALITY = { original: { h: 0, kbps: 0 }, 1080: { h: 1080, kbps: 6000 }, 720: { h: 720, kbps: 3000 }, 480: { h: 480, kbps: 1200 } };
 function cleanShare(q) {
   return { name: String(q.name || '').replace(/[\x00-\x1f<>]/g, '').slice(0, 24), internet: !!q.internet, control: !!q.control, wait: !!q.wait, adblock: !!q.adblock, cursor: q.cursor !== false,
+    keepLogs: q.keepLogs !== false, onlineNotify: q.onlineNotify !== false,
     quality: QUALITY[q.quality] ? String(q.quality) : 'original', overlay: ['unheard', 'all', 'off'].includes(q.overlay) ? q.overlay : 'all', port: q.port >= 1024 && q.port <= 65535 ? Math.round(q.port) : DEFAULTS.share.port };
 }
 const VOICE_KEYS = { backquote: 0xc0, rctrl: 0xa3, mouse4: 0x05, mouse5: 0x06 };       // hold-to-talk keys, as Windows virtual-key codes
@@ -1997,7 +1998,7 @@ function hubBrowser() {
         const x = visWins.find((y) => winLive(y.win) && y.win.webContents === from);
         if (x) { x.win.webContents.focus(); x.win.webContents.send('cmd', { type: 'chat-quick' }); }
       },
-      note: (what) => { if (what === 'password' && !hubPwTold) { hubPwTold = true; const t = 'Everyone in the hub can use what you sign in to here.'; if (surfMode() === 'hub') say(t); ssNote(t); } },
+      note: (what) => { if (what === 'password' && !hubPwTold) { hubPwTold = true; const t = 'Everyone in the room can use what you sign in to here.'; if (surfMode() === 'hub') say(t); ssNote(t); } },
     }, { partition: `persist:hub-${id}`, headless: true });
   }
   return hubWeb;
@@ -2032,7 +2033,7 @@ function hubChanged() {
     if (title !== hubTitleSent && chat) {
       hubTitleSent = title;
       chat.ssSet(running ? { on: true, title } : { on: false }).catch(() => {});
-      if (running && !state.hubSurf.told) { state.hubSurf.told = true; say('Your hub\'s Surf stream runs on this PC: its pages load from your internet connection, so sites see your address.'); }
+      if (running && !state.hubSurf.told) { state.hubSurf.told = true; say('Your room\'s Surf stream runs on this PC: its pages load from your internet connection, so sites see your address.'); }
     }
     if (running) ssState();
     ssWinSync();
@@ -2185,9 +2186,9 @@ async function onSsEvent(hub, m) {
       if (hub !== chat.hostedHub()) { if (ssW && m.from === ssW.host) toScreen({ type: 'ss-rtc', d: { type: 'ice', c: m.c } }); }
       else toSs({ t: 'candidate', from: m.from, c: m.c });
       break;
-    case 'ss-verdict': if (!m.ok) { if (hub !== chat.hostedHub()) toScreen({ type: 'ss-rtc', d: { type: 'bye' } }); else toSs({ t: 'left', id: m.id }); say('A Surf stream connection didn\'t match its signed certificate, so it was closed. The hub may be interfering.'); } break;
-    case 'ss-refused': say(ssW ? `Couldn't check the Surf stream really comes from ${m.name}. The hub may be interfering.` : `Couldn't verify ${m.name}. The hub may be interfering.`); break;
-    case 'ss-told': say(`${m.name} couldn't verify the Surf stream's connection. The hub may be interfering.`); break;
+    case 'ss-verdict': if (!m.ok) { if (hub !== chat.hostedHub()) toScreen({ type: 'ss-rtc', d: { type: 'bye' } }); else toSs({ t: 'left', id: m.id }); say('A Surf stream connection didn\'t match its signed certificate, so it was closed. The room host may be interfering.'); } break;
+    case 'ss-refused': say(ssW ? `Couldn't check the Surf stream really comes from ${m.name}. The room host may be interfering.` : `Couldn't verify ${m.name}. The room host may be interfering.`); break;
+    case 'ss-told': say(`${m.name} couldn't verify the Surf stream's connection. The room host may be interfering.`); break;
     case 'ss-paused': toScreen({ type: 'ss-rtc', d: { type: 'bye' } }); pushState(); break;       // the host's browser stopped: it comes back by itself when it starts again
     case 'ss-watch-off': if (ssW) { ssW = null; toScreen({ type: 'ss-rtc', d: { type: 'bye' } }); ptrClear(); if (surfShown && surfMode() === 'stream') setTimeout(() => ssStart(), 1500); pushState(); } break;
     default: break;
@@ -2252,7 +2253,7 @@ let ssClickAt = 0;       // when we last clicked on another hub's Surf stream (a
 // monitors on it in your own Surf, the people on it in a hub's (faces).
 function surfView(k) {
   const m = surfMode(), h = surfHub();
-  const hubBits = h ? { hub: true, hubId: h.id, hubName: h.name || 'Hub', mine: m === 'hub' } : {};
+  const hubBits = h ? { hub: true, hubId: h.id, hubName: h.name || 'Room', mine: m === 'hub' } : {};
   if (m === 'hub') {
     const x = chat.info().ss.host, i = hubWeb ? hubWeb.info(chat.myId()) : { open: false, has: false, tabs: [] };
     return { ...i, tabs: hubTabs(i.tabs), open: surfShown && !!i.open, key: surfShown && i.open ? screenFor(surfKey) : '', has: true, ...hubBits, watchers: x ? x.watchers : [] };
@@ -2938,9 +2939,9 @@ const sketchSettings = () => ({ ...state.sketch, rev: sketchRev });
 function sketchSettingsView() {
   const at = gm.sketch.at, mine = !!chat && at === chat.hostedHub();
   const where = at === 'local' ? 'Used for your practice games, from the next one.'
-    : mine ? 'Used at the table of the hub you host, from the next game.'
-      : gmOnHub(gm.sketch) ? 'This hub plays with its host\'s settings. Yours are used at a hub you host.'
-        : 'Used at a hub you host.';
+    : mine ? 'Used at the table of the room you host, from the next game.'
+      : gmOnHub(gm.sketch) ? 'This room plays with its host\'s settings. Yours are used in a room you host.'
+        : 'Used in a room you host.';
   return { draw: state.sketch.draw, rounds: state.sketch.rounds, hints: state.sketch.hints, words: state.sketch.words, defaults: SKETCH.WORD_LIST, where };
 }
 function gmLocalInk(g) {       // dealt here (Sketch & Guess's solo practice, Pachinko): the drawing, or the balls, go to the screens as they come
@@ -3074,7 +3075,7 @@ const p2p = createP2P({
     if (!l || l.reach === 'internet') return '';
     chat.liveFail(h.id, code);
     const who = ((h.members || []).find((m) => m.id === l.from) || {}).name || 'your friend';
-    return `Couldn't connect to ${who}'s PC: their router isn't letting friends in. It's off the hub's stream now, so everyone stays on the same thing.`;
+    return `Couldn't connect to ${who}'s PC: their router isn't letting friends in. It's off the room's stream now, so everyone stays on the same thing.`;
   },
 });
 
@@ -3105,6 +3106,7 @@ function startChat() {
       bcNews();
       bcSceneCheck();
       sfxTick();
+      onlineTick();
       mediaCheck();
       surfModeCheck();
       if (hubWeb || chat.hostedHub()) { hubBrowser(); ssWinSync(); }
@@ -3122,7 +3124,7 @@ function startChat() {
       if (m.t === 'media-vote') onMediaVote(hub, m.vote);
       if (m.t === 'live-no' && p2p.role() === 'host' && liveHub === hub) { mediaRefused(hub, m); return; }
       if ((m.t === 'bc-off' || m.t === 'bc-watch-off') && m.why && m.why !== 'ended') say(m.why);       // e.g. the host stopped your broadcast
-      if (m.t === 'bc-thumb') { onBcEvent(hub, m); return; }       // a still, for the Broadcast scene only (it fetches it with bcStill)
+      if (m.t === 'bc-thumb') { onBcEvent(hub, m); return; }       // a still for Share and Rooms (fetched with bcStill)
       if (String(m.t).startsWith('bc-')) onBcEvent(hub, m);       // for the broadcast window and the screen showing one (the panels hear of it too)
       broadcast('chat', { type: 'event', hub, m }, false);
       // A new message pops up on one screen: over what you're watching from that hub (yours too, so the conversation
@@ -3141,6 +3143,7 @@ function startChat() {
     gameTimes: GAME_FAST,       // (and its other tables)
     gameSettings: (g) => (g === 'sketch' && !GAME_FAST ? sketchSettings() : null),       // (your Sketch & Guess settings, at the hub you host; tests keep their own times)
     connectOnStart: false,       // online in a hub means on its stream (and sharing what you pick): only once you click it
+    keepLogs: () => state.share.keepLogs !== false,
   });
   chat.setName(shareName());
   if (!SHOT_DIR || process.env.DRIFT_TESTCHAT || process.env.DRIFT_TESTSTREAM || process.env.DRIFT_TESTSS || process.env.DRIFT_TESTPICS || process.env.DRIFT_TESTFT || process.env.DRIFT_TESTBJ || process.env.DRIFT_TESTGAMES) chat.start().catch((e) => console.log('chat: ' + e.message));
@@ -3164,6 +3167,43 @@ const SFX_NAMES = new Set(['join', 'leave', 'peerJoin', 'peerLeave', 'mute', 'un
   'plStart', 'plDrop', 'plBeat', 'plSweep', 'plChain', 'plAttack', 'plCounter', 'plSurge', 'plKo', 'plWin',       // (Pulse's)
   'slToken', 'slCoin', 'slLever', 'slReels', 'slTense', 'slReelStop', 'slThud', 'slR', 'slSR', 'slSSR', 'slWhoosh', 'slShine', 'slPower',
   'brIn', 'brHold', 'brOut', 'brRest']);       // (the breathing guide's: breathSchedule)       // (Scene Slots' summon, and a token won: tokenWon)
+const onlineWas = new Map();        // hubId -> { status, members: Set<id> }
+const onlineLeftAt = new Map();     // `${hubId}:${memberId}` -> timestamp when they went offline
+function onlineTick() {
+  if (!chat) return;
+  let I;
+  try { I = chat.info(); } catch { return; }
+  const me = chat.myId(), now = Date.now(), allow = state.share.onlineNotify !== false;
+  const seenHubs = new Set();
+  const sendNote = (payload) => {
+    if (!allow) return;
+    const f = BrowserWindow.getFocusedWindow(), v = visWins.find((x) => x.win === f) || visWins[0];
+    if (v && winLive(v.win)) v.win.webContents.send('chat', { type: 'online', ...payload });
+  };
+  for (const h of I.hubs) {
+    seenHubs.add(h.id);
+    const prev = onlineWas.get(h.id);
+    const onMembers = new Set(h.status === 'connected' ? (h.members || []).filter((m) => m.online && m.id !== me).map((m) => m.id) : []);
+    if (prev) {
+      if (h.status === 'connected' && prev.status === 'connected') {
+        for (const m of h.members || []) {
+          if (m.id === me) continue;
+          const k = `${h.id}:${m.id}`;
+          if (m.online && !prev.members.has(m.id)) {
+            const left = onlineLeftAt.get(k) || 0;
+            if (now - left > 15000) sendNote({ hub: h.id, hubName: h.name || 'Room', member: { id: m.id, name: m.name } });
+          } else if (!m.online && prev.members.has(m.id)) {
+            onlineLeftAt.set(k, now);
+          }
+        }
+      } else if (h.status === 'connected' && prev.status === 'offline' && !h.mine) {
+        sendNote({ hub: h.id, hubName: h.name || 'Room', roomOnline: true });
+      }
+    }
+    onlineWas.set(h.id, { status: h.status, members: onMembers });
+  }
+  for (const id of [...onlineWas.keys()]) if (!seenHubs.has(id)) onlineWas.delete(id);
+}
 let sfxWas = null, sfxJoinedAt = 0;
 function sfxPlay(names, preview = false) {
   // the game tables' sounds have their own switch (Scenes → Sound → Game sounds): hub sounds off needn't hush the cards
@@ -3363,9 +3403,9 @@ function mediaRefused(hub, m) {
   if (why !== 'reach' && why !== 'unreached') { say('Someone else put something on first'); return; }
   if (why === 'unreached') mediaUnreached.add(hub);
   const who = (Array.isArray(m.who) ? m.who : []).map((n) => String(n || '').replace(/[\x00-\x1f<>]/g, '').trim().slice(0, 24)).filter(Boolean).slice(0, 3);
-  const names = who.length ? who.join(', ') : 'Someone in the hub', one = who.length === 1;
+  const names = who.length ? who.join(', ') : 'Someone in the room', one = who.length === 1;
   const fix = reachFix(/shares one address/.test(p.note || '') ? 'cgnat' : '', p.port);
-  mediaSolo = { hub, text: `Not shared to the hub: ${names} ${why === 'unreached' ? 'couldn\'t connect' : one ? 'isn\'t on your network and can\'t reach' : 'aren\'t on your network and can\'t reach'} this PC, so what you play stays here. ${fix}` };
+  mediaSolo = { hub, text: `Not shared to the room: ${names} ${why === 'unreached' ? 'couldn\'t connect' : one ? 'isn\'t on your network and can\'t reach' : 'aren\'t on your network and can\'t reach'} this PC, so what you play stays here. ${fix}` };
   say(`Playing for you only: ${names} can't reach this PC`);
   pushState();
 }
@@ -3408,7 +3448,7 @@ function shareCheck(h) {
   const names = who.length ? who.join(', ') : 'Friends on other networks';
   // (Never block: the guess is only about the router's IPv4 port, and friends often get in another way, IPv6 or a VPN. If someone
   // can't, the hub takes it off the stream and it plays here: mediaRefused.)
-  if (reach === 'lan') return { block: false, text: `${names} might not be able to reach this PC. ${reachFix(known.why, known.port)} If someone can't connect, it comes off the hub's stream and plays just here.` };
+  if (reach === 'lan') return { block: false, text: `${names} might not be able to reach this PC. ${reachFix(known.why, known.port)} If someone can't connect, it comes off the room's stream and plays just here.` };
   return { block: false, text: `${names} might not be able to watch: Drift couldn't check whether TCP port ${known.port || state.share.port || 47800} is open to this PC from outside. If it's forwarded already, share away.` };
 }
 // Playing something of your own while watching someone else's: leave theirs (it isn't joined again), then share yours.
@@ -3437,7 +3477,7 @@ async function mediaPlay(title, go, from) {
   const me = chat.myId(), hosting = p2p.role() === 'host' && liveHub === h.id, theirs = t && t.from !== me && !hosting;
   const who = theirs ? (h.members.find((m) => m.id === t.from) || {}).name || 'Someone' : '';
   const choice = await mediaChoose(from, {
-    title, hub: h.name || 'the hub', vote: !!theirs, hosting,
+    title, hub: h.name || 'the room', vote: !!theirs, hosting,
     on: theirs ? `${who}'s ${t.title || 'pick'}` : '', reach: shareCheck(h),
   });
   if (choice === 'private') {
@@ -3602,6 +3642,7 @@ const CHAT_OPS = {
   dropChannel: (hub, ch) => chat.dropChannel(String(hub), +ch),
   invite: async (hub) => { const r = await chat.invite(String(hub)); if (r.code) clipboard.writeText(r.code); return r; },
   withdrawInvites: (hub) => chat.withdrawInvites(String(hub)),
+  clearHistory: () => chat.clearHistory(),
   // the hub's look, which its host picks (hub.js 'look'): name, banner (a data: URL, or '' to take it away), look { style, accent, tagline }
   setLook: (hub, o) => { o = o && typeof o === 'object' ? o : {}; return chat.setLook(String(hub), { name: o.name !== undefined ? String(o.name).slice(0, 60) : undefined, banner: o.banner !== undefined ? String(o.banner || '').slice(0, 200000) : undefined, look: o.look && typeof o.look === 'object' ? o.look : undefined }); },
   banner: (hub) => chat.banner(String(hub)),
@@ -3676,12 +3717,12 @@ async function bcStart(id) {
   const s = bcListed.get(id);
   if (!s) return { error: 'Pick a screen or an application first.' };
   const hub = activeHub(), h = chat.info().hubs.find((x) => x.id === hub);
-  if (!h || !h.room.in) return { error: 'Connect to a hub in the Hub tab to share your screen.' };
+  if (!h || !h.room.in) return { error: 'Connect to a room in the Rooms tab to share your screen.' };
   const r = await chat.bcStart(hub, { title: s.title, kind: s.kind, audio: !!state.broadcast.sound && bcSoundCan });
   if (r.error) return r;
   if (!r.iceServers.length && !state.voice.direct) {       // as voice: without the relay, viewers would learn this PC's address
     chat.bcStop();
-    return { error: 'This hub\'s relay isn\'t running, so a broadcast can\'t keep your address private. Turn on "Connect directly" under Voice in Options to broadcast without it.' };
+    return { error: 'This room\'s relay isn\'t running, so a broadcast can\'t keep your address private. Turn on "Connect directly" under Voice in Options to broadcast without it.' };
   }
   bcSource = s;
   bcOpen(r.iceServers);
@@ -3922,7 +3963,7 @@ const bcBye = (bc) => toBcScene({ type: 'bc-rtc', bc, d: { type: 'bye' } });
 function bcSceneOpen(hub, key) {
   key = screenFor(key || (visWins[0] || {}).key || '');
   const h = chat && chat.info().hubs.find((x) => x.id === hub && x.status === 'connected' && x.room && x.room.in);
-  if (!h) return { error: 'Connect to a hub in the Hub tab to watch broadcasts.' };
+  if (!h) return { error: 'Connect to a room in the Rooms tab to watch broadcasts.' };
   if (bcScene && bcScene.hub !== hub) bcSceneClose();
   if (!bcScene) bcScene = { hub, key, full: '' };
   else if (bcSceneKey() !== key) {       // the old screen lets go of each one, and the new one asks for it afresh
@@ -4041,12 +4082,12 @@ function onBcEvent(hub, m) {
       else if (s && m.from === s.from) toBcScene({ type: 'bc-rtc', bc: m.bc, d: { type: 'ice', c: m.c } });
       break;
     case 'bc-refused':
-      if (isMine) { toBc({ t: 'left', id: m.from }); say(`Couldn't verify ${m.name}, so they can't watch. The hub may be interfering.`); }
-      else if (s) { bcBye(m.bc); say(`Couldn't check that this broadcast is really from ${m.name}, so Drift won't show it. The hub may be interfering.`); pushState(); }
+      if (isMine) { toBc({ t: 'left', id: m.from }); say(`Couldn't verify ${m.name}, so they can't watch. The room host may be interfering.`); }
+      else if (s) { bcBye(m.bc); say(`Couldn't check that this broadcast is really from ${m.name}, so Drift won't show it. The room host may be interfering.`); pushState(); }
       break;
-    case 'bc-told': say(`${m.name} couldn't verify your broadcast connection. The hub may be interfering.`); break;
+    case 'bc-told': say(`${m.name} couldn't verify your broadcast connection. The room host may be interfering.`); break;
     case 'bc-verdict':
-      if (!m.ok) { if (isMine) toBc({ t: 'left', id: m.id }); else if (s) bcBye(m.bc); say('A broadcast connection didn\'t match its signed certificate, so it was closed. The hub may be interfering.'); }
+      if (!m.ok) { if (isMine) toBc({ t: 'left', id: m.id }); else if (s) bcBye(m.bc); say('A broadcast connection didn\'t match its signed certificate, so it was closed. The room host may be interfering.'); }
       pushState();
       break;
     default: break;
@@ -4162,7 +4203,7 @@ function onFtEvent(hub, m) {
     case 'ft-sdp': if (r) toFt({ t: 'sdp', x: m.x, sdp: m.sdp }); break;
     case 'ft-candidate': if (r) toFt({ t: 'candidate', x: m.x, c: m.c }); break;
     case 'ft-end': if (r) ftDone(m.x, m.why || (r.role === 'recv' ? `${memberName(hub, r.peer)}'s PC stopped sending it.` : ''), false, !!m.fatal); break;
-    case 'ft-refused': say(`Couldn't verify ${m.name}'s file connection, so it was stopped. The hub may be interfering.`); break;
+    case 'ft-refused': say(`Couldn't verify ${m.name}'s file connection, so it was stopped. The room host may be interfering.`); break;
     default: break;
   }
   ftAwakeSync(); ftPush();
@@ -4308,7 +4349,7 @@ function syncVoice() {
 function openRoom(hub, r) {
   closeVoiceWin();
   if (!r.iceServers.length && !state.voice.direct) {
-    voiceNote = 'This hub\'s voice relay isn\'t running, so voice can\'t keep your address private. Turn on "Connect directly" under Voice in Options to talk without it.';
+    voiceNote = 'This room\'s voice relay isn\'t running, so voice can\'t keep your address private. Turn on "Connect directly" under Voice in Options to talk without it.';
     broadcast('chat', { type: 'info', info: chatInfo() }, false); return;
   }
   voiceNote = '';
@@ -4340,9 +4381,9 @@ function onVoiceEvent(hub, m) {
     case 'voice-sdp': toVoice({ t: 'sdp', from: m.from, sdp: m.sdp }); break;
     case 'voice-candidate': toVoice({ t: 'candidate', from: m.from, c: m.c }); break;
     case 'voice-left': toVoice({ t: 'left', id: m.id }); if (voiceLive) { delete voiceLive.peers[m.id]; pushVoice(); } break;
-    case 'voice-refused': toVoice({ t: 'close', id: m.from }); say(`Couldn't verify ${named}. The hub may be interfering.`); break;
-    case 'voice-told': say(`${named} couldn't verify your connection. The hub may be interfering.`); break;
-    case 'voice-verdict': if (!m.ok) { toVoice({ t: 'close', id: m.id }); say('A voice connection didn\'t match its signed certificate, so it was closed. The hub may be interfering.'); } break;
+    case 'voice-refused': toVoice({ t: 'close', id: m.from }); say(`Couldn't verify ${named}. The room host may be interfering.`); break;
+    case 'voice-told': say(`${named} couldn't verify your connection. The room host may be interfering.`); break;
+    case 'voice-verdict': if (!m.ok) { toVoice({ t: 'close', id: m.id }); say('A voice connection didn\'t match its signed certificate, so it was closed. The room host may be interfering.'); } break;
     default: break;
   }
 }
@@ -4398,7 +4439,7 @@ function micLight() {
   const img = open || live ? dotImage(230, 40, 40) : dotImage(140, 140, 140);
   // Clicking it: Talk on or off while in voice; otherwise (only live) the Share tab
   if (!micTray) { micTray = new Tray(img); micTray.on('click', () => (voiceLive ? toggleTalk() : visWins[0] && winLive(visWins[0].win) && visWins[0].win.webContents.send('cmd', { type: 'show-panel', tab: 'broadcast' }))); } else micTray.setImage(img);
-  const hubId = voiceLive ? voiceLive.hub : (chat.info().bc.mine || {}).hub, where = (chat.info().hubs.find((h) => h.id === hubId) || {}).name || 'a hub';
+  const hubId = voiceLive ? voiceLive.hub : (chat.info().bc.mine || {}).hub, where = (chat.info().hubs.find((h) => h.id === hubId) || {}).name || 'a room';
   const mic = !voiceLive ? '' : !open ? `listening in ${where}. Your microphone is closed` : voiceLive.mic === 'none' ? 'no microphone found' : voiceLive.mic === 'open' ? `your microphone is open in ${where}. Hold the key to talk` : `your microphone is on in ${where}: people can hear you`;
   micTray.setToolTip('Drift: ' + [live ? `you're live in ${where} (${bcSource ? bcSource.title : 'broadcasting'})` : '', mic].filter(Boolean).join('. '));
   micTray.setContextMenu(Menu.buildFromTemplate([
@@ -5281,7 +5322,7 @@ ipcMain.on('cmd', async (e, c) => {
         defaultPath: app.getPath('videos'), filters: [{ name: 'Video and music', extensions: [...new Set([...VIDEO_EXT, ...AUDIO_EXT])].map((x) => x.slice(1)) }, { name: 'Video', extensions: VIDEO_EXT.map((x) => x.slice(1)) }, { name: 'Music', extensions: AUDIO_EXT.map((x) => x.slice(1)) }] });
       if (r.canceled || !r.filePaths.length) break;
       const vids = r.filePaths.filter(isVideo), songs = r.filePaths.filter((f) => !isVideo(f) && isAudio(f));
-      if (vids.length) await mediaPlay(mediaName(vids[0]), () => setVideos(vids, c.key), e.sender);      // playing your own video leaves a friend's session, and shares it into your hub
+      if (vids.length) await mediaPlay(mediaName(vids[0]), () => setVideos(vids, c.key), e.sender);      // playing your own video leaves a friend's session, and shares it into your room
       else if (songs.length) await mediaPlay(mediaName(songs[0]), () => {
         showVisualizer();
         patch({ music: { playlist: songs, source: 'files', playing: true } });
@@ -5312,7 +5353,7 @@ ipcMain.on('cmd', async (e, c) => {
     case 'surf': {       // the browser: the Surf tab and the bar along the top of a page
       const k = (visWins.find((x) => x.win.webContents === e.sender) || {}).key, d = c.do, mode = surfMode();
       if (SURF_OWN.includes(d)) {       // this PC's own Surf only
-        if (mode !== 'own') { if (d !== 'suggest' && d !== 'find' && d !== 'nav-hist') say('That\'s in your own Surf, not on the hub\'s Surf stream.'); break; }
+        if (mode !== 'own') { if (d !== 'suggest' && d !== 'find' && d !== 'nav-hist') say('That\'s in your own Surf, not on the room\'s Surf stream.'); break; }
         if (d === 'suggest') { e.sender.send('cmd', { type: 'web-suggest', q: String(c.text || '').slice(0, 300), list: web.suggest(String(c.text || '').slice(0, 300), k) }); break; }
         if (d === 'nav-hist') { e.sender.send('cmd', { type: 'web-nav-hist', dir: c.dir === 'fwd' ? 'fwd' : 'back', x: +c.x || 0, y: +c.y || 0, hist: web.navHistory(k) }); break; }
         if (d === 'paste-go') {
@@ -5396,7 +5437,7 @@ ipcMain.on('cmd', async (e, c) => {
     case 'hub-held': heldAnswer(+c.id, !!c.save); break;       // the host's answer to a download on the Surf stream
     case 'hub-surf-clear':       // Settings: the hub's browser closes its tabs and forgets its sign-ins
       if (!hubBrowser()) break;
-      try { await hubWeb.forget(); state.hubSurf = { ...state.hubSurf, urls: [], active: 0 }; saveSoon(); say('The hub\'s browser has closed its tabs and forgotten its sign-ins'); } catch { say('The hub\'s browser couldn\'t be cleared. Try again after restarting Drift.'); }
+      try { await hubWeb.forget(); state.hubSurf = { ...state.hubSurf, urls: [], active: 0 }; saveSoon(); say('The room\'s browser has closed its tabs and forgotten its sign-ins'); } catch { say('The room\'s browser couldn\'t be cleared. Try again after restarting Drift.'); }
       if (surfMode() === 'hub' && surfShown) hubShow(surfKey);
       break;
     case 'rtc': {       // setting up a web page's stream: with a friend, or (local) between the window holding the page and another monitor mirroring it
@@ -5436,7 +5477,7 @@ ipcMain.on('cmd', async (e, c) => {
     case 'web-input':       // mouse and keyboard over a friend's web page, or over our own page mirrored on another monitor
       if (!c.e || typeof c.e !== 'object') break;
       if (!state.share.cursor && (surfModeWas === 'stream' || surfModeWas === 'hub')) {       // cursor sharing off: a hub's page is view-only for us
-        if (c.e.k === 'down') say('Cursor sharing is off: turn it on in the hub bar to use the page');
+        if (c.e.k === 'down') say('Cursor sharing is off: turn it on in the room bar to use the page');
         break;
       }
       if (surfModeWas === 'stream') { if (c.e.k === 'down') ssClickAt = Date.now(); ssOut({ t: 'in', e: c.e }); }       // over another hub's Surf stream: to its host
@@ -6390,7 +6431,7 @@ async function runShots() {
     const hubs = () => chat.info().hubs, until = async (f, ms = 20000) => { for (let t = 0; t < ms && !f(); t += 250) await wait(250); return f(); };
     const dom = () => js(`JSON.stringify({ title: document.querySelector('#chTitle').textContent, sub: document.querySelector('#chSub').textContent, side: document.querySelector('#chHubs').innerText.replace(/\\n+/g, ' | '),
       lives: document.querySelector('#chLives').innerText.replace(/\\n+/g, ' | '), share: [document.querySelector('#shTitle').textContent, document.querySelector('#shGTitle').textContent].join(' / '),
-      msgs: [...document.querySelectorAll('#chList .chMsg')].map((m) => m.innerText.replace(/\\n+/g, ' ')), imgs: document.querySelectorAll('#chList .chText img').length, faces: document.querySelectorAll('#chList .msgFace img').length, overlay: window.chatUI.overlay(), nomic: document.querySelectorAll('#chHubs .nomic').length, bold: document.querySelectorAll('#chList .chText b').length,
+      msgs: [...document.querySelectorAll('#chList .chMsg')].map((m) => m.innerText.replace(/\\n+/g, ' ')), imgs: document.querySelectorAll('#chList .chText img').length, faces: document.querySelectorAll('#chList .msgFace img').length, overlay: window.chatUI.overlay(), nomic: document.querySelectorAll('#roomPeople .nomic').length, bold: document.querySelectorAll('#chList .chText b').length,
       links: [...document.querySelectorAll('#chList a')].map((a) => a.textContent), tabUnread: document.querySelector('.tabs button[data-tab=hub]').classList.contains('unread') })`);
     patch({ music: { source: 'off' }, share: { internet: false, wait: false, name: role === 'host' ? 'Hosty' : 'Guesty' } });
     wc.send('cmd', { type: 'show-panel', tab: 'hub' }); await wait(800);
@@ -6444,9 +6485,41 @@ async function runShots() {
     const done = () => fs.writeFileSync(path.join(SHOT_DIR, 'pics.json'), JSON.stringify(res, null, 1));
     patch({ music: { source: 'off' }, share: { internet: false, name: 'Hosty' }, gif: { key: '' } });
     wc.send('cmd', { type: 'show-panel', tab: 'hub' }); await wait(800);
-    await pageRun(wc, () => document.querySelector('#chHost').click());
+    tl('roomDoor', await pageRun(wc, () => document.querySelector('.roomChoices button')?.textContent));
+    await pageRun(wc, () => document.querySelector('.roomChoices button').click());
     tl('hub', await until(() => pageRun(wc, () => !document.querySelector('#chInput').disabled)));
     if (!res.hub) { done(); fs.writeFileSync(path.join(SHOT_DIR, 'log.txt'), log.join('\n')); quitting = true; app.quit(); return; }
+    await pageRun(wc, () => window.appUI.openTab('hub'));
+    await wait(600);
+    tl('rooms', await pageRun(wc, () => {
+      const rect = id => document.getElementById(id).getBoundingClientRect();
+      const wide = innerWidth > 1000;
+      if (!wide) document.querySelector('#roomNav [data-pane=now]').click();
+      const activity = rect('roomNow').width > 0 && !!document.querySelector('#roomPeople .roomPerson');
+      if (!wide) document.querySelector('#roomNav [data-pane=chat]').click();
+      return { activity, voice: document.querySelector('#roomCall')?.textContent === 'Join voice', chat: rect('chMain').height,
+        fits: rect('panel').top >= 0 && rect('chMain').right <= rect('panel').right && (!wide || rect('chMain').right <= rect('roomNow').left) };
+    }));
+    fs.writeFileSync(path.join(SHOT_DIR, 'rooms.png'), (await wc.capturePage()).toPNG());
+    // Exercise the two narrower layouts in the same renderer, then restore its zoom.
+    const zoom = wc.getZoomFactor(), width = await pageRun(wc, () => innerWidth);
+    try {
+      for (const target of [860, 620]) {
+        wc.setZoomFactor(zoom * width / target);
+        await wait(300);
+        tl('room' + target, await pageRun(wc, () => {
+          const visible = id => !!document.getElementById(id).offsetWidth;
+          const show = pane => document.querySelector('#roomNav [data-pane=' + pane + ']').click();
+          const rooms = visible('chSide');
+          show('now');
+          const now = visible('roomNow') && !visible('chMain');
+          show('rooms');
+          const side = visible('chSide');
+          show('chat');
+          return { width: innerWidth, rooms, now, side, chat: visible('chMain') && !visible('roomNow') };
+        }));
+      }
+    } finally { wc.setZoomFactor(zoom); await wait(300); }
     // the emoji picker: open it, search, Enter puts the first into the box
     tl('emojiPicker', await pageRun(wc, () => {
       document.querySelector('#chEmojiBtn').click();
@@ -6470,7 +6543,11 @@ async function runShots() {
     }));
     await pageRun(wc, () => { const i = document.querySelector('#chInput'); i.value = 'a picture'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); });
     tl('pictureShows', await until(() => pageRun(wc, () => !!document.querySelector('#chList .chPic img'))));
-    tl('list', await pageRun(wc, () => ({ msgs: [...document.querySelectorAll('#chList .chMsg')].map((m) => m.querySelector('.chText') ? m.querySelector('.chText').innerText : ''), pic: (() => { const p = document.querySelector('#chList .chPic'); return p && [p.style.width, p.style.height, p.querySelector('img') && p.querySelector('img').src.slice(0, 22)]; })(), attachGone: !document.querySelector('#chAttach.on') })));
+    tl('list', await pageRun(wc, () => {
+      const p = document.querySelector('#chList .chPic');
+      return { msgs: [...document.querySelectorAll('#chList .chMsg')].map(m => m.querySelector('.chText')?.innerText || ''),
+        pic: p && [p.style.width, p.style.height, p.querySelector('img')?.naturalWidth], attachGone: !document.querySelector('#chAttach.on') };
+    }));
     // a reaction from the message's tools, then taken back by clicking its chip
     await pageRun(wc, () => { const rows = document.querySelectorAll('#chList .chMsg'); [...rows[rows.length - 1].querySelectorAll('.chTools button')].find((b) => b.textContent === '👍').click(); });
     tl('reacted', await until(() => pageRun(wc, () => { const c = document.querySelector('#chList .chReact.on'); return !!c && c.innerText.replace(/\s+/g, '') === '👍1'; })));
@@ -6486,9 +6563,10 @@ async function runShots() {
     // the picture over a video (the chat overlay main.js sends a new message to while you watch something of this hub's)
     const hubId = chat.info().hubs.find((x) => x.mine).id, ch = chat.info().hubs.find((x) => x.mine).channels[0].id;
     const last = (await chat.history(hubId, ch, { limit: 10 })).msgs.find((m) => m.file);
+    tl('pictureMime', last.file.mime);
     await pageRun(wc, () => document.querySelector('#panel').classList.remove('open'));       // (not while the channel is open right there)
     wc.send('chat', { type: 'notify', hub: hubId, msg: { ...last, text: '' }, overlay: true });
-    tl('videoOverlay', await until(() => pageRun(wc, () => { const p = document.querySelector('#coList .coMsg .chPic img'); return !!p && p.closest('.chPic').style.width === '240px' && p.src.startsWith('data:image/webp'); })));
+    tl('videoOverlay', await until(() => pageRun(wc, () => { const p = document.querySelector('#coList .coMsg .chPic img'); return !!p && p.closest('.chPic').style.width === '240px' && p.naturalWidth === 300; })));
     // Enter: with the panel away, the quick box (here not watching anything: it says where the message went); with the Hub tab
     // open, its own box; never from a text box. A slider just used still lets it through (Enter does nothing to one). Over Surf,
     // with the page not holding the keys, the quick box too (a page holding them is asked: web.js "Enter").
@@ -6793,6 +6871,10 @@ async function runShots() {
       const thirdOf = () => (hubNow() || { members: [] }).members.find((m) => m.name === 'Third');
       await until(() => { const t = thirdOf(); return !!t && t.at === 'blackjack' && !!t.flair && t.flair.status === 'Up for a hand of cards'; }, 10000);
       await wait(600);
+      res0.roomGame = await pageRun(wc, () => ({
+        activity: document.querySelector('#roomActivity').textContent,
+        person: [...document.querySelectorAll('#roomPeople .roomPerson')].find(b => b.textContent.includes('Third'))?.textContent,
+      }));
       res0.bubble = await pageRun(wc, () => [...document.querySelectorAll('#cbBubbles .cbBubble')].map((b) => b.textContent));
       res0.card = await pageRun(wc, (id) => {
         const f = document.querySelector(`#callBar .cbFace[data-member="${id}"]`);
@@ -6813,9 +6895,9 @@ async function runShots() {
     const h = hubNow(), names = Object.fromEntries([...h.members, ...h.suspect].map((m) => [m.id, m.name]));
     Object.assign(res, {
       names, call: chat.info().call, live: voiceLive, suspect: h.suspect, voice: h.voice, test: await vtest(), facesTalking: await barFaces(),
-      panel: JSON.parse(await js(`JSON.stringify({ warns: [...document.querySelectorAll('#chHubs .warn')].map((e) => e.textContent),
-        locks: Object.fromEntries([...document.querySelectorAll('#chHubs .chWho')].map((r) => [r.querySelector('.nm').textContent, (r.querySelector('.lock') || {}).title || ''])),
-        note: (document.querySelector('#chHubs .vcNote') || {}).textContent || '', bar: document.querySelector('#callBar').classList.contains('on') ? document.querySelector('#callBar').innerText.replace(/\\n+/g, ' | ') : '',
+      panel: JSON.parse(await js(`JSON.stringify({ warns: [...document.querySelectorAll('#chat .warn')].map((e) => e.textContent),
+        locks: Object.fromEntries([...document.querySelectorAll('#roomPeople .chWho')].map((r) => [r.querySelector('.nm').textContent, (r.querySelector('.lock') || {}).title || ''])),
+        note: (document.querySelector('#roomVoice .vcNote') || {}).textContent || '', bar: document.querySelector('#callBar').classList.contains('on') ? document.querySelector('#callBar').innerText.replace(/\\n+/g, ' | ') : '',
         hot: document.querySelector('#callBar').classList.contains('hot') })`)),
       heard: JSON.parse(await js(`JSON.stringify(Object.fromEntries(${JSON.stringify(h.voice.map((v) => v.id))}.map((id) => [id, window.chatUI.canBeHeard(${JSON.stringify(h.id)}, id)])))`)),
       relay: role === 'host' ? chat.relayStats() : null, lightTalking: voiceLive && voiceLive.mic,
@@ -6830,7 +6912,7 @@ async function runShots() {
     vlog('wrote what it saw');
     await until(() => ['host', 'guest', 'third'].every((r) => fs.existsSync(path.join(outDir, r + '.json'))), role === 'host' ? 90000 : 30000);       // the host keeps the hub up until everyone is done
     if (role !== 'host') {
-      await barBtn('Leave hub');
+      await barBtn('Leave room');
       res.disconnected = await until(() => !voiceWin && !voiceLive && !micTray && (chat.info().hubs[0] || {}).status === 'away', 5000);
       vlog('disconnected: voice window closed ' + res.disconnected);
       fs.writeFileSync(path.join(outDir, role + '.json'), JSON.stringify(res, null, 1));
@@ -6872,8 +6954,8 @@ async function runShots() {
       tl('hub up', await until(() => !!hubNow()));
       fs.writeFileSync(codeFile, (await chat.invite(hubNow().id)).code || '');
       play('a.mp4');
-      const first = await answer('Share to hub');
-      tl('picking in a hub asks first: just me, share, or cancel', !!first && /a/.test(first.title) && JSON.stringify(first.btns) === JSON.stringify(['Cancel', 'Just for me', 'Share to hub']) && first.role === 'off');
+      const first = await answer('Share to room');
+      tl('picking in a hub asks first: just me, share, or cancel', !!first && /a/.test(first.title) && JSON.stringify(first.btns) === JSON.stringify(['Cancel', 'Just for me', 'Share to room']) && first.role === 'off');
       tl('with nothing on, sharing it puts it on straight away', await until(mineOn));
       tl('a friend coming online is pulled in', await until(() => p2p.count() === 1, 60000));
       step(1);
@@ -7658,7 +7740,7 @@ async function runShots() {
       need('at the hub\'s table now', await until(() => hubNow() && bjAt === hubNow().id && !!V() && V().you >= 0, 15000));
       need('both seated, side by side', await until(() => V().seats.filter(Boolean).length === 2, 30000));
       p = await page();
-      tl('the table says it\'s the hub\'s, with both of us at it', await until(async () => { p = await page(); return p.mode === 'Hub table' && p.seats.filter(Boolean).length === 2 && p.seats.includes('You') && p.seats.includes(role === 'host' ? 'Guesty' : 'Hosty'); }, 5000));
+      tl('the table says it\'s the hub\'s, with both of us at it', await until(async () => { p = await page(); return p.mode === 'Room table' && p.seats.filter(Boolean).length === 2 && p.seats.includes('You') && p.seats.includes(role === 'host' ? 'Guesty' : 'Hosty'); }, 5000));
       // one wallet everywhere (1.13.0): you bring your own chips to a hub's table, not a fresh 1,000
       tl('your own chips at the hub, as alone', mine().chips === state.wallet.chips);
       tl('each seat wears its player\'s picture from the hub (the host\'s), or their initial (the guest has none)', await until(async () => {
@@ -8120,7 +8202,7 @@ async function runShots() {
       await step('poker-seated');
       need('the two of us, and the computer player gone', await until(async () => { const v = V('poker'); await pokerPlay('fold'); return v.seats.filter((s) => s && !s.bot).length === 2 && !v.seats.some((s) => s && s.bot) && ['preflop', 'flop', 'turn', 'river'].includes(v.phase) && v.seats.filter((s) => s && s.inHand).length === 2; }, 60000));
       p = await page('poker');
-      tl('the table says it\'s the hub\'s, with both of us', await until(async () => { p = await page('poker'); return p.mode === 'Hub table' && p.names.includes('You') && p.names.includes(theirName); }, 5000));
+      tl('the table says it\'s the hub\'s, with both of us', await until(async () => { p = await page('poker'); return p.mode === 'Room table' && p.names.includes('You') && p.names.includes(theirName); }, 5000));
       tl('fresh chips at the hub', mine('poker').chips + mine('poker').put === 1000 || V('poker').hand > 1);
       tl('my cards face up, theirs face down (and not sent)', p.myCards.length === 2 && !p.myCards.includes('back') && V('poker').seats.every((s, i) => !s || i === V('poker').you || s.cards.every((c) => c === null)));
       gmMove({ g: 'poker', op: 'ptr', x: 0.4, y: 0.5 });
@@ -8175,7 +8257,7 @@ async function runShots() {
       need('at the hub\'s pachinko machine', await until(() => hubNow() && gm.pachinko.at === hubNow().id && !!mine('pachinko'), 15000));
       need('both of us at the one machine', await until(() => V('pachinko').seats.filter(Boolean).length === 2, 30000));
       tl('the wheel\'s chips came along', mine('pachinko').chips === rlLeftHub);
-      tl('the machine says it\'s the hub\'s', await until(async () => (await paPage()).mode === 'Hub machine', 5000));
+      tl('the machine says it\'s the room\'s', await until(async () => (await paPage()).mode === 'Room machine', 5000));
       await step('pa-seated');
       gmMove({ g: 'pachinko', op: 'move', m: { do: 'hold', amount: role === 'host' ? 35 : 65 } });
       const seats2 = () => { const s = new Set(); for (const f of gm.pachinko.ink.list) for (let k = 1; k < f.b.length; k += 4) s.add(f.b[k]); return s; };
@@ -8335,7 +8417,17 @@ async function runShots() {
       await until(async () => { const r = await read(); return r.scene && r.cards.length === 1; }, 15000);
       await keep('card');
       await snap('bc-guest-card');
-      await cardBtn('Watch');
+      await pageRun(wc, () => window.appUI.openTab('hub'));
+      res.roomCard = await until(() => pageRun(wc, () =>
+        document.querySelectorAll('#roomPeople .roomPerson').length === 2 &&
+        [...document.querySelectorAll('#roomActivity .liveCard')].some(el =>
+          el.textContent.includes('Hosty') && el.querySelector('button')?.textContent === 'Watch')), 5000);
+      if (res.roomCard) {
+        await pageRun(wc, () => {
+          if (innerWidth <= 1000) document.querySelector('#roomNav [data-pane=now]').click();
+          [...document.querySelectorAll('#roomActivity button')].find(b => b.textContent === 'Watch').click();
+        });
+      } else await cardBtn('Watch');
       await until(async () => chat.info().bc.watching.length === 1 && (await read()).full, 15000);
       await keep('watching');
       await step('watching');
@@ -8350,7 +8442,7 @@ async function runShots() {
       await cardBtn('Go live', '#bcEmpty button');       // the empty grid's Go live: the Share page opens over it, where it can be clicked
       await until(async () => (await read()).open, 5000);
       await keep('goLive'); res.seen.goLive.onTop = await onTop();
-      await js(`(() => { const b = [...document.querySelectorAll('#callBar button')].find((x) => x.textContent === 'Leave hub'); if (b) b.click(); return !!b; })()`);       // on the Share tab: it goes, and the panel goes back to the Hub tab
+      await js(`(() => { const b = [...document.querySelectorAll('#callBar button')].find((x) => x.textContent === 'Leave room'); if (b) b.click(); return !!b; })()`);       // on the Share tab: it goes, and the panel goes back to the Hub tab
       await until(async () => { const r = await read(); return !r.tab && r.active === 'hub' && !r.scene; }, 15000);
       await keep('disconnected');
     }

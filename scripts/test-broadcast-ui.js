@@ -37,7 +37,7 @@ function check(R) {
   ok(p.screens && p.screens.length >= 1 && p.screens.every((id) => /^screen:/.test(id)), `Hosty's picker lists the monitors (${(p.screens || []).length})`);
   ok(Array.isArray(p.apps) && p.apps.every((id) => /^window:/.test(id)) && !p.apps.some((id) => R.host.own.includes(id)), `...and application windows, none of them Drift's own (${(p.apps || []).length} listed)`);
   ok(p.go && !p.mine && !p.start, 'Go live waits until something is picked');
-  ok(H.picked && H.picked.start && /^Showing: Screen \d/.test(H.picked.picked), `picking a monitor allows Go live ("${H.picked && H.picked.picked}")`);
+  ok(H.picked && H.picked.start && /^Screen \d+$/.test(H.picked.picked), `picking a monitor allows Go live ("${H.picked && H.picked.picked}")`);
   ok(H.live && H.live.mine && !H.live.go && /^Screen \d/.test(H.live.mineTitle) && H.live.onair, `Hosty goes live: "You're live" with "${H.live && H.live.mineTitle}", and a red dot on the tab`);
   const hs = H.hostScene || { cards: [] }, own = hs.cards[0] || {};
   ok(hs.scene && !hs.open && hs.pill === 'broadcast', `Hosty picks the Share tab again: its page goes and the grid is on screen, the tab lit (${JSON.stringify({ scene: hs.scene, open: hs.open, pill: hs.pill })})`);
@@ -53,7 +53,8 @@ function check(R) {
   ok(c && !c.btns.includes('Stop it'), 'Guesty, not the host, has no button to stop it');
   ok(/Hosty started broadcasting/.test(R.guest.toast || ''), `Guesty is told by a toast ("${R.guest.toast}")`);
   ok(G.card && !G.card.onair, 'no red dot on Guesty\'s tab: Guesty isn\'t live');
-  ok(G.watching && G.watching.full && G.watching.scene, 'Guesty presses Watch: the broadcast fills the screen');
+  ok(R.guest.roomCard, 'Rooms lists both friends and offers Watch for the live screen');
+  ok(G.watching && G.watching.full && G.watching.scene && !G.watching.open, 'Watch in Rooms closes the overlay and fills the screen');
   ok(H.watched && /Guesty · watching/.test(H.watched.mineWho), `Hosty sees Guesty watching ("${H.watched && H.watched.mineWho}")`);
   ok((R.host.hubSaysWatching || []).includes(R.guest.me), 'the hub lists Guesty as a viewer');
   ok(G.unwatched && !G.unwatched.full && G.unwatched.cards[0].btns.includes('Watch'), 'Guesty presses Stop watching in its bar: back to the grid, Watch again');

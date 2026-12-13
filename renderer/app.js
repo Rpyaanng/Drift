@@ -1478,14 +1478,14 @@
   // everyone first when someone else's is on: the vote card), or neither. The answer goes back as 'media-choice'.
   // c.reach (main.js shareCheck): friends elsewhere couldn't watch it (block: Share is greyed out, and says why), or might not.
   function askMedia(c) {
-    const what = String(c.title || 'this').slice(0, 80), hub = String(c.hub || 'the hub').slice(0, 40), r = c.reach || null;
+    const what = String(c.title || 'this').slice(0, 80), hub = String(c.hub || 'the room').slice(0, 40), r = c.reach || null;
     const about = c.vote ? `${c.on || 'Something'} is on in ${hub}. Sharing asks everyone there to switch to yours.`
       : c.hosting ? `It replaces what you're sharing in ${hub} now.`
       : `Everyone online in ${hub} will watch along with you.`;
     const note = !r ? about : r.block ? String(r.text || '') : `${about}\n\n${String(r.text || '')}`;       // (#confirm p keeps the line breaks)
-    question({ title: `Play “${what}”`, note, no: 'Cancel', alt: 'Just for me', altTip: 'Play it on this PC only. Nobody in the hub sees it.',
-      yes: c.vote ? 'Ask to share' : 'Share to hub', yesOff: !!(r && r.block), danger: false,
-      yesTip: r && r.block ? 'Friends on other networks can\'t reach this PC' : c.vote ? 'Everyone online votes, and it goes on if more than half agree' : 'Play it for everyone online in the hub' })
+    question({ title: `Play “${what}”`, note, no: 'Cancel', alt: 'Just for me', altTip: 'Play it on this PC only. Nobody in the room sees it.',
+      yes: c.vote ? 'Ask to share' : 'Share to room', yesOff: !!(r && r.block), danger: false,
+      yesTip: r && r.block ? 'Friends on other networks can\'t reach this PC' : c.vote ? 'Everyone online votes, and it goes on if more than half agree' : 'Play it for everyone online in the room' })
       .then((v) => api.cmd({ type: 'media-choice', id: c.id, choice: v === 'alt' ? 'private' : v ? 'share' : 'cancel' }));
   }
   window.driftAsk = question;
@@ -1618,7 +1618,7 @@
   function wbContext(a) {
     const open = panel.classList.contains('show') && panel.classList.contains('open');
     if (open && tab === 'settings') return { ctx: 'settings', kind: '', title: 'Settings', sub: 'Saved as you change them' };
-    if (open && tab === 'hub') { const pp = S.p2p || {}; return { ctx: 'hub', kind: 'Hub', title: 'Friends', sub: pp.role === 'guest' ? `with ${pp.host || 'a friend'}` : pp.role === 'host' && (pp.peers || []).length ? `${pp.peers.length} watching with you` : '' }; }
+    if (open && tab === 'hub') { const pp = S.p2p || {}; return { ctx: 'hub', kind: 'Rooms', title: 'Friends', sub: pp.role === 'guest' ? `with ${pp.host || 'a friend'}` : pp.role === 'host' && (pp.peers || []).length ? `${pp.peers.length} watching with you` : '' }; }
     const bv = S.bcView;
     if (bv && bv.key === me.key) {
       // Live: this PC is really sending your screen (main.js bcLiveInfo, as 'bclive' says it changes), not just the hub listing a broadcast as yours
@@ -1628,7 +1628,7 @@
     }
     if (a.c === 'surf') {
       const w = S.web || {}, h = wbHost(w.url || '');
-      if (w.hub && w.mine === false) return { ctx: 'surf', kind: 'Surf', title: w.title || (h ? h.host : 'New tab'), sub: `${w.hubName || 'Hub'}'s stream`, ctl: 'surf' };
+      if (w.hub && w.mine === false) return { ctx: 'surf', kind: 'Surf', title: w.title || (h ? h.host : 'New tab'), sub: `${w.hubName || 'Room'}'s stream`, ctl: 'surf' };
       return { ctx: 'surf', kind: 'Surf', title: w.has ? w.title || (h ? h.host : 'New tab') : 'No page open', sub: h ? h.host : '', safe: !!(h && h.safe), ctl: 'surf' };
     }
     if (WB_GAMES.includes(a.cur)) {
@@ -2339,7 +2339,7 @@
     const dA = aTime - mbAT; mbAT = aTime;
     if (playing && !stillMotion.matches) { mbSpin = (mbSpin + dt * 200 + Math.max(0, Math.min(1, dA)) * 140) % 360; mbLabel.style.setProperty('--spin', mbSpin.toFixed(1) + 'deg'); }
   }
-  window.appUI = { toTable: (g) => { g = ['roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse'].includes(g) ? g : 'blackjack'; P(S.mode === 'mix' ? { perDisplay: { [me.key]: g } } : { scene: g }); window.appUI.setTab('scenes'); }, tab: () => tab, openTab: (t) => { showPanel(true); setTab(t); }, setTab: (t) => { if (panel.classList.contains('open')) setTab(t); else { tab = t; if (!SIDE_TABS.includes(t)) screenTab = t; pickScreen(t); tellTab(); syncUI(); } }, open: () => panel.classList.contains('open'), key: me.key };       // (a closed panel stays closed)       // (broadcast.js: its tab comes and goes)
+  window.appUI = { closePanel, toTable: (g) => { g = ['roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse'].includes(g) ? g : 'blackjack'; P(S.mode === 'mix' ? { perDisplay: { [me.key]: g } } : { scene: g }); window.appUI.setTab('scenes'); }, tab: () => tab, openTab: (t) => { showPanel(true); setTab(t); }, setTab: (t) => { if (panel.classList.contains('open')) setTab(t); else { tab = t; if (!SIDE_TABS.includes(t)) screenTab = t; pickScreen(t); tellTab(); syncUI(); } }, open: () => panel.classList.contains('open'), key: me.key };       // (a closed panel stays closed)       // (broadcast.js: its tab comes and goes)
   panel.addEventListener('mouseenter', () => { overPanel = true; });
   panel.addEventListener('mouseleave', () => { overPanel = false; armHide(); });
   let lastMove = [0, 0];
@@ -3202,7 +3202,7 @@
   const doFind = (dir) => { clearTimeout(findT); surf('find', { text: findQ.value, dir, matchCase: findMc }); };
   function openFind(dir) {
     const w = S.web || {};
-    if (w.stream || w.hub) { toast('Find in page is in your own Surf, not on the hub\'s Surf stream.'); return; }
+    if (w.stream || w.hub) { toast('Find in page is in your own Surf, not on the room\'s Surf stream.'); return; }
     if (dir && !findEl.hidden && findQ.value) { doFind(dir); return; }
     if (webEl) webEl.blur();
     findEl.hidden = false; findQ.focus(); findQ.select();
@@ -3798,10 +3798,10 @@
     const where = document.createElement('span'); where.className = 'bcWho';
     const dot = document.createElement('span'); dot.className = 'spdot';
     where.append(dot, bcLock(t), bcName(t));
-    where.title = 'The name of what they show is what they called it: the hub passes it on and can\'t vouch for it';
+    where.title = 'The name of what they show is what they called it: the room passes it on and can\'t vouch for it';
     const vol = t.audio ? document.createElement('label') : null;
     if (vol) {
-      vol.className = 'bcVol'; vol.title = `The sound of ${t.who}'s broadcast (their voice has its own volume, in the Hub tab)`;
+      vol.className = 'bcVol'; vol.title = `The sound of ${t.who}'s broadcast (their voice has its own volume, in the Rooms tab)`;
       const r = Object.assign(document.createElement('input'), { type: 'range', min: 0, max: 100, step: 1, value: Math.round((+t.level || 0) * 100) });
       r.setAttribute('aria-label', `Volume of ${t.who}'s broadcast`);
       r.addEventListener('input', () => api.patch({ voice: { volumes: { ['bc:' + t.from]: +r.value / 100 } } }));
@@ -3892,7 +3892,7 @@
       if (t.still) api.chat('bcStill', t.bc).then((u) => { if (u && tl.still === t.still) tl.img.src = u; }, () => {});
     }
     tl.ph.textContent = t.mine ? 'Your picture shows here in a moment' : `Waiting for a picture from ${t.who}…`;
-    tl.note.textContent = t.bad ? `Couldn't check that this broadcast is really from ${t.who}. The hub may be interfering.`
+    tl.note.textContent = t.bad ? `Couldn't check that this broadcast is really from ${t.who}. The room host may be interfering.`
       : t.mine ? (t.paused ? 'Paused' : '')
       : !t.live ? ''
       : t.paused ? `${t.who} paused the broadcast` : t.stalled ? `${t.who}'s picture stopped (the window may be minimised)` : t.state !== 'connected' ? `Connecting to ${t.who}…` : '';
@@ -3903,7 +3903,7 @@
     tl.key = k;
     const who = document.createElement('span'); who.className = 'bcTWho';
     if (t.live || t.mine) { const d = document.createElement('span'); d.className = 'spdot'; who.append(d); }
-    const name = document.createElement('b'); name.textContent = bcName(t); name.title = 'What they called it. The hub passes the name on and can\'t vouch for it.';
+    const name = document.createElement('b'); name.textContent = bcName(t); name.title = 'What they called it. The room passes the name on and can\'t vouch for it.';
     const meta = document.createElement('em');
     meta.textContent = [t.mine ? 'You\'re live' : '', t.audio ? 'with sound' : 'no sound', t.viewers ? `${t.viewers} watching` : 'nobody watching yet'].filter(Boolean).join(' · ');
     who.append(bcLock(t), name, meta);
@@ -4176,7 +4176,7 @@
       $('#shHost .spnow').classList.toggle('live', p.status === 'ready');
       $('#shTitle').textContent = p.status !== 'ready' ? 'Starting…' : wait.length ? `Paused while ${wait.join(' and ')} ${wait.length > 1 ? 'load' : 'loads'}…`
         : n ? `Sharing with ${n === 1 ? peers[0].name : n + ' friends'}` : 'Sharing — waiting for friends to join';
-      $('#shSub').textContent = p.settling ? 'Getting ready…' : (p.reach === 'internet' ? 'Everyone in the hub can join from the chat.' : p.reach === 'manual' ? 'Everyone in the hub on your network can join from the chat. Friends elsewhere can only if your port is open (below).' : 'Only people in the hub on your network can join from the chat.')
+      $('#shSub').textContent = p.settling ? 'Getting ready…' : (p.reach === 'internet' ? 'Everyone in the room can join from the chat.' : p.reach === 'manual' ? 'Everyone in the room on your network can join from the chat. Friends elsewhere can only if your port is open (below).' : 'Only people in the room on your network can join from the chat.')
         + (videoOn() ? '' : ' Play a video, open a page in Surf or put music on, and they get it too.');
     } else if (p.role === 'guest') {
       const live = p.status === 'connected';
@@ -4194,6 +4194,8 @@
     nm.placeholder = p.defaultName || 'Your name';
     if (document.activeElement !== nm) nm.value = sh.name || '';
     $('#shControl').checked = !!sh.control; $('#shWait').checked = !!sh.wait; $('#shInternet').checked = !!sh.internet;
+    $('#shKeepLogs').checked = sh.keepLogs !== false;
+    $('#shOnlineNotify').checked = sh.onlineNotify !== false;
     $('#shQuality').value = sh.quality || 'original';
     $('#shOverlay').value = sh.overlay || 'all';
     $('#shQNote').textContent = p.role === 'guest' && sh.quality !== p.quality ? `${p.host || 'Your friend'} is sending ${QNAME[p.quality] || p.quality} at most.` : '';
@@ -4573,7 +4575,7 @@
   $('#shLeave').addEventListener('click', () => api.cmd({ type: 'share-stop' }));
   $('#shName').addEventListener('change', (e) => P({ share: { name: e.target.value.trim() } }));
   $('#shName').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
-  for (const [id, k] of [['#shControl', 'control'], ['#shWait', 'wait'], ['#shInternet', 'internet']]) $(id).addEventListener('change', (e) => P({ share: { [k]: e.target.checked } }));
+  for (const [id, k] of [['#shControl', 'control'], ['#shWait', 'wait'], ['#shInternet', 'internet'], ['#shKeepLogs', 'keepLogs'], ['#shOnlineNotify', 'onlineNotify']]) $(id).addEventListener('change', (e) => P({ share: { [k]: e.target.checked } }));
   $('#shQuality').addEventListener('change', (e) => P({ share: { quality: e.target.value } }));
   $('#shOverlay').addEventListener('change', (e) => P({ share: { overlay: e.target.value } }));
   $('#videoFit').addEventListener('change', (e) => P({ video: { fit: e.target.value } }));
@@ -4658,7 +4660,7 @@
       set: setVideoVol, mute: () => P({ mixer: { mediaMute: !S.mixer.mediaMute } }) },
     { id: 'surf', name: 'Surf (every web page)', label: 'Surf', icon: () => svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9s1.2-6.4 3.8-9z"/>'), get: () => S.mixer.surf, muted: () => S.mixer.surfMute,
       set: (v) => P({ mixer: { surf: v, ...(v > 0 ? { surfMute: false } : {}) } }), mute: () => P({ mixer: { surfMute: !S.mixer.surfMute } }) },
-    { id: 'sounds', name: 'Sounds (games and the hub)', label: 'Sounds', icon: () => svg('<rect x="3" y="7.5" width="18" height="10" rx="5"/><path d="M8 10.5v4M6 12.5h4"/><circle cx="15.5" cy="11.3" r=".9" fill="currentColor"/><circle cx="17.3" cy="13.7" r=".9" fill="currentColor"/>'),
+    { id: 'sounds', name: 'Sounds (games and the room)', label: 'Sounds', icon: () => svg('<rect x="3" y="7.5" width="18" height="10" rx="5"/><path d="M8 10.5v4M6 12.5h4"/><circle cx="15.5" cy="11.3" r=".9" fill="currentColor"/><circle cx="17.3" cy="13.7" r=".9" fill="currentColor"/>'),
       get: sfxVol, muted: () => !!S.mixer.sfxMute,
       set: (v) => P({ sfx: { volume: v }, ...(v > 0 && S.mixer.sfxMute ? { mixer: { sfxMute: false } } : {}) }), mute: () => P({ mixer: { sfxMute: !S.mixer.sfxMute } }) },
     { id: 'spotify', name: 'Spotify', label: 'Spotify', icon: () => svg('<circle cx="12" cy="12" r="9" fill="#1ed760" stroke="none"/><path d="M7.5 9.6c3-.9 6.4-.6 9 .9M8 12.6c2.4-.7 5-.4 7.2.8M8.5 15.3c1.9-.5 3.8-.3 5.5.6" stroke="#0b0d13" stroke-width="1.5"/>'),
@@ -4822,7 +4824,7 @@
   $('#hsSpecs').addEventListener('change', (e) => api.patch({ hubSurf: { showSpecs: e.target.checked } }));
   $('#hsBrowsing').addEventListener('change', (e) => api.patch({ hubSurf: { showBrowsing: e.target.checked } }));
   $('#hsClear').addEventListener('click', async () => {
-    if (await question({ title: 'Clear the hub\'s browser?', note: 'Its tabs close, and it forgets every sign-in, cookie and page it has visited, for everyone in the hub.', yes: 'Clear it' })) api.cmd({ type: 'hub-surf-clear' });
+    if (await question({ title: 'Clear the room\'s browser?', note: 'Its tabs close, and it forgets every sign-in, cookie and page it has visited, for everyone in the room.', yes: 'Clear it' })) api.cmd({ type: 'hub-surf-clear' });
   });
   // drift://settings, in Surf (web.js openPage puts the browser up here, on that tab): Surf's own settings live there. The Surf tab
   // is picked as its button would, without surfFor (which would open a start page first when Surf has none)

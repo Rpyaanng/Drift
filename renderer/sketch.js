@@ -440,10 +440,10 @@
     function tokens(n) { const t = `${Number(n).toLocaleString('en-US')} token${n === 1 ? '' : 's'}`; if (tokEl.textContent !== t) tokEl.textContent = t; }
     function cardFor() {       // over the sheet between turns: waiting, picking a word, the word shown, the final scores
       const kids = [];
-      if (!v && mode === 'alone') kids.push(el('h3', '', 'Sketch & Guess is for friends'), el('p', '', 'Go online in a hub (the Hub tab), and everyone there who opens Sketch & Guess plays together: one draws, the others guess.'));
+      if (!v && mode === 'alone') kids.push(el('h3', '', 'Sketch & Guess is for friends'), el('p', '', 'Go online in a room (the Rooms tab), and everyone there who opens Sketch & Guess plays together: one draws, the others guess.'));
       else if (!v) { /* (nothing yet) */ }
       else if (v.you < 0) kids.push(el('h3', '', v.watching >= 0 ? 'The game is full' : 'You\'re watching'), el('p', '', v.watching >= 0 ? `You're next to join${v.watching ? ` (${v.watching + 1} in line)` : ''}.` : 'Join in from the bar below.'));
-      else if (v.phase === 'waiting') kids.push(el('h3', '', v.players.length >= 2 ? 'Starting…' : 'Waiting for players'), el('p', '', v.players.length >= 2 ? 'A new game is about to begin.' : 'It takes two or more. Tell your friends at the hub to open Sketch & Guess.'));
+      else if (v.phase === 'waiting') kids.push(el('h3', '', v.players.length >= 2 ? 'Starting…' : 'Waiting for players'), el('p', '', v.players.length >= 2 ? 'A new game is about to begin.' : 'It takes two or more. Tell your friends at the room to open Sketch & Guess.'));
       else if (v.phase === 'choosing' && v.drawer === v.you) {
         kids.push(el('h3', '', 'Pick a word to draw'));
         const row = el('div', 'skChoices');

@@ -25,6 +25,11 @@ const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); i
   });
   let R = {};
   try { R = JSON.parse(fs.readFileSync(path.join(shots, 'pics.json'), 'utf8')); } catch { ok(false, `Drift wrote what it saw (exit ${code})`); }
+  ok(R.roomDoor === 'Host a room' && R.rooms?.activity && R.rooms.voice && R.rooms.chat > 0 && R.rooms.fits, 'Rooms opens from the welcome screen with chat, voice and activity in reach');
+  for (const width of [860, 620]) {
+    const view = R['room' + width];
+    ok(view?.now && view.side && view.chat && view.rooms === (width > 680), `Rooms navigation at ${width}px (${JSON.stringify(view)})`);
+  }
   ok(R.hub, 'Host: the hub is up and the message box is on');
   const e = R.emojiPicker || {};
   ok(e.all > 300 && e.focused, `the emoji picker opens with its search focused (${e.all} emoji)`);
@@ -34,7 +39,7 @@ const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); i
   ok(R.pictureShows, 'Enter sends it: the picture shows in the channel');
   const l = R.list || { msgs: [] };
   ok(l.msgs.includes('🔥 hi') && l.msgs.includes('a picture'), `both messages are there (${JSON.stringify(l.msgs)})`);
-  ok(l.pic && l.pic[0] === '300px' && l.pic[1] === '150px' && l.pic[2] === 'data:image/webp;base64', `the picture is sized from its own measurements and was sent as WebP (${JSON.stringify(l.pic)})`);
+  ok(l.pic && l.pic[0] === '300px' && l.pic[1] === '150px' && l.pic[2] === 300 && R.pictureMime === 'image/webp', `the picture is sized from its own measurements and was sent as WebP (${JSON.stringify(l.pic)})`);
   ok(l.attachGone, 'the waiting picture goes once it\'s sent');
   ok(R.reacted, 'a 👍 from the message\'s tools shows as a lit chip: 👍 1');
   ok(R.unreacted, 'clicking the chip takes it back');
@@ -60,7 +65,7 @@ const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); i
   ok(sb.lit, 'it stays lit while the box is open');
   ok(sb.goneOffSurf, 'and it isn\'t there off Surf (Enter does it)');
   const mr = R.mediaRefused || {};
-  ok(mr.stopped && /^Not shared to the hub: Ben isn't on your network/.test(mr.note || '') && /router|Options|provider/.test(mr.note || ''), `a share someone online can't reach stops, and the Media tab says why ("${mr.note}")`);
+  ok(mr.stopped && /^Not shared to the room: Ben isn't on your network/.test(mr.note || '') && /router|Options|provider/.test(mr.note || ''), `a share someone online can't reach stops, and the Media tab says why ("${mr.note}")`);
   ok(/Playing for you only: Ben/.test(mr.toast || ''), `...and Drift says so in a note ("${mr.toast}")`);
   const eh = R.enterOverHubPage || {}, ib = eh.inBox || {}, of = eh.off || {};
   ok(eh.ready && ib.page === 1 && !ib.quick, `over the hub's Surf page, Enter in its text box goes to the page (${JSON.stringify(eh)})`);

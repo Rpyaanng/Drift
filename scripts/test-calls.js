@@ -67,16 +67,19 @@ function check(mode, R) {
     ok(ft.filter((f) => !/\bme\b/.test(f.cls)).every((f) => /On Scenes/.test(f.title)), `${mode}: ...each of the others says the screen they're on ("${ft.map((f) => f.title.replace(/\n/g, ' / ')).join('" "')}")`);
     if (r !== 'third') {
       const bub = R[r].bubble || [], card = R[r].card || {};
+      const game = R[r].roomGame;
+      ok(/Blackjack tableThirdPlay/.test(game?.activity) && /Up for a hand of cards/.test(game?.person),
+        `${mode}: ${label(r)} sees Third at Blackjack and their status in Rooms`);
       ok(bub.some((t) => /Third/.test(t) && /Blackjack/.test(t)), `${mode}: ${label(r)} saw a speech bubble when Third sat down at Blackjack (${JSON.stringify(bub)})`);
       ok(card.on && /Up for a hand of cards/.test(card.text) && /Blackjack/.test(card.text) && card.offAfter, `${mode}: ...and Third's card, pointed at, has their line and the table, and goes when the pointer leaves ("${card.text}")`);
       ok((card.menu || []).some((l) => /Sit with them/.test(l)) && (card.menu || []).includes('Copy name'), `${mode}: ...and Third's face has a right-click menu (${JSON.stringify(card.menu)})`);
     }
-    if (r !== 'host') ok(R[r].disconnected === true, `${mode}: ${label(r)} pressed Leave hub: the voice window and tray light went, and the hub shows as away`);
+    if (r !== 'host') ok(R[r].disconnected === true, `${mode}: ${label(r)} pressed Leave room: the voice window and tray light went, and the hub shows as away`);
   }
   if (target) {
     const g = R.guest, th = R.third;
     ok(!!g.call.refused[id.third], `${mode}: Guesty's Drift refused what came as Third's (${g.call.refused[id.third]})`);
-    ok(g.panel.warns.includes('Couldn\'t verify Third. The hub may be interfering.'), `${mode}: Guesty sees "Couldn't verify Third. The hub may be interfering."`);
+    ok(g.panel.warns.includes('Couldn\'t verify Third. The room host may be interfering.'), `${mode}: Guesty sees "Couldn't verify Third. The room host may be interfering."`);
     ok(th.call.told.includes(id.guest), `${mode}: Third's Drift is told Guesty couldn't verify it`);
     ok(th.panel.warns.some((w) => /Guesty couldn't verify your connection/.test(w)), `${mode}: Third sees that Guesty couldn't verify it`);
     ok(!/^🔒 End-to-end encrypted/.test(g.panel.note) && !/^🔒 End-to-end encrypted/.test(th.panel.note), `${mode}: neither says the whole room is end-to-end encrypted ("${g.panel.note}")`);
@@ -84,7 +87,7 @@ function check(mode, R) {
     if (mode === 'swapkey') ok(g.suspect.some((s) => s.id === id.third) && g.panel.warns.some((w) => /sent a key for Third/.test(w)), `${mode}: Guesty is told the hub sent a key for Third that isn't theirs`);
   } else {
     for (const r of ROLES) ok(/^🔒 End-to-end encrypted/.test(R[r].panel.note), `${mode}: ${label(r)}'s panel says "${R[r].panel.note}"`);
-    for (const r of ROLES) ok(/End-to-end encrypted/.test(R[r].panel.bar) && /Mute/.test(R[r].panel.bar) && /Leave voice/.test(R[r].panel.bar) && /Leave hub/.test(R[r].panel.bar) && R[r].panel.hot, `${mode}: ${label(r)} has the hub bar, with its card saying it's encrypted, Mute, Leave voice and Leave hub, kept bright while the mic is open ("${R[r].panel.bar}")`);
+    for (const r of ROLES) ok(/End-to-end encrypted/.test(R[r].panel.bar) && /Mute/.test(R[r].panel.bar) && /Leave voice/.test(R[r].panel.bar) && /Leave room/.test(R[r].panel.bar) && R[r].panel.hot, `${mode}: ${label(r)} has the hub bar, with its card saying it's encrypted, Mute, Leave voice and Leave room, kept bright while the mic is open ("${R[r].panel.bar}")`);
     for (const r of ROLES) ok(Object.values(R[r].heard).every(Boolean), `${mode}: ${label(r)} counts everyone talking in the room as heard (so their typing stays out of the overlay)`);
     for (const r of ROLES) ok(R[r].closedReported && R[r].lightAfterMute === 'closed' && R[r].afterMute && !R[r].afterMute.mic, `${mode}: ${label(r)} presses Mute: the microphone closes, the hub hears of it and the light goes grey`);
     const relay = R.host.relay;

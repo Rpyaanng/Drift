@@ -227,10 +227,11 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   }
 
   // ---- hosting: this PC runs a hub of its own ----
-  // fresh: the first time this run hosts, last run's messages are wiped (they last one session; see stop()).
+  // keepLogs: when false, last run's messages are wiped on first host and when Drift closes.
+  const keepLogs = () => (typeof opts.keepLogs === 'function' ? opts.keepLogs() : opts.keepLogs !== false);
   let hosting = readJson('hosting.json', null), hub = null, mappings = [], hostNote = '', fresh = true;
   async function startHub() {
-    hub = createHub({ dir: file('hub'), owner: pub, name: hosting.name, port: hosting.port, seal, unseal, addrs: () => opts.addrs ? opts.addrs() : ['127.0.0.1'], log, fresh, bjTimes: opts.bjTimes, gameTimes: opts.gameTimes, gameSettings: opts.gameSettings });
+    hub = createHub({ dir: file('hub'), owner: pub, name: hosting.name, port: hosting.port, seal, unseal, addrs: () => opts.addrs ? opts.addrs() : ['127.0.0.1'], log, fresh: fresh && !keepLogs(), bjTimes: opts.bjTimes, gameTimes: opts.gameTimes, gameSettings: opts.gameSettings });
     fresh = false;
     const port = await hub.start();
     if (port !== hosting.port) { hosting.port = port; writeJson('hosting.json', hosting); }
@@ -258,7 +259,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   // Host: start the hub this PC hosts and go online in it, making one first if there's none (its name and port are kept).
   async function host({ name, internet = true } = {}) {
     if (hub) return info();
-    hosting = { name: String(name || '').slice(0, LIMITS.name) || (hosting && hosting.name) || `${me.name || 'My'} hub`, port: hosting && hosting.port || 47900, internet: !!internet };
+    hosting = { name: String(name || '').slice(0, LIMITS.name) || (hosting && hosting.name) || `${me.name || 'My'} room`, port: hosting && hosting.port || 47900, internet: !!internet };
     writeJson('hosting.json', hosting);
     await startHub();
     return info();
@@ -311,17 +312,17 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     let sock = null;
     try { sock = await dial(c.h); } catch { sock = null; }
     if (c.closed) { if (sock) sock.destroy(); return; }
-    if (!sock) { again(c, c.h.joined ? 'Can\'t reach this hub right now. Drift keeps trying.' : 'Couldn\'t reach that hub. Check that the host\'s Drift is open.'); return; }
+    if (!sock) { again(c, c.h.joined ? 'Can\'t reach this room right now. Drift keeps trying.' : 'Couldn\'t reach that room. Check that the host\'s Drift is open.'); return; }
     sock.on('error', (e) => log(`chat: ${c.h.name || c.h.id}: ${e.message}`));
     c.addr = sock.driftAddr || '';
     c.wire = wire(sock, null, (m) => onMessage(c, m), () => {
       log(`chat: the connection to ${c.h.name || c.h.id} closed`);
       clearInterval(c.pinger); c.wire = null; c.voice = []; c.roomId = ''; c.oldRoomId = ''; c.inRoom = false; c.roomNote = ''; c.sent = ''; c.bcs = []; c.surf = null;
-      ssGone(c.h.id, 'The connection to the hub dropped.');
-      ftHubGone(c.h.id, 'The connection to the hub dropped.');
+      ssGone(c.h.id, 'The connection to the room dropped.');
+      ftHubGone(c.h.id, 'The connection to the room dropped.');
       if (call && call.hub === c.h.id) endCall('');       // back in the room by itself once the hub is reachable again
-      bcHubGone(c.h.id, 'The connection to the hub dropped.');       // the hub has ended them too
-      for (const p of c.pending.values()) p({ error: 'The connection to the hub dropped.' });
+      bcHubGone(c.h.id, 'The connection to the room dropped.');       // the hub has ended them too
+      for (const p of c.pending.values()) p({ error: 'The connection to the room dropped.' });
       c.pending.clear();
       if (!c.closed && !c.h.gone) again(c, 'Reconnecting...');
     }, 4 * 1024 * 1024);
@@ -330,7 +331,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   }
   function again(c, note) {
     c.status = 'offline'; c.note = note; changed();
-    if (!c.h.joined && c.tries > 3) { c.note = 'Couldn\'t reach that hub. Check that the host\'s Drift is open, then try the invite again.'; return; }
+    if (!c.h.joined && c.tries > 3) { c.note = 'Couldn\'t reach that room. Check that the host\'s Drift is open, then try the invite again.'; return; }
     const ms = Math.min(30000, 1000 * 2 ** Math.min(5, c.tries++));
     c.retry = setTimeout(() => connect(c), ms);
   }
@@ -345,7 +346,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     }
     if (m.re === 'auth') {
       if (m.t === 'err') {
-        c.note = String(m.error || 'The hub said no.');
+        c.note = String(m.error || 'The room said no.');
         if (m.gone) { c.h.gone = c.note; save(); c.closed = true; c.status = 'gone'; c.wire.close(); }
         changed(); return;
       }
@@ -358,7 +359,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
       offerHere(c);       // the files this PC offered here, and still has
       if (myWhere) c.wire.send({ t: 'where', at: myWhere });
       if (myAccent || me.status) c.wire.send(flairMsg());
-      Object.assign(c.h, { joined: true, token: undefined, name: String(m.hub || c.h.name || 'Hub').slice(0, 40) });
+      Object.assign(c.h, { joined: true, token: undefined, name: String(m.hub || c.h.name || 'Room').slice(0, 40) });
       takeLook(c, m.look);
       if (Array.isArray(m.addrs) && m.addrs.length && !c.h.mine) c.h.addrs = [...new Set([...m.addrs, ...c.h.addrs])].slice(0, 8);
       save(); changed();
@@ -367,10 +368,10 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
       return;
     }
     if (m.re === 'av') return;
-    if (m.re !== undefined && c.pending.has(m.re)) { const p = c.pending.get(m.re); c.pending.delete(m.re); p(m.t === 'err' ? { ...m, error: String(m.error || 'The hub said no.') } : m); return; }
+    if (m.re !== undefined && c.pending.has(m.re)) { const p = c.pending.get(m.re); c.pending.delete(m.re); p(m.t === 'err' ? { ...m, error: String(m.error || 'The room said no.') } : m); return; }
     switch (m.t) {
       case 'pong': return;
-      case 'look': c.h.name = String(m.hub || c.h.name || 'Hub').slice(0, 40); takeLook(c, m.look); save(); changed(); return;
+      case 'look': c.h.name = String(m.hub || c.h.name || 'Room').slice(0, 40); takeLook(c, m.look); save(); changed(); return;
       case 'members': setMembers(c, m.list); c.apart = cleanApart(m.apart); changed(); break;
       case 'voice': c.rosterSeq++; c.voice = Array.isArray(m.list) ? m.list : []; onRoster(c, m.room); changed(); return;
       case 'voice-signal': onSignal(c, m); return;
@@ -393,7 +394,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
       case 'msg': if (m.msg && blocked.has(m.msg.from)) return; if (m.msg) m.msg = unblocked(m.msg); break;
       case 'react': if (Array.isArray(m.reacts)) m.reacts = unblocked({ reacts: m.reacts }).reacts || []; break;
       case 'typing': if (blocked.has(m.from)) return; break;
-      case 'removed': c.h.gone = 'The host removed you from this hub.'; save(); c.closed = true; c.status = 'gone'; c.note = c.h.gone; changed(); break;
+      case 'removed': c.h.gone = 'The host removed you from this room.'; save(); c.closed = true; c.status = 'gone'; c.note = c.h.gone; changed(); break;
       case 'bye': break;
       case 'gone': break;
       default: return;
@@ -416,10 +417,10 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   // Ask a hub something; resolves with its answer, or { error }.
   function ask(id, m, ms = 15000) {
     const c = conns.get(id);
-    if (!c || c.status !== 'connected' || !c.wire) return Promise.resolve({ error: 'Not connected to that hub right now.' });
+    if (!c || c.status !== 'connected' || !c.wire) return Promise.resolve({ error: 'Not connected to that room right now.' });
     const re = 'r' + (++c.seq);
     return new Promise((resolve) => {
-      const t = setTimeout(() => { c.pending.delete(re); resolve({ error: 'The hub didn\'t answer.' }); }, ms);
+      const t = setTimeout(() => { c.pending.delete(re); resolve({ error: 'The room didn\'t answer.' }); }, ms);
       c.pending.set(re, (r) => { clearTimeout(t); resolve(r); });
       c.wire.send({ ...m, re });
     });
@@ -587,7 +588,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   function checkIncoming(c, from, type, sdp, n, sig) {
     if (type !== 'offer' && type !== 'answer') return 'it wasn\'t an offer or an answer';
     const raw = c.keys.get(from);
-    if (!raw) return 'the hub has no key for them that matches their id';
+    if (!raw) return 'the room has no key for them that matches their id';
     if (!sig) return 'it wasn\'t signed';
     if (call.seen.has(n)) return 'it was a copy of one already used';
     if (type === 'answer' && call.offered.get(from) !== n) return 'it answered an offer this PC never made';
@@ -646,8 +647,8 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   const bcFields = (c, bc, type, from, to, n, sdp) => ({ pin: c.h.id, room: c.roomId, bc, type, from, to, nonce: n, sdp });
   async function bcStart(hubId, { title = '', kind = 'screen', audio = false } = {}) {
     const c = conns.get(hubId);
-    if (!c || !c.inRoom) return { error: 'Connect to a hub in the Hub tab to share your screen.' };
-    if (myBc && myBc.hub !== hubId) return { error: 'You\'re already broadcasting in another hub.' };
+    if (!c || !c.inRoom) return { error: 'Connect to a room in the Rooms tab to share your screen.' };
+    if (myBc && myBc.hub !== hubId) return { error: 'You\'re already broadcasting in another room.' };
     if (myBc) return bcUpdate({ title, audio });
     const id = crypto.randomBytes(18).toString('base64url');
     const r = await ask(hubId, { t: 'bc-start', id, title, kind, audio: !!audio });
@@ -687,7 +688,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   // Watch a broadcast, or ask again (a fresh request, so the broadcaster makes a new offer) when already watching it.
   async function bcWatch(hubId, id) {
     const c = conns.get(hubId);
-    if (!c || !c.inRoom) return { error: 'Connect to a hub in the Hub tab to watch.' };
+    if (!c || !c.inRoom) return { error: 'Connect to a room in the Rooms tab to watch.' };
     const b = c.bcs.find((x) => x.id === id);
     if (!b) return { error: 'That broadcast has ended.' };
     if (b.from === myId) return { error: 'That\'s your own broadcast.' };
@@ -695,7 +696,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     if (had && had.refused) return { error: `Drift couldn't check that this broadcast is really from ${nameIn(c, b.from)}, so it won't show it.`, refused: true };
     const r = await ask(hubId, { t: 'bc-watch', id, on: true });
     if (r.error) return { error: r.error, full: !!r.full };
-    if (conns.get(hubId) !== c) return { error: 'The connection to the hub dropped.' };
+    if (conns.get(hubId) !== c) return { error: 'The connection to the room dropped.' };
     let w = watches.get(id);
     if (!w || w.hub !== hubId) { w = { ...bcPeer(), hub: hubId, from: b.from, asked: new Set() }; watches.set(id, w); }
     w.prints = null; w.verdict = ''; w.offered = '';
@@ -776,7 +777,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     const check = (type, sdp) => !!raw && (verifyBc(raw, { ...f, type, sdp }, d.sig) || (type !== 'want' && !!c.oldRoomId && verifyBc(raw, { ...f, type, sdp, room: c.oldRoomId }, d.sig)));
     if (d.want) {
       if (!mine) return bcRefuse(c, bc, from, w, 'it asked to watch a broadcast this PC isn\'t making');
-      if (!raw) return bcRefuse(c, bc, from, p, 'the hub has no key for them that matches their id');
+      if (!raw) return bcRefuse(c, bc, from, p, 'the room has no key for them that matches their id');
       if (!d.sig) return bcRefuse(c, bc, from, p, 'it wasn\'t signed');
       if (myBc.seen.has(n)) return bcRefuse(c, bc, from, p, 'it was a copy of one already used');
       if (!check('want')) {
@@ -796,7 +797,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     const why = (() => {
       if (type !== (mine ? 'answer' : 'offer')) return mine ? 'a viewer sent something other than an answer' : 'the broadcaster sent something other than an offer';
       if (!p) return 'it answered an offer this PC never made';
-      if (!raw) return 'the hub has no key for them that matches their id';
+      if (!raw) return 'the room has no key for them that matches their id';
       if (!d.sig) return 'it wasn\'t signed';
       if (mine && p.offered !== n) return 'it answered an offer this PC never made';
       if (!mine && p.want !== n) return p.asked.has(n) ? 'stale' : 'it wasn\'t for a request this PC made';
@@ -852,7 +853,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
       const ko = kc ? (kc.keyObj || (kc.keyObj = keyFromRaw(raw))) : keyFromRaw(raw);
       ok = !!t && raw.length === 32 && (kc ? kc.raw === raw : memberId(raw) === from) && crypto.verify(null, t, ko, Buffer.from(String(m.sig || ''), 'base64url'));
     } catch { ok = false; }
-    if (!ok) { log(`chat: a broadcast still that ${nameIn(c, from)} didn't sign came from the hub, so it isn't shown`); return; }
+    if (!ok) { log(`chat: a broadcast still that ${nameIn(c, from)} didn't sign came from the room, so it isn't shown`); return; }
     emit(c.h.id, { t: 'bc-thumb', bc, img });
   }
 
@@ -880,10 +881,10 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     ssHost = null;
   }
   function askSvc(m, ms = 10000) {
-    if (!svc) return Promise.resolve({ error: 'You aren\'t hosting a hub.' });
+    if (!svc) return Promise.resolve({ error: 'You aren\'t hosting a room.' });
     const re = 's' + (++ssSeq);
     return new Promise((resolve) => {
-      const t = setTimeout(() => { if (ssHost) ssHost.pending.delete(re); resolve({ error: 'The hub didn\'t answer.' }); }, ms);
+      const t = setTimeout(() => { if (ssHost) ssHost.pending.delete(re); resolve({ error: 'The room didn\'t answer.' }); }, ms);
       ssHost.pending.set(re, (r) => { clearTimeout(t); resolve(r); });
       svc.send({ ...m, re });
     });
@@ -896,7 +897,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   }
   function onService(m) {
     if (!ssHost) return;
-    if (m.re !== undefined && ssHost.pending.has(m.re)) { const p = ssHost.pending.get(m.re); ssHost.pending.delete(m.re); p(m.t === 'err' ? { ...m, error: String(m.error || 'The hub said no.') } : m); return; }
+    if (m.re !== undefined && ssHost.pending.has(m.re)) { const p = ssHost.pending.get(m.re); ssHost.pending.delete(m.re); p(m.t === 'err' ? { ...m, error: String(m.error || 'The room said no.') } : m); return; }
     const id = hostedId();
     if (m.t === 'surf-wake') { emit(id, { t: 'ss-wake' }); return; }
     if (m.t === 'surf') {
@@ -912,7 +913,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   }
   // main.js: the hub's browser started, stopped, or its front tab changed. Resolves with the relay to use, if any.
   async function ssSet({ on, title = '' } = {}) {
-    if (!svc) return { error: 'You aren\'t hosting a hub.' };
+    if (!svc) return { error: 'You aren\'t hosting a room.' };
     if (!on) { ssHost.on = false; await askSvc({ t: 'surf-stream', on: false }); return {}; }
     ssHost.on = true; ssHost.title = String(title || '').slice(0, 120);
     const r = await askSvc({ t: 'surf-stream', on: true, title: ssHost.title });
@@ -939,7 +940,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     const n = String(d.nonce || ''), who = ssHost.people.get(from), raw = who && who.raw;
     const f = { pin: id, room: ssHost.room, from, to: myId, nonce: n };
     if (d.want) {
-      if (!raw) return ssRefuseHost(from, p, 'the hub has no key for them that matches their id');
+      if (!raw) return ssRefuseHost(from, p, 'the room has no key for them that matches their id');
       if (!d.sig) return ssRefuseHost(from, p, 'it wasn\'t signed');
       if (ssHost.seen.has(n)) return ssRefuseHost(from, p, 'it was a copy of one already used');
       if (!verifySs(raw, { ...f, type: 'want' }, d.sig)) {
@@ -956,7 +957,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     }
     if (!d.sdp) return;
     const type = d.sdp.type, sdp = String(d.sdp.sdp || '');
-    const why = type !== 'answer' ? 'a watcher sent something other than an answer' : !p ? 'it answered an offer this PC never made' : !raw ? 'the hub has no key for them that matches their id'
+    const why = type !== 'answer' ? 'a watcher sent something other than an answer' : !p ? 'it answered an offer this PC never made' : !raw ? 'the room has no key for them that matches their id'
       : !d.sig ? 'it wasn\'t signed' : p.offered !== n ? 'it answered an offer this PC never made'
       : !(verifySs(raw, { ...f, type, sdp }, d.sig) || (!!ssHost.oldRoom && verifySs(raw, { ...f, type, sdp, room: ssHost.oldRoom }, d.sig))) ? 'its signature doesn\'t match (wrong fingerprint, sender, recipient or room)' : '';
     if (why) return ssRefuseHost(from, p, why);
@@ -968,14 +969,14 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   const hostOf = (c) => (c.members.find((x) => x.host) || {}).id || '';
   async function ssWatch(hubId) {
     const c = conns.get(hubId);
-    if (!c || c.status !== 'connected') return { error: 'Connect to the hub first.' };
+    if (!c || c.status !== 'connected') return { error: 'Connect to the room first.' };
     if (c.host) return { error: 'Your own Surf stream is on this PC.' };
     const from = hostOf(c);
-    if (!from) return { error: 'This hub\'s host isn\'t known yet.' };
-    if (ssWatchOf && ssWatchOf.hub === hubId && ssWatchOf.refused) return { error: 'Drift couldn\'t check that the Surf stream really comes from this hub\'s host, so it won\'t show it.', refused: true };
+    if (!from) return { error: 'This room\'s host isn\'t known yet.' };
+    if (ssWatchOf && ssWatchOf.hub === hubId && ssWatchOf.refused) return { error: 'Drift couldn\'t check that the Surf stream really comes from this room\'s host, so it won\'t show it.', refused: true };
     const r = await ask(hubId, { t: 'surf-watch', on: true });
     if (r.error) return { error: r.error, full: !!r.full };
-    if (conns.get(hubId) !== c) return { error: 'The connection to the hub dropped.' };
+    if (conns.get(hubId) !== c) return { error: 'The connection to the room dropped.' };
     if (ssWatchOf && ssWatchOf.hub !== hubId) ssUnwatch();
     if (!ssWatchOf) ssWatchOf = { ...bcPeer(), hub: hubId, from, asked: new Set() };
     ssWatchOf.prints = null; ssWatchOf.verdict = ''; ssWatchOf.offered = '';
@@ -1024,7 +1025,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     if (!d.sdp) return;
     const type = d.sdp.type, sdp = String(d.sdp.sdp || ''), n = String(d.nonce || ''), raw = c.keys.get(from), room = (c.surf && c.surf.room) || '';
     const f = { pin: c.h.id, room, type, from, to: myId, nonce: n, sdp };
-    const why = type !== 'offer' ? 'the host sent something other than an offer' : !raw ? 'the hub has no key for the host that matches their id' : !d.sig ? 'it wasn\'t signed'
+    const why = type !== 'offer' ? 'the host sent something other than an offer' : !raw ? 'the room has no key for the host that matches their id' : !d.sig ? 'it wasn\'t signed'
       : w.want !== n ? (w.asked.has(n) ? 'stale' : 'it wasn\'t for a request this PC made')
       : !(verifySs(raw, f, d.sig) || (!!w.wantRoom && w.wantRoom !== room && verifySs(raw, { ...f, room: w.wantRoom }, d.sig))) ? 'its signature doesn\'t match (wrong fingerprint, sender, recipient or room)' : '';
     if (why === 'stale') return;       // an offer to an earlier request of ours: a newer one is coming
@@ -1121,7 +1122,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   // Download a file `from` offered in hub `hubId`. direct: connect straight to their PC (they and you see each other's address).
   async function ftGet(hubId, offerId, from, { direct = false } = {}) {
     const c = conns.get(hubId);
-    if (!c || c.status !== 'connected' || !c.wire) return { error: 'Not connected to that hub right now.' };
+    if (!c || c.status !== 'connected' || !c.wire) return { error: 'Not connected to that room right now.' };
     if (!TOKEN.test(offerId) || !TOKEN.test(from)) return { error: 'That file can\'t be downloaded.' };
     if (!c.keys.get(from)) return { error: 'Drift has no key for whoever offered that, so it couldn\'t check the file is from them.' };
     const t = { x: crypto.randomBytes(18).toString('base64url'), hub: hubId, offer: offerId, role: 'recv', peer: from, relay: !direct, want: nonce(), offered: '', prints: null, verdict: '', refused: '' };
@@ -1132,7 +1133,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     if (r.error) { fts.delete(t.x); return { error: r.error, direct: !!r.direct, offline: !!r.offline, busy: !!r.busy, gone: !!r.gone }; }
     if (fts.get(t.x) !== t) return { error: 'The transfer stopped before it started.' };
     const server = direct ? null : relayServer(c, r);
-    if (!direct && !server) { ftEnd(t.x, 'Couldn\'t reach the hub\'s relay.'); return { error: 'Couldn\'t reach the hub\'s relay.' }; }
+    if (!direct && !server) { ftEnd(t.x, 'Couldn\'t reach the room\'s relay.'); return { error: 'Couldn\'t reach the room\'s relay.' }; }
     changed();
     return { x: t.x, iceServers: direct ? directServers(c, r) : [server], policy: direct ? 'all' : 'relay' };
   }
@@ -1143,14 +1144,14 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     const end = (why) => { if (c.wire) c.wire.send({ t: 'ft-end', x, why }); };
     if (myOffers[offerId] !== c.h.id || (opts.hasOffer && !opts.hasOffer(offerId))) return end('That file isn\'t on their PC any more.');
     const raw = c.keys.get(from), n = String(d.nonce || ''), t = { x, hub: c.h.id, offer: offerId, role: 'send', peer: from, relay: !!m.relayed, want: n, offered: '', prints: null, verdict: '', refused: '' };
-    const why = !raw ? 'the hub has no key for them that matches their id' : !d.sig ? 'it wasn\'t signed' : ftSeen.has(n) ? 'it was a copy of one already used'
+    const why = !raw ? 'the room has no key for them that matches their id' : !d.sig ? 'it wasn\'t signed' : ftSeen.has(n) ? 'it was a copy of one already used'
       : !verifyFt(raw, ftFields(c, t, 'want', from, myId, n), d.sig) ? 'its signature doesn\'t match (wrong sender, file, or relayed when they asked for direct)' : '';
-    if (why) { log(`chat: refused a file request from ${nameIn(c, from)}: ${why}`); emit(c.h.id, { t: 'ft-refused', x, from, name: nameIn(c, from), why }); return end('Drift couldn\'t check the request, so it wasn\'t sent. The hub may be interfering.'); }
+    if (why) { log(`chat: refused a file request from ${nameIn(c, from)}: ${why}`); emit(c.h.id, { t: 'ft-refused', x, from, name: nameIn(c, from), why }); return end('Drift couldn\'t check the request, so it wasn\'t sent. The room host may be interfering.'); }
     ftSeen.add(n);
     if (ftSeen.size > 2000) ftSeen.delete(ftSeen.values().next().value);
     fts.set(x, t);
     const server = t.relay ? relayServer(c, m) : null;
-    if (t.relay && !server) { ftEnd(x, 'Couldn\'t reach the hub\'s relay.'); return; }
+    if (t.relay && !server) { ftEnd(x, 'Couldn\'t reach the room\'s relay.'); return; }
     emit(c.h.id, { t: 'ft-want', x, offer: offerId, from, name: nameIn(c, from), iceServers: t.relay ? [server] : directServers(c, m), policy: t.relay ? 'relay' : 'all' });
     changed();
   }
@@ -1174,7 +1175,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     if (!d.sdp) return;
     const type = d.sdp.type, sdp = String(d.sdp.sdp || ''), n = String(d.nonce || ''), raw = c.keys.get(from);
     const why = type !== (t.role === 'send' ? 'answer' : 'offer') ? 'it was the wrong kind of setup message'
-      : !raw ? 'the hub has no key for them that matches their id'
+      : !raw ? 'the room has no key for them that matches their id'
       : !d.sig ? 'it wasn\'t signed'
       : (t.role === 'send' ? t.offered : t.want) !== n ? 'it wasn\'t for a request this PC made'
       : !verifyFt(raw, ftFields(c, t, type, from, myId, n, sdp), d.sig) ? 'its signature doesn\'t match (wrong fingerprint, sender, file or kind of connection)' : '';
@@ -1182,7 +1183,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
       log(`chat: refused a file transfer's setup message from ${nameIn(c, from)}: ${why}`);
       t.refused = why;
       emit(c.h.id, { t: 'ft-refused', x, from, name: nameIn(c, from), why });
-      ftEnd(x, 'Drift couldn\'t check the connection, so it stopped. The hub may be interfering.', true);
+      ftEnd(x, 'Drift couldn\'t check the connection, so it stopped. The room host may be interfering.', true);
       return;
     }
     if (t.role === 'send') t.offered = ''; else { t.want = ''; t.offered = n; }       // each nonce is used once
@@ -1195,7 +1196,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     if (!t || !t.prints) return { ok: false };
     const ok = t.prints.includes(`a=fingerprint:${String(alg)} ${String(fp)}`.replace(/\s+/g, ' ').toLowerCase());
     t.verdict = ok ? 'verified' : 'mismatch';
-    if (!ok) { log('chat: a file transfer\'s certificate doesn\'t match the signed one; stopping it'); ftEnd(x, 'The connection didn\'t match its signed certificate. The hub may be interfering.', true); }
+    if (!ok) { log('chat: a file transfer\'s certificate doesn\'t match the signed one; stopping it'); ftEnd(x, 'The connection didn\'t match its signed certificate. The room host may be interfering.', true); }
     return { ok };
   }
   // Done, cancelled or failed, from this end. main.js hears of it too (ft-end) when this ended it itself: fatal when a check failed,
@@ -1223,7 +1224,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   function ftHubGone(hubId, why) {
     for (const [x, t] of [...fts]) {
       if (t.hub !== hubId) continue;
-      if (!t.relay && t.verdict === 'verified') { log('chat: the hub dropped; a direct file transfer carries on without it'); continue; }
+      if (!t.relay && t.verdict === 'verified') { log('chat: the room dropped; a direct file transfer carries on without it'); continue; }
       fts.delete(x); emit(hubId, { t: 'ft-end', x, why });
     }
   }
@@ -1246,12 +1247,12 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   // ---- what main.js calls ----
   function join(code) {
     const inv = decodeInvite(code);
-    if (!inv) return { error: 'That isn\'t a complete hub invite. Ask for the code again.' };
+    if (!inv) return { error: 'That isn\'t a complete room invite. Ask for the code again.' };
     const id = inv.pin.toString('base64url');
     let h = saved.find((x) => x.id === id);
     if (h && h.joined && !h.gone) { open(h); return { id, already: true }; }
     if (h) { close(id); Object.assign(h, { port: inv.port, addrs: inv.addrs, token: inv.token.toString('base64url'), gone: '' }); }
-    else { h = { id, port: inv.port, addrs: inv.addrs, name: 'Hub', token: inv.token.toString('base64url'), joined: false }; saved.push(h); }
+    else { h = { id, port: inv.port, addrs: inv.addrs, name: 'Room', token: inv.token.toString('base64url'), joined: false }; saved.push(h); }
     save(); open(h); changed();
     return { id };
   }
@@ -1260,13 +1261,13 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   const away = new Set(), resting = new Set();
   function disconnect(id) {
     const h = saved.find((x) => x.id === id);
-    if (!h) return { error: 'No such hub.' };
+    if (!h) return { error: 'No such room.' };
     away.add(id); close(id); changed();
     return {};
   }
   function reconnect(id) {
     const h = saved.find((x) => x.id === id);
-    if (!h) return { error: 'No such hub.' };
+    if (!h) return { error: 'No such room.' };
     away.delete(id); resting.delete(id);
     if (h.joined && !h.gone && (!h.mine || hub)) open(h);
     changed();
@@ -1274,7 +1275,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   }
   function leave(id) {
     const h = saved.find((x) => x.id === id);
-    if (!h || h.mine) return { error: h ? 'Stop hosting to leave your own hub.' : 'No such hub.' };
+    if (!h || h.mine) return { error: h ? 'Stop hosting to leave your own room.' : 'No such room.' };
     close(id); saved.splice(saved.indexOf(h), 1); save(); changed();
     return {};
   }
@@ -1434,24 +1435,28 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   // waits, away, until it's clicked).
   async function start() {
     // (with connectOnStart off, your own hub doesn't run until you press Host)
-    if (hosting && opts.connectOnStart !== false) { try { await startHub(); } catch (e) { log('chat: the hub could not start: ' + e.message); hostNote = 'Your hub could not start: ' + e.message; } }
+    if (hosting && opts.connectOnStart !== false) { try { await startHub(); } catch (e) { log('chat: the room could not start: ' + e.message); hostNote = 'Your room could not start: ' + e.message; } }
     for (const h of saved) {
       if (!h.joined || h.gone || conns.has(h.id) || away.has(h.id) || (h.mine && !hub)) continue;
       if (opts.connectOnStart === false) { away.add(h.id); resting.add(h.id); } else open(h);
     }
     changed();
   }
+  function clearHistory() {
+    if (!hub) return { error: 'Start hosting your room first.' };
+    try { hub.clearMessages(true); return { ok: true }; } catch (e) { return { error: 'Could not clear chat logs: ' + e.message }; }
+  }
   async function stop() {
     flushWrites();
     for (const id of [...conns.keys()]) close(id);
     closeService();
-    if (hub) { const h = hub; hub = null; infoCache = null; try { h.clearMessages(); } catch (e) { log('chat: could not wipe the messages: ' + e.message); } await h.stop(); }       // messages last one session
+    if (hub) { const h = hub; hub = null; infoCache = null; if (!keepLogs()) { try { h.clearMessages(); } catch (e) { log('chat: could not wipe the messages: ' + e.message); } } await h.stop(); }
     if (mappings.length) await Promise.race([Promise.all(mappings.splice(0).map((m) => m.remove())), new Promise((r) => setTimeout(r, 1500))]);
     flushWrites();
   }
 
   return {
-    start, stop, info, isBlocked: (id) => blocked.has(id), ssHostInfo: () => (ssHost ? { hub: hostedId(), on: ssHost.on, watchers: ssHost.watchers } : null),
+    start, stop, info, clearHistory, isBlocked: (id) => blocked.has(id), ssHostInfo: () => (ssHost ? { hub: hostedId(), on: ssHost.on, watchers: ssHost.watchers } : null),
     join, leave, host, unhost, setName, block, announce, setAvatar, avatar, setMic, setWhere, setFlair, setLook, banner: bannerOf,
     setVoice, voiceSignal, voiceCert, safety, setVerified, inRoom: () => (call ? call.hub : ''), disconnect, reconnect,
     bcStart, bcUpdate, bcStop, bcHostStop, bcWatch, bcUnwatch, bcSignal, bcCert, bcThumb,

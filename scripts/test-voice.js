@@ -332,7 +332,7 @@ async function broadcasts() {
   const code = (await ivy.chat.invite(H)).code;
   for (const p of [jo, kit, lu]) p.chat.join(code);
   await until(() => [jo, kit, lu].every((p) => p.hub(H) && p.hub(H).status === 'connected'), 'friends join the broadcast hub');
-  ok(/Connect to a hub/.test((await jo.chat.bcStart(H, { title: 'Screen 1' })).error || ''), 'outside the voice room, nobody can broadcast');
+  ok(/Connect to a room/.test((await jo.chat.bcStart(H, { title: 'Screen 1' })).error || ''), 'outside the voice room, nobody can broadcast');
   const inRoom = async (what) => { for (const p of crew) enter(p, H); await until(() => listeners(ivy, H) === 4 && crew.every((p) => p.hub(H).room.in), what); };
   await inRoom('all four are in the voice room');
   const watch = async (p, bc) => { await until(() => bcOf(p, H, bc), `${p.name} sees the broadcast`); return p.chat.bcWatch(H, bc); };       // (the hub's list reaches each Drift in its own time)
@@ -419,7 +419,7 @@ async function broadcasts() {
   await until(() => nia.hub(H) && nia.hub(H).status === 'connected', 'Nia joins');
   enter(nia, H); await until(() => nia.hub(H).room.in, 'and is in the room');
   const s5 = await nia.chat.bcStart(H, { title: 'Screen 1' });
-  ok(s5.full && /4 people are already broadcasting in this hub/.test(s5.error || ''), `a fifth is told to wait ("${s5.error}")`);
+  ok(s5.full && /4 people are already broadcasting in this room/.test(s5.error || ''), `a fifth is told to wait ("${s5.error}")`);
   out(nia); await nia.chat.stop();
   lu.chat.bcStop(); ivy.chat.bcStop();
   await until(() => !bcOf(jo, H, s3.id) && !bcOf(jo, H, s4.id), 'Lu and Ivy stop');

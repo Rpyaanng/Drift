@@ -1,4 +1,4 @@
-/* Drift — the panel's Hub tab: hubs, their channels and messages, and who in them is sharing something to watch
+/* Drift — the panel's Rooms tab: rooms, their channels and messages, and who in them is sharing something to watch
    (watch together itself is app.js's #sh… controls; this draws the Join cards). Everything a person typed is put on the page as text
    (textContent), never as HTML: a small set of Markdown (bold, italic, code, spoilers, quotes, links) is turned into
    elements here, one by one. chat.js in the main process does the talking; this only asks it, through window.drift.chat. */
@@ -61,7 +61,18 @@
     return s ? s.name : id === info.me.id ? (info.me.name || 'You') : 'Someone who left';
   };
   const hubTabVisible = () => $('#panel').classList.contains('open') && $('section[data-tab="hub"]').classList.contains('active');
-  const looking = () => hubTabVisible() && !$('#chat').classList.contains('opts') && !$('#chat').classList.contains('help') && !$('#chat').classList.contains('look');
+  const narrow = matchMedia('(max-width: 1000px)'), compact = matchMedia('(max-width: 680px)');
+  function roomPane(pane) {
+    $('#chat').dataset.pane = pane;
+    for (const b of $('#roomNav').children) b.setAttribute('aria-pressed', String(b.dataset.pane === pane));
+  }
+  roomPane('chat');
+  for (const b of $('#roomNav').children) b.onclick = () => {
+    $('#chat').classList.remove('opts', 'help', 'look');
+    roomPane(b.dataset.pane);
+    onHubVis();
+  };
+  const looking = () => hubTabVisible() && !(narrow.matches && $('#chat').dataset.pane === 'now') && !(compact.matches && $('#chat').dataset.pane === 'rooms') && !$('#chat').classList.contains('opts') && !$('#chat').classList.contains('help') && !$('#chat').classList.contains('look');
   let hubDirty = false;
   const syncUnreadDot = () => {
     const tabBtn = document.querySelector('.tabs button[data-tab="hub"]');
@@ -148,6 +159,14 @@
     const box = $('#chHubs');
     const typing = newChan && document.activeElement === newChan.input, at = typing && newChan.input.selectionStart;
     box.replaceChildren();
+    $('#chHubsHead').hidden = !info.hubs.length;
+    const online = hubNow()?.status === 'connected';
+    $('#chat').classList.toggle('online', online);
+    if (!online) {
+      if ($('#chat').dataset.pane === 'now') roomPane('chat');
+      for (const id of ['roomFaces', 'roomCall', 'roomActivity', 'roomPeople', 'roomVoice', 'roomStart']) $('#' + id).replaceChildren();
+    }
+    const channels = h('div.roomChannels');
     for (const x of info.hubs) {
       const open = x.id === sel.hub, n = x.channels.reduce((a, c) => a + (unread.get(keyOf(x.id, c.id)) || 0), 0);
       const canWake = x.status === 'away' && !(x.mine && info.canHost), menu = open && hubMenuItems(x).length;       // (no ⋯ when it would open empty)
@@ -158,43 +177,39 @@
         if (twice && canWake) call('reconnect', x.id).then((r) => { if (r.error) toast(r.error); });
         pick(x.id, open ? sel.ch : (x.channels[0] || {}).id || 0);
       };
-      box.append(h('div.chHubRow', {}, h('button.chHub' + (open ? '.on' : ''), { title: x.note || (canWake ? `Double-click to go online in ${x.name || 'this hub'}` : ''), onclick: click },
-        h('span.dot.' + x.status), h('b', {}, x.name || 'Hub'), x.mine ? h('em', {}, 'yours') : null, (x.lives || []).length ? h('span.liveTag', { title: 'Someone here is sharing something to watch' }, '▶') : null,
+      box.append(h('div.chHubRow', {}, h('button.chHub' + (open ? '.on' : ''), { title: x.note || (canWake ? `Double-click to go online in ${x.name || 'this room'}` : ''), onclick: click },
+        h('span.dot.' + x.status), h('b', {}, x.name || 'Room'), x.mine ? h('em', {}, 'yours') : null, (x.lives || []).length ? h('span.liveTag', { title: 'Someone here is sharing something to watch' }, '▶') : null,
         !open && n ? h('span.badge', {}, n > 99 ? '99+' : n) : null),
-        menu ? h('button.chMenuBtn' + (menuHub === x.id ? '.on' : ''), { title: 'More for this hub', onclick: (e) => { e.stopPropagation(); menuHub = menuHub === x.id ? '' : x.id; drawSide(); } }, '⋯') : null));
+        menu ? h('button.chMenuBtn' + (menuHub === x.id ? '.on' : ''), { title: 'More for this room', onclick: (e) => { e.stopPropagation(); menuHub = menuHub === x.id ? '' : x.id; drawSide(); } }, '⋯') : null));
+      if (!online && lookOf(x).banner) {
+        const tile = box.lastElementChild.querySelector('.chHub');
+        const paint = () => {
+          const url = bannerUrl(x, paint);
+          if (url) {
+            tile.classList.add('roomTile');
+            tile.style.backgroundImage = 'linear-gradient(#080c1466, #080c14cf), url("' + url + '")';
+          }
+        };
+        if (bannerUrl(x, paint)) paint();
+      }
       if (!open) continue;
       if (menuHub === x.id && menu) box.append(hubMenu(x));
       if (x.status === 'connected') {       // what the hub said about people that didn't check out
-        for (const w of x.suspect || []) box.append(h('p.warn', {}, `⚠ The hub sent a key for ${w.name} that doesn't belong to them, so Drift is ignoring it. The hub may be interfering.`));
-        for (const w of x.lookalikes || []) box.append(h('p.warn', {}, `⚠ This ${w.name} has a different key from the ${w.name} you met here before. It may be a new PC, or the hub pretending. Click their name in People and compare safety numbers.`));
+        for (const w of x.suspect || []) box.append(h('p.warn', {}, `⚠ The room sent a key for ${w.name} that doesn't belong to them, so Drift is ignoring it. The room host may be interfering.`));
+        for (const w of x.lookalikes || []) box.append(h('p.warn', {}, `⚠ This ${w.name} has a different key from the ${w.name} you met here before. It may be a new PC, or the room pretending. Click their name in People and compare safety numbers.`));
       }
+      if (x.channels.length) channels.append(h('h3.sub', {}, 'Channels'));
       x.channels.forEach((c, i) => {
         const u = unread.get(keyOf(x.id, c.id)) || 0;
-        box.append(h('button.chChan' + (i ? '' : '.first') + (c.id === sel.ch ? '.on' : '') + (u ? '.new' : ''), { onclick: () => pick(x.id, c.id) }, '# ' + c.name, u ? h('span.badge', {}, u > 99 ? '99+' : u) : null));
+        channels.append(h('button.chChan' + (i ? '' : '.first') + (c.id === sel.ch ? '.on' : '') + (u ? '.new' : ''), { onclick: () => pick(x.id, c.id) }, '# ' + c.name, u ? h('span.badge', {}, u > 99 ? '99+' : u) : null));
       });
       if (x.status === 'connected') {
-        box.append(newChan && newChan.hub === x.id ? newChan.input : h('button.chChan.add', { title: 'Make a channel', onclick: () => makeChannel(x) }, '+ New channel'));
-        drawVoice(box, x);
-        const people = x.members.filter((p) => p.online).sort((a, b) => a.name.localeCompare(b.name));       // only who's here now
-        box.append(h('h3.sub', {}, `People · ${people.length} here`));
-        for (const p of people) {
-          const isMe = p.id === info.me.id, blocked = info.blocked.includes(p.id);
-          const who = h('div.chWho' + (p.online ? '.on' : ''), {},
-            h('span.faceWrap', { 'data-speak': p.id }, face(x, p.id, '.small'), h('span.dot')),
-            h('span.nm' + (isMe ? '' : '.link'), { title: isMe ? undefined : 'Their profile and safety number', onclick: isMe ? undefined : () => { profile = profile === p.id ? '' : p.id; drawSide(); } }, p.name + (isMe ? ' (you)' : '')),
-            p.verified ? h('span.ver', { title: 'You compared safety numbers with them' }, '✓') : null, p.host ? h('em', {}, 'host') : null,
-            p.online && p.mic === false ? h('span.nomic', { title: 'No microphone: they can only type, so their messages go over the video' }, 'no mic') : null,
-            ...voiceBits(x, p),
-            !isMe ? h('button.mini', { title: blocked ? 'Show their messages again' : 'Hide their messages from you. They aren\'t told.', onclick: () => call('block', p.id, !blocked).then(() => reload()) }, blocked ? 'Unblock' : 'Block') : null,
-            !isMe && x.host && !p.host ? h('button.mini.danger', { title: 'Remove them from this hub for good', onclick: () => removePerson(x, p) }, 'Remove') : null);
-          who.driftMenu = () => personMenu(x, p.id);
-          box.append(who);
-          if (profile === p.id && !isMe) box.append(drawProfile(x, p));
-        }
-        if (!people.some((p) => p.id !== info.me.id)) box.append(h('p.note.chNote', {}, 'Just you here. Send a friend an invite.'));
-        box.append(h('button.chChan.add', { title: 'Copies a code friends paste into their Drift. It works for 7 days.', onclick: () => invite(x) }, '+ Copy an invite'));
+        channels.append(newChan && newChan.hub === x.id ? newChan.input : h('button.chChan.add', { title: 'Make a channel', onclick: () => makeChannel(x) }, '+ New channel'));
+        drawRoom(x);
+        channels.append(h('button.chChan.add', { title: 'Copies a code friends paste into their Drift. It works for 7 days.', onclick: () => invite(x) }, '+ Copy an invite'));
       }
     }
+    box.append(channels);
     drawHostBtn();
     if (typing) { newChan.input.focus(); newChan.input.setSelectionRange(at, at); }       // drawn again while typing: carry on where you were
   }
@@ -205,12 +220,12 @@
     const item = (label, title, fn, danger) => h('button.chMenuItem' + (danger ? '.danger' : ''), { title, onclick: () => { menuHub = ''; drawSide(); fn(); } }, label);
     const pinnedHere = voiceSet.pin === x.id, on = x.status === 'connected';
     return [
-      on && x.host ? item('Banner and look…', 'Pick a banner, a tagline, a style and a colour for this hub. Everyone here sees them.', () => lookOpen(true)) : null,
+      on && x.host ? item('Banner and look…', 'Pick a banner, a tagline, a style and a colour for this room. Everyone here sees them.', () => lookOpen(true)) : null,
       on && x.host ? item('Withdraw invites', 'Every invite code made so far stops working. People already here stay.', () => withdraw(x)) : null,
-      on && activeHubId() === x.id ? item(pinnedHere ? 'Let voice follow the open hub' : 'Keep voice in this hub', pinnedHere ? 'Voice follows whichever hub is open here again' : 'Stay in this hub\'s voice room when you open another hub', () => api.patch({ voice: { pin: pinnedHere ? '' : x.id } })) : null,
-      on ? item('Disconnect', 'Go offline from this hub without leaving it. Double-click the hub to come back.', () => call('disconnect', x.id)) : null,
+      on && activeHubId() === x.id ? item(pinnedHere ? 'Let voice follow the open room' : 'Keep voice in this room', pinnedHere ? 'Voice follows whichever room is open here again' : 'Stay in this room\'s voice chat when you open another room', () => api.patch({ voice: { pin: pinnedHere ? '' : x.id } })) : null,
+      on ? item('Disconnect', 'Go offline from this room without leaving it. Double-click the room to come back.', () => call('disconnect', x.id)) : null,
       x.mine ? null       // (Host / Stop hosting is the button at the bottom)
-        : item('Leave hub', 'You\'ll need a new invite to come back.', async () => { if (await ask({ title: `Leave ${x.name}?`, note: 'You\'ll need a new invite to come back.', yes: 'Leave hub' })) call('leave', x.id).then(() => { sel = { hub: '', ch: 0 }; keep(); }); }, true),
+        : item('Leave room', 'You\'ll need a new invite to come back.', async () => { if (await ask({ title: `Leave ${x.name}?`, note: 'You\'ll need a new invite to come back.', yes: 'Leave room' })) call('leave', x.id).then(() => { sel = { hub: '', ch: 0 }; keep(); }); }, true),
     ].filter(Boolean);
   }
   const hubMenu = (x) => h('div.chMenu', {}, ...hubMenuItems(x));
@@ -234,6 +249,9 @@
   function bannerUrl(x, done) {
     const id = lookOf(x).banner;
     if (!id) return '';
+    // If this room uses one of Drift's own SVG presets, render the vector art directly so it stays razor-sharp at any width/DPI.
+    const preset = x && presetOf[x.id] && presetOf[x.id].bid === id ? presetOf[x.id].id : '';
+    if (preset && /^[a-z]{1,24}$/.test(preset)) return `banners/${preset}.svg`;
     if (bannerData.get(id)) return bannerData.get(id);
     if (!bannerData.has(id)) {
       bannerData.set(id, '');
@@ -255,15 +273,16 @@
     const x = hubNow(), l = lookOf(x), el = $('#chBanner');
     // the style and colour are the open hub's, for its side and its chat (Options and Help stay yours)
     $('#chat').dataset.look = x ? l.style : 'calm';
-    for (const e of [$('#chSide'), $('#chMain'), $('#hubLook')]) window.driftSetAccent(e, x && l.accent);
-    el.hidden = !x || !(l.banner || l.tagline);
-    if (!el.hidden) paintBanner(el, $('#chBnName'), $('#chBnTag'), x, l, x.name || 'Hub');
+    for (const e of [$('#chSide'), $('#chMain'), $('#roomNow'), $('#hubLook')]) window.driftSetAccent(e, x && l.accent);
+    el.hidden = !x;
+    if (!el.hidden) paintBanner(el, $('#chBnName'), $('#chBnTag'), x, l, x.name || 'Room');
   }
 
   // The host's editor (⋯ → Banner and look…), in the chat's place like Options. Each change goes to the hub at once; the
   // hub sends it back to everyone, this tab included, so what's drawn is always what the hub has.
   const lookHub = () => { const x = hubNow(); return x && x.host && x.status === 'connected' ? x : null; };
   function lookOpen(on) {
+    roomPane('chat');
     $('#chat').classList.toggle('look', on);
     if (on) { $('#chat').classList.remove('opts', 'help'); $('#lkName').value = (hubNow() || {}).name || ''; $('#lkTag').value = lookOf(hubNow()).tagline; drawLook(); $('#hubLook').scrollTop = 0; } else markRead();
   }
@@ -301,11 +320,13 @@
     $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') lkSend(); });
     $(id).addEventListener('blur', () => { if (lkTimer) lkSend(); });
   }
-  // The banner is made here, like a profile picture: cut to a 4:1 strip from the middle, drawn small and saved again as WebP
-  // ('' if even the smallest is too big). Drift's own banners go the same way, so a hub only ever gets a WebP.
-  function bannerStrip(src, iw, ih) {
+  // The banner is made here, like a profile picture: cut to a 4:1 strip from the middle and saved as WebP
+  // ('' if even the smallest is too big). Drift's own banners go the same way (at 2400×600), so a hub only ever gets a WebP.
+  function bannerStrip(src, iw, ih, vector) {
     const sw = Math.min(iw, ih * 4), sh = sw / 4, cv = document.createElement('canvas'), g = cv.getContext('2d');
-    for (const [w, q] of [[1200, 0.82], [1200, 0.7], [960, 0.7], [960, 0.55], [720, 0.55], [640, 0.45]]) {
+    const steps = [[2400, 0.88], [1920, 0.85], [1600, 0.82], [1200, 0.82], [1200, 0.7], [960, 0.7], [960, 0.55], [720, 0.55], [640, 0.45]];
+    for (const [w, q] of steps) {
+      if (!vector && w > sw && w > 1200) continue;
       cv.width = w; cv.height = w / 4;
       g.imageSmoothingQuality = 'high';
       g.drawImage(src, (iw - sw) / 2, (ih - sh) / 2, sw, sh, 0, 0, cv.width, cv.height);
@@ -343,9 +364,10 @@
       const art = await call('bannerArt', p.id);
       if (!art.svg) { toast('That banner couldn\'t be opened.'); return; }
       const img = new Image();
-      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(art.svg);
+      const hiSvg = art.svg.replace(/width="1200"\s+height="300"/, 'width="2400" height="600"');
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(hiSvg);
       await img.decode();
-      const data = bannerStrip(img, img.naturalWidth || 1200, img.naturalHeight || 300);
+      const data = bannerStrip(img, img.naturalWidth || 2400, img.naturalHeight || 600, true);
       if (!data) { toast('That banner couldn\'t be made.'); return; }
       const r = await lookSet({ banner: data });
       if (r) { presetSet(x, p.id, r.look && r.look.banner); drawLook(); }
@@ -364,7 +386,7 @@
     const x = hubNow(), c = chanNow();
     $('#chTitle').textContent = c ? '# ' + c.name : x ? x.name : 'Chat';
     const sub = $('#chSub');
-    sub.textContent = !x ? 'Join with an invite or host your own hub.'
+    sub.textContent = !x ? 'Join with an invite or host your own room.'
       : x.mine && info.canHost ? 'Not hosting. Press Host to start it.'
       : x.status !== 'connected' ? ''
       : x.mine ? 'Messages are kept on this PC until Drift closes.' : `Messages are kept on the host's PC (${(x.members.find((m) => m.host) || {}).name || 'the host'}) until their Drift closes, not encrypted from them.`;
@@ -386,14 +408,14 @@
     if (m.text || m.edited) row.append(h('div.chText', {}, render(m.text), m.edited ? h('span.chEd', { title: 'Edited ' + new Date(m.edited).toLocaleString() }, ' (edited)') : null));
     if (m.file) row.append(pic(x, m.file));
     else if (m.offer) row.append(fileCard(x, m));
-    else if (!m.text) row.append(h('div.chText.chGone', {}, 'This picture isn\'t kept on the hub any more.'));
+    else if (!m.text) row.append(h('div.chText.chGone', {}, 'This picture isn\'t available in this room any more.'));
     if (m.reacts && m.reacts.length) row.append(reactRow(x, m));
     const tools = h('div.chTools');
     for (const e of ['👍', '❤️', '😂']) tools.append(h('button.mini.emoMini', { title: `React with ${e}`, onclick: () => toggleReact(x, m, e) }, e));
     tools.append(h('button.mini', { title: 'React with any emoji', onclick: (ev) => openPick('emoji', m, ev.currentTarget) }, 'React'));
     tools.append(h('button.mini', { onclick: () => setMode('reply', m) }, 'Reply'));
     if (mine) tools.append(h('button.mini', { onclick: () => setMode('edit', m) }, 'Edit'));
-    const del = async () => { if (await ask({ title: 'Delete this message?', note: 'It\'s deleted for everyone in the hub.', yes: 'Delete' })) call('delete', x.id, m.id).then((r) => r.error && toast(r.error)); };
+    const del = async () => { if (await ask({ title: 'Delete this message?', note: 'It\'s deleted for everyone in the room.', yes: 'Delete' })) call('delete', x.id, m.id).then((r) => r.error && toast(r.error)); };
     if (mine || x.host) tools.append(h('button.mini.danger', { onclick: del }, 'Delete'));
     row.append(tools);
     // its right-click menu (menu.js): what the buttons over it do, and Copy
@@ -425,7 +447,12 @@
     if (!got || (!got.msgs.length && got.loading)) { list.append(h('p.note', {}, 'Loading messages…')); return; }
     if (got.error) list.append(h('p.warn', {}, got.error), h('button.btn.ghost.chMore', { onclick: () => load(x.id, c.id) }, 'Try again'));
     if (got.more && got.msgs.length) list.append(h('button.btn.ghost.chMore', { onclick: () => older(x.id, c.id) }, got.loading ? 'Loading…' : 'Show older messages'));
-    if (!got.msgs.length && !got.error) list.append(h('p.note', {}, `No messages in #${c.name} yet. Say hello!`));
+    if (!got.msgs.length && !got.error) {
+      list.append(h('div.roomEmpty', {}, icon('chat'), h('b', {}, 'Welcome to #' + c.name),
+        h('span', {}, 'Send the first message or invite friends to join you.'),
+        h('button.btn.ghost', { onclick: () => invite(x) }, 'Copy an invite'),
+        x.host && h('button.btn.ghost', { onclick: () => lookOpen(true) }, 'Customize room')));
+    }
     const byId = new Map(got.msgs.map((y) => [y.id, y]));
     let prev = null;
     for (const m of got.msgs) {
@@ -510,7 +537,7 @@
   }
   async function download(x, m) {
     const o = m.offer, who = nameOf(x, m.from);
-    const direct = () => ask({ title: `Connect directly to ${who}?`, note: `Files over 500 MB go straight between your PCs, not through the hub, so ${who}'s PC and yours see each other's IP address.`, yes: 'Download', danger: false });
+    const direct = () => ask({ title: `Connect directly to ${who}?`, note: `Files over 500 MB go straight between your PCs, not through the room, so ${who}'s PC and yours see each other's IP address.`, yes: 'Download', danger: false });
     let d = false;
     if (o.size > RELAY_MAX) { if (!(await direct())) return; d = true; }
     let r = await call('ftGet', x.id, o, m.from, d);
@@ -671,7 +698,7 @@
       k.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); closePick(); input.focus(); } else if (e.key === 'Enter' && k.value.trim()) { e.preventDefault(); api.patch({ gif: { key: k.value.trim() } }); } });
       pickBox.replaceChildren(h('div.gifNone', {}, h('b', {}, 'GIF search uses GIPHY, with a key of your own'),
         h('p', {}, 'It\'s free: sign in at developers.giphy.com, press Create an API key, choose API, and paste the key here (or in Options).'),
-        h('p', {}, 'Only your PC talks to GIPHY. The GIF you pick is sent through the hub like a picture, so friends\' PCs never reach GIPHY.'), k,
+        h('p', {}, 'Only your PC talks to GIPHY. The GIF you pick is sent through the room like a picture, so friends\' PCs never reach GIPHY.'), k,
         h('p.note', {}, 'You can always send your own: paste or drop a GIF or picture here, or press +.')));
       return k;
     }
@@ -771,7 +798,7 @@
     if (f) prepPicture(f);
   });
   function connectionNote(x) {
-    if (x.status === 'away') return `Double-click ${x.name || 'the hub'} to go online.`;
+    if (x.status === 'away') return 'You’re offline. Go online to see messages and join friends.';
     if (x.status === 'gone') return x.note || 'Ask a friend for a new invite.';
     if (x.status === 'offline') return x.note === 'Reconnecting...' ? 'Reconnecting…' : x.note || 'The host may be offline.';
     return x.note || 'Connecting…';
@@ -779,19 +806,26 @@
   // What fills the middle while you aren't online in a hub: what a hub is, and the next step to get into one.
   function drawIntro(x) {
     const item = (ico, title, text) => h('div.chIntroItem', {}, icon(ico), h('div', {}, h('b', {}, title), h('span', {}, text)));
-    if (x && !(x.mine && info.canHost)) return h('p.chIntroNext', {}, connectionNote(x));
-    const next = !x ? 'Paste a friend’s invite code and press Join, or press Host to start your own hub.'
-      : 'Press Host, then Copy an invite and send the code to your friends. It works for 7 days.';
+    const start = info.canHost && (!x || x.mine);
+    const joinFriends = () => { if (compact.matches) roomPane('rooms'); $('#chCode').focus(); };
     return h('div.chIntro', {},
-      h('h2', {}, 'A hub is a place for your friends'),
-      h('p.lead', {}, 'It runs in the host\'s Drift, with no server or accounts. Once you\'re online in one:'),
+      h('h2', {}, x ? x.name : 'Bring your friends together'),
+      h('p.lead', {}, !x ? 'Host a private room on your PC or join a friend with an invite. No accounts needed.'
+        : start ? 'Start hosting to let your friends back in. Existing invites still work until they expire.' : connectionNote(x)),
+      h('div.roomChoices', {},
+        start ? h('button.btn.primary', { onclick: () => $('#chHost').click() }, icon('play'), x ? 'Start hosting' : 'Host a room')
+          : x?.status === 'away' ? h('button.btn', { onclick: async () => {
+            const r = await call('reconnect', x.id); if (r.error) toast(r.error);
+          } }, icon('play'), 'Go online') : null,
+        h('button.btn.ghost', { onclick: joinFriends }, icon('users'), 'Join with a code')),
       h('div.chIntroGrid', {},
-        item('chat', 'Chat', 'Channels anyone can make, with replies, edits and history kept on the host\'s PC.'),
-        item('mic', 'Voice room', 'Join voice opens your microphone. Press Mute to listen without talking.'),
-        item('film', 'Watch together', 'Play a video or music in Media and everyone online sees it in step.'),
-        item('globe', 'Surf together', 'The Surf tab becomes one browser the whole hub shares and can click in.')),
-      h('p.chIntroSafe', {}, icon('lock'), 'Voice is end-to-end encrypted, and streams go straight from PC to PC.'),
-      h('p.chIntroNext', {}, next));
+        item('chat', 'Chat', 'Make channels, reply to friends and send pictures or files.'),
+        item('mic', 'Voice', 'Join with your microphone on or mute yourself to listen.'),
+        item('film', 'Watch together', 'Play a movie or music in sync from Media.'),
+        item('globe', 'Surf together', 'Browse and take turns in one shared browser.'),
+        item('screen', 'Share a screen', 'Show friends an app or your whole display.'),
+        item('cards', 'Play together', 'Meet at a table or try Sketch & Guess.')),
+      h('p.chIntroSafe', {}, icon('lock'), 'Voice is end-to-end encrypted. Chat history stays on the host’s PC.'));
   }
   function drawTyping() {
     const k = keyOf(sel.hub, sel.ch), t = typing.get(k), x = hubNow(), now = Date.now();
@@ -818,6 +852,7 @@
   }
   async function joinLive(x, l) {
     if (p2p.role === 'host' && !(await ask({ title: `Join ${nameOf(x, l.from)}?`, note: 'What you\'re sharing stops first.', yes: 'Stop sharing and join', danger: false }))) return;
+    if (hubTabVisible()) window.appUI.closePanel();
     joined = l.code;
     api.cmd({ type: 'share-join', code: l.code });
   }
@@ -833,10 +868,10 @@
   function lockOf(x, id) {
     const c = info.call, live = info.live || { peers: {} }, name = nameOf(x, id);
     if (!c || id === info.me.id || !x || c.hub !== x.id || !(c.want || []).includes(id)) return null;
-    if (c.verdict[id] === 'mismatch') return { kind: 'bad', text: `The connection to ${name} didn't use the certificate they signed, so Drift closed it. The hub may be interfering.` };
-    if (c.refused[id]) return { kind: 'bad', text: `Couldn't verify ${name}. The hub may be interfering.` };
-    if (c.told.includes(id)) return { kind: 'bad', text: `${name} couldn't verify your connection. The hub may be interfering.` };
-    if (c.verdict[id] === 'verified' && live.peers[id] === 'connected') return { kind: 'ok', text: `Verified: ${name}'s Drift signed this connection and it uses the certificate they signed. End-to-end encrypted: the hub passes the sound on but can't hear it.` };
+    if (c.verdict[id] === 'mismatch') return { kind: 'bad', text: `The connection to ${name} didn't use the certificate they signed, so Drift closed it. The room host may be interfering.` };
+    if (c.refused[id]) return { kind: 'bad', text: `Couldn't verify ${name}. The room host may be interfering.` };
+    if (c.told.includes(id)) return { kind: 'bad', text: `${name} couldn't verify your connection. The room host may be interfering.` };
+    if (c.verdict[id] === 'verified' && live.peers[id] === 'connected') return { kind: 'ok', text: `Verified: ${name}'s Drift signed this connection and it uses the certificate they signed. End-to-end encrypted: the room passes the sound on but can't hear it.` };
     if (live.peers[id] === 'failed') return { kind: 'bad', text: `Couldn't connect to ${name}.` };
     return { kind: 'wait', text: `Connecting to ${name}…` };
   }
@@ -844,22 +879,100 @@
     const ids = ((info.call && info.call.want) || []).filter((id) => id !== info.me.id);
     if (!ids.length) return { text: (x.voice || []).filter((v) => v.listen).length > 1 ? 'Connections are made when someone talks.' : 'Nobody else is listening yet.' };
     const kinds = ids.map((id) => (lockOf(x, id) || { kind: 'wait' }).kind);
-    if (kinds.every((k) => k === 'ok')) return { ok: true, text: '🔒 End-to-end encrypted. The hub passes the sound on but can\'t hear it.' };
+    if (kinds.every((k) => k === 'ok')) return { ok: true, text: '🔒 End-to-end encrypted. The room passes the sound on but can\'t hear it.' };
     if (kinds.some((k) => k === 'ok')) return { text: 'Connections with a 🔒 are end-to-end encrypted. The others aren\'t verified.' };
     return { text: kinds.some((k) => k === 'bad') ? 'No voice connection is verified.' : 'Checking each connection…' };
   }
   const activeHubId = () => (voiceSet.pin && info.hubs.some((y) => y.id === voiceSet.pin) ? voiceSet.pin : info.voiceHub || sel.hub);
-  // The Voice part of an open hub: who's listening and talking, Talk and Listen, keeping voice in this hub.
+  // One snapshot drives the banner, activity cards and people list.
+  function drawRoom(x) {
+    const people = presence(x).sort((a, b) => a.name.localeCompare(b.name));
+    const faces = people.slice(0, 5).map(p => h('span.faceWrap', { title: p.name, 'data-speak': p.id }, face(x, p.id, '.small')));
+    $('#roomFaces').replaceChildren(...faces, h('span', {}, people.length + ' online'));
+    drawVoice($('#roomVoice'), x);
+    const box = $('#roomPeople');
+    box.replaceChildren(h('h3.sub', {}, 'People · ' + people.length));
+    for (const p of people) {
+      const m = x.members.find(y => y.id === p.id);
+      const activity = p.share ? (p.share.kind === 'bc' ? 'Sharing screen' : 'Sharing media')
+        : p.sees ? (p.sees.kind === 'tab' ? SCREEN_NAMES[p.sees.at] : 'Watching together') : '';
+      const detail = [activity, p.voice && (p.muted ? 'Muted' : 'In voice'), p.noMic && 'No mic'].filter(Boolean).join(' · ');
+      const name = h('b.nm', {}, p.name + (p.isMe ? ' (you)' : ''));
+      const menu = () => personMenu(x, p.id);
+      const button = h('button.roomPerson', { title: presenceText(x, p), 'aria-haspopup': 'menu', onclick: () => {
+        const r = button.getBoundingClientRect();
+        window.driftMenu.open(r.left, r.bottom, menu(), button);
+      } }, h('span.faceWrap', { 'data-speak': p.id }, face(x, p.id)),
+      h('span.roomBio', {}, name, p.status && h('span.roomStatus', {}, p.status), detail && h(p.noMic ? 'span.nomic' : 'span.roomAct', {}, detail)),
+      p.verified && h('span.ver', { title: 'Verified' }, '✓'), p.host && h('em.roomHost', {}, 'Host'), h('span.roomMore', { 'aria-hidden': 'true' }, '⋯'));
+      const vbits = p.voice ? voiceBits(x, m).filter(Boolean) : [];
+      const row = h('div.chWho.on' + (p.accent ? '.hasFlair' : ''), { style: p.accent ? `--pc: ${p.accent}` : undefined },
+        button, vbits.length ? h('div.roomVoiceRow', {}, ...vbits) : null);
+      row.driftMenu = menu;
+      box.append(row);
+      if (profile === p.id && !p.isMe) box.append(drawProfile(x, m),
+        h('button.mini', { onclick: () => { profile = ''; drawSide(); } }, 'Close profile'));
+    }
+
+    speaking();
+
+    const active = activeHubId() === x.id, ui = window.appUI;
+    const cards = $('#roomActivity');
+    cards.replaceChildren();
+    const card = (ico, title, sub, label, action) => {
+      const el = h('div.liveCard', {}, icon(ico), h('div', {}, h('b', { title }, title), h('span', {}, sub)),
+        action && h('button.btn.ghost', { onclick: action }, label));
+      cards.append(el);
+      return el;
+    };
+    for (const b of x.bcs || []) {
+      const mine = b.from === info.me.id;
+      const el = card('screen', b.title || 'Screen share', nameOf(x, b.from) + ' · ' + b.viewers.length + ' watching',
+        mine ? 'Manage' : 'Watch', mine ? () => ui.setTab('broadcast') : () => jumpTo(x, { share: { kind: 'bc', b } }));
+      const img = h('img', { alt: '', hidden: true, 'data-bc': b.id });
+      el.prepend(img);
+      refreshStill(img);
+    }
+    if (x.surf?.on) card('globe', x.surf.title || 'Surf together', ['Surf', ...x.surf.watchers.map(id => nameOf(x, id))].join(' · '),
+      'Open', active && (() => ui.setTab('surf')));
+    // Presence tells us who is at each game, not seat availability.
+    for (const game of AT_TABLE) {
+      const names = x.members.filter(m => m.online && m.at === game).map(m => m.name);
+      if (names.length) card(TAB_ICONS[game], SCREEN_NAMES[game].replace(/^the /, ''), names.join(', '), 'Play', active && (() => openTable(game)));
+    }
+    const shortcut = (ico, name, tab) => h('button.btn.ghost', { onclick: () => ui.setTab(tab) }, icon(ico), name);
+    $('#roomStart').replaceChildren(...(active ? [h('h3.sub', {}, 'Start something'),
+      shortcut('film', 'Watch or listen', 'media'), shortcut('globe', 'Surf together', 'surf'),
+      x.room?.in && shortcut('screen', 'Share screen', 'broadcast')].filter(Boolean) : []));
+  }
+
+  // Stills arrive independently of the roster, sometimes after the first card is drawn.
+  async function refreshStill(img) {
+    const src = await call('bcStill', img.dataset.bc);
+    if (!img.isConnected || typeof src !== 'string' || !src.startsWith('data:image/')) return;
+    if (img.getAttribute('src') !== src) img.src = src;
+    img.hidden = false;
+  }
+  setInterval(() => {
+    if (hubTabVisible() && $('#roomNow').offsetWidth) {
+      for (const img of document.querySelectorAll('#roomActivity img[data-bc]')) refreshStill(img);
+    }
+  }, 5000);
+
   function drawVoice(box, x) {
+    $('#roomCall').replaceChildren();
+    box.replaceChildren();
     const list = x.voice || [], listening = list.filter((v) => v.listen).length, talking = list.filter((v) => v.talk && v.mic).length;
     const here = activeHubId() === x.id, pinnedHere = voiceSet.pin === x.id, live = inRoomHere(x);
     box.append(h('h3.sub', {}, 'Voice' + (list.length ? ` · ${listening} listening${talking ? ` · ${talking} unmuted` : ''}` : '')));
     if (!here) {
       const other = info.hubs.find((y) => y.id === activeHubId());
-      box.append(h('p.note.vcNote', {}, `You're in ${other ? other.name : 'another hub'}'s voice room${voiceSet.pin ? ' (kept there)' : ''}. Only one at a time.`),
-        h('div.row.chActs', {}, h('button.btn', { onclick: () => api.patch({ voice: { pin: x.id } }) }, 'Move voice here')));
+      box.append(h('p.note.vcNote', {}, `You're in ${other ? other.name : 'another room'}'s voice chat${voiceSet.pin ? ' (kept there)' : ''}. Only one at a time.`),
+        h('button.btn', { onclick: () => api.patch({ voice: { pin: x.id } }) }, 'Move voice here'));
       return;
     }
+    const names = list.filter(v => v.listen).map(v => nameOf(x, v.id));
+    if (names.length) box.append(h('b', {}, names.join(', ')));
     if (x.room && x.room.note) box.append(h('p.warn', {}, x.room.note));
     if (info.voiceNote) box.append(h('p.warn', {}, info.voiceNote));
     if (voiceSet.deaf) box.append(h('p.note.vcNote', {}, 'Voice is off. Joining opens your microphone.'));
@@ -869,15 +982,15 @@
       box.append(h('p.vcNote' + (n.ok ? '.ok' : ''), {}, n.text));
       for (const id of info.call.want || []) { const l = lockOf(x, id); if (l && l.kind === 'bad') box.append(h('p.warn', {}, l.text)); }       // said in words, not only as a ⚠ in People
     }
-    box.append(h('div.row.chActs.vcActs', {},
-      joinButton('btn', x),
-      voiceSet.deaf ? null : talkButton('btn'),
-      pinnedHere ? h('span.vcPin', { title: 'Voice stays in this hub when you open another. Change it in the ⋯ menu.' }, 'Kept here') : null));
+    const controls = $('#roomCall');
+    controls.append(joinButton('btn', x));
+    if (!voiceSet.deaf) controls.append(talkButton('btn'));
+    if (pinnedHere) controls.append(h('span.vcPin', { title: 'Voice stays in this room when you open another. Change it in the ⋯ menu.' }, 'Kept here'));
   }
   // Join voice / Disconnect: in or out of the hub's voice room. Out of it you're still online in the hub and its chat.
   function joinButton(cls, x) {
     const out = !!voiceSet.deaf;
-    return h(`button.${cls}.vcJoin${out ? '.join' : '.hang'}`, { title: out ? `Join voice in ${x.name || 'the hub'} and open your microphone` : 'Leave voice and close your microphone. Chat stays open.',
+    return h(`button.${cls}.vcJoin${out ? '.join' : '.hang'}`, { title: out ? `Join voice in ${x.name || 'the room'} and open your microphone` : 'Leave voice and close your microphone. Chat stays open.',
       onclick: () => api.patch({ voice: { deaf: !out } }) }, icon(out ? 'join' : 'hangup'), out ? 'Join voice' : 'Leave voice');
   }
   // Mute / Unmute: your microphone, while you're in voice.
@@ -892,7 +1005,7 @@
   function voiceBits(x, p) {
     const v = vEntry(x, p.id), isMe = p.id === info.me.id;
     if (!p.online) return [];
-    if (!v || !v.listen) return [h('span.vcTag', { title: v ? 'They turned listening off' : 'Not in this hub\'s voice room (their voice is in another hub, or off)' }, 'not listening')];
+    if (!v || !v.listen) return [];
     const lock = inRoomHere(x) && !isMe ? lockOf(x, p.id) : null, vol = (voiceSet.volumes || {})[p.id];
     return [
       v.talk ? h('span.vcMic' + (v.mic ? '' : '.none'), { title: v.mic ? 'Their microphone is open' : 'Their microphone is unavailable' }, '🎙') : null,
@@ -909,7 +1022,7 @@
     }
     return h('div.chProfile', {},
       'Safety number with you', h('b.safety', {}, code || '…'),
-      h('p.note', {}, `Compare it with ${p.name} in person or on the phone. If yours match, nobody (not even the hub) can pretend to be either of you in voice.`),
+      h('p.note', {}, `Compare it with ${p.name} in person or on the phone. If yours match, nobody (not even the room) can pretend to be either of you in voice.`),
       h('button.mini', { onclick: () => call('verify', x.id, p.id, !p.verified).then((r) => r.error && toast(r.error)) }, p.verified ? 'Not verified any more' : 'They match: mark as verified'));
   }
   // ---- who's online in a hub, for the hub bar: in voice or not, what they share, and what they're looking at ----
@@ -968,7 +1081,7 @@
     if (t.kind === 'live') return t.l.from === info.me.id ? null : `Watch together with ${t.l.from === p.id ? 'them' : nameOf(x, t.l.from)}`;
     if (AT_TABLE.has(t.at)) return `Sit with them at ${SCREEN_NAMES[t.at]}`;
     if (t.at === 'slots') return 'Open Scene Slots';
-    return `Go to ${SCREEN_NAMES[t.at]}${t.at === 'surf' ? ' (the hub\'s browser)' : ''}`;
+    return `Go to ${SCREEN_NAMES[t.at]}${t.at === 'surf' ? ' (the room\'s browser)' : ''}`;
   };
   const goIcon = (p) => { const t = p.share || p.sees; return (t && SEES_ICON(t)) || 'play'; };       // (the icon on a pinned card's action button)
   const headKey = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pinCard('head'); } };       // (the badge is a span acting as a button)
@@ -1006,7 +1119,7 @@
       h('div.ccStrip'),
       h('div.ccTop', {}, face(x, p.id, '.ccFace'),
         h('div.ccWho', {}, h('b', {}, p.name || p.who), h('span.ccTags', {}, p.isMe ? h('em', {}, 'you') : null, p.host ? h('em', {}, 'host') : null, p.verified ? h('em.ok', {}, '✓ verified') : null))),
-      p.status ? h('p.ccStatus', {}, p.status) : p.isMe ? h('p.ccStatus.none', {}, 'Add a line about you in Hub → Options') : null,
+      p.status ? h('p.ccStatus', {}, p.status) : p.isMe ? h('p.ccStatus.none', {}, 'Add a line about you in Rooms → Options') : null,
       h('div.ccRows', {},
         p.voice ? row(p.muted ? 'micOff' : 'join', p.muted ? 'In voice, muted' : 'In voice', p.muted ? '.red' : '.green') : row('join', 'Not in voice', '.dim'),
         p.share ? row(p.share.kind === 'bc' ? 'screen' : 'film', p.share.kind === 'bc' ? `Live: ${p.share.b.title || 'a broadcast'}` : `Sharing to watch together${p.share.l.title ? ': ' + p.share.l.title : ''}`, p.share.kind === 'bc' ? '.live' : '.green') : null,
@@ -1125,7 +1238,13 @@
     const p = x.status === 'connected' ? presence(x).find((q) => q.id === id) : null;
     const m = x.members.find((y) => y.id === id) || { id, name: nameOf(x, id) };
     const isMe = id === info.me.id, blocked = info.blocked.includes(id), name = m.name || nameOf(x, id), ui = window.appUI;
-    const toHub = () => { if (sel.hub !== x.id) pick(x.id, (x.channels[0] || {}).id || 0); if (ui && ui.openTab) ui.openTab('hub'); else if (ui) ui.setTab('hub'); };
+    const toHub = () => {
+      if (sel.hub !== x.id) pick(x.id, (x.channels[0] || {}).id || 0);
+      $('#chat').classList.remove('opts', 'help', 'look');
+      roomPane('chat');
+      if (ui?.openTab) ui.openTab('hub'); else if (ui) ui.setTab('hub');
+      onHubVis();
+    };
     if (isMe) return [
       { label: 'Change your name or picture…', act: () => { toHub(); opts(true); } },
       { label: info.me.status ? 'Change your line…' : 'Add a line about you…', act: () => { toHub(); opts(true); setTimeout(() => $('#meStatus').focus(), 50); } },
@@ -1135,7 +1254,10 @@
     const go = p && goText(x, p), v = vEntry(x, id), vol = (voiceSet.volumes || {})[id] ?? 1, canVol = inRoomHere(x) && v && v.listen;
     return [
       go ? { label: go, act: () => jumpTo(x, p) } : null,
-      { label: 'Profile and safety number', act: () => { toHub(); profile = id; drawSide(); } },
+      { label: 'Profile and safety number', act: () => {
+        toHub(); profile = id; roomPane('now'); drawSide();
+        $('#roomPeople .chProfile')?.scrollIntoView({ block: 'nearest' });
+      } },
       { label: `Mention ${name} in the chat`, act: () => { toHub(); const t = $('#chInput'); if (!t) return; t.value = (t.value && !/\s$/.test(t.value) ? t.value + ' ' : t.value) + '@' + name + ' '; t.focus(); t.dispatchEvent(new Event('input')); } },
       { sep: true },
       canVol ? { label: vol === 0 ? 'Unmute for me' : 'Mute for me', act: () => api.patch({ voice: { volumes: { [id]: vol === 0 ? 1 : 0 } } }) } : null,
@@ -1150,6 +1272,10 @@
   // the little icon in the corner the mute badge takes (muted wins): the tab they're on, or what they're watching
   const TAB_ICONS = { scenes: 'sparkle', media: 'film', surf: 'globe', broadcast: 'screen', blackjack: 'cards', roulette: 'cards', poker: 'cards', sketch: 'pencil', pachinko: 'cards', crane: 'cards', pusher: 'cards', stacker: 'cards', scratch: 'cards', derby: 'cards', mines: 'cards', pulse: 'sparkle', slots: 'cards' };
   const SEES_ICON = (s) => (s.kind === 'bc' ? 'screen' : s.kind === 'live' ? 'film' : TAB_ICONS[s.at]);
+  function openTable(game) {
+    if (hubTabVisible()) window.appUI.closePanel();
+    window.appUI.toTable(game);
+  }
   async function jumpTo(x, p) {
     if (p.isMe) return;
     const t = p.share || p.sees, ui = window.appUI;
@@ -1158,11 +1284,12 @@
       if (t.b.from === info.me.id) return toast(`${p.who} is watching your broadcast.`);
       const r = await call('bcWatch', x.id, t.b.id, ui && ui.key, true);
       if (r && r.error) toast(r.error);
+      else if (hubTabVisible() && sel.hub === x.id) ui.closePanel();
     } else if (t.kind === 'live') {
       if (t.l.from === info.me.id) return toast(`${p.who} is watching what you share.`);
       if (p2p.role === 'guest' && joined === t.l.code) { if (ui) ui.setTab('media'); return; }       // (already watching it with them)
       joinLive(x, t.l);
-    } else if (AT_TABLE.has(t.at)) { if (ui) ui.toTable(t.at); }       // a seat next to them (the hub's table)
+    } else if (AT_TABLE.has(t.at)) { if (ui) openTable(t.at); }       // a seat next to them (the hub's table)
     else if (t.at === 'slots') { if (ui) ui.setTab('scenes'); }       // (Scene Slots is their own machine: nothing to join, the scenes are yours)
     else if (ui) ui.setTab(t.at);       // Scenes, Media, Share, or Surf (the hub's shared browser)
   }
@@ -1190,7 +1317,7 @@
       const n = c && c.hub === x.id ? e2eNote(x) : { text: '' };
       const inVoice = (x.voice || []).filter((v) => v.listen);       // everyone in voice, a red ring and a slashed mic on whoever is muted
       const mic = voiceSet.deaf ? 'Voice off' : !voiceSet.talk ? 'Microphone muted'
-        : live?.mic === 'none' ? 'Mic unavailable · Check Hub options'
+        : live?.mic === 'none' ? 'Mic unavailable · Check Rooms options'
         : live?.mic === 'open' ? `Hold ${KEY_NAMES[voiceSet.pttKey] || 'the key'} to talk`
         : live?.mic === 'live' ? 'Microphone on' : info.voiceNote || x.room.note || 'Connecting to voice…';
       const micOpen = voiceSet.talk && live?.micOk;
@@ -1199,11 +1326,11 @@
       people.sort((a, b) => rank(a) - rank(b) || (a.id === info.me.id) - (b.id === info.me.id));
       spotNews(x, people);       // (someone started sharing or sat down at a game: a speech bubble beside them)
       const many = people.length > 6, shown = many ? people.slice(0, 5) : people;       // (a big hub: five faces and "+N")
-      const letter = [...(x.name || 'Hub').trim()][0].toUpperCase(), hostP = x.members.find((m) => m.host);
-      head = h('span.cbHead', { tabindex: '0', role: 'button', 'aria-label': `${x.name || 'Hub'}: about this hub`, 'aria-expanded': pinned === 'head' ? 'true' : 'false', onclick: () => pinCard('head'), onkeydown: headKey }, letter);       // (no title: pointing at it, or tabbing to it, opens the card beside the rail)
+      const letter = [...(x.name || 'Room').trim()][0].toUpperCase(), hostP = x.members.find((m) => m.host);
+      head = h('span.cbHead', { tabindex: '0', role: 'button', 'aria-label': `${x.name || 'Room'}: about this room`, 'aria-expanded': pinned === 'head' ? 'true' : 'false', onclick: () => pinCard('head'), onkeydown: headKey }, letter);       // (no title: pointing at it, or tabbing to it, opens the card beside the rail)
       // the card: the hub's monogram and name, whose it is, then a row each (with an icon) for who's here, voice, encryption, the mic
       fly.push(h('div.cfTop', {}, h('span.cfMono', {}, letter),
-          h('div.cfWho', {}, h('b.cbName', {}, x.name || 'Hub'), h('span.cfSub', {}, x.mine ? 'Your hub' : `Hosted by ${hostP ? hostP.name : 'a friend'}`))),
+          h('div.cfWho', {}, h('b.cbName', {}, x.name || 'Room'), h('span.cfSub', {}, x.mine ? 'Your room' : `Hosted by ${hostP ? hostP.name : 'a friend'}`))),
         h('span.cbLine', {}, icon('users'), `${people.length} online`),
         h('span.cbLine', {}, icon('join'), inVoice.length ? `${inVoice.length} in voice` : 'Nobody in voice'),
         inVoice.length && n.text ? h('span.cbLine.cfNote' + (n.ok ? '.ok' : ''), {}, icon('lock'), h('span', {}, n.text.replace(/^🔒\s*/u, ''))) : null,
@@ -1213,7 +1340,7 @@
       acts.push(joinButton('cbBtn', x),
         voiceSet.deaf ? null : talkButton('cbBtn'),
         cursorBtn,
-        h('button.cbBtn.leave', { title: `Go offline from ${x.name}: stop hearing it and stop showing as online. Double-click the hub to come back.`, onclick: () => call('disconnect', x.id) }, icon('door'), 'Leave hub'));
+        h('button.cbBtn.leave', { title: `Go offline from ${x.name}: stop hearing it and stop showing as online. Double-click the room to come back.`, onclick: () => call('disconnect', x.id) }, icon('door'), 'Leave room'));
     } else head = h('span.cbHead.cbHeadIco', { tabindex: '0', role: 'button', 'aria-label': 'Watching together', 'aria-expanded': pinned === 'head' ? 'true' : 'false', onclick: () => pinCard('head'), onkeydown: headKey }, icon('film'));
     if (inRoom) {       // broadcasts (docs/plans/broadcast.md §5, §12): yours always shows, with Stop one click away
       const mine = info.bc && info.bc.mine && info.bc.mine.hub === x.id ? info.bc.mine : null, others = (x.bcs || []).filter((b) => b.from !== info.me.id);
@@ -1455,6 +1582,11 @@
   const tellHub = () => { if (sel.hub !== toldHub) { toldHub = sel.hub; call('voiceHub', sel.hub); } };       // the hub open here is your active hub (unless one is kept)
   function pick(hub, ch) {
     $('#chat').classList.remove('opts', 'help', 'look');
+    roomPane('chat');
+    if (hub !== sel.hub) {
+      profile = '';
+      $('#roomNow').scrollTop = 0;
+    }
     if (hub !== sel.hub || ch !== sel.ch) sel = { hub, ch };
     syncComposer(); keep(); tellHub(); noteCh(hub, ch);
     if (looking()) unread.delete(keyOf(hub, ch));
@@ -1496,9 +1628,14 @@
     return JSON.stringify([sel.hub, sel.ch, info.me.id, info.me.name, info.me.av, info.blocked, info.canHost, x && [x.name, x.status, x.host, x.mine, who, x.channels, x.note]]);
   }
   function onEvent(hub, m) {
-    if (m.t === 'ready') {       // (re)connected: whatever is cached may be out of date
+    if (m.t === 'ready' || m.t === 'cleared') {       // (re)connected or host cleared history: drop cached messages
       for (const k of [...cache.keys()]) if (k.startsWith(hub + ':')) cache.delete(k);
+      if (m.t === 'cleared') {
+        for (const k of [...unread.keys()]) if (k.startsWith(hub + ':')) unread.delete(k);
+        if (hub === sel.hub) setMode(null);
+      }
       if (hub === sel.hub && sel.ch) load(hub, sel.ch);
+      if (m.t === 'cleared') drawSide();
       return;
     }
     if (m.t === 'msg') {
@@ -1654,6 +1791,7 @@
     button.disabled = field.disabled = false; button.textContent = 'Join';
     if (r.error) { toast(r.error); field.focus(); field.select(); return; }
     field.value = '';
+    roomPane('chat');
     if (r.watching) return;       // an old watch-together code: joined their video, no hub
     sel = { hub: r.id, ch: 0 }; keep(); refresh();
   }
@@ -1663,10 +1801,17 @@
   function drawHostBtn() {
     const b = $('#chHost'), start = !!info.canHost;
     b.className = 'btn hostBtn ' + (start ? 'start' : 'stop');
-    b.title = start ? (info.hostName ? `Start ${info.hostName} and go online in it. Friends can join while it runs.` : 'Make a hub of your own: channels to chat in and a place to watch together. It runs in your Drift.')
-      : 'Stop your hub for everyone. Its invites still work when you host again.';
+    b.title = start ? (info.hostName ? `Start ${info.hostName} and go online in it. Friends can join while it runs.` : 'Make a room of your own: channels to chat in and a place to watch together. It runs in your Drift.')
+      : 'Stop your room for everyone. Its invites still work when you host again.';
     b.replaceChildren(icon(start ? 'play' : 'stop'), start ? 'Host' : 'Stop hosting');
+    const clr = $('#shClearLogs');
+    if (clr) clr.disabled = start;
   }
+  $('#shClearLogs').addEventListener('click', async () => {
+    if (!(await ask({ title: 'Clear chat logs?', note: 'Deletes all saved messages and pictures in your hosted room for everyone. Channels and members stay.', yes: 'Clear logs' }))) return;
+    const r = await call('clearHistory');
+    toast(r.error || 'Chat logs cleared.');
+  });
   $('#chHost').addEventListener('click', async () => {
     if (!info.canHost) {
       const mine = info.hubs.find((y) => y.mine), others = mine ? mine.members.filter((p) => p.online && p.id !== info.me.id).length : 0;
@@ -1676,15 +1821,15 @@
     }
     const r = await call('host', '');
     if (r.error) { toast(r.error); return; }
-    if (r.hosting) { sel = { hub: r.hosting.id, ch: 0 }; keep(); }
+    if (r.hosting) { roomPane('chat'); sel = { hub: r.hosting.id, ch: 0 }; keep(); }
     refresh();
   });
   async function invite(x) {
     const r = await call('invite', x.id);
-    toast(r.error || 'Invite copied. Friends can paste it in the Hub tab for 7 days.');
+    toast(r.error || 'Invite copied. Friends can paste it in the Rooms tab for 7 days.');
   }
   async function withdraw(x) {
-    if (!(await ask({ title: 'Withdraw every invite?', note: 'Every invite code made so far stops working. People already in the hub stay.', yes: 'Withdraw invites' }))) return;
+    if (!(await ask({ title: 'Withdraw every invite?', note: 'Every invite code made so far stops working. People already in the room stay.', yes: 'Withdraw invites' }))) return;
     const r = await call('withdrawInvites', x.id);
     toast(r.error || 'Every invite so far has stopped working.');
   }
@@ -1720,6 +1865,7 @@
     if (looking() && follow && sel.ch && hubNow()?.status === 'connected' && unread.delete(keyOf(sel.hub, sel.ch))) drawSide();
   };
   const markRead = onHubVis;
+  for (const mq of [narrow, compact]) mq.addEventListener('change', () => { roomPane('chat'); onHubVis(); });
   list.addEventListener('scroll', () => {
     if (!looking() || !list.clientHeight) return;
     follow = nearEnd();
@@ -1734,7 +1880,7 @@
 
   // ---- options (name, control, quality...) take the chat's place while open ----
   // Help (forwarding ports for friends elsewhere) takes it the same way, filled in with this PC's own address and ports
-  const opts = (on) => { $('#chat').classList.toggle('opts', on); if (on) $('#chat').classList.remove('help', 'look'); if (!on) markRead(); };
+  const opts = (on) => { roomPane('chat'); $('#chat').classList.toggle('opts', on); if (on) { $('#chat').classList.remove('help', 'look'); syncMePreview(); } else markRead(); };
   $('#shOptsBtn').addEventListener('click', () => opts(!$('#chat').classList.contains('opts')));
   $('#shOptsDone').addEventListener('click', () => opts(false));
   let shareSet = {};
@@ -1750,7 +1896,7 @@
     $('.hlRouter').textContent = v.router; $('.hlShare').textContent = v.share; $('.hlHub').textContent = v.hub; $('.hlVoice').textContent = v.voice;
     document.querySelectorAll('.hlCopy').forEach((b) => { b.hidden = !v.ip; });
   };
-  const help = (on) => { $('#chat').classList.toggle('help', on); if (on) { $('#chat').classList.remove('opts', 'look'); drawHelp(); $('#shHelp').scrollTop = 0; } else markRead(); };
+  const help = (on) => { roomPane('chat'); $('#chat').classList.toggle('help', on); if (on) { $('#chat').classList.remove('opts', 'look'); drawHelp(); $('#shHelp').scrollTop = 0; } else markRead(); };
   $('#shHelpBtn').addEventListener('click', () => help(!$('#chat').classList.contains('help')));
   $('#shHelpDone').addEventListener('click', () => help(false));
   document.querySelectorAll('.hlCopy').forEach((b) => b.addEventListener('click', () => {
@@ -1780,7 +1926,18 @@
   });
   let p2pKey = '', bcViewHub = '';
 
-  // ---- your picture (Options) ----
+  // ---- your picture & status (Options) ----
+  function syncMePreview() {
+    const nm = ($('#shName').value || info.me.name || 'You').trim();
+    const st = $('#meStatus').value.trim();
+    $('#mePreviewName').textContent = nm || 'You';
+    const stEl = $('#mePreviewStatus');
+    stEl.textContent = st || 'No status set';
+    stEl.classList.toggle('empty', !st);
+    $('#shNameCount').textContent = $('#shName').value ? `${$('#shName').value.length}/24` : 'Default';
+    $('#meStatusCount').textContent = `${$('#meStatus').value.length}/60`;
+    $('#meStatusClear').hidden = !$('#meStatus').value;
+  }
   function drawMe() {
     if (!info.me.accent && !accentAsked) {       // (the panel says its accent when it changes; one said before chat was up is said again here)
       accentAsked = true;
@@ -1791,33 +1948,157 @@
     $('#meFace').replaceChildren(face(null, info.me.id, '.big'));
     $('#meFaceDrop').style.display = info.me.av ? '' : 'none';
     if (document.activeElement !== $('#meStatus')) $('#meStatus').value = info.me.status || '';
+    syncMePreview();
   }
   let accentAsked = false;
   // your line on your card in friends' hub bars
-  $('#meStatus').addEventListener('change', (e) => call('flair', { status: e.target.value }).then((r) => { if (r.error) toast(r.error); else e.target.value = r.status || ''; }));
+  $('#shName').addEventListener('input', syncMePreview);
+  $('#meStatus').addEventListener('input', syncMePreview);
+  $('#meStatus').addEventListener('change', (e) => call('flair', { status: e.target.value }).then((r) => { if (r.error) toast(r.error); else { e.target.value = r.status || ''; syncMePreview(); } }));
   $('#meStatus').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+  $('#meStatusClear').addEventListener('click', () => {
+    $('#meStatus').value = '';
+    syncMePreview();
+    call('flair', { status: '' }).then((r) => { if (r.error) toast(r.error); });
+    $('#meStatus').focus();
+  });
   $('#meFacePick').addEventListener('click', () => $('#meFaceFile').click());
+  $('#meFaceAvatar').addEventListener('click', () => $('#meFaceFile').click());
   $('#meFaceDrop').addEventListener('click', () => call('setAvatar', '').then((r) => r.error && toast(r.error)));
-  // The picture is made here: cut to a square, drawn small and saved again as WebP. That drops everything else the file
-  // carried (where a photo was taken, the camera...), and keeps it small enough for every hub to hold.
-  $('#meFaceFile').addEventListener('change', async (e) => {
-    const f = e.target.files && e.target.files[0];
-    e.target.value = '';
+  // Interactive circular avatar cropper: drag to pan, wheel/slider to zoom, saved as a clean WebP.
+  const CROP_SIZE = 260, CROP_R = 112, CROP_D = CROP_R * 2;
+  let crop = null;       // { bmp, base, zoom, ox, oy, drag }
+  const cropEl = $('#meCrop'), cropCv = $('#meCropCanvas'), cropRange = $('#meCropRange'), cropStage = cropCv.parentElement;
+  function cropClamp() {
+    if (!crop) return;
+    const s = crop.base * crop.zoom;
+    const maxX = Math.max(0, (crop.bmp.width * s - CROP_D) / 2);
+    const maxY = Math.max(0, (crop.bmp.height * s - CROP_D) / 2);
+    crop.ox = Math.max(-maxX, Math.min(maxX, crop.ox));
+    crop.oy = Math.max(-maxY, Math.min(maxY, crop.oy));
+  }
+  function cropDraw() {
+    if (!crop) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const px = Math.round(CROP_SIZE * dpr);
+    if (cropCv.width !== px || cropCv.height !== px) { cropCv.width = cropCv.height = px; }
+    const g = cropCv.getContext('2d');
+    g.save();
+    g.scale(dpr, dpr);
+    g.clearRect(0, 0, CROP_SIZE, CROP_SIZE);
+    const s = crop.base * crop.zoom, w = crop.bmp.width * s, hh = crop.bmp.height * s;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(crop.bmp, (CROP_SIZE - w) / 2 + crop.ox, (CROP_SIZE - hh) / 2 + crop.oy, w, hh);
+    g.fillStyle = 'rgba(8, 10, 16, 0.66)';
+    g.beginPath();
+    g.rect(0, 0, CROP_SIZE, CROP_SIZE);
+    g.arc(CROP_SIZE / 2, CROP_SIZE / 2, CROP_R, 0, Math.PI * 2);
+    g.fill('evenodd');
+    g.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.arc(CROP_SIZE / 2, CROP_SIZE / 2, CROP_R, 0, Math.PI * 2);
+    g.stroke();
+    g.restore();
+  }
+  function cropSyncRange(z) {
+    cropRange.value = z.toFixed(2);
+    cropRange.style.setProperty('--fill', (((z - 1) / 3) * 100).toFixed(2) + '%');
+  }
+  function cropSetZoom(next) {
+    if (!crop) return;
+    const z = Math.max(1, Math.min(4, +next || 1));
+    const ratio = z / crop.zoom;
+    crop.zoom = z;
+    crop.ox *= ratio;
+    crop.oy *= ratio;
+    cropClamp();
+    cropSyncRange(z);
+    cropDraw();
+  }
+  function cropClose() {
+    if (crop) { crop.bmp.close(); crop = null; }
+    cropStage.classList.remove('drag');
+    cropEl.hidden = true;
+  }
+  async function uploadAvatar(f) {
     if (!f) return;
     let bmp = null;
     try { bmp = await createImageBitmap(f); } catch { toast('That picture couldn\'t be opened. Try a PNG or JPEG.'); return; }
-    const side = Math.min(bmp.width, bmp.height), cv = document.createElement('canvas'), g = cv.getContext('2d');
+    cropClose();
+    crop = { bmp, base: CROP_D / Math.min(bmp.width, bmp.height), zoom: 1, ox: 0, oy: 0, drag: null };
+    cropSyncRange(1);
+    cropEl.hidden = false;
+    cropDraw();
+    $('#meCropSave').focus();
+  }
+  cropCv.addEventListener('pointerdown', (e) => {
+    if (!crop) return;
+    crop.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: crop.ox, oy: crop.oy };
+    cropStage.classList.add('drag');
+    cropCv.setPointerCapture(e.pointerId);
+  });
+  cropCv.addEventListener('pointermove', (e) => {
+    if (!crop || !crop.drag || crop.drag.id !== e.pointerId) return;
+    crop.ox = crop.drag.ox + (e.clientX - crop.drag.x);
+    crop.oy = crop.drag.oy + (e.clientY - crop.drag.y);
+    cropClamp();
+    cropDraw();
+  });
+  const cropEndDrag = (e) => {
+    if (!crop || !crop.drag || crop.drag.id !== e.pointerId) return;
+    crop.drag = null;
+    cropStage.classList.remove('drag');
+  };
+  cropCv.addEventListener('pointerup', cropEndDrag);
+  cropCv.addEventListener('pointercancel', cropEndDrag);
+  cropStage.addEventListener('wheel', (e) => {
+    if (!crop) return;
+    e.preventDefault();
+    cropSetZoom(crop.zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12));
+  }, { passive: false });
+  cropRange.addEventListener('input', () => cropSetZoom(cropRange.value));
+  $('#meCropReset').addEventListener('click', () => { if (!crop) return; crop.zoom = 1; crop.ox = 0; crop.oy = 0; cropSyncRange(1); cropDraw(); });
+  $('#meCropCancel').addEventListener('click', cropClose);
+  $('#meCropClose').addEventListener('click', cropClose);
+  cropEl.addEventListener('click', (e) => { if (e.target === cropEl) cropClose(); });
+  document.addEventListener('keydown', (e) => { if (!cropEl.hidden && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cropClose(); } }, true);
+  $('#meCropSave').addEventListener('click', async () => {
+    if (!crop) return;
+    const { bmp, base, zoom, ox, oy } = crop, s = base * zoom;
+    const sx = (bmp.width / 2) - (CROP_R + ox) / s;
+    const sy = (bmp.height / 2) - (CROP_R + oy) / s;
+    const sw = CROP_D / s;
+    const cv = document.createElement('canvas'), g = cv.getContext('2d');
     let data = '';
     for (const [px, q] of [[128, 0.85], [128, 0.7], [96, 0.7], [96, 0.5], [64, 0.6]]) {
       cv.width = cv.height = px;
       g.imageSmoothingQuality = 'high';
-      g.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, px, px);
+      g.drawImage(bmp, sx, sy, sw, sw, 0, 0, px, px);
       data = cv.toDataURL('image/webp', q);
       if (data.length <= 13500) break;
     }
-    bmp.close();
+    cropClose();
     const r = await call('setAvatar', data);
-    toast(r.error || 'Your picture is set. Friends see it in every hub you\'re in.');
+    toast(r.error || 'Your picture is set. Friends see it in every room you\'re in.');
+  });
+  $('#meFaceFile').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    uploadAvatar(f);
+  });
+  $('#meHero').addEventListener('dragover', (e) => {
+    if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { e.preventDefault(); e.stopPropagation(); $('#meHero').classList.add('dropping'); }
+  });
+  $('#meHero').addEventListener('dragleave', (e) => {
+    if (!$('#meHero').contains(e.relatedTarget)) $('#meHero').classList.remove('dropping');
+  });
+  $('#meHero').addEventListener('drop', (e) => {
+    if (!e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
+    e.preventDefault(); e.stopPropagation();
+    $('#meHero').classList.remove('dropping');
+    const f = e.dataTransfer.files[0];
+    if (f) uploadAvatar(f);
   });
 
   // ---- does this PC have a microphone? Hubs show who hasn't, and their messages go over the video ----
@@ -1832,7 +2113,11 @@
   // pressed Talk with a working microphone, so what they type stays in the tab (they can just say it).
   let overlaySetting = 'all', coTarget = null, coTyped = 0;
   const co = $('#chatOverlay'), coList = $('#coList'), coInput = $('#coInput');
-  const canBeHeard = (x, id) => { const v = vEntry(x, id), c = info.call; return !!v && v.listen && v.talk && !!v.mic && !!c && !!x && c.hub === x.id && (c.peers || []).includes(id); };
+  const canBeHeard = (x, id) => {
+    const v = vEntry(x, id), c = info.call;
+    // The local microphone is in the voice roster, never in its own list of remote peers.
+    return !!(v?.listen && v.talk && v.mic && c && c.hub === x.id && (id === info.me.id || c.peers?.includes(id)));
+  };
   const coFade = (row, ms) => { clearTimeout(row.fadeT); row.classList.remove('old'); row.fadeT = setTimeout(() => row.classList.add('old'), ms); };
   function overlayShow(x, msg, ms = 12000) {
     if (msg.id && [...coList.children].some((r) => r.dataset.id === String(msg.id))) return;       // (already in the log)
@@ -1877,7 +2162,7 @@
     const ch = sel.hub === x.id && has(sel.ch) ? sel.ch : has(lastCh[x.id]) ? lastCh[x.id] : x.channels[0].id;
     coTarget = { hub: x.id, ch, over: !!watchHub() };
     const several = info.hubs.filter((y) => upHub(y.id)).length > 1;
-    $('#coWhere').textContent = (several ? (x.name || 'Hub') + ' · ' : '') + '#' + x.channels.find((c) => c.id === ch).name;
+    $('#coWhere').textContent = (several ? (x.name || 'Room') + ' · ' : '') + '#' + x.channels.find((c) => c.id === ch).name;
     coInput.placeholder = 'Say something · Enter sends, Esc closes';
     co.classList.add('typing'); coInput.focus();
     if (coTarget.over) coLog = null;
@@ -1986,10 +2271,43 @@
   new ResizeObserver(lift).observe(panelEl);
   addEventListener('resize', lift);
 
+  // Presence toast: a friend in one of your rooms (or a friend's room itself) just came online.
+  function onOnlineToast(c) {
+    const wrap = $('#onlineToasts');
+    if (!wrap) return;
+    const x = info.hubs.find((y) => y.id === c.hub);
+    const title = c.roomOnline ? (c.hubName || 'Room') : ((c.member && c.member.name) || 'Someone');
+    const sub = c.roomOnline ? 'Room is back online' : `Came online · ${c.hubName || (x && x.name) || 'Room'}`;
+    const av = c.roomOnline
+      ? h('span.onToastIco', {}, icon('users'))
+      : h('span.faceWrap', {}, face(x, c.member.id, '.small'), h('span.dot.connected'));
+    const card = h('button.onToast', {
+      type: 'button',
+      title: `Open ${c.hubName || 'room'}`,
+      onclick: () => {
+        dismiss();
+        if (x) pick(x.id, x.id === sel.hub && sel.ch ? sel.ch : (x.channels[0] || {}).id || 0);
+        if (window.appUI && window.appUI.setTab) window.appUI.setTab('hub');
+      },
+    }, av, h('span.onToastBody', {}, h('b', {}, title), h('span', {}, sub)));
+    let gone = false;
+    const dismiss = () => {
+      if (gone) return;
+      gone = true;
+      clearTimeout(timer);
+      card.classList.remove('on');
+      setTimeout(() => card.remove(), 220);
+    };
+    while (wrap.children.length >= 3) wrap.firstElementChild.remove();
+    wrap.append(card);
+    requestAnimationFrame(() => card.classList.add('on'));
+    const timer = setTimeout(dismiss, 4500);
+  }
   api.on('chat', (c) => {
     if (c.type === 'info') onInfo(c.info);
     else if (c.type === 'event') onEvent(c.hub, c.m);
     else if (c.type === 'notify') onNotify(c.hub, c.msg, !!c.overlay);
+    else if (c.type === 'online') onOnlineToast(c);
     else if (c.type === 'voice') onVoice(c.live);
     else if (c.type === 'ft') onFt(c.ft);
     else if (c.type === 'bclive') { const was = !!(bcLiveS && bcLiveS.paused); bcLiveS = c.live; if (was !== !!(c.live && c.live.paused)) drawCall(); }

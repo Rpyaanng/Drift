@@ -84,6 +84,7 @@ function learnIdent(wc, then) {
 // registering their own handler would answer each other's pages (the last returnValue wins). So the handlers are here, once,
 // and each finds the browser whose session the page is in.
 const browsers = new Map();       // session -> { scriptlets(e, url), gain(), note(wc, what) }
+const initSessions = new WeakSet();       // sessions that already have Drift's preload scripts, protocol & download hook
 ipcMain.on('surf-scriptlets', (e, u) => { const b = browsers.get(e.sender.session); if (b) b.scriptlets(e, u); else e.returnValue = ''; });
 ipcMain.on('surf-gain', (e) => { const b = browsers.get(e.sender.session); e.returnValue = b ? b.gain(e.sender) : 1; });
 ipcMain.on('surf-menu-pick', (e, token, id) => { const b = browsers.get(e.sender.session); if (b && b.menuPick) b.menuPick(e.sender, String(token || ''), String(id || '')); });       // (surf-menu.js)
@@ -234,28 +235,8 @@ module.exports = function createWeb(hooks, opts = {}) {
       if (!was && m.playing) painting();       // may restore 60 fps if this tab was stepped down as a non-video tab
       if (hooks.video) hooks.video({ ...m, tab: t.id });
     };
-    browsers.set(ses, { scriptlets, gain, note: headless ? (_wc, what) => { if (hooks.note) hooks.note(what); } : null, video, menuPick,
-      full: (wc, yes) => { const t = tabs.find((x) => x.wc === wc); if (t) setFull(t, yes); } });
-    ses.registerPreloadScript({ type: 'frame', id: 'drift-scriptlets', filePath: path.join(__dirname, 'surf-scriptlets.js') });
-    // In every page and frame: password boxes can't be turned into plain text, so nobody watching can read a password (see surf-guard.js)
-    ses.registerPreloadScript({ type: 'frame', id: 'drift-password-guard', filePath: path.join(__dirname, 'surf-guard.js') });
-    ses.registerPreloadScript({ type: 'frame', id: 'drift-select', filePath: path.join(__dirname, 'surf-select.js') });       // (does nothing outside offscreen pages)
-    ses.registerPreloadScript({ type: 'frame', id: 'drift-menu', filePath: path.join(__dirname, 'surf-menu.js') });       // the right-click menu (see "the right-click menu")
-    ses.registerPreloadScript({ type: 'frame', id: 'drift-autoscroll', filePath: path.join(__dirname, 'surf-autoscroll.js') });       // scrolling with the middle button
-    // The volume mixer's Surf level, in every page and frame (see surf-volume.js): asked for as each one starts, and sent on when it changes
-    ses.registerPreloadScript({ type: 'frame', id: 'drift-volume', filePath: path.join(__dirname, 'surf-volume.js') });
-    // A video playing in a page, and its frames coming late (see surf-frames.js): Drift's other screens then go easier on the GPU
-    if (!headless) ses.registerPreloadScript({ type: 'frame', id: 'drift-frames', filePath: path.join(__dirname, 'surf-frames.js') });
-    if (headless) {
-      // The hub's browser: no file pickers or page dialogs (they'd open on this PC's screen, where nobody else can answer them),
-      // and a note the first time someone types into a password box (see surf-hub-guard.js)
-      ses.registerPreloadScript({ type: 'frame', id: 'drift-hub-guard', filePath: path.join(__dirname, 'surf-hub-guard.js') });
-      lanReady();
-    }
-    ses.on('will-download', (_e, item, wc) => { if (headless) holdDownload(item, wc); else download(item, wc); });
-    // The start page, and its search box: drift://home/go?q=… goes on to the address (or the Google search) it stands for,
-    // replacing itself so Back returns to the start page.
-    ses.protocol.handle('drift', async (req) => {
+    const willDownload = (item, wc) => { if (headless) holdDownload(item, wc); else download(item, wc); };
+    const drift = async (req) => {
       const u = new URL(req.url);
       if (pages && pages.PAGES.includes(u.host)) {       // Surf's own pages: never inside another page (a web page framing one couldn't read it, but it could trick a click on it)
         if (u.pathname.startsWith('/api/')) return pages.api(req, u);
@@ -272,7 +253,33 @@ module.exports = function createWeb(hooks, opts = {}) {
         return new Response(`<!DOCTYPE html><meta charset="utf-8"><script>location.replace(${JSON.stringify(to).replace(/</g, '\\u003c')})</script>`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
       }
       try { return await home.page(HOME_FILE); } catch { return new Response('', { status: 404 }); }
-    });
+    };
+    browsers.set(ses, { scriptlets, gain, note: headless ? (_wc, what) => { if (hooks.note) hooks.note(what); } : null, video, menuPick,
+      full: (wc, yes) => { const t = tabs.find((x) => x.wc === wc); if (t) setFull(t, yes); }, willDownload, drift });
+    if (!initSessions.has(ses)) {
+      initSessions.add(ses);
+      ses.registerPreloadScript({ type: 'frame', id: 'drift-scriptlets', filePath: path.join(__dirname, 'surf-scriptlets.js') });
+      // In every page and frame: password boxes can't be turned into plain text, so nobody watching can read a password (see surf-guard.js)
+      ses.registerPreloadScript({ type: 'frame', id: 'drift-password-guard', filePath: path.join(__dirname, 'surf-guard.js') });
+      ses.registerPreloadScript({ type: 'frame', id: 'drift-select', filePath: path.join(__dirname, 'surf-select.js') });       // (does nothing outside offscreen pages)
+      ses.registerPreloadScript({ type: 'frame', id: 'drift-menu', filePath: path.join(__dirname, 'surf-menu.js') });       // the right-click menu (see "the right-click menu")
+      ses.registerPreloadScript({ type: 'frame', id: 'drift-autoscroll', filePath: path.join(__dirname, 'surf-autoscroll.js') });       // scrolling with the middle button
+      // The volume mixer's Surf level, in every page and frame (see surf-volume.js): asked for as each one starts, and sent on when it changes
+      ses.registerPreloadScript({ type: 'frame', id: 'drift-volume', filePath: path.join(__dirname, 'surf-volume.js') });
+      // A video playing in a page, and its frames coming late (see surf-frames.js): Drift's other screens then go easier on the GPU
+      if (!headless) ses.registerPreloadScript({ type: 'frame', id: 'drift-frames', filePath: path.join(__dirname, 'surf-frames.js') });
+      if (headless) {
+        // The hub's browser: no file pickers or page dialogs (they'd open on this PC's screen, where nobody else can answer them),
+        // and a note the first time someone types into a password box (see surf-hub-guard.js)
+        ses.registerPreloadScript({ type: 'frame', id: 'drift-hub-guard', filePath: path.join(__dirname, 'surf-hub-guard.js') });
+      }
+      const s = ses;
+      s.on('will-download', (_e, item, wc) => { const b = browsers.get(s); if (b && b.willDownload) b.willDownload(item, wc); });
+      // The start page, and its search box: drift://home/go?q=… goes on to the address (or the Google search) it stands for,
+      // replacing itself so Back returns to the start page.
+      s.protocol.handle('drift', (req) => { const b = browsers.get(s); return b && b.drift ? b.drift(req) : new Response('', { status: 404 }); });
+    }
+    if (headless) lanReady();
     return ses;
   }
   // ---- downloads ----
@@ -717,9 +724,13 @@ module.exports = function createWeb(hooks, opts = {}) {
   // Drift's own (surf-net/), which adds the Sec-CH-UA headers, saying what navigator.userAgentData says (see learnIdent())
   let netExt = null;
   function netReady() {
-    if (!netExt) netExt = exts().loadExtension(path.join(__dirname, 'surf-net'))
-      .then((e) => started(e.id, "typeof setIdent === 'function'"))
-      .then((bg) => { tellIdent(bg); return bg; });
+    if (!netExt) {
+      const dir = path.join(__dirname, 'surf-net');
+      const cur = exts().getAllExtensions().find((x) => path.resolve(x.path) === path.resolve(dir));
+      netExt = (cur ? Promise.resolve(cur) : exts().loadExtension(dir))
+        .then((e) => started(e.id, "typeof setIdent === 'function'"))
+        .then((bg) => { tellIdent(bg); return bg; });
+    }
     return netExt;
   }
   function tellIdent(bg) {
@@ -1018,7 +1029,7 @@ module.exports = function createWeb(hooks, opts = {}) {
   }
   // One of Surf's own pages: the tab already showing it comes to the front, or a new one opens on it
   function openPage(name, k, v) {
-    if (headless || !pages.PAGES.includes(name)) return { error: 'That\'s only in your own Surf, not the hub\'s.' };
+    if (headless || !pages.PAGES.includes(name)) return { error: 'That\'s only in your own Surf, not the room\'s.' };
     const u = `drift://${name}/`, had = tabs.find((x) => internalName(x.url || x.pending) === name);
     if (had) select(had.id, v); else newTab(u, false, v);
     up(k);
@@ -1027,7 +1038,7 @@ module.exports = function createWeb(hooks, opts = {}) {
   // ---- Ctrl+F: finding text in the page in front (the find box is the window's, renderer/app.js) ----
   let finding = null;       // { wc, q, mc, n, of }: n is the match picked, of how many
   function find(m, v) {
-    if (headless) return { error: 'Find isn\'t on the hub\'s Surf stream.' };
+    if (headless) return { error: 'Find isn\'t on the room\'s Surf stream.' };
     if (m.stop) { findStop(); return { ok: true }; }
     if (!alive(v)) return { ok: true };
     const wc = cur(v).wc, q = String(m.text || '').slice(0, 300), mc = !!m.matchCase;

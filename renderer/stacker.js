@@ -228,7 +228,7 @@
       holder.classList.add('live');
       const g = myGo();
       holder.classList.toggle('busy', !!(g && g.state === 'play'));
-      sign.children[0].textContent = mode === 'hub' ? 'Hub machine' : 'Just you';
+      sign.children[0].textContent = mode === 'hub' ? 'Room machine' : 'Just you';
       sign.children[1].textContent = `A go ${fmt(v.cost)} · ${v.cols} wide`;
       rowTag.textContent = g && g.state === 'play' && g.row ? `ROW ${g.row.n}` : g && g.state === 'choose' ? `ROW ${v.line}!` : '';
       rowTag.classList.toggle('on', !!rowTag.textContent);

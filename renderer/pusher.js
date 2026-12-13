@@ -10,7 +10,7 @@
    front lip pays. Now and then the machine drops a stack of chips in (over the lip whole, every chip in it pays; knocked
    hard, it topples into loose chips), and every so often the prize box, glowing: heavy, slow to shove, and over the lip it pays
    its chips and a scene token. Names
-   come from the hub, so they're put in with textContent, never as markup. */
+   come from the room, so they're put in with textContent, never as markup. */
 (() => {
   const B = window.driftPusherBoard;
   const LAG = 110;       // ms the discs are drawn behind the newest frame, so a late one doesn't make them stutter
@@ -527,7 +527,7 @@
       holder.classList.add('live');
       if (v.board && v.board !== B.rev) note('This machine is from a different Drift: its discs may not sit where you see them. Update Drift to play it properly.');
       if (off === null && Number.isFinite(v.clock)) off = v.clock - performance.now();       // (no frames yet: the pusher and dropper by the table's clock)
-      sign.firstChild.textContent = mode === 'hub' ? 'Hub machine' : 'Just you';
+      sign.firstChild.textContent = mode === 'hub' ? 'Room machine' : 'Just you';
       sign.lastChild.textContent = `${fmt(v.cost)} chips a coin`;
       const payKey = `${mode}:${v.pays.disc}:${v.pays.gold}:${v.pays.box}:${v.goldOdds}:${v.stackEvery}`;
       if (payList.dataset.k !== payKey) {

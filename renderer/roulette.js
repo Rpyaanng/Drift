@@ -211,7 +211,7 @@
     function draw() {
       if (!v) { holder.classList.remove('live'); return; }
       holder.classList.add('live');
-      sign.firstChild.textContent = mode === 'hub' ? 'Hub table' : 'Just you';
+      sign.firstChild.textContent = mode === 'hub' ? 'Room table' : 'Just you';
       sign.lastChild.textContent = `Min ${v.min} · Max ${fmt(v.spot)} a bet`;
       hist.replaceChildren(...v.history.map((n, i) => el('b', 'h ' + colorName(n).toLowerCase() + (i === 0 ? ' last' : ''), String(n))));
       hist.classList.toggle('empty', !v.history.length);

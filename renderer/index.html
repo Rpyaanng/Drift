@@ -126,6 +126,7 @@
 </div>
 <div id="sbStatus" aria-live="off" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="onlineToasts" aria-live="polite"></div>
 <!-- Windowed (Settings → Show Drift → In a window): Drift's own title bar, over the top of the scene. It comes with the panel when the mouse moves and goes with it (app.js syncWinBar) -->
 <div id="winBar" aria-label="Drift window">
   <div class="wbId"><svg class="wbMark" viewBox="10 160 492 190" aria-hidden="true"><defs><linearGradient id="wbmark-tealTop" x1="16" y1="0" x2="496" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0.000" stop-color="#03767c" stop-opacity="0"/><stop offset="0.113" stop-color="#03767c" stop-opacity="0.75"/><stop offset="0.211" stop-color="#018b85"/><stop offset="0.380" stop-color="#009a8d"/><stop offset="0.549" stop-color="#01a196"/><stop offset="0.662" stop-color="#00959f"/><stop offset="0.775" stop-color="#03728a"/><stop offset="0.887" stop-color="#054b5f" stop-opacity="0.8"/><stop offset="1.000" stop-color="#054b5f" stop-opacity="0"/></linearGradient><linearGradient id="wbmark-tealBottom" x1="16" y1="0" x2="496" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0.000" stop-color="#026c74" stop-opacity="0"/><stop offset="0.113" stop-color="#026c74" stop-opacity="0.75"/><stop offset="0.211" stop-color="#00a69c"/><stop offset="0.380" stop-color="#06dcbd"/><stop offset="0.479" stop-color="#11eacb"/><stop offset="0.592" stop-color="#05ddd6"/><stop offset="0.718" stop-color="#01bdd4"/><stop offset="0.831" stop-color="#0088aa"/><stop offset="0.915" stop-color="#01708f" stop-opacity="0.7"/><stop offset="1.000" stop-color="#01708f" stop-opacity="0"/></linearGradient><linearGradient id="wbmark-purpleTop" x1="16" y1="0" x2="496" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0.000" stop-color="#5c64a8" stop-opacity="0"/><stop offset="0.113" stop-color="#5c64a8" stop-opacity="0.7"/><stop offset="0.211" stop-color="#7583d3"/><stop offset="0.352" stop-color="#7c8ae2"/><stop offset="0.493" stop-color="#7171e3"/><stop offset="0.577" stop-color="#564bd7"/><stop offset="0.662" stop-color="#4732c9"/><stop offset="0.775" stop-color="#2c259d" stop-opacity="0.9"/><stop offset="0.915" stop-color="#2c259d" stop-opacity="0"/></linearGradient><linearGradient id="wbmark-purpleBottom" x1="16" y1="0" x2="496" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0.000" stop-color="#555b9d" stop-opacity="0"/><stop offset="0.113" stop-color="#555b9d" stop-opacity="0.7"/><stop offset="0.211" stop-color="#9fa4e5"/><stop offset="0.324" stop-color="#c4c6fa"/><stop offset="0.408" stop-color="#c9befc"/><stop offset="0.493" stop-color="#b895fe"/><stop offset="0.577" stop-color="#9c6cfb"/><stop offset="0.662" stop-color="#814ef9"/><stop offset="0.789" stop-color="#4d2fd1" stop-opacity="0.9"/><stop offset="0.915" stop-color="#4d2fd1" stop-opacity="0"/></linearGradient><filter id="wbmark-glow" x="-20%" y="-30%" width="140%" height="160%"><feGaussianBlur stdDeviation="9"/></filter><g id="wbmark-waves"><path d="M16.0 293.2 C26.0 284.3 56.0 256.6 76.0 240.1 C96.0 223.7 116.0 206.2 136.0 194.6 C156.0 183.1 176.0 173.2 196.0 170.9 C216.0 168.5 236.0 173.1 256.0 180.7 C276.0 188.3 296.0 204.8 316.0 216.4 C336.0 228.0 356.0 244.7 376.0 250.4 C396.0 256.2 416.0 257.2 436.0 251.0 C456.0 244.9 486.0 219.7 496.0 213.4 C486.0 220.4 456.0 246.5 436.0 255.4 C416.0 264.3 396.0 268.6 376.0 266.9 C356.0 265.1 336.0 254.3 316.0 245.0 C296.0 235.7 276.0 219.5 256.0 210.9 C236.0 202.3 216.0 194.0 196.0 193.5 C176.0 193.0 156.0 199.2 136.0 207.7 C116.0 216.2 96.0 230.4 76.0 244.7 C56.0 258.9 26.0 285.1 16.0 293.2 Z" fill="url(#wbmark-tealTop)"/><path d="M16.0 293.2 C26.0 285.1 56.0 258.9 76.0 244.7 C96.0 230.4 116.0 216.2 136.0 207.7 C156.0 199.2 176.0 193.0 196.0 193.5 C216.0 194.0 236.0 202.3 256.0 210.9 C276.0 219.5 296.0 235.7 316.0 245.0 C336.0 254.3 356.0 265.1 376.0 266.9 C396.0 268.6 416.0 264.3 436.0 255.4 C456.0 246.5 486.0 220.4 496.0 213.4 C486.0 221.5 456.0 250.2 436.0 261.7 C416.0 273.2 396.0 280.6 376.0 282.5 C356.0 284.4 336.0 279.8 316.0 273.0 C296.0 266.3 276.0 251.4 256.0 242.1 C236.0 232.8 216.0 220.6 196.0 217.2 C176.0 213.8 156.0 215.7 136.0 221.5 C116.0 227.4 96.0 240.5 76.0 252.4 C56.0 264.3 26.0 286.4 16.0 293.2 Z" fill="url(#wbmark-tealBottom)"/><path d="M16.0 340.5 C25.2 332.2 52.6 305.5 70.9 290.6 C89.2 275.6 107.5 259.5 125.9 250.9 C144.2 242.3 162.5 238.0 180.8 238.9 C199.1 239.9 217.4 248.6 235.7 256.7 C254.0 264.7 272.3 279.0 290.6 287.4 C309.0 295.8 327.3 304.9 345.6 306.9 C363.9 308.9 382.2 305.4 400.5 299.5 C418.8 293.6 446.3 276.2 455.4 271.5 C446.3 277.1 418.8 296.4 400.5 304.8 C382.2 313.3 363.9 320.8 345.6 322.3 C327.3 323.7 309.0 319.5 290.6 313.4 C272.3 307.3 254.0 294.1 235.7 285.7 C217.4 277.2 199.1 266.1 180.8 262.7 C162.5 259.4 144.2 260.1 125.9 265.5 C107.5 271.0 89.2 283.0 70.9 295.5 C52.6 308.0 25.2 333.0 16.0 340.5 Z" fill="url(#wbmark-purpleTop)"/><path d="M16.0 340.5 C25.2 333.0 52.6 308.0 70.9 295.5 C89.2 283.0 107.5 271.0 125.9 265.5 C144.2 260.1 162.5 259.4 180.8 262.7 C199.1 266.1 217.4 277.2 235.7 285.7 C254.0 294.1 272.3 307.3 290.6 313.4 C309.0 319.5 327.3 323.7 345.6 322.3 C363.9 320.8 382.2 313.3 400.5 304.8 C418.8 296.4 446.3 277.1 455.4 271.5 C446.3 278.2 418.8 300.6 400.5 311.4 C382.2 322.2 363.9 332.0 345.6 336.5 C327.3 341.1 309.0 342.1 290.6 338.7 C272.3 335.4 254.0 324.8 235.7 316.5 C217.4 308.2 199.1 294.9 180.8 289.1 C162.5 283.3 144.2 279.4 125.9 281.8 C107.5 284.2 89.2 293.8 70.9 303.6 C52.6 313.4 25.2 334.4 16.0 340.5 Z" fill="url(#wbmark-purpleBottom)"/></g></defs><use href="#wbmark-waves" filter="url(#wbmark-glow)" opacity=".45"/><use href="#wbmark-waves"/></svg><b class="wbName">Drift</b>
@@ -152,7 +153,7 @@
 <div id="ssLine"></div>
 <div id="heldCard" hidden></div>
 <div id="callBar"></div>
-<div id="chatOverlay"><div id="coVote" hidden></div><div id="coList"></div><div id="coRow"><button id="coBtn" title="Write in your hub's chat (or press Enter while nothing in the page is selected)" aria-label="Chat"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg></button><div id="coBox"><span id="coWhere"></span><input type="search" id="coInput" maxlength="4000" spellcheck="true" autocomplete="off"></div></div>
+<div id="chatOverlay"><div id="coVote" hidden></div><div id="coList"></div><div id="coRow"><button id="coBtn" title="Write in your room's chat (or press Enter while nothing in the page is selected)" aria-label="Chat"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg></button><div id="coBox"><span id="coWhere"></span><input type="search" id="coInput" maxlength="4000" spellcheck="true" autocomplete="off"></div></div>
 <svg id="coCat" viewBox="150 90 1360 820" aria-hidden="true" style="display:none">
 <defs>
 <radialGradient id="catFur" cx="42%" cy="26%" r="82%"><stop offset="0" style="stop-color:var(--cat-hi)"/><stop offset=".3" style="stop-color:var(--cat-mid)"/><stop offset="1" style="stop-color:var(--cat-mid)"/></radialGradient>
@@ -208,6 +209,28 @@
 </div>
 <div id="algo"></div>
 <div id="confirm" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmNote"><div class="box"><b id="confirmTitle">Close Drift?</b><p id="confirmNote"></p><code id="confirmDetail" hidden></code><div class="row"><button class="btn" id="confirmNo">Stay</button><button class="btn ghost" id="confirmMon" title="Turn Drift off on this monitor only. Turn it back on in Settings.">Close this monitor</button><button class="btn" id="confirmAlt" hidden></button><button class="btn danger" id="confirmYes">Close Drift</button></div></div></div>
+<div id="meCrop" role="dialog" aria-modal="true" aria-labelledby="meCropTitle" hidden>
+  <div class="meCropBox">
+    <div class="meCropHead">
+      <b id="meCropTitle">Adjust profile photo</b>
+      <button type="button" class="icon meCropX" id="meCropClose" aria-label="Cancel" title="Cancel (Esc)">✕</button>
+    </div>
+    <div class="meCropStage">
+      <canvas id="meCropCanvas" width="260" height="260"></canvas>
+    </div>
+    <p class="meCropTip">Drag to reposition · scroll or slide to zoom</p>
+    <div class="meCropZoom">
+      <span aria-hidden="true">−</span>
+      <input type="range" id="meCropRange" min="1" max="4" step="0.01" value="1" aria-label="Zoom">
+      <span aria-hidden="true">+</span>
+      <button type="button" class="btn ghost meCropReset" id="meCropReset">Reset</button>
+    </div>
+    <div class="meCropActs">
+      <button type="button" class="btn ghost" id="meCropCancel">Cancel</button>
+      <button type="button" class="btn primary" id="meCropSave">Save photo</button>
+    </div>
+  </div>
+</div>
 
 <div id="panel" role="region" aria-label="Drift controls">
   <div id="contentClip"><!-- eased from one height to the next by panel-motion.js -->
@@ -286,8 +309,8 @@
           </div>
           <div class="optCard sndGame">
             <h3>Game sounds</h3>
-            <label class="chk optRow"><span class="optText"><b>Play game sounds</b><em>In the casino and Sketch &amp; Guess. Their own switch: they still play when the hub's sounds are off.</em></span><input type="checkbox" id="sfxTable"><i></i></label>
-            <div class="optRow slideRow"><div class="optText"><b>Volume<output id="o-sfxVolGame"></output></b></div><input type="range" id="sfxVolGame" min="0" max="1" step="0.01" aria-label="Volume of the game sounds" title="The same level as the hub's sounds (the mixer's Sounds row)"></div>
+            <label class="chk optRow"><span class="optText"><b>Play game sounds</b><em>In the casino and Sketch &amp; Guess. Their own switch: they still play when the room's sounds are off.</em></span><input type="checkbox" id="sfxTable"><i></i></label>
+            <div class="optRow slideRow"><div class="optText"><b>Volume<output id="o-sfxVolGame"></output></b></div><input type="range" id="sfxVolGame" min="0" max="1" step="0.01" aria-label="Volume of the game sounds" title="The same level as the room's sounds (the mixer's Sounds row)"></div>
             <div class="sfxGames" id="sfxGames" role="tablist" aria-label="Hear a game's sounds"></div>
             <div class="sfxTry" id="sfxTryGame"></div>
           </div>
@@ -381,6 +404,15 @@
 
     <section data-tab="hub">
       <div id="chat">
+        <div id="chBanner" hidden>
+          <div class="bnText"><b id="chBnName"></b><span id="chBnTag"></span></div>
+          <div id="roomFaces"></div><div id="roomCall" class="vcActs"></div>
+        </div>
+        <nav id="roomNav" aria-label="Room panels">
+          <button class="btn ghost" data-pane="rooms">Rooms</button>
+          <button class="btn ghost" data-pane="chat">Chat</button>
+          <button class="btn ghost" data-pane="now">What's on</button>
+        </nav>
         <aside id="chSide">
           <div id="shBox">
             <div id="shHost">
@@ -394,6 +426,7 @@
             <p class="note" id="shNote"></p>
             <div id="shPeople"></div>
           </div>
+          <h3 class="sub" id="chHubsHead">Your rooms</h3>
           <div id="chHubs"></div>
           <div id="chStart">
             <h3 class="sub">Join friends</h3>
@@ -405,8 +438,6 @@
           <div class="sideFoot"><button class="btn hostBtn" id="chHost"></button><button class="btn ghost" id="shOptsBtn"><span aria-hidden="true">⚙</span> Options</button><button class="btn ghost" id="shHelpBtn"><span aria-hidden="true">?</span> Help</button></div>
         </aside>
         <div id="chMain">
-          <div id="chBanner" hidden><div class="bnText"><b id="chBnName"></b><span id="chBnTag"></span></div></div>
-          <div id="chLives"></div>
           <div id="chHead"><b id="chTitle"></b><span id="chSub"></span></div>
           <div id="chList"></div>
           <div id="chTyping"></div>
@@ -421,23 +452,61 @@
           </div>
           <div id="chPick" hidden></div>
         </div>
+        <aside id="roomNow" aria-label="Room activity">
+          <h3 class="sub">Happening now</h3>
+          <div id="chLives"></div>
+          <div id="roomActivity"></div>
+          <div id="roomVoice"></div>
+          <div id="roomStart"></div>
+          <div id="roomPeople"></div>
+        </aside>
         <div id="shOpts">
           <div class="optHead"><h2>Options</h2><button class="btn ghost" id="shOptsDone">← Back to the chat</button></div>
-          <div class="optCard">
+          <div class="optCard chMeCard">
             <h3>Profile</h3>
             <div class="chMe">
-              <span id="meFace"></span>
-              <div class="chMeBody">
-                <label for="shName">Your name, as friends see it</label>
-                <input type="search" id="shName" maxlength="24" spellcheck="false" autocomplete="off">
-                <label for="meStatus" class="meStatusLbl">A line about you, on your card when friends point at you</label>
-                <input type="search" id="meStatus" maxlength="60" spellcheck="true" autocomplete="off" placeholder="Up for a game of Hold'em">
-                <div class="chMeBtns">
-                  <button class="btn ghost" id="meFacePick">Choose a picture…</button>
-                  <button class="btn ghost" id="meFaceDrop">Remove picture</button>
-                  <input type="file" id="meFaceFile" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
+              <div class="chMeHero" id="meHero">
+                <button type="button" class="chMeAvatarBtn" id="meFaceAvatar" title="Click or drop a picture to update your avatar" aria-label="Change profile picture">
+                  <span id="meFace"></span>
+                  <span class="chMeAvatarOverlay" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                    <span>Change</span>
+                  </span>
+                  <span class="chMeDot" aria-hidden="true"></span>
+                </button>
+                <div class="chMePreview">
+                  <div class="chMePreviewRow">
+                    <b id="mePreviewName"></b>
+                    <span class="chMeBadge">Online</span>
+                  </div>
+                  <span id="mePreviewStatus" class="chMePreviewStatus"></span>
+                  <div class="chMeBtns">
+                    <button type="button" class="btn ghost chMeBtn" id="meFacePick">Change photo</button>
+                    <button type="button" class="btn ghost chMeBtn danger" id="meFaceDrop">Remove</button>
+                    <input type="file" id="meFaceFile" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
+                  </div>
                 </div>
               </div>
+              <div class="chMeFields">
+                <div class="chMeField">
+                  <div class="chMeLabelRow">
+                    <label for="shName">Display name</label>
+                    <span class="chMeCount" id="shNameCount"></span>
+                  </div>
+                  <input type="search" id="shName" maxlength="24" spellcheck="false" autocomplete="off" placeholder="Your name">
+                </div>
+                <div class="chMeField">
+                  <div class="chMeLabelRow">
+                    <label for="meStatus">Status</label>
+                    <span class="chMeCount" id="meStatusCount"></span>
+                  </div>
+                  <div class="chMeInputWrap">
+                    <input type="search" id="meStatus" maxlength="60" spellcheck="true" autocomplete="off" placeholder="Up for a game of Hold'em">
+                    <button type="button" class="chMeClear" id="meStatusClear" title="Clear status" aria-label="Clear status" hidden>✕</button>
+                  </div>
+                </div>
+              </div>
+              <p class="chMeHint">Shown on your card in Rooms and when friends hover your avatar. You can also drop an image onto your photo.</p>
             </div>
           </div>
           <div class="optCard">
@@ -451,25 +520,34 @@
               </select>
             </div>
             <div class="infoBox" id="info-shoverlay" role="region" aria-label="Show while watching details" hidden>
-              <p>Shows incoming hub messages over videos together, the hub's Surf stream, broadcasts, and games you broadcast.</p>
+              <p>Shows incoming room messages over videos together, the room's Surf stream, broadcasts, and games you broadcast.</p>
               <ul>
-                <li><b>Every message</b> — Shows all hub chat over the screen.</li>
+                <li><b>Every message</b> — Shows all room chat over the screen.</li>
                 <li><b>From people you can't hear</b> — Only shows messages from friends who aren't in the voice call with a working mic.</li>
-                <li><b>None, only in this tab</b> — Keeps chat inside the Hub tab.</li>
+                <li><b>None, only in this tab</b> — Keeps chat inside the Rooms tab.</li>
               </ul>
-              <p>Press <kbd>Enter</kbd> anywhere in Drift to reply without opening the Hub tab (over Surf, use the chat button in the bottom-left corner).</p>
+              <p>Press <kbd>Enter</kbd> anywhere in Drift to reply without opening the Rooms tab (over Surf, use the chat button in the bottom-left corner).</p>
+            </div>
+            <label class="chk optRow"><span class="optText"><b>Online notifications</b><em>Show a toast when someone in your rooms comes online.</em></span><input type="checkbox" id="shOnlineNotify"><i></i></label>
+          </div>
+          <div class="optCard">
+            <h3>Chat history</h3>
+            <label class="chk optRow"><span class="optText"><b>Keep chat logs between sessions</b><em>Messages and pictures in the room you host stay saved when Drift closes. Turn off to start each session cleared.</em></span><input type="checkbox" id="shKeepLogs"><i></i></label>
+            <div class="optRow" id="shClearLogsRow">
+              <div class="optText"><b>Clear chat logs</b><em>Deletes all saved messages and pictures in your hosted room right now.</em></div>
+              <button type="button" class="btn ghost danger" id="shClearLogs">Clear now</button>
             </div>
           </div>
           <div class="optCard">
             <h3>Sounds</h3>
             <label class="chk optRow"><span class="optText"><b>Play sounds</b><em>When you go online, join or leave voice, mute, or go live, when friends come and go, and for messages you aren't looking at. Only you hear them. The games' sounds are in Scenes → Sound.</em></span><input type="checkbox" id="sfxOn"><i></i></label>
-            <div class="optRow slideRow"><div class="optText"><b>Volume<output id="o-sfxVol"></output></b></div><input type="range" id="sfxVol" min="0" max="1" step="0.01" aria-label="Volume of the hub's sounds"></div>
+            <div class="optRow slideRow"><div class="optText"><b>Volume<output id="o-sfxVol"></output></b></div><input type="range" id="sfxVol" min="0" max="1" step="0.01" aria-label="Volume of the room's sounds"></div>
             <div class="sfxTry" id="sfxTry"></div>
           </div>
           <div class="optCard" hidden>
             <h3>GIF search</h3>
             <div class="optRow">
-              <div class="optText"><b>GIPHY API key</b><em>The GIF button searches GIPHY with your own free key (developers.giphy.com → Create an API key). Only your PC talks to GIPHY: the GIF you pick is sent through the hub like any picture, so friends' PCs never reach it.</em></div>
+              <div class="optText"><b>GIPHY API key</b><em>The GIF button searches GIPHY with your own free key (developers.giphy.com → Create an API key). Only your PC talks to GIPHY: the GIF you pick is sent through the room like any picture, so friends' PCs never reach it.</em></div>
               <input type="password" id="gifKey" placeholder="Paste a key" spellcheck="false" autocomplete="off" aria-label="GIPHY API key">
             </div>
           </div>
@@ -480,7 +558,7 @@
               <select id="vcMic" aria-label="Microphone"></select>
             </div>
             <div class="optRow">
-              <div class="optText"><b>Hear voices on</b><em>Where the voice room plays. Drift's other sound follows Windows.</em></div>
+              <div class="optText"><b>Hear voices on</b><em>Where you hear friends. Drift's other sound follows Windows.</em></div>
               <select id="vcOut" aria-label="Speakers for voice"></select>
             </div>
             <div class="optRow">
@@ -506,13 +584,13 @@
               </div>
             </div>
             <label class="chk optRow"><span class="optText"><b>Keep my microphone on between sessions</b><em>Off: your microphone is closed every time Drift starts, until you press Talk.</em></span><input type="checkbox" id="vcKeep"><i></i></label>
-            <label class="chk optRow" for="vcDirect"><span class="optText"><span class="optTitle"><b>Connect directly</b><button class="infoBtn" type="button" data-info="info-vcdirect" aria-expanded="false" aria-controls="info-vcdirect" aria-label="More info about Connect directly" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Peer-to-peer voice for lower delay, instead of routing through the hub.</em></span><input type="checkbox" id="vcDirect"><i></i></label>
+            <label class="chk optRow" for="vcDirect"><span class="optText"><span class="optTitle"><b>Connect directly</b><button class="infoBtn" type="button" data-info="info-vcdirect" aria-expanded="false" aria-controls="info-vcdirect" aria-label="More info about Connect directly" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Peer-to-peer voice for lower delay, instead of routing through the room.</em></span><input type="checkbox" id="vcDirect"><i></i></label>
             <div class="infoBox" id="info-vcdirect" role="region" aria-label="Connect directly details" hidden>
               <ul>
-                <li><b>Off (default, private)</b> — Voice passes through the hub host's PC so other guests never learn your IP address. Audio is still end-to-end encrypted, so the host can't hear it.</li>
-                <li><b>On (direct)</b> — Connects straight between your PC and each friend for the lowest delay, especially if the hub host is far away — but others in the voice room can see your IP address.</li>
+                <li><b>Off (default, private)</b> — Voice passes through the room host's PC so other guests never learn your IP address. Audio is still end-to-end encrypted, so the host can't hear it.</li>
+                <li><b>On (direct)</b> — Connects straight between your PC and each friend for the lowest delay, especially if the room host is far away — but others in voice can see your IP address.</li>
               </ul>
-              <p>Applies the next time you enter a voice room.</p>
+              <p>Applies the next time you join voice.</p>
             </div>
             <label class="chk optRow"><span class="optText"><b>Push to talk</b><em>After you press Talk, your mic only sends while you hold a key.</em></span><input type="checkbox" id="vcPtt"><i></i></label>
             <div class="optRow">
@@ -528,7 +606,7 @@
               <div class="optText"><b>Downloaded files go to</b><em id="ftFolderText">Downloads\Drift</em></div>
               <button class="btn ghost" id="ftFolderBtn">Change</button>
             </div>
-            <p class="note optFoot">🔒 Sound is always encrypted from your PC to theirs. Drift checks every connection and shows a lock on each one it verified (end-to-end: the hub can't hear it). Connect directly applies the next time you enter a voice room. A new microphone or suppression applies at once.</p>
+            <p class="note optFoot">🔒 Sound is always encrypted from your PC to theirs. Drift checks every connection and shows a lock on each one it verified (end-to-end: the host can't listen in). Connect directly applies the next time you join voice. A new microphone or suppression applies at once.</p>
           </div>
           <div class="optCard">
             <h3>Sharing</h3>
@@ -537,7 +615,7 @@
             <label class="chk optRow" for="shInternet"><span class="optText"><span class="optTitle"><b>Allow joining from outside my network</b><button class="infoBtn" type="button" data-info="info-shinternet" aria-expanded="false" aria-controls="info-shinternet" aria-label="More info about Allow joining from outside my network" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Asks your router to open a temporary port so friends can join over the internet.</em></span><input type="checkbox" id="shInternet"><i></i></label>
             <div class="infoBox" id="info-shinternet" role="region" aria-label="Allow joining from outside my network details" hidden>
               <p>Friends on your own Wi-Fi can always join. Turn this on to let friends elsewhere connect over the internet.</p>
-              <p>While you host or share, Drift asks your router (via UPnP) to open its ports, and closes them automatically when you stop. Only someone with your invite or share code can connect. If your router has UPnP switched off, open <b>? Help</b> in the Hub sidebar for manual port-forwarding steps.</p>
+              <p>While you host or share, Drift asks your router (via UPnP) to open its ports, and closes them automatically when you stop. Only someone with your invite or share code can connect. If your router has UPnP switched off, open <b>? Help</b> in the Rooms sidebar for manual port-forwarding steps.</p>
             </div>
             <div class="optRow">
               <div class="optText"><span class="optTitle"><b>Picture sent between PCs</b><button class="infoBtn" type="button" data-info="info-shquality" aria-expanded="false" aria-controls="info-shquality" aria-label="More info about Picture sent between PCs" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Max video quality streamed during Watch Together. <span id="shQNote"></span></em></div>
@@ -580,26 +658,26 @@
                   <thead><tr><th>For</th><th>Port</th><th>Protocol</th></tr></thead>
                   <tbody>
                     <tr><td>Watching together</td><td><code class="hlShare">47800</code></td><td>TCP</td></tr>
-                    <tr><td>Your hub's chat</td><td><code class="hlHub">47900</code></td><td>TCP</td></tr>
-                    <tr><td>Voice calls in your hub</td><td><code class="hlVoice">47900</code></td><td>UDP</td></tr>
+                    <tr><td>Your room's chat</td><td><code class="hlHub">47900</code></td><td>TCP</td></tr>
+                    <tr><td>Voice calls in your room</td><td><code class="hlVoice">47900</code></td><td>UDP</td></tr>
                   </tbody>
                 </table>
               </li>
-              <li><b>Save, and try it</b><span>Share or host your hub again. When Drift can tell the way is open, the warning goes away. Some routers can't check this from the inside, so the best test is asking a friend to join.</span></li>
+              <li><b>Save, and try it</b><span>Share or host your room again. When Drift can tell the way is open, the warning goes away. Some routers can't check this from the inside, so the best test is asking a friend to join.</span></li>
             </ol>
           </div>
           <div class="optCard">
             <h3>If it still doesn't work</h3>
             <p class="hlText"><b>Your PC's address changed.</b> Routers sometimes give a PC a new address after a restart. Look for <i>DHCP reservation</i> or <i>Static IP</i> in the router and reserve <code class="hlIp">…</code> for this PC.</p>
-            <p class="hlText"><b>Your internet provider shares one address between homes.</b> Some do (it's called CGNAT, and it's common on mobile and satellite internet). Then no router setting can open the way. Ask your provider for a public IP address, or let a friend whose connection works host the hub instead.</p>
+            <p class="hlText"><b>Your internet provider shares one address between homes.</b> Some do (it's called CGNAT, and it's common on mobile and satellite internet). Then no router setting can open the way. Ask your provider for a public IP address, or let a friend whose connection works host the room instead.</p>
             <p class="hlText"><b>Changed your mind?</b> Delete the rules you added. Drift goes on working for friends on your own Wi-Fi.</p>
           </div>
         </div>
         <!-- The host's look for their hub (chat.js drawLook): everyone in the hub sees each change as it's made -->
         <div id="hubLook">
-          <div class="optHead"><h2>Your hub's look</h2><button class="btn ghost" id="lkDone">← Back to the chat</button></div>
+          <div class="optHead"><h2>Your room's look</h2><button class="btn ghost" id="lkDone">← Back to the chat</button></div>
           <div id="lkPreview" class="chBannerLike"><div class="bnText"><b id="lkPvName"></b><span id="lkPvTag"></span></div></div>
-          <p class="note lkNote">Everyone in the hub sees it as you change it, across the top of their Hub tab.</p>
+          <p class="note lkNote">Everyone in the room sees it as you change it, across the top of their Rooms tab.</p>
           <div class="optCard">
             <h3>Banner</h3>
             <div class="optRow">
@@ -613,7 +691,7 @@
             <div class="lkPresets" id="lkPresets" role="group" aria-label="Drift's banners"></div>
             <div class="optRow">
               <div class="optText"><b>Name</b></div>
-              <input type="search" id="lkName" maxlength="24" spellcheck="false" autocomplete="off" aria-label="The hub's name">
+              <input type="search" id="lkName" maxlength="24" spellcheck="false" autocomplete="off" aria-label="The room's name">
             </div>
             <div class="optRow">
               <div class="optText"><b>Tagline</b><em>A line under the name.</em></div>
@@ -627,14 +705,14 @@
           <div class="optCard">
             <h3>Colour</h3>
             <div class="lkColors" id="lkColors"></div>
-            <p class="note optFoot">With <i>Each person's own</i>, everyone sees the hub in the accent they picked in Settings.</p>
+            <p class="note optFoot">With <i>Each person's own</i>, everyone sees the room in the accent they picked in Settings.</p>
           </div>
         </div>
       </div>
     </section>
 
     <section data-tab="broadcast">
-      <p class="note bcOff" id="bcOff">Connect to a hub in the Hub tab to share your screen.</p>
+      <p class="note bcOff" id="bcOff">Connect to a room in the Rooms tab to share your screen.</p>
       <div id="bcOn">
         <div class="optCard bcPage" id="bcMine">
           <div class="bcMain">
@@ -703,7 +781,7 @@
           <button data-cat="reset"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg><span>Reset</span></button>
         </nav>
         <div class="setPanes">
-        <p class="note setNone" id="setNone" hidden>No setting matches that. Scenes, Media and Hub keep their own settings in their tabs, and Surf's are in Surf's ⋮ menu.</p>
+        <p class="note setNone" id="setNone" hidden>No setting matches that. Scenes, Media and Rooms keep their own settings in their tabs, and Surf's are in Surf's ⋮ menu.</p>
         <div class="setPane" data-cat="display">
           <header class="setHead"><h2>Display</h2><p>Where Drift shows up, and how sharp and smooth it draws.</p></header>
           <div class="optCard" data-k="theme style appearance look ui surf bar glass tinted graphite daylight aurora minimal">
@@ -841,23 +919,23 @@
           </div>
         </div>
         <div class="setPane" data-cat="surf">
-          <header class="setHead"><h2>Surf</h2><p>Drift's web browser, and the one your hub shares.</p></header>
+          <header class="setHead"><h2>Surf</h2><p>Drift's web browser, and the one your room shares.</p></header>
           <div class="optCard solo">
             <h3>Surf</h3>
             <div class="optRow" data-k="browser web adverts ads adblock ublock bar style theme graphics gpu mirrored page size search engine downloads history cookies sign-ins forget clear"><div class="optText"><b>Surf's settings</b><em>Blocking adverts, search engine, downloads, history and sign-ins live in Surf, as a browser keeps them. Interface style is in Display too.</em></div><button class="btn" id="surfSettings">Open</button></div>
           </div>
           <div class="optCard" id="hsCard" hidden>
-            <h3>Your hub's Surf stream</h3>
-            <p class="note optFoot">One browser for everyone in your hub, running on this PC in a profile of its own. Its pages load from your internet connection. Adverts are blocked on it when they're blocked in Surf's settings.</p>
+            <h3>Your room's Surf stream</h3>
+            <p class="note optFoot">One browser for everyone in your room, running on this PC in a profile of its own. Its pages load from your internet connection. Adverts are blocked on it when they're blocked in Surf's settings.</p>
             <label class="chk optRow"><span class="optText"><b>Refuse all downloads on it</b><em>Off: each download waits for you to Save or Refuse it.</em></span><input type="checkbox" id="hsNoDl"><i></i></label>
             <div class="optRow"><div class="optText"><span class="optTitle"><b>Local addresses it may open</b><button class="infoBtn" type="button" data-info="info-hslan" aria-expanded="false" aria-controls="info-hslan" aria-label="More info about Local addresses it may open" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span><em>Your own network is closed to it. List an address here to allow a local server.</em></div><input type="text" id="hsLan" spellcheck="false" autocomplete="off" placeholder="None" aria-label="Local addresses the Surf stream may open"></div>
             <div class="infoBox" id="info-hslan" role="region" aria-label="Local addresses it may open details" hidden>
-              <p>Everyone in your hub can type web addresses into the shared Surf browser, and it loads pages from your PC. Drift blocks your local network by default so guests can't reach your router, smart-home devices, or other PCs at home.</p>
+              <p>Everyone in your room can type web addresses into the shared Surf browser, and it loads pages from your PC. Drift blocks your local network by default so guests can't reach your router, smart-home devices, or other PCs at home.</p>
               <p>Add specific addresses here only if you want to share a local service (such as a Plex or Jellyfin server). Separate entries with commas or spaces — e.g. <code>192.168.1.20:32400</code> or <code>nas.local:5000</code>. Leaving out the port allows any port on that address.</p>
             </div>
             <label class="chk optRow"><span class="optText"><b>Show my PC specs to guests</b><em>Your CPU, graphics card, memory, displays and live load, on the stream's start page.</em></span><input type="checkbox" id="hsSpecs"><i></i></label>
             <label class="chk optRow"><span class="optText"><b>Show my browsing to guests</b><em>Your top sites and time in Surf this week (sites only, never pages), on the stream's start page.</em></span><input type="checkbox" id="hsBrowsing"><i></i></label>
-            <div class="optRow"><div class="optText"><b>Clear the hub's browser</b><em>Closes its tabs and forgets its sign-ins, cookies and history.</em></div><button class="btn ghost" id="hsClear">Clear</button></div>
+            <div class="optRow"><div class="optText"><b>Clear the room's browser</b><em>Closes its tabs and forgets its sign-ins, cookies and history.</em></div><button class="btn ghost" id="hsClear">Clear</button></div>
           </div>
         </div>
         <div class="setPane" data-cat="keys">
@@ -914,12 +992,12 @@
         <button aria-label="Scenes" data-tab="scenes" title="Show a scene on this screen"><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5l1.6 4.6 4.6 1.6-4.6 1.6L10 15.9l-1.6-4.6L3.8 9.7l4.6-1.6z"/><path d="M17.5 13.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg><span>Scenes</span></button>
         <button aria-label="Media" data-tab="media" title="Your videos and music, on this screen"><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10 9.2v5.6l4.8-2.8z" fill="currentColor"/></svg><span>Media</span></button>
         <button aria-label="Surf" data-tab="surf" title="Browse the web on this screen, in tabs"><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9s1.2-6.4 3.8-9z"/></svg><span>Surf</span></button>
-        <button aria-label="Share" data-tab="broadcast" title="Share a screen or an application with friends in your hub, and watch theirs on this screen" hidden><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12.5" rx="2.2"/><path d="M8.5 20.5h7M12 17v3.5"/><path d="M9.2 12.2a4 4 0 0 1 5.6 0M7.4 10a6.5 6.5 0 0 1 9.2 0"/></svg><span>Share</span></button>
+        <button aria-label="Share" data-tab="broadcast" title="Share a screen or an application with friends in your room, and watch theirs on this screen" hidden><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12.5" rx="2.2"/><path d="M8.5 20.5h7M12 17v3.5"/><path d="M9.2 12.2a4 4 0 0 1 5.6 0M7.4 10a6.5 6.5 0 0 1 9.2 0"/></svg><span>Share</span></button>
         <i class="tabInk" aria-hidden="true"></i>
       </span>
       <i class="tabSep" aria-hidden="true"></i>
       <span class="tabSide" role="group" aria-label="Panels">
-        <button aria-label="Hub" data-tab="hub" title="Your hub: chat with friends, and watch a video with them in step (what's on screen stays)"><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8.5" r="3.2"/><path d="M3.2 19.5a5.8 5.8 0 0 1 11.6 0"/><circle cx="17" cy="9.5" r="2.5"/><path d="M16.4 14.1a4.6 4.6 0 0 1 4.6 4.6"/></svg><span>Hub</span></button>
+        <button aria-label="Rooms" data-tab="hub" title="Chat, talk and watch together over what’s on screen"><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8.5" r="3.2"/><path d="M3.2 19.5a5.8 5.8 0 0 1 11.6 0"/><circle cx="17" cy="9.5" r="2.5"/><path d="M16.4 14.1a4.6 4.6 0 0 1 4.6 4.6"/></svg><span>Rooms</span></button>
         <button aria-label="Settings" data-tab="settings" title="Settings (what's on screen stays)"><svg class="tabIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg><span>Settings</span><svg class="updIcon" id="updTabIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M5 20h14"/></svg></button>
       </span>
     </div>

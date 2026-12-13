@@ -335,7 +335,7 @@
     };
     const btnSolo = mkMode('solo', '1 PLAYER · NO BOTS', 'Solo Journey', 'Endless zen flow through evolving 3D worlds, dynamic music, and high scores.', 'NO ENEMIES · PURE FLOW', () => send({ op: 'move', m: { do: 'start', key: 'solo' } }));
     const btnBots = mkMode('bots', 'PRACTICE BR', 'Arena vs Bots', 'Battle AI rivals with Static attacks, counters, and Harmonic Surge.', '3 OR 7 BOTS', () => send({ op: 'move', m: { do: 'start', key: 'bots' } }));
-    const btnMulti = mkMode('multi', '2–16 HUB ARENA', 'Multiplayer BR', 'Cozy Battle Royale with friends in your Drift hub. Last survivor wins!', '◆ WIN = +1 SCENE TOKEN', () => send({ op: 'move', m: { do: 'start', key: 'multi' } }));
+    const btnMulti = mkMode('multi', '2–16 ROOM ARENA', 'Multiplayer BR', 'Cozy Battle Royale with friends in your Drift room. Last survivor wins!', '◆ WIN = +1 SCENE TOKEN', () => send({ op: 'move', m: { do: 'start', key: 'multi' } }));
     modesGrid.append(btnSolo, btnBots, btnMulti);
 
     const legend = el('div', 'plLegend');
@@ -2047,7 +2047,7 @@
         btnSolo.disabled = !seated || hCount > 1;
         btnBots.disabled = !seated;
         btnMulti.disabled = !seated || (mode !== 'hub' && hCount < 2);
-        btnMulti.querySelector('.plModeBadge').textContent = hCount >= 2 ? `◆ ${hCount} HUMANS READY · WIN = +1 TOKEN` : 'JOIN A HUB WITH FRIENDS (2–16)';
+        btnMulti.querySelector('.plModeBadge').textContent = hCount >= 2 ? `◆ ${hCount} HUMANS READY · WIN = +1 TOKEN` : 'JOIN A ROOM WITH FRIENDS (2–16)';
         return;
       }
 
@@ -2162,7 +2162,7 @@
       holder.classList.toggle('soloMode', isSolo);
       holder.classList.toggle('spectating', spec);
 
-      modeEl.textContent = isSolo ? `Solo Journey · Lv ${r.soloLevel}` : (spec ? 'Spectating Match' : (mode === 'hub' ? `Hub Arena · ${v.humans}/${v.seatsMax}` : 'Practice BR'));
+      modeEl.textContent = isSolo ? `Solo Journey · Lv ${r.soloLevel}` : (spec ? 'Spectating Match' : (mode === 'hub' ? `Room Arena · ${v.humans}/${v.seatsMax}` : 'Practice BR'));
       limEl.textContent = isSolo ? 'No bots · Drop on the beat for Surge' : (spec ? 'Click any rival card or use ← → to switch camera' : '6+ tiles or Chains send Static · Clear to Counter');
 
       phaseTxt.textContent = r ? `${r.phaseName.toUpperCase()} · ${r.bpm} BPM` : 'NEON ABYSS · 104 BPM';

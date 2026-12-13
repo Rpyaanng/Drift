@@ -76,7 +76,7 @@
       const m = me();
       if (m && !set) { stake = m.stake || 100; count = m.count || 3; set = true; }
       if (!stake) { stake = 100; count = 3; }
-      sign.firstChild.textContent = mode === 'hub' ? 'Hub table' : 'Just you';
+      sign.firstChild.textContent = mode === 'hub' ? 'Room table' : 'Just you';
       sign.lastChild.textContent = `Stake ${fmt(v.min)} to ${fmt(v.max)} · ${v.minMines} to ${v.maxMines} mines`;
       gridDraw();
       statDraw();

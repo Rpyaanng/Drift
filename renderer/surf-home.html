@@ -438,7 +438,7 @@
     for (const [k, [n]] of Object.entries(ENGINES)) eng.append(h('option', { value: k, selected: k === S.engine }, n));
     $('#hello').style.display = S.greeting ? '' : 'none';
     neon(S.bg === 'neon'); kitty(S.bg === 'kitty');
-    const tag = $('#hubtag'); tag.hidden = !MODE.hub; tag.lastChild.textContent = S.name ? `${S.name}’s hub` : 'Hub stream';
+    const tag = $('#hubtag'); tag.hidden = !MODE.hub; tag.lastChild.textContent = S.name ? `${S.name}’s room` : 'Room stream';
     tick();
   }
 
@@ -724,7 +724,7 @@
     const m = t.match(/^(.*?)\s*([AP]\.?M\.?)$/i);
     const c = $('#clock'); c.textContent = m ? m[1] : t; if (m) c.append(h('small', {}, m[2]));
     const hel = $('#hello');
-    if (MODE.hub) { hel.textContent = 'Welcome to '; hel.append(S.name ? h('b', {}, `${S.name}’s`) : 'the', ' hub.'); }       // (guests read it: not "Good evening, <host>")
+    if (MODE.hub) { hel.textContent = 'Welcome to '; hel.append(S.name ? h('b', {}, `${S.name}’s`) : 'the', ' room.'); }       // (guests read it: not "Good evening, <host>")
     else { hel.textContent = S.name ? `${part}, ` : part + '.'; if (S.name) { hel.append(h('b', {}, S.name)); hel.append('.'); } }
     $('#date').textContent = dayStr;
   }
@@ -930,13 +930,13 @@
     // greeting and clock
     p.append(h('section', {}, h('h4', {}, 'Clock & greeting'),
       row('Show the clock', toggle('clock')), row('24-hour', toggle('clock24')), row('Seconds', toggle('seconds')), row('Greeting', toggle('greeting')),
-      h('div', { style: 'margin-top:6px' }, text('name', MODE.hub ? 'Your name (guests see “Welcome to …’s hub”)' : 'Your name (for the greeting)'))));
+      h('div', { style: 'margin-top:6px' }, text('name', MODE.hub ? 'Your name (guests see “Welcome to …’s room”)' : 'Your name (for the greeting)'))));
     if (MODE.hub) {
       // the host's note to everyone, and where the stats are switched on
       const t = h('textarea', { class: 'notes', placeholder: 'Say hi, pin tonight’s plan, show off your setup…', spellcheck: 'false', style: 'width:100%;min-height:90px' }); t.value = S.notes || '';
       t.addEventListener('change', () => { S.notes = t.value.slice(0, 2000); save(); });
       p.append(h('section', {}, h('h4', {}, 'A note for guests'), t,
-        h('div', { class: 'note' }, 'Your specs and browsing show here when you turn them on in Drift’s Settings, under Your hub’s Surf stream.',
+        h('div', { class: 'note' }, 'Your specs and browsing show here when you turn them on in Drift’s Settings, under Your room’s Surf stream.',
           ` Now: specs ${MODE.specs ? 'shown' : 'hidden'}, browsing ${MODE.browsing ? 'shown' : 'hidden'}.`)));
     }
 

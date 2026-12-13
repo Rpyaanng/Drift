@@ -325,7 +325,7 @@
     function draw(was) {
       if (!v) { holder.classList.remove('live'); return; }
       holder.classList.add('live');
-      sign.firstChild.textContent = mode === 'hub' ? 'Hub table' : 'Just you';
+      sign.firstChild.textContent = mode === 'hub' ? 'Room table' : 'Just you';
       sign.lastChild.textContent = `${fmt(v.cost)} a card`;
       ticketDraw(); moment(was); payDraw(); playersDraw(); feedDraw(); board(); controls();
       holder.classList.toggle('myTurn', canScratch());

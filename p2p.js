@@ -275,7 +275,7 @@ module.exports = function createP2P(hooks) {
     if (my !== gen) { r.mapping.then((m) => { if (m) m.remove(); }); return; }
     r.mapping.then((m) => { if (my === gen) mapping = m; else if (m) m.remove(); });
     pubIp = r.pubIp; reach = r.reach; note = reachNote(r.why, port);
-    if (r.why === 'double' || r.why === 'noupnp') hooks.say('Friends outside your network may not be able to watch: see the Hub tab');
+    if (r.why === 'double' || r.why === 'noupnp') hooks.say('Friends outside your network may not be able to watch. See the Rooms tab');
     makeCode(); settling = false; changed();
   }
   // A dry run of openInternet, before anything is shared: listens on the port a share would use (answering nothing but the

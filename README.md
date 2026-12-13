@@ -30,11 +30,11 @@ has two kinds of tabs:
 | **Scenes** | Puts an ambient scene on this screen: aurora, landscapes, mathematics, 3D geometry. |
 | **Media** | Your videos and music, played on this screen (or across all of them). |
 | **Surf** | A web browser on this screen. |
-| **Share** | Shows your screen or an app to your hub, and shows you what friends are sharing. |
-| **Hub** | Your friends: chat, voice, and watching together. Opens over what's on screen and leaves it there. |
+| **Share** | Shows your screen or an app to your room, and shows you what friends are sharing. |
+| **Rooms** | Your friends: chat, voice, and watching together. Opens over what's on screen and leaves it there. |
 | **Settings** | Monitors, quality, video conversion, updates. Also opens over what's on screen. |
 
-The first four tabs decide **what this screen shows**. The underline shows which one is on. Hub and Settings are
+The first four tabs decide **what this screen shows**. The underline shows which one is on. Rooms and Settings are
 panels you open on top of it. Leave the panel alone and it hides again.
 
 <p align="center">
@@ -126,10 +126,10 @@ Everyone plays the dealer: hit, stand, double, split, insurance and surrender; t
 blackjack pays 3 to 2. Bets are 10 to 500. Run out of chips and you're back in with 1,000 after 20 seconds.
 
 - **Alone**, the table is yours and your chips are kept.
-- **Online in a hub**, you sit at the hub's table with everyone there, up to six at once (the rest wait for a seat), each
-  starting with 1,000. You see each other's cards, pointers and pictures, and the hub keeps a board of its five
-  **biggest pots**. Click someone at the table in the hub bar to sit down next to them. **Stand up** to watch.
-- The table has its own sounds, with their own switch in the Hub tab's Sounds. Blackjack, Roulette and Hold'em are played
+- **Online in a room**, you sit at the room's table with everyone there, up to six at once (the rest wait for a seat), each
+  starting with 1,000. You see each other's cards, pointers and pictures, and the room keeps a board of its five
+  **biggest pots**. Click someone at the table in the room bar to sit down next to them. **Stand up** to watch.
+- The table has its own sounds, with their own switch in the Rooms tab's Sounds. Blackjack, Roulette and Hold'em are played
   like a spectator sport: chips that clink and slide, a riffle shuffle, an air horn for a big win, a celebration when you
   win and a soft "wah-wahh" when you lose, and a heartbeat under the roulette ball. Winnings and chip counts **roll up**
   when chips come in.
@@ -143,8 +143,8 @@ last chip back; **Same again** repeats last spin's bets. The ball goes when ever
 seconds. Run out of chips and you're back in with 1,000 after 20 seconds.
 
 - **Alone**, your chips are kept.
-- **Online in a hub**, up to eight bet on the same layout at once, each in their own colour, with everyone's pointer
-  showing. The hub picks the number and keeps a board of its five **biggest wins**.
+- **Online in a room**, up to eight bet on the same layout at once, each in their own colour, with everyone's pointer
+  showing. The room picks the number and keeps a board of its five **biggest wins**.
 
 ### Texas Hold'em
 
@@ -153,12 +153,12 @@ all in. Your two cards are only ever sent to you; everyone's are turned over at 
 raise with the slider (½ pot, pot, all in). Run out of chips and you're back in with 1,000 after 20 seconds.
 
 - **Alone**, you play three computer players, and your chips are kept.
-- **Online in a hub**, you play the people at the hub's table. Alone there, a computer player keeps you company until a
-  second person sits down. The hub keeps a board of its five **biggest pots** won.
+- **Online in a room**, you play the people at the room's table. Alone there, a computer player keeps you company until a
+  second person sits down. The room keeps a board of its five **biggest pots** won.
 
 ### Sketch & Guess
 
-**Scenes → Games room → Sketch & Guess** is a drawing game for everyone online in your hub (it needs two or more, so
+**Scenes → Games room → Sketch & Guess** is a drawing game for everyone online in your room (it needs two or more, so
 there's no playing it alone). Each turn one player picks a word from three and draws it; everyone else types guesses.
 Guess sooner to score more; the drawer scores for every person who gets it. With hints on, a letter of the word shows in a
 random spot when 60%, 40% and 20% of the time is left (three at most, never the last two hidden), and a guess one letter
@@ -170,13 +170,13 @@ off is told "very close" (only to you). Everyone draws once a round, up to twelv
 - **Settings** (the gear at the bottom of the tools): the time to draw (15 to 600 seconds, 80 to start), rounds (1 to 10),
   hints on or off, and the **word list**, which you can edit or reset to Drift's own (424 words: some everyday things,
   words made of two, like *starfish*, and mostly harder ones: ideas, jobs, goings-on and a few sayings). They're kept
-  with your settings and used at a hub you host, from the next game; at someone else's hub, the host's are used.
+  with your settings and used in a room you host, from the next game; in someone else's room, the host's are used.
 - Everyone sees the drawing as it's drawn. Right guesses are never shown to the others, and once you know the word your
   messages only go to the drawer and the others who know it.
 - It sounds like a game show: a drumroll when a game starts, a fanfare for each new round and for your turn, a "lock it
   in" when the word's picked, the clock ticking through the last ten seconds, a buzzer when time runs out, and a fanfare,
   applause or the sad trombone at the end.
-- The hub keeps a board of its five **best scores** in a game.
+- The room keeps a board of its five **best scores** in a game.
 
 ## Sound
 
@@ -254,53 +254,56 @@ bar (tabs, back, forward, reload, address). Move it to the **bottom edge**, or p
 - **Surf's own pages**, as Chrome has them: `drift://downloads` (`Ctrl+J`), `drift://history` (`Ctrl+H`), `drift://bookmarks`
   (`Ctrl+Shift+O`) and `drift://settings`: the search engine (Google, DuckDuckGo, Bing, Brave, Ecosia or Startpage), where
   downloads go and whether to ask each time, ad blocking, keeping history, and clearing browsing data by time range. History,
-  bookmarks and the downloads list stay on this PC, and only in your own Surf, never on a hub's Surf stream.
+  bookmarks and the downloads list stay on this PC, and only in your own Surf, never on a room's Surf stream.
 
-## The Hub: your friends, in Drift
+## Rooms
 
 <p align="center">
-  <img src="docs/images/hub.jpg" width="820" alt="The Hub tab over a nebula scene: the hub's channels on the left, voice and people below them, a chat in #general, and the hub bar down the left edge of the screen">
+  <img src="docs/images/hub.jpg" width="820" alt="Rooms over the Aurora scene, with channels on the left, chat in the centre, and room activity and people on the right">
 </p>
 
-A **hub** is a small private place for you and your friends, hosted by one of your own Drifts. There's no server,
-company or account in between. In a hub you can:
+Open **Rooms** over a scene or video. Your rooms and channels are on the left, chat is in the middle, and
+**Happening now** shows shared screens, movies, Surf and games. Select a person for their profile, safety number
+or a shortcut to what they're doing. In smaller windows, select **What's on** to see activity and people.
+
+A **room** is a small private place for you and your friends, hosted by one of your own Drifts. There's no server,
+company or account in between. In a room you can:
 
 - **Chat** in channels, with replies, editing, reactions, emoji, pictures and GIFs, and a little formatting
   (`**bold**`, `*italic*`, `` `code` ``, `||spoiler||`, `> quote`). Press **Enter** anywhere in Drift to write a
-  message without opening the Hub tab.
+  message without opening the Rooms tab.
 - **Send files** of any size. Press **+**, paste or drop a file on the chat and press **Enter**. Pictures and GIFs up
-  to 4 MB are kept on the hub as before; anything else stays on your PC, and friends download it straight from yours.
+  to 4 MB are kept on the host's PC. Larger files stay on your PC until friends download them.
   Downloads can be paused and resumed (even after a restart), and every piece is checked as it arrives.
-- **Talk** in the hub's voice room. Press **Join voice** to hear everyone, then unmute to talk. Push-to-talk works even
+- **Talk** in voice chat. Press **Join voice** to open your microphone. Use **Mute** to listen quietly. Push-to-talk works even
   while a game has the keyboard.
-- **Watch and listen together.** Pick a video or a song while you're in a hub and Drift asks whether to play it just
-  for you or share it with the hub. Shared, it plays on everyone's PC in step, streamed straight from yours.
-- **Browse together.** Online in a hub, the Surf tab becomes the hub's **Surf stream**: one browser everyone shares.
+- **Watch and listen together.** Pick a video or a song while you're in a room and Drift asks whether to play it just
+  for you or share it with the room. Shared, it plays on everyone's PC in step, streamed straight from yours.
+- **Browse together.** Online in a room, the Surf tab becomes the room's **Surf stream**: one browser everyone shares.
   Anyone can click, scroll and type, and everyone on the same tab sees each other's pointers. Each person has their own
   tab in front, so two friends can read different pages at once.
-- **Share a screen.** The **Share** tab shows a monitor or a single app to the hub, with or without sound. Friends'
+- **Share a screen.** The **Share** tab shows a monitor or a single app to the room, with or without sound. Friends'
   broadcasts appear there as a grid. Click one to watch it full screen.
 
-**Getting started:** open the **Hub** tab, press **Host**, then **Copy an invite** and send the code to your
-friends. They paste it into their own Hub tab and press **Join**. An invite works for 7 days. Click a hub to go online in
-it. Drift never connects to a hub by itself.
+**Getting started:** open the **Rooms** tab, choose **Host a room**, then **Copy an invite** and send the code to your
+friends. They paste it into their own Rooms tab and press **Join**. An invite works for 7 days. Double-click a saved room to go online or choose **Start hosting** for your own. Drift never connects to a room by itself.
 
-**Make it yours.** As the host, open the hub's **⋯** menu and choose **Banner and look…**. Pick one of Drift's 12
-banners or a picture of your own, rename the hub, and add a tagline. Then choose a style for the whole Hub tab (**Calm**, **Neon**, **Cozy**, **Arcade** or
-**Minimal**) and a colour, or let each person keep their own accent. Everyone in the hub sees each change as you make it,
-and the look stays with the hub while it's offline.
+**Make it yours.** As the host, open the room's **⋯** menu and choose **Banner and look…**. Pick one of Drift's 12
+banners or a picture of your own, rename the room, and add a tagline. Then choose a style for the whole Rooms tab (**Calm**, **Neon**, **Cozy**, **Arcade** or
+**Minimal**) and a colour, or let each person keep their own accent. Everyone in the room sees each change as you make it,
+and the look stays with the room while it's offline.
 
-**The hub bar.** While you're in voice or watching together, a slim rail sits on the left edge of every screen. It
-shows the hub, everyone online with their mic state and what they're sharing, and buttons for **Mute**, **Leave voice**
+**The room bar.** While you're in voice or watching together, a slim rail sits on the left edge of every screen. It
+shows the room, everyone online with their mic state and what they're sharing, and buttons for **Mute**, **Leave voice**
 and **Hide cursor**. Click someone's face to jump to what they're looking at. When nobody touches it, it fades into the
 scene. It stays bright while your microphone is open.
 
 **Pointing at things.** Over a paused shared video, a broadcast you're watching full screen, or the Surf stream, everyone
-sees each other's pointer in their own colour with their name. **Hide cursor** in the hub bar keeps yours to yourself.
+sees each other's pointer in their own colour with their name. **Hide cursor** in the room bar keeps yours to yourself.
 
 ### Voice
 
-- **Microphone, speakers and noise suppression** are chosen in the Hub's **Options**. **Strong** suppression
+- **Microphone, speakers and noise suppression** are chosen in **Rooms → Options**. **Strong** suppression
   (RNNoise, running on your PC) removes keyboards, fans and traffic and adds about 10 ms of delay. **Test** shows what
   others would hear, without sending anything.
 - Up to 16 people in a room, 8 talking at once. Each person has their own volume slider, just for you.
@@ -310,19 +313,19 @@ sees each other's pointer in their own colour with their name. **Hide cursor** i
 ### Private by design
 
 - **End-to-end encrypted voice and video.** Sound and pictures go from your PC to your friends' encrypted (DTLS-SRTP).
-  The hub only relays the messages that set up each connection, and Drift signs every one of them. A 🔒 marks each
+  The room only relays the messages that set up each connection, and Drift signs every one of them. A 🔒 marks each
   connection Drift has verified. If a check fails, Drift refuses to connect and tells you why.
-- **Your address stays private.** Voice and streams go through the hub's PC by default, so nobody learns anyone else's IP
+- **Your address stays private.** Voice and streams go through the host's PC by default, so nobody learns anyone else's IP
   address. *Connect directly* trades that for a little less delay.
 - **Safety numbers.** Click someone under *People* to compare a 12-digit number with them in person or on the phone. If
-  it matches, nobody (not even the hub) is pretending to be either of you.
+  it matches, nobody (not even the room) is pretending to be either of you.
 - **No accounts.** Each person is a key made by their own Drift, kept encrypted by Windows. Messages live on the host's
-  PC, and the hub only works while the host's Drift is open. The host can remove people and delete messages; anyone can
+  PC, and the room only works while the host's Drift is open. The host can remove people and delete messages; anyone can
   **Block** someone, which hides them for you.
 - Pictures you send and your profile picture are saved again small before sending, which removes hidden details such as
   where a photo was taken.
-- **Files go straight between your PCs, encrypted.** The hub never sees them or keeps them. Files up to 500 MB go
-  through the hub's relay, so nobody learns anyone's address; the relay sends files at up to 2 MB/s, so a download never
+- **Files go straight between your PCs, encrypted.** The room never sees them or keeps them. Files up to 500 MB go
+  through the room's relay, so nobody learns anyone's address; the relay sends files at up to 2 MB/s, so a download never
   crowds out voice. Bigger files connect directly, and Drift asks first because each of you then sees the other's IP
   address. Drift checks every piece against the check that came with the offer, so a file that was changed or damaged on
   the way is never kept. Before you open a received program or shortcut, Drift asks whether you trust it.
@@ -345,7 +348,7 @@ offers to close just that monitor.
 | `P` | Next colour palette |
 | `C` | Clock |
 | `B` | Breathing guide |
-| `Enter` | Write in the hub chat (while online in a hub) |
+| `Enter` | Write in the room chat (while online in a room) |
 | `S` | Subtitles on / off (during a video) |
 | `V` | Next subtitle track |
 | `Z` / `X` | Subtitles 0.1 s earlier / later |
@@ -361,7 +364,7 @@ Surf's own shortcuts are listed under [Surf in detail](#surf-in-detail).
 
 ## Privacy
 
-Drift has no account, no telemetry and no ads. It goes online only when you ask it to (looking up subtitles, using a hub,
+Drift has no account, no telemetry and no ads. It goes online only when you ask it to (looking up subtitles, using a room,
 browsing in Surf) and to check GitHub for updates. That check is a plain request for the release list, sent a little after
 Drift starts and every 12 hours after that, and carries nothing about you. Spotify control talks to the Spotify app on
 your PC, not the internet.
@@ -376,7 +379,7 @@ your PC, not the internet.
 - Up to eight people watch at once. Play, pause, seeking and moving to the next video stay in step on every PC. Untick
   *Friends can play, pause and skip* to keep the controls to yourself. With *Pause for everyone while someone is
   loading*, the video waits up to 20 seconds for a friend who's still loading.
-- If something is already playing in the hub, a card asks everyone whether to switch to yours. If more than half of the
+- If something is already playing in the room, a card asks everyone whether to switch to yours. If more than half of the
   people online agree within 30 seconds, it switches.
 - The video streams from the sharing PC as it plays, so nothing is sent ahead of time and jumping around works. A friend
   who already has the same file (same name and size) in their own library plays their own copy.
@@ -386,36 +389,36 @@ your PC, not the internet.
   has the sharing PC convert for them.
 - **Music** you share reaches everyone as one live stream, a fraction of a second behind you. Each friend sets their own
   volume, and their scenes move to your music. Spotify and nature sounds stay on your PC.
-- Messages from the hub float over the video in a corner and fade after a few seconds. In *Options → Chat over the
+- Messages from the room float over the video in a corner and fade after a few seconds. In *Options → Chat over the
   video* you choose whose: everyone's, only people you can't hear, or nobody's.
-- Each share has its own one-time code, passed around inside the hub. The connection is TLS keyed by that code, so only
-  hub members can connect. A new code is made every time sharing starts.
+- Each share has its own one-time code, passed around inside the room. The connection is TLS keyed by that code, so only
+  room members can connect. A new code is made every time sharing starts.
 
 </details>
 
 <details>
-<summary><b>The Surf stream (one browser for the whole hub)</b></summary>
+<summary><b>The Surf stream (one browser for the whole room)</b></summary>
 
 - It runs on the host's PC in a separate profile, signed out of everything, with none of the host's own cookies,
   history or sign-ins. It runs alongside the media stream, so one person's video can play while someone else scrolls a
   page.
 - Nobody owns it and there's no vote: anyone online can open pages, click, scroll, type and open or close tabs.
 - **A tab of your own.** The tabs are the same for everyone, but clicking one (or `Ctrl+Tab`, `Ctrl+T`, a link that opens a
-  new tab) changes only yours. Each tab in the bar shows the faces of the people on it; click a face in the hub bar to go
+  new tab) changes only yours. Each tab in the bar shows the faces of the people on it; click a face in the room bar to go
   to their tab. You see and hear your own tab, and pointers only from people on it. Closing a tab moves everyone on it to
   the tab beside it, with a note saying who closed it. The host's PC captures each tab someone is on once, however many
   people watch it.
 - Everyone else gets a live picture of it with sound: 1080p at 30 frames a second, up to about 8 Mbit/s of the host's
-  upload per viewer, for up to seven viewers. It's relayed through the hub unless *Connect directly* is on, and it's
+  upload per viewer, for up to seven viewers. It's relayed through the room unless *Connect directly* is on, and it's
   end-to-end encrypted, like voice. Its sound keeps playing at the mixer's Surf level while you're on another tab.
 - **What can't happen**, because it would happen on the host's PC: pop-up windows (they open as tabs), file pickers,
   page dialogs, camera, microphone or location permissions, and reaching the host's own network. The host can allow
   particular local addresses in Settings.
 - **Downloads wait for the host.** A card on the host's screens asks **Save** or **Refuse**. Saved files go to the
   host's Downloads folder and never leave the host's PC.
-- Anything signed into on the Surf stream is signed in for everyone in the hub. Drift says so the first time someone
+- Anything signed into on the Surf stream is signed in for everyone in the room. Drift says so the first time someone
   types into a password box. Sites see the host's internet address.
-- Its tabs are kept while the hub runs and across restarts, until the host presses **Settings → Your hub's Surf stream →
+- Its tabs are kept while the room runs and across restarts, until the host presses **Settings → Your room's Surf stream →
   Clear**.
 
 </details>
@@ -437,15 +440,15 @@ your PC, not the internet.
 <summary><b>Reaching friends over the internet</b></summary>
 
 On the same network it just works. For friends elsewhere, Drift asks your router (UPnP) to open its ports while you host
-or share, and closes them afterwards. The hub uses port 47900 (TCP for chat, UDP for voice), and sharing a video uses
-TCP 47800. If the router refuses, the Hub tab says so, and its **Help** page explains how to forward the ports by hand.
+or share, and closes them afterwards. The room uses port 47900 (TCP for chat, UDP for voice), and sharing a video uses
+TCP 47800. If the router refuses, the Rooms tab says so, and its **Help** page explains how to forward the ports by hand.
 If your router doesn't report its public address, Drift looks it up at api.ipify.org.
 
-Drift tries this once when you go online in a hub (and again every half hour), before you share anything. If friends online on
-other networks couldn't reach your PC, **Share to hub** is greyed out and says why; if Drift couldn't tell, it warns you.
+Drift tries this once when you go online in a room (and again every half hour), before you share anything. If friends online on
+other networks couldn't reach your PC, **Share to room** is greyed out and says why; if Drift couldn't tell, it warns you.
 
 If your internet provider shares one address between homes (CGNAT), no router setting can help. Ask the provider for a
-public IP address, let a friend whose connection works host the hub, or use a VPN such as Tailscale on both PCs. Windows
+public IP address, let a friend whose connection works host the room, or use a VPN such as Tailscale on both PCs. Windows
 asks once whether to let Drift through its firewall: allow it.
 
 </details>
@@ -457,7 +460,7 @@ asks once whether to let Drift through its firewall: allow it.
   `Ctrl+Shift+Tab` (or `Ctrl+PgDn` / `Ctrl+PgUp`) next and previous tab, `Ctrl+1`…`Ctrl+8` a tab, `Ctrl+9` the last tab,
   `Ctrl+L` / `Alt+D` / `F6` the address bar, `Ctrl+R` / `F5` reload (`Ctrl+Shift+R` / `Ctrl+F5` ignores the cache),
   `Alt+Left` / `Alt+Right` back and forward, `Alt+Home` the start page, `Ctrl` with `+`, `-`, `0` or the mouse wheel to
-  zoom. They work on a hub's Surf stream too.
+  zoom. They work on a room's Surf stream too.
 - A small window a page opens when you click (sign in with Google, PayPal…) opens over Drift. Pop-ups that open by
   themselves are blocked.
 - With Surf selected, the panel's previous / next buttons go back and forward.
@@ -605,7 +608,7 @@ Environment variables for trying things out:
   monitors (`DRIFT_FAKE_WIDTHS=1,2` makes them different widths).
 - `DRIFT_SHOTS=<folder>` runs the screenshot tour (add `DRIFT_ONLY=<scene,...>`, `DRIFT_PALETTE=<name>`,
   `DRIFT_PANEL=1` and `DRIFT_SHOTWAIT=<ms>`). The scene pictures in this README were made with it.
-  `node scripts/readme-shots.js [folder]` makes the rest (Span, Mix, the panel, Media, Surf and the Hub) on this PC's
+  `node scripts/readme-shots.js [folder]` makes the rest (Span, Mix, the panel, Media, Surf and Rooms) on this PC's
   own monitors, with a made-up library and its own settings folder. `node scripts/game-pics.js` makes the Games room
   tiles' pictures (`renderer/games/`): each table mid-game, in every built-in palette (about 10 minutes). Run it again when
   a table's look changes.
@@ -625,24 +628,24 @@ Tests (each starts its own copies of Drift, with their own settings):
 | `node scripts/test-file-transfer.js` | Two copies: a file through the relay, paused and resumed, and a 600 MB one directly |
 | `node scripts/check-notes.js`, `node scripts/test-notes.js` | Every version's release notes, and the notes reader, checker and release description (no Electron needed; CI runs both) |
 | `node scripts/test-whats-new.js` | What's new: opens by itself after an update with what changed since, pictures, keys, Settings, and only once |
-| `node scripts/test-calls.js` | Three copies in a voice room, honestly and with the hub tampering (`DRIFT_HUB_TAMPER=fingerprint\|unsigned\|replay\|swapkey`) |
+| `node scripts/test-calls.js` | Three copies in a voice room, honestly and with the room tampering (`DRIFT_HUB_TAMPER=fingerprint\|unsigned\|replay\|swapkey`) |
 | `node scripts/test-mic.js` | The microphone test and noise suppression |
 | `node scripts/test-covers.js` | Song covers, titles and artists from tags |
-| `node scripts/test-surf-stream.js` | Two copies through a hub's Surf stream, each person on a tab of their own (about a minute; `timeout 240`) |
+| `node scripts/test-surf-stream.js` | Two copies through a room's Surf stream, each person on a tab of their own (about a minute; `timeout 240`) |
 | `node scripts/test-surf-views.js` | Your own Surf on two pretend monitors, drawn on the graphics card: each monitor's own tab, bar, clicks and typing; one tab shown twice draws once; closing a tab moves the monitor on it (seconds) |
 | `node scripts/test-embed.js` | Surf drawn on the graphics card: clicks, typing and scrolling reach embeds from other sites (a video player in an iframe), and an embed inside one |
 | `node scripts/test-browser.js` | Surf as a browser: history and the address bar's suggestions, a bookmark, Find in page, a download into the list and its folder, `drift://downloads`, `history`, `bookmarks` and `settings`, and web pages kept out of them |
 | `node scripts/test-thumbs.js` | The scenes' pictures: every tile and Scene Slots reel filled for the palette, and all redone at once for another; the Games room's tiles in the palette that's on, the closest for your own, fading through Cycle |
 | `node scripts/test-pick.js [--gpu]` | uBlock Origin's element picker in Surf: a box over a "video" picked and hidden, still hidden after a reload; Esc leaves it |
 | `node scripts/test-blackjack-engine.js` | Blackjack's rules, with stacked cards and a fake clock (no Electron needed; seconds) |
-| `node scripts/test-blackjack.js` | Two copies at the Blackjack table: alone, then side by side at a hub's (about a minute; `timeout 240`) |
+| `node scripts/test-blackjack.js` | Two copies at the Blackjack table: alone, then side by side in a room (about a minute; `timeout 240`) |
 | `node scripts/test-roulette-engine.js` | Roulette's rules: every bet's odds, payouts, the clock, crapping out (no Electron needed; a second) |
 | `node scripts/test-poker-engine.js` | Hold'em's rules: hand ranking, blinds, side pots, the turn timer, the computer players (no Electron needed; a second) |
 | `node scripts/test-sketch-engine.js` | Sketch & Guess's rules: turns, guessing and scores, hints, what each player may see, the drawing and its fills, the settings (time, rounds, hints, words) and solo practice (no Electron needed; a second) |
-| `node scripts/test-games.js` | Two copies at Roulette, Hold'em and Sketch & Guess: alone, then together at a hub's tables (about two minutes; `timeout 330`; `DRIFT_GAMESHOTS=1` saves pictures) |
+| `node scripts/test-games.js` | Two copies at Roulette, Hold'em and Sketch & Guess: alone, then together at a room's tables (about two minutes; `timeout 330`; `DRIFT_GAMESHOTS=1` saves pictures) |
 | `node scripts/test-surf-lan.js` | The Surf stream's guard against the host's network (no Electron needed) |
 | `node scripts/test-broadcast-ui.js` | The Share tab's real buttons, with two copies |
-| `node scripts/test-broadcast.js [modes...]` | Three copies through a whole broadcast: the grid, full screen, pointers, Switch source, Pause, Stop, sound, and hub tampering |
+| `node scripts/test-broadcast.js [modes...]` | Three copies through a whole broadcast: the grid, full screen, pointers, Switch source, Pause, Stop, sound, and room tampering |
 
 In-app checks are switched on with `DRIFT_TEST*` variables alongside `DRIFT_SHOTS`: `DRIFT_TESTSURF` (Surf's start page),
 `DRIFT_TESTMIRROR` with `DRIFT_FAKE_DISPLAYS=2` (Surf's mirroring; add `DRIFT_TESTGPU=1` for graphics-card drawing),
