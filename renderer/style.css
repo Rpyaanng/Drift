@@ -306,7 +306,7 @@ canvas#vbg { position: absolute; display: none; transform: scale(1.12); }       
 #videoName { color: var(--dim); font-size: 12px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- overlays ---------- */
-#clockFace { position: fixed; z-index: 21; top: 7vh; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 1.6vh;
+#clockFace { position: fixed; z-index: 21; top: 7vh; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 1.6vh; will-change: opacity;
   color: rgba(255,255,255,.86); text-shadow: 0 2px 40px rgba(0,0,0,.4); opacity: 0; transform: translateY(-1vh); transition: opacity .35s ease, transform 1.2s; pointer-events: none; }
 #clockFace.on { opacity: 1; transform: none; }
 #clockFace.hover-hide { opacity: 0 !important; transition: opacity .18s ease, transform .35s ease; }
@@ -316,7 +316,7 @@ canvas#vbg { position: absolute; display: none; transform: scale(1.12); }       
   font: 400 clamp(11px, 1.5vh, 18px)/1 var(--font-ui); letter-spacing: .28em; color: rgba(255,255,255,.55); }
 #clockFace .ap:empty { display: none; }
 #clockFace .rule { position: relative; width: clamp(120px, 18vh, 240px); height: 1px; background: rgba(255,255,255,.14); overflow: visible; }
-#clockFace .rule i { position: absolute; inset: 0; background: var(--accent); transform-origin: left; transform: scaleX(0); box-shadow: 0 0 10px var(--accent), 0 0 2px var(--accent); }
+#clockFace .rule i { position: absolute; inset: 0; background: var(--accent); transform-origin: left; transform: scaleX(0); box-shadow: 0 0 10px var(--accent), 0 0 2px var(--accent); will-change: transform; }
 #clockFace .date { padding-left: .34em; font: 400 clamp(10px, 1.45vh, 17px)/1 var(--font-ui); letter-spacing: .34em; text-transform: uppercase; color: rgba(255,255,255,.6); }
 /* the clock's Customise options (app.js: p-* where, s-* size, nodate): --ck scales its type */
 #clockFace { --ck: 1; }
@@ -483,7 +483,7 @@ body.idle .bcTile.live:not(:hover) .bcTFoot :is(.bcTWho, .bcBtn) { backdrop-filt
 #surfBar { --sbTool: rgba(255,255,255,.075); --sbR: 14px; --pop-max-h: min(70vh, 520px, 100vh - 144px);
   position: fixed; left: 50%; top: 8px; width: min(1280px, calc(100vw - 24px)); z-index: 5; display: none; flex-direction: column; box-sizing: border-box;
   border-radius: var(--sbR); background: rgba(14,16,22,.84); backdrop-filter: blur(28px) saturate(160%);
-  box-shadow: 0 0 0 1px rgba(255,255,255,.08), inset 0 1px 0 rgba(255,255,255,.06), 0 18px 50px -6px rgba(0,0,0,.6);
+  box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 18px 50px -6px rgba(0,0,0,.6);
   font: 12.5px/1.2 var(--font-ui); color: var(--ink);
   transform: translate(-50%, -14px); opacity: 0; pointer-events: none; transition: opacity var(--t-move) var(--ease), transform var(--t-move) var(--ease); cursor: default; }
 body.surfing #surfEdge { display: block; }
@@ -496,27 +496,36 @@ body:not(.windowed) #surfBar:not(.show), body.windowed.surfing.surf-full #surfBa
 
 /* -- the tab strip -- */
 #surfBar .sbTop { display: flex; align-items: flex-end; gap: 10px; min-width: 0; height: 40px; padding: 0 8px 0 10px; }
-#sbTabs { flex: 1 1 auto; display: flex; align-items: flex-end; min-width: 0; height: 34px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+#sbRail { display: flex; flex: 1; min-width: 0; align-items: flex-end; }
+#sbTabs { flex: 0 1 auto; display: flex; align-items: flex-end; min-width: 0; height: 34px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+#sbScroll { flex: none; display: flex; padding-left: 4px; margin-bottom: 2px; }
+#sbScroll button { display: grid; place-items: center; width: 28px; height: 30px; border-radius: 8px; }
+#sbScroll button:disabled { opacity: .32; cursor: default; }
+#sbScroll button:enabled:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+#sbScroll svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #sbTabs::-webkit-scrollbar { display: none; }
-#surfBar .sbTab { position: relative; flex: 0 1 232px; min-width: 38px; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 7px 0 12px;
-  border-radius: 10px 10px 0 0; color: var(--dim); container-type: inline-size; transition: color .15s, opacity .15s; }
+#surfBar .sbTab { position: relative; flex: 0 1 232px; width: 232px; min-width: 112px; height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 7px 0 11px;
+  border-radius: 10px 10px 0 0; color: color-mix(in srgb, var(--ink) 75%, transparent); container-type: inline-size; transition: color var(--t-quick), opacity var(--t-quick); }
+#surfBar .sbTab.active:not(.pinned) { min-width: 164px; }
 #surfBar .sbTab.pinned { flex: 0 0 42px; min-width: 42px; max-width: 42px; justify-content: center; padding: 0; gap: 0; }
 #surfBar .sbTab.pinned .sbTitle, #surfBar .sbTab.pinned > i { display: none; }
 #surfBar .sbTab.pinned .sbAudBtn { position: absolute; right: 2px; top: 2px; width: 15px; height: 15px; background: rgba(14,16,22,.82); }
 #surfBar .sbTab.pinned .sbAudBtn svg { width: 10px; height: 10px; }
 #surfBar .sbTab.dragging { opacity: .45; }
-#surfBar .sbTab.drop-before { box-shadow: inset 2px 0 0 var(--accent); }
-#surfBar .sbTab.drop-after { box-shadow: inset -2px 0 0 var(--accent); }
 #surfBar .sbTab::before { content: ''; position: absolute; left: 3px; right: 3px; top: 4px; bottom: 3px; border-radius: 8px; background: transparent; transition: background .15s; z-index: -1; }
 #surfBar .sbTab:not(.active):hover { color: var(--ink); }
 #surfBar .sbTab:not(.active):hover::before { background: rgba(255,255,255,.055); }
 /* a thin rule between tabs, hidden next to the one in front and the one under the mouse */
 #surfBar .sbTab + .sbTab::after { content: ''; position: absolute; left: 0; top: 10px; bottom: 9px; width: 1px; background: rgba(255,255,255,.12); }
 #surfBar .sbTab.active::after, #surfBar .sbTab.active + .sbTab::after, #surfBar .sbTab:hover::after, #surfBar .sbTab:hover + .sbTab::after { display: none; }
-#surfBar .sbTab.active { color: var(--ink); background: var(--sbTool); z-index: 1; }
+#surfBar #sbTabs .sbTab:is(.drop-before, .drop-after)::after { content: ""; display: block; position: absolute; top: 14px; left: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); pointer-events: none; }
+#surfBar #sbTabs .sbTab.drop-after::after { left: auto; right: 2px; }
+#surfBar .sbTab.active { color: var(--ink); background: var(--sbTool); z-index: 1; font-weight: 600; }
 #surfBar .sbTab.active::before { left: -10px; right: -10px; top: auto; bottom: 0; height: 10px; border-radius: 0; z-index: 0;       /* the flares at its feet */
   background: radial-gradient(circle at 0 0, transparent 9.5px, var(--sbTool) 10px) left bottom / 10px 10px no-repeat,
     radial-gradient(circle at 100% 0, transparent 9.5px, var(--sbTool) 10px) right bottom / 10px 10px no-repeat; }
+/* The final flare would extend the scrollable area even with a single tab. */
+#surfBar .sbTab.active:last-child::before { right: 0; background-size: 10px 10px, 0 0; }
 /* the site's icon (web.js favicon), its first letter in a colour of its own (app.js sbIcon), Drift's for the start page, or a spinner */
 #surfBar .sbFav { flex: none; position: relative; width: 16px; height: 16px; display: grid; place-items: center; }
 #surfBar .sbFav img { width: 16px; height: 16px; border-radius: 3px; object-fit: contain; }
@@ -527,13 +536,13 @@ body:not(.windowed) #surfBar:not(.show), body.windowed.surfing.surf-full #surfBa
 #surfBar .sbFav.spin::after { content: ''; position: absolute; inset: 1px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 22%, transparent); border-top-color: var(--accent); }
 #surfBar.show .sbFav.spin::after { animation: sbSpin .8s linear infinite; }       /* (only while the bar is in sight) */
 @keyframes sbSpin { to { transform: rotate(360deg); } }
-#surfBar .sbTab .sbTitle { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; -webkit-mask: linear-gradient(to right, #000 calc(100% - 18px), transparent); }
+#surfBar .sbTab .sbTitle { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #surfBar .sbTab .sbAudBtn { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; color: var(--dim); transition: background var(--t-quick), color var(--t-quick); }
 #surfBar .sbTab .sbAudBtn:hover { background: rgba(255,255,255,.14); color: var(--ink); }
 #surfBar .sbTab .sbAudBtn.muted { color: #ff9a9a; }
 #surfBar .sbTab .sbAud { flex: none; width: 14px; height: 14px; pointer-events: none; }
 /* where a tab is showing (each monitor, or each person in a hub, has a tab of its own): monitor numbers, or small faces */
-#surfBar .sbTab .sbHere { flex: none; display: flex; align-items: center; gap: 2px; }
+#surfBar .sbTab .sbHere { flex: none; display: flex; align-items: center; gap: 2px; max-width: 34%; overflow: hidden; }
 #surfBar .sbTab .sbHere b { min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box; border-radius: 4px; display: grid; place-items: center;
   font-size: 10px; font-weight: 700; line-height: 1; color: var(--dim); background: rgba(255,255,255,.1); }
 #surfBar .sbTab.active .sbHere b { color: var(--ink); background: color-mix(in srgb, var(--accent) 35%, transparent); }
@@ -543,9 +552,12 @@ body:not(.windowed) #surfBar:not(.show), body.windowed.surfing.surf-full #surfBa
 #surfBar .sbTab i { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; color: var(--dim); transition: background var(--t-quick), color var(--t-quick); }
 #surfBar .sbTab i svg { width: 10px; height: 10px; }
 #surfBar .sbTab i:hover { background: rgba(255,255,255,.14); color: var(--ink); }
-@container (max-width: 66px) { #surfBar .sbTab:not(.pinned) .sbTitle, #surfBar .sbTab:not(.pinned) .sbAudBtn, #surfBar .sbTab:not(.pinned) .sbHere { display: none; } }       /* (its content box: the tab less its padding) */
-@container (max-width: 40px) { #surfBar .sbTab:not(.active) i { display: none; } }
-#surfBar .sbAdd { flex: none; width: 30px; height: 30px; margin: 0 0 2px 6px; border-radius: 50%; display: grid; place-items: center; color: var(--dim); transition: background var(--t-quick), color var(--t-quick); }
+@container (max-width: 128px) {
+  #surfBar .sbTab:not(:hover, :focus-visible) i { display: none; }
+  #surfBar .sbTab .sbHere { max-width: 16px; }
+}
+#surfBar .sbAdd { flex: none; width: 30px; height: 30px; margin: 0 0 2px 6px; border-radius: 9px; display: grid; place-items: center; color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 6%, transparent); transition: background var(--t-quick), color var(--t-quick); }
 #surfBar .sbAdd:hover { background: rgba(255,255,255,.08); color: var(--ink); }
 #surfBar .sbAdd svg { width: 16px; height: 16px; }
 
@@ -575,15 +587,17 @@ body:not(.windowed) #surfBar:not(.show), body.windowed.surfing.surf-full #surfBa
 #sbReload .sbStopIco, #sbReload.stop .sbReloadIco { display: none; }
 #sbReload.stop .sbStopIco { display: block; }
 #surfBar .sbTools { display: flex; align-items: center; gap: 2px; }
+#surfBar .sbTools .sbBtn:not(.lit, :hover, :focus-visible) { color: color-mix(in srgb, var(--ink) 76%, transparent); }
+#surfBar .sbTools::after { content: ""; width: 1px; height: 17px; margin: 0 4px; background: color-mix(in srgb, var(--ink) 16%, transparent); }
 #surfBar .sbTools:not(:has(.sbBtn:not([hidden]))) { display: none; }
 /* the address bar: what kind of page it is (sbChip), then the address with its site picked out (sbUrlView) until it's clicked */
 #surfBar .sbOmni { flex: 1 1 auto; min-width: 0; height: 34px; margin: 0 6px; display: flex; align-items: center; gap: 4px; padding: 0 14px 0 4px; border-radius: 17px; cursor: text;
-  background: rgba(0,0,0,.3); box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); transition: background .15s, box-shadow .15s; }
+  background: rgba(5,7,12,.52); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); transition: background var(--t-quick), box-shadow var(--t-quick); }
 #surfBar .sbOmni:hover { background: rgba(0,0,0,.38); }
 #surfBar .sbOmni:focus-within { background: rgba(8,10,14,.92); box-shadow: inset 0 0 0 2px var(--accent); }
 #surfBar .sbChip { flex: none; height: 26px; min-width: 26px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 6px; box-sizing: border-box; border-radius: 13px;
   color: var(--dim); font-size: 12px; white-space: nowrap; cursor: default; transition: background var(--t-quick), color var(--t-quick); }
-#surfBar .sbChip.can { cursor: pointer; }
+#surfBar .sbChip.can { cursor: pointer; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
 #surfBar .sbChip.can:hover { background: rgba(255,255,255,.09); color: var(--ink); }
 #surfBar .sbChip.lit { background: rgba(255,255,255,.12); color: var(--accent); }
 #surfBar .sbChip svg { flex: none; width: 15px; height: 15px; }
@@ -601,7 +615,8 @@ body:not(.windowed) #surfBar:not(.show), body.windowed.surfing.surf-full #surfBa
 #sbUrl::-webkit-search-cancel-button { display: none; }
 #surfBar .sbUrlView { position: absolute; inset: 0; display: flex; align-items: center; font-size: 14px; white-space: nowrap; overflow: hidden; pointer-events: none; color: var(--dim);
   background: transparent; -webkit-mask: linear-gradient(to right, #000 calc(100% - 24px), transparent); }
-#surfBar .sbUrlView b { font-weight: 400; color: var(--ink); }
+#surfBar .sbUrlView b { font-weight: 600; color: var(--ink); }
+#surfBar .sbUrlView .sbPath { color: color-mix(in srgb, var(--ink) 70%, transparent); }
 #surfBar .sbUrlView:empty, #surfBar .sbOmni:focus-within .sbUrlView { display: none; }
 #surfBar .sbOmni.pretty:not(:focus-within) #sbUrl { color: transparent; }       /* (the address drawn over it instead) */
 /* a page loading: a thin line along the toolbar's foot */
@@ -775,12 +790,13 @@ body:has(#surfBar.t-day) #sbStatus { background: rgba(242,244,247,.96); color: #
 #panel.notab #content { display: none !important; }       /* Surf: the browser is the page, nothing to open in the panel */
 body.web #algo, body.web #breath { display: none; }
 body.web #clockFace { text-shadow: 0 2px 24px rgba(0,0,0,.75), 0 1px 6px rgba(0,0,0,.65); }
+body.surf-full #clockFace { display: none; }
 #panel.surf #vbar, #panel.surf.hasvideo #vbar { display: none; }       /* no video progress bar while the Surf tab is the one in use */
 /* the Surf stream (docs/plans/streams.md §9): whose it is and who's watching, along the top of the Surf tab */
 #ssLine { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); z-index: 29; display: none; align-items: center; gap: 6px; padding: 4px 6px 4px 12px; border-radius: 999px;
   background: rgba(10,12,18,.55); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,.1); font-size: 12px; color: rgba(255,255,255,.85); pointer-events: none; transition: opacity .6s ease; }
 #ssLine.on { display: flex; }
-body.idle #ssLine { opacity: .35; }
+body.idle #ssLine { opacity: .35; backdrop-filter: none; }
 #ssLine .face { pointer-events: auto; cursor: pointer; }       /* (clicked: you go to that person's tab) */
 /* ...docked at the end of the bar's row of tabs, where a browser keeps its profile: a quiet pill in the strip */
 #ssLine.docked { position: static; transform: none; flex: none; align-self: center; margin-top: 4px; height: 28px; box-sizing: border-box; padding: 0 4px 0 11px; gap: 7px; max-width: 40%;
@@ -840,6 +856,8 @@ body:has(#confirm.on) { cursor: auto; }
 /* ---------- panel ---------- */
 #panel { position: fixed; z-index: 22; left: 50%; bottom: 28px; width: min(1040px, 94vw); transform: translate(-50%, 16px); opacity: 0; pointer-events: none;
   transition: opacity var(--t-move) var(--ease), transform var(--t-move) var(--ease); background: rgba(11,13,19,.66); backdrop-filter: none;
+  background-image: radial-gradient(90% 240px at 0 0, color-mix(in srgb, var(--accent) 10%, transparent), transparent),
+    linear-gradient(160deg, rgba(255,255,255,.035), transparent 58%);
   border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 24px 80px rgba(0,0,0,.5); }
 #panel.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; backdrop-filter: blur(30px) saturate(150%); }
 /* the page sits in a clip that panel-motion.js eases from one height to the next (opening, closing, another tab or view); the
@@ -872,14 +890,32 @@ label output, label .o { float: right; color: var(--ink); font-variant-numeric: 
 
 /* scene tiles */
 #tiles { margin-bottom: 16px; }
-.tilegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+.tilegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(128px, 13vw, 142px), 1fr)); gap: 12px; }
+.tgroup[data-g="multi"] .tilegrid { grid-template-columns: repeat(2, minmax(0, 280px)); }
 #tiles h3.sub { margin: 14px 0 10px; }
 .tile { position: relative; aspect-ratio: 16/9; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: #0c0f16 center/cover; cursor: pointer;
   transition: transform var(--t-quick), border-color var(--t-quick), box-shadow var(--t-quick); padding: 0; color: var(--ink); font: inherit; }
 .tile > canvas.thumb, #slTable .slPic > canvas.thumb { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }       /* (a scene's picture: app.js paintScenePic. First in its tile, so the name and marks over it come after) */
-.tile:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--ink) 32%, transparent); }
-.tile.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent), 0 6px 20px rgba(0,0,0,.42); }
-.tile span { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px 8px 6px; font-size: 11.5px; text-align: left; text-shadow: 0 1px 2px rgba(0,0,0,.65); background: linear-gradient(transparent, rgba(0,0,0,.52) 45%, rgba(0,0,0,.84)); }
+.tile:hover { border-color: color-mix(in srgb, var(--accent) 72%, var(--ink)); }
+@media (prefers-reduced-motion: no-preference) {
+  .tile:hover { transform: translateY(-2px); }
+  .tile:not(.locked):active { transform: scale(.98); }
+}
+.tile.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 4px 16px color-mix(in srgb, var(--accent) 22%, transparent); }
+.tile span { position: absolute; left: 0; right: 0; bottom: 0; padding: 24px 10px 8px; font: 600 12.5px/1.25 var(--font-display); text-align: left;
+  text-shadow: 0 1px 3px #000; background: linear-gradient(transparent, rgba(4,7,15,.62) 55%, rgba(4,7,15,.94)); }
+.tile.active span::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 6px 2px 0; border-radius: 50%; background: var(--accent); }
+/* Keep the table artwork clear of the game title. */
+.tile.game { aspect-ratio: 4/3; background: #0b0e16; }
+.tile.game > canvas.thumb { height: calc(100% - 30px); object-position: center; }
+.tile.game span { display: flex; align-items: center; height: 30px; padding: 0 10px; border-top: 1px solid rgba(255,255,255,.1);
+  background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 10%, #10131d), #10131d); }
+.tile.game span::after { content: ""; margin-left: auto; width: 6px; height: 8px; background: var(--accent); clip-path: polygon(0 0,100% 50%,0 100%); }
+.tile.game.active span::after { display: none; }
+.pulseArt { position: absolute; inset: 0; width: 100%; height: calc(100% - 30px); fill: none; stroke: var(--accent);
+  background: radial-gradient(ellipse, color-mix(in srgb, var(--accent) 28%, transparent), transparent 72%); }
+.pulseArt circle { opacity: .4; }
+.pulseArt path { stroke: white; stroke-width: 2; stroke-linejoin: round; }
 .tile kbd { position: absolute; top: 5px; right: 6px; font: 600 10px/1 system-ui; padding: 2px 5px; border-radius: 4px; background: rgba(0,0,0,.48); color: rgba(255,255,255,.85); }
 .tile kbd:empty { display: none; }
 /* corner tick for the automatic scene changes: only while they're on */
@@ -998,7 +1034,8 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 14px; height:
   box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 55%, transparent);
   transition: transform var(--t-move) var(--ease), width var(--t-move) var(--ease), opacity .2s; }       /* (as wide as the icon and name above it: app.js placeInk) */
 .tabs .tabInk.still { transition: none; }
-.tabs button.active { background: rgba(255,255,255,.12); color: var(--ink); }
+.tabs button.active { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 18%, transparent), rgba(255,255,255,.06));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent); color: var(--ink); }
 /* each tab: an icon and its name. The ones that change what this screen shows (Scenes, Media, Surf, Share) sit together in a
    sunken tray; Hub and Settings, which only open a page in the panel and leave the screen as it is, stand apart past a rule */
 .tabs button { display: inline-flex; align-items: center; gap: 6px; }
@@ -1197,11 +1234,11 @@ input.num { width: 46px; text-align: center; padding: 6px 4px; }
 .setNav button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .setNav button:hover { background: rgba(255,255,255,.06); color: var(--ink); }
 .setNav button:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: -2px; }
-.setNav button.on { background: rgba(255,255,255,.09); color: var(--ink); box-shadow: inset 3px 0 0 var(--accent); }
+.setNav button.on { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--ink); font-weight: 600; }
 .setNav button.on > svg:first-child { color: var(--accent); opacity: 1; }
 .setNav .updIcon { color: var(--accent); filter: drop-shadow(0 0 6px var(--accent)); }
 .setNav button[data-cat="reset"] { margin-top: 10px; }
-.setNav button[data-cat="reset"].on { box-shadow: inset 3px 0 0 var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.setNav button[data-cat="reset"].on { background: color-mix(in srgb, var(--danger) 14%, transparent); }
 .setNav button[data-cat="reset"].on > svg:first-child { color: var(--danger); }
 .finding .setNav button.none { opacity: .35; }       /* (while finding: the categories with nothing that matches) */
 .setPanes { min-width: 0; max-width: 660px; padding-bottom: 8px; }
@@ -1228,7 +1265,6 @@ section[data-tab="settings"] { --set-card-x: 22px; --set-row-y: 14px; --set-row-
   .setNav .setFind { flex: 1 0 100%; }
   .setNav button { width: auto; padding: 6px 10px; }
   .setNav button[data-cat="reset"] { margin-top: 0; }
-  .setNav button.on { box-shadow: inset 0 -2px 0 var(--accent); }
 }
 /* Find a setting (app.js): rows and cards that don't match step out; the panel's own search box, as Media's */
 .setFind { display: flex; align-items: center; gap: 8px; max-width: 360px; margin: 0 0 12px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255,255,255,.05); color: var(--dim); }
@@ -1246,7 +1282,7 @@ section[data-tab="settings"] { --set-card-x: 22px; --set-row-y: 14px; --set-row-
 #o-sleep { float: none; color: var(--accent); }
 .keyGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin-bottom: 12px; font-size: 12px; color: var(--dim); }
 .keyGrid span { display: flex; align-items: center; gap: 8px; }
-.keyGrid kbd { flex: none; min-width: 22px; box-sizing: border-box; text-align: center; padding: 2px 7px; border-radius: 6px; border: 1px solid rgba(255,255,255,.14); border-bottom-width: 2px;
+.keyGrid kbd { flex: none; min-width: 22px; box-sizing: border-box; text-align: center; padding: 2px 7px; border-radius: 6px; border: 1px solid rgba(255,255,255,.14);
   background: rgba(255,255,255,.07); color: var(--ink); font: 600 11px/1.4 "Segoe UI", system-ui; }
 /* Shortcuts: each changeable key is a button (app.js drawKeys); the one waiting for its new key glows */
 .keyHow { margin: 0 0 12px; }
@@ -1261,7 +1297,7 @@ section[data-tab="settings"] { --set-card-x: 22px; --set-row-y: 14px; --set-row-
 .moreBtn:hover, .moreBtn.on { color: var(--ink); border-color: var(--line); background: rgba(255,255,255,.05); }
 .moreBtn svg { width: 14px; height: 14px; transition: transform .2s; }
 .moreBtn.on svg { transform: rotate(180deg); }
-.optMore { margin: 0 0 10px 6px; padding: 2px 0 2px 14px; border-left: 2px solid color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.optMore { margin: 0 0 10px 6px; padding: 2px 0 2px 16px; }
 .optMore.findOpen { display: block !important; }
 .optMore > .optRow:first-child { border-top: 0; }
 .optMore .optRow { padding: 8px 0; }
@@ -1277,8 +1313,8 @@ section[data-tab="settings"] { --set-card-x: 22px; --set-row-y: 14px; --set-row-
 .infoBtn:hover, .infoBtn:focus-visible { opacity: 1; color: var(--ink); background: rgba(255,255,255,.1); }
 .infoBtn:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 1px; }
 .infoBtn.on { opacity: 1; color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
-.infoBox { margin: -2px 0 14px; padding: 11px 14px 11px 15px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
-  background: color-mix(in srgb, var(--accent) 7%, rgba(255,255,255,.03)); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 75%, transparent);
+.infoBox { margin: -2px 0 14px; padding: 11px 14px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
+  background: color-mix(in srgb, var(--accent) 7%, rgba(255,255,255,.03));
   font-size: 12px; line-height: 1.55; color: var(--dim); user-select: text; animation: infoIn var(--t-quick) var(--ease); }
 .infoBox[hidden] { display: none; }
 @keyframes infoIn { from { opacity: 0; transform: translateY(-3px); } }
@@ -1358,7 +1394,7 @@ section[data-tab="settings"] { --set-card-x: 22px; --set-row-y: 14px; --set-row-
 .chIntroItem span { display: block; font-size: 11.5px; line-height: 1.45; color: var(--dim); }
 .chIntroSafe { display: flex; align-items: center; gap: 7px; margin: 14px 0 0; font-size: 11.5px; color: var(--dim); }
 .chIntroSafe .ico { display: inline-flex; color: var(--accent); }
-.chIntroNext { margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; border-left: 3px solid var(--accent); background: rgba(255,255,255,.04); font-size: 12.5px; line-height: 1.45; color: var(--ink); }
+.chIntroNext { margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, transparent); font-size: 12.5px; line-height: 1.45; color: var(--ink); }
 .chMore { display: block; margin: 0 auto 8px; font-size: 11.5px; }
 .chMsg { position: relative; padding: 1px 8px 1px 8px; border-radius: 6px; font-size: 13px; line-height: 1.45; }
 .chMsg.head { margin-top: 9px; }
@@ -1370,7 +1406,7 @@ section[data-tab="settings"] { --set-card-x: 22px; --set-row-y: 14px; --set-row-
 .chText { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
 .chText code, .chText pre { font: 12px/1.4 Consolas, "Cascadia Mono", monospace; background: var(--line); border-radius: 4px; padding: 1px 4px; }
 .chText pre { display: block; margin: 4px 0; padding: 6px 9px; white-space: pre-wrap; }
-.chText blockquote { display: block; margin: 2px 0; padding-left: 9px; border-left: 3px solid var(--dim); color: var(--dim); }
+.chText blockquote { display: block; margin: 2px 0; padding: 3px 10px; border-radius: 6px; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--dim); }
 .chText a { color: var(--accent); cursor: pointer; }
 .chText .spoiler { background: var(--ink); color: transparent; border-radius: 3px; cursor: pointer; }
 .chText .spoiler.shown { background: var(--line); color: inherit; }
@@ -1556,12 +1592,12 @@ section[data-tab="settings"] { --set-card-x: 22px; --set-row-y: 14px; --set-row-
 [data-look="arcade"].chBannerLike, #chBanner[data-look="arcade"] { border-radius: 2px; box-shadow: inset 0 0 0 2px var(--accent); }
 [data-look="arcade"] .bnText b { font: 700 18px/1.2 var(--font-mono); text-transform: uppercase; letter-spacing: .04em; }
 [data-look="arcade"] .bnText span { font-family: var(--font-mono); font-size: 11.5px; }
-[data-look="minimal"].chBannerLike:not(.pic), #chBanner[data-look="minimal"]:not(.pic) { background: transparent; border-bottom: 2px solid var(--accent); }
+[data-look="minimal"].chBannerLike:not(.pic), #chBanner[data-look="minimal"]:not(.pic) { background: transparent; border-bottom: 1px solid var(--line); }
 [data-look="minimal"].chBannerLike, #chBanner[data-look="minimal"] { border-radius: 0; box-shadow: none; }
 [data-look="minimal"] .bnText b { font-weight: 300; font-size: 24px; }
 /* Neon: dark, glowing edges and big capitals */
 #chat[data-look="neon"] #chSide { border-right-color: color-mix(in srgb, var(--accent) 35%, transparent); }
-#chat[data-look="neon"] .chHub.on, #chat[data-look="neon"] .chChan.on { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 2px 0 0 var(--accent), 0 0 14px -6px var(--accent); color: var(--ink); }
+#chat[data-look="neon"] .chHub.on, #chat[data-look="neon"] .chChan.on { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: 0 0 14px -6px var(--accent); color: var(--ink); }
 #chat[data-look="neon"] #chHead b { text-transform: uppercase; letter-spacing: .1em; color: var(--accent); text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent); }
 #chat[data-look="neon"] #chSide h3.sub, #chat[data-look="neon"] #roomNow h3.sub { color: var(--accent); }
 #chat[data-look="neon"] .chBy b { color: color-mix(in srgb, var(--accent) 65%, var(--ink)); }
@@ -1577,12 +1613,12 @@ section[data-tab="settings"] { --set-card-x: 22px; --set-row-y: 14px; --set-row-
 #chat[data-look="arcade"] .chHub.on, #chat[data-look="arcade"] .chChan.on { background: var(--accent); color: var(--on-accent); }
 #chat[data-look="arcade"] .chHub.on em, #chat[data-look="arcade"] .chChan.on .badge { color: var(--on-accent); }
 #chat[data-look="arcade"] #chHead b, #chat[data-look="arcade"] .chHub b, #chat[data-look="arcade"] .chChan, #chat[data-look="arcade"] .chBy b, #chat[data-look="arcade"] #chSide h3.sub, #chat[data-look="arcade"] #roomNow h3.sub { font-family: var(--font-mono); }
-#chat[data-look="arcade"] #chHead { border-bottom: 2px solid var(--accent); }
-#chat[data-look="arcade"] #chSide { border-right: 2px dashed var(--line); }
+#chat[data-look="arcade"] #chHead { border-bottom: 1px solid var(--line); }
+#chat[data-look="arcade"] #chSide { border-right: 1px dashed var(--line); }
 #chat[data-look="arcade"] #chCompose { border-width: 2px; }
 /* Minimal: flat and thin, lines rather than fills */
 #chat[data-look="minimal"] .chHub.on, #chat[data-look="minimal"] .chChan.on, #chat[data-look="minimal"] .chHub:hover, #chat[data-look="minimal"] .chChan:hover { background: transparent; }
-#chat[data-look="minimal"] .chChan.on { box-shadow: inset 2px 0 0 var(--accent); }
+#chat[data-look="minimal"] .chChan.on { color: var(--accent); font-weight: 600; }
 #chat[data-look="minimal"] .chHub.on b { color: var(--accent); }
 #chat[data-look="minimal"] #chHead b { font-weight: 400; font-size: 15px; }
 #chat[data-look="minimal"] #chCompose { background: transparent; border-width: 0 0 1px; border-radius: 0; }
@@ -1707,8 +1743,8 @@ section[data-tab="settings"] { --set-card-x: 22px; --set-row-y: 14px; --set-row-
 #roomStart { display: flex; flex-wrap: wrap; gap: 6px; }
 #roomStart h3 { flex-basis: 100%; }
 #roomStart .btn { font-size: 12px; padding: 7px 9px; }
-#roomPeople .chWho { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 7px 10px; border-radius: 10px; margin: 4px 0; background: color-mix(in srgb, var(--ink) 4%, transparent); border-left: 3px solid transparent; }
-#roomPeople .chWho.hasFlair { border-left-color: var(--pc); }
+#roomPeople .chWho { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 7px 10px; border-radius: 10px; margin: 4px 0; background: color-mix(in srgb, var(--ink) 4%, transparent); }
+#roomPeople .chWho.hasFlair { background: color-mix(in srgb, var(--pc) 10%, transparent); }
 #roomPeople .chWho:has(button:is(:hover,:focus-visible)) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .roomPerson { display: flex; width: 100%; align-items: center; text-align: left; gap: 10px; cursor: pointer; color: inherit; background: none; border: none; font: inherit; padding: 2px 0; }
 .roomBio { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
@@ -1762,7 +1798,7 @@ section[data-tab="settings"] { --set-card-x: 22px; --set-row-y: 14px; --set-row-
 .chMsg .msgFace { position: absolute; left: 8px; top: 3px; }
 .chRe { margin-left: 0; }
 .chMe { display: flex; flex-direction: column; gap: 14px; padding-bottom: 12px; }
-.chMeHero { display: flex; align-items: center; gap: 18px; padding: 16px 18px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line)); border-left: 3px solid var(--accent);
+.chMeHero { display: flex; align-items: center; gap: 18px; padding: 16px 18px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
   background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 13%, rgba(255,255,255,.035)), rgba(255,255,255,.02)); transition: border-color var(--t-quick), background var(--t-quick); }
 .chMeHero.dropping { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, rgba(255,255,255,.05)); }
 .chMeAvatarBtn { all: unset; position: relative; flex: none; width: 74px; height: 74px; border-radius: 50%; cursor: pointer; display: grid; place-items: center;
@@ -1902,6 +1938,7 @@ body.surfing:not(:has(#surfBar.show)) #callBar:not(:hover):not(:focus-within) :i
 .cbPip.green { background: #1ed760; box-shadow: 0 0 6px #1ed760; }
 /* no input for a while (the panel has hidden): the bar blends into the scene, still there to see and click; any input brings it back */
 body.idle #callBar:not(.hot):not(:hover):not(:focus-within) { transition-duration: .8s; opacity: .32; background-color: transparent; border-color: transparent; backdrop-filter: none; text-shadow: 0 1px 3px rgba(0,0,0,.7); }
+body.web.idle #callBar.hot:not(:hover):not(:focus-within) { backdrop-filter: none; background: rgba(10,12,18,.86); }
 body.idle #callBar:not(.hot):not(:hover):not(:focus-within) .cbBtn { background-color: transparent; transition: background-color .8s ease; }
 .cbFace { position: relative; display: inline-flex; }
 .cbFace i { position: absolute; right: -3px; top: -3px; width: 11px; height: 11px; border-radius: 50%; background: #ff6b4a; color: #fff; font: 700 8px/11px "Segoe UI", system-ui; text-align: center; font-style: normal; }
@@ -1975,8 +2012,8 @@ body.idle #callBar:not(.hot):not(:hover):not(:focus-within) .cbBtn { background-
 .ccTags em { font: 600 9.5px/1 "Segoe UI", system-ui; font-style: normal; text-transform: uppercase; letter-spacing: .04em; padding: 3px 5px; border-radius: 5px;
   background: color-mix(in srgb, var(--pc) 22%, transparent); color: color-mix(in srgb, var(--pc) 55%, #fff); }
 .ccTags em.ok { background: rgba(30,215,96,.16); color: #8ff0b4; }
-.ccStatus { margin: 9px 12px 0; padding: 7px 9px; border-radius: 9px; background: rgba(255,255,255,.05); border-left: 2px solid var(--pc); font-style: italic; overflow-wrap: anywhere; }
-.ccStatus.none { font-style: normal; color: var(--dim); border-left-color: var(--line); }
+.ccStatus { margin: 9px 12px 0; padding: 7px 9px; border-radius: 9px; background: color-mix(in srgb, var(--pc) 10%, transparent); font-style: italic; overflow-wrap: anywhere; }
+.ccStatus.none { font-style: normal; color: var(--dim); background: var(--line); }
 .ccRows { display: flex; flex-direction: column; gap: 5px; padding: 10px 12px 0; }
 .ccRow { display: flex; align-items: flex-start; gap: 8px; color: var(--ink); }
 .ccRow .ico { flex: none; margin-top: 1px; opacity: .8; }
@@ -2161,11 +2198,20 @@ body.surfing.inHub #chatOverlay.typing #coBtn { bottom: calc(50% - 17px); }     
 [data-tab="scenes"] .cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
 [data-tab="scenes"] .chk.optRow { display: flex; white-space: normal; margin: 0; font-size: inherit; }
 /* the scene categories: one at a time (app.js scCat). Its heading stays for screen readers; the chip names it on screen. */
-.scCats { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; }
-.scCats button { all: unset; position: relative; cursor: pointer; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); font-size: 12px;
+.scCats { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 16px; }
+.scCats button { all: unset; display: inline-flex; gap: 6px; align-items: center; position: relative; cursor: pointer; padding: 6px 10px;
+  border-radius: 8px; border: 1px solid transparent; color: color-mix(in srgb, var(--ink) 78%, transparent); font-size: 12px; font-weight: 500;
   transition: color var(--t-quick), border-color var(--t-quick), background var(--t-quick); }
+.scCats svg { width: 15px; height: 15px; pointer-events: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.scCats button[data-g="games"] { margin-left: auto; }
+.scCats button:is([data-g="games"], [data-g="multi"]) { background: var(--tray-bg); }
+@media (max-width: 1050px) {
+  .scCats button { padding-inline: 7px; gap: 4px; }
+  .scCats button[data-g="games"] { margin-left: 0; }
+}
 .scCats button:hover { color: var(--ink); border-color: color-mix(in srgb, var(--ink) 24%, transparent); background: color-mix(in srgb, var(--ink) 5%, transparent); }
-.scCats button.active { color: var(--ink); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.scCats button.active { color: var(--ink); border-color: color-mix(in srgb, var(--accent) 56%, transparent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.scCats button.active svg { color: color-mix(in srgb, var(--accent) 75%, var(--ink)); }
 .scCats button.playing::after { content: ""; position: absolute; top: 3px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
 .scCats button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #tiles .tgroup { display: none; }
@@ -3374,7 +3420,6 @@ body.windowed.idle #winBar .wbLive::before { animation-play-state: paused; }
 /* A game: the felt's warmth from below the bar, and the tag in the tables' gold */
 #winBar[data-ctx="game"] { --wbTone: #e3b766; background: linear-gradient(180deg, rgba(20,12,4,.7) 0%, rgba(20,12,4,.3) 60%, rgba(20,12,4,0) 100%); }/* Share: the grid of screens under it, and a red Live while you're the one sharing */
 #winBar[data-ctx="share"] { --wbTone: #ff8a7a; }
-#winBar.live { box-shadow: inset 0 -1px 0 rgba(229,72,77,.45); }
 /* Settings and the Hub, open over the screen: the panel's own glass, so the bar reads as part of what's open */
 #winBar[data-ctx="settings"], #winBar[data-ctx="hub"] { background: rgba(11,13,19,.62); backdrop-filter: blur(30px) saturate(150%); box-shadow: 0 1px 0 var(--line); }
 #winBar[data-ctx="settings"] { --wbTone: #a9b4c8; }

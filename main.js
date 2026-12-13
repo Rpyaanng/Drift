@@ -26,9 +26,13 @@ const { readTags } = require('./tags');
 if (process.env.DRIFT_USERDATA) app.setPath('userData', path.resolve(process.env.DRIFT_USERDATA));   // dev: a second copy with its own settings (e.g. to try sharing on one PC)
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
-app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,WebRtcHideLocalIpsWithMdns');   // media keys must reach Spotify, not Drift; a shared web page's stream is offered on this PC's real local address
-app.commandLine.appendSwitch('disable-background-timer-throttling');
+// Drift's own windows already opt out via per-window `backgroundThrottling: false`; only force it globally for hidden test runs
+// so background Surf tabs (up to 24) can actually be throttled by Chromium when hidden and silent.
+if (process.env.DRIFT_HIDDEN) {
+  app.commandLine.appendSwitch('disable-renderer-backgrounding');
+  app.commandLine.appendSwitch('disable-background-timer-throttling');
+}
 if (process.env.DRIFT_TESTMIC) app.commandLine.appendSwitch('use-fake-device-for-media-stream');       // the microphone test's checks: Chromium's beeping stand-in
 protocol.registerSchemesAsPrivileged([{ scheme: 'drift', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);       // drift://home/, the Surf tab's own start page: see web.js
 // Surf's extensions (surf-net, uBlock Origin) are Manifest V2 on purpose: they need blocking webRequest, which V3 lacks.
@@ -1032,6 +1036,7 @@ function appNowWatch(on) {
   const txt = (b) => { try { return Buffer.from(b || '', 'base64').toString('utf8').trim(); } catch { return ''; } };
   p.stdout.on('data', (d) => {
     buf += d; const lines = buf.split(/\r?\n/); buf = lines.pop();
+    const wasShown = appNowShown(), wasExt = extVideo();
     let changed = false;
     for (const line of lines) {
       const f = line.split('|');
@@ -1045,15 +1050,15 @@ function appNowWatch(on) {
         next.had = next.playing || (appNow.had && !!next.id && next.id === appNow.id);       // it has played since Drift saw it (the same app)
         // (an app that never says when it gave the position: from now. A position that agrees with Drift's, within a second, keeps
         // Drift's: Spotify gives it again every few seconds, paused too, and each would redraw every window. Just after a seek of
-        // Drift's, for the same song, Drift's own position stands until the app's catches up)
+        // Drift's, for the same song, Drift's own position stands until the app's catches up. Also ignore live-stream duration ticks.)
         if (!(next.at > 1e12 && next.at < Date.now() + 5000)) next.at = Date.now();
-        const same = next.title === appNow.title && next.dur === appNow.dur && next.playing === appNow.playing;
+        const same = next.title === appNow.title && Math.abs(next.dur - appNow.dur) < 3000 && next.playing === appNow.playing;
         const off = next.playing ? (next.pos - next.at) - (appNow.pos - appNow.at) : next.pos - appNow.pos;
-        if (same && (Math.abs(off) < 1000 || Date.now() - appSeekAt < 1500)) { next.pos = appNow.pos; next.at = appNow.at; }
+        if (same && (Math.abs(off) < 1200 || Date.now() - appSeekAt < 1500)) { next.pos = appNow.pos; next.at = appNow.at; next.dur = appNow.dur; }
         if (['id', 'title', 'artist', 'album', 'playing', 'had', 'can', 'shuffle', 'dur', 'pos', 'at'].some((k) => next[k] !== appNow[k])) { appNow = { ...appNow, ...next }; changed = true; }
       }
     }
-    if (changed) pushState();
+    if (changed && (appNowShown() || wasShown || extVideo() !== wasExt)) pushState();
   });
 }
 // Media's music screen's buttons for the other app's song (and the toolbar's, for Spotify: spotifyDo). The screen shows the
@@ -1418,11 +1423,13 @@ ipcMain.handle('artist-bio', (_e, artist) => {
 // or of the broadcast (the window watching it sends one: 'content-pic-in'), handed to every window, which each read the same
 // colours from it. A picture not renewed for 9 s has gone (the page put away, the broadcast closed).
 const contentPics = { surf: null, broadcast: null };       // { url: a data: URL, at }
-let lastContentKey = '';
+let lastContentKey = '', contentBusy = false, contentCapAt = 0;
 function contentTick() {
   if (state.palette !== 'content' || allSurf()) return;
+  const now = Date.now(), sv = !!surfVideo();
+  const ttl = sv ? 18000 : 9000;
   const send = () => {
-    const fresh = (k) => (contentPics[k] && Date.now() - contentPics[k].at < 9000 ? contentPics[k] : null);
+    const fresh = (k) => (contentPics[k] && Date.now() - contentPics[k].at < (k === 'surf' ? ttl : 9000) ? contentPics[k] : null);
     const from = fresh('surf') ? 'surf' : fresh('broadcast') ? 'broadcast' : '', url = from ? contentPics[from].url : '';
     const key = from + '|' + url;
     if (key === lastContentKey) return;
@@ -1431,7 +1438,10 @@ function contentTick() {
   };
   const m = surfModeWas, w = m === 'own' ? (web.isOpen() ? web : null) : m === 'hub' && surfShown ? hubWeb : null, wc = w && w.pageWc();
   if (!wc || wc.isDestroyed()) { send(); return; }
-  wc.capturePage().then((img) => { if (!img.isEmpty()) contentPics.surf = { url: img.resize({ width: 32, height: 32, quality: 'good' }).toDataURL(), at: Date.now() }; send(); }).catch(send);
+  // Full-surface capturePage() forces a GPU->CPU readback; skip while strained and back off to 8s during Surf video
+  if (contentBusy || strain > 0 || (sv && now - contentCapAt < 8000)) { send(); return; }
+  contentBusy = true; contentCapAt = now;
+  wc.capturePage().then((img) => { if (!img.isEmpty()) contentPics.surf = { url: img.resize({ width: 32, height: 32, quality: 'good' }).toDataURL(), at: Date.now() }; send(); }).catch(send).finally(() => { contentBusy = false; });
 }
 setInterval(contentTick, 4000);
 
@@ -1592,9 +1602,15 @@ function audioStateOf(s) {
     p2p: { role: s.p2p.role, status: s.p2p.status, music: s.p2p.music }, share: { internet: !!(s.share && s.share.internet) },
   };
 }
+// External browser / video player actively playing while a monitor is covered by it (or Drift is windowed):
+// ease Drift's scenes to 30 fps so Drift's WebGL doesn't compete with the browser's hardware video decoding/compositing.
+const EXT_VID_APP = /chrome|msedge|microsoftedge|firefox|308046B0AF4A39CB|brave|opera|vivaldi|vlc|mpv|mpc-hc|mediaplayer/i;
+function extVideo() {
+  return !!(appNow.playing && EXT_VID_APP.test(appNow.id) && (state.windowed || visWins.some((v) => v.covered)));
+}
 function sceneFps() {
   const sv = surfVideo();
-  const shared = (cur() && !vpaused() && visWins.some((v) => showsVideo(v.key)) && visWins.some((v) => !showsVideo(v.key))) || (!!sv && visWins.some((v) => v.key !== sv));
+  const shared = (cur() && !vpaused() && visWins.some((v) => showsVideo(v.key)) && visWins.some((v) => !showsVideo(v.key))) || (!!sv && visWins.some((v) => v.key !== sv)) || extVideo();
   if (!shared) return state.fps;
   const top = Math.min(state.fps, VIDEO_SCENE_FPS);
   return Math.max(15, Math.round(top * STRAIN[strain]));
@@ -1607,7 +1623,7 @@ function publicState() {
   const one = state.windowed ? { mode: state.mode === 'span' ? 'mirror' : state.mode, surfMirror: false, winBounds: undefined } : {};
   return { ...state, ...one, surf: undefined, locked: lockedScenes(), video, subs: { ...state.subs, perFile: undefined }, subsInfo: subInfo, time: clock, nowPlaying, vclock,
     videoUrl: c ? (c.path ? pathToFileURL(c.path).href : c.src) : '', videoName: c ? c.name : '', videoPath: c ? c.path : '', videoLeader: lead && c ? lead.key : '',
-    sceneFps: sceneFps(), surfVideo: surfVideo(), needAudioLevels: !allOpaque(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: { ...appNow, show: appNowShown(), app: appName(appNow.id) }, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
+    sceneFps: sceneFps(), surfVideo: surfVideo(), extVideo: extVideo(), needAudioLevels: !allOpaque(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: { ...appNow, show: appNowShown(), app: appName(appNow.id) }, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
     xc: { ...xc, ...xcWant(), base: xcBase() }, encoders: xcoder.list(), canTonemap: !xcoder.ready() || xcoder.canTonemap(),
     p2p: { ...p2p.info(), ctrl: !remote || !!remote.ctrl, own: !!(c && c.remote && c.path), viaHost: viaHost(), quality: shareQuality(), waitingFor: heldFor || [], defaultName: shareName(true), file: remote ? remote.file || '' : '', music: remote ? remote.music : null, chatHub: sessionHub(), lan: cachedLan() },
     mediaSolo: mediaSolo ? mediaSolo.text : '',       // why what this PC plays isn't on the hub's stream (mediaRefused)       // music: a friend's, playing here in place of ours; chatHub: the hub this session is in; lan: this PC's address on its network (Help)
@@ -4685,7 +4701,7 @@ let coverProc = null;
 const hwndOf = (win) => { try { const b = win.getNativeWindowHandle(); return String(b.length >= 8 ? b.readBigUInt64LE(0) : b.readUInt32LE(0)); } catch { return ''; } };
 function coverSet(entry, on) {
   if (!!entry.covered === on || !winLive(entry.win)) return;
-  const wasAll = allOpaque();
+  const wasAll = allOpaque(), wasExt = extVideo();
   entry.covered = on;
   entry.win.webContents.send('cmd', { type: 'covered', on });
   web.setCovered(entry.win.webContents, on);
@@ -4695,7 +4711,7 @@ function coverSet(entry, on) {
     const s = publicState(), own = surfModeWas === 'own' && visWins.length > 1;
     entry.win.webContents.send('state', own ? { ...s, web: surfView(entry.key) } : s);
   }
-  if (allOpaque() !== wasAll) pushStateSoon();
+  if (allOpaque() !== wasAll || extVideo() !== wasExt) pushStateSoon();
 }
 // which windows to look at (again whenever they're made anew)
 function coverWatch() {

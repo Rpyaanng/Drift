@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rooms prototype</title>
+<style>
+/* Prototype of the Rooms screen (was the Hub tab). Tokens copied from renderer/style.css. Fake data, no Drift code. */
+:root { --accent: #22c08a; --hi: #b58cff; --ink: rgba(255,255,255,.92); --dim: rgba(255,255,255,.55); --faint: rgba(255,255,255,.32);
+  --line: rgba(255,255,255,.09); --on-accent: #0b0d13; --danger: #ff5a5a;
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui; --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui;
+  --ease: cubic-bezier(.25, .8, .25, 1); --t-quick: .15s; --t-pop: .16s; --t-move: .18s;
+  --card: rgba(255,255,255,.045); --card-hi: rgba(255,255,255,.08); --popup: rgba(18,20,28,.97); }
+@media (prefers-reduced-motion: reduce) { :root { --t-quick: 0s; --t-pop: 0s; --t-move: 0s; } }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; color: var(--ink); background: #02060c;
+  font: 13px/1.45 var(--font-ui), system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+@keyframes popIn { from { opacity: 0; transform: translateY(4px) scale(.97); } }
+@keyframes fadeIn { from { opacity: 0; } }
+@keyframes ring { 0%, 100% { box-shadow: 0 0 0 2px var(--accent); } 50% { box-shadow: 0 0 0 3px var(--accent), 0 0 12px var(--accent); } }
+
+/* the screen behind: a stand-in for a nebula scene (or a video: the overlay leaves it playing) */
+#stage { position: fixed; inset: 0; background:
+  radial-gradient(60% 50% at 22% 18%, rgba(46,220,160,.55), transparent 70%),
+  radial-gradient(50% 40% at 70% 60%, rgba(20,120,140,.45), transparent 70%),
+  radial-gradient(40% 35% at 85% 15%, rgba(80,60,180,.35), transparent 70%),
+  linear-gradient(160deg, #04121c, #020509 70%); }
+#stage::after { content: ""; position: absolute; inset: 0; opacity: .5;
+  background-image: radial-gradient(1px 1px at 12% 30%, #fff, transparent), radial-gradient(1px 1px at 42% 70%, #fff, transparent),
+  radial-gradient(1px 1px at 78% 22%, #fff, transparent), radial-gradient(1px 1px at 64% 88%, #fff, transparent),
+  radial-gradient(1px 1px at 90% 54%, #fff, transparent), radial-gradient(1px 1px at 28% 82%, #fff, transparent); background-size: 340px 280px; }
+
+/* the panel: same place and glass as Drift's, but on Rooms its page is most of the screen */
+#panel { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(1480px, calc(100vw - 32px));
+  border-radius: 16px; background: rgba(8,12,18,.72); backdrop-filter: blur(30px) saturate(150%);
+  box-shadow: 0 0 0 1px var(--line), 0 20px 60px rgba(0,0,0,.5); display: flex; flex-direction: column; overflow: hidden; }
+#page { height: min(calc(100vh - 110px), 900px); padding: 14px 16px 12px; border-bottom: 1px solid var(--line); min-height: 0; transition: height var(--t-move) var(--ease); }
+#panel.small #page { height: min(46vh, 440px); }
+#tabs { display: flex; align-items: center; gap: 4px; padding: 8px 10px; }
+.tab { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--dim); }
+.tab:hover { color: var(--ink); background: var(--card); }
+.tab.on { color: var(--ink); background: var(--card-hi); }
+.tab .badge { margin-left: 2px; }
+.sep { width: 1px; height: 20px; background: var(--line); margin: 0 6px; }
+#tabs .spacer { flex: 1; }
+#protoBar { display: flex; gap: 6px; align-items: center; color: var(--faint); font-size: 11.5px; }
+#protoBar button { border: 1px dashed var(--faint); background: transparent; border-radius: 6px; padding: 3px 8px; color: var(--dim); }
+#protoBar button.on { color: var(--ink); border-color: var(--hi); }
+
+/* shared bits */
+.btn { border: 0; border-radius: 9px; padding: 7px 14px; background: var(--accent); color: var(--on-accent); font-weight: 600; transition: filter var(--t-quick); }
+.btn:hover { filter: brightness(1.1); }
+.btn.ghost { background: var(--card-hi); color: var(--ink); font-weight: 500; }
+.btn.ghost.on { box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); }
+.btn.big { padding: 11px 20px; font-size: 14.5px; border-radius: 11px; }
+.badge { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--on-accent); font-size: 10.5px; font-weight: 700; line-height: 18px; text-align: center; }
+.face { position: relative; flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #0b0d13; font-size: 13px; }
+.face.sm { width: 26px; height: 26px; font-size: 11px; }
+.face.lg { width: 44px; height: 44px; font-size: 16px; }
+.face.speak { animation: ring 1.1s ease-in-out infinite; }
+.face .st { position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px; border-radius: 50%; border: 2px solid #0d1219; background: var(--accent); }
+.face .st.away { background: #e0b040; }
+.secHead { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+.secHead .n { color: var(--faint); }
+.scroll { overflow-y: auto; overscroll-behavior: contain; }
+.scroll::-webkit-scrollbar { width: 6px; } .scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,.15); border-radius: 3px; }
+
+/* ---------- inside a room ---------- */
+#room { height: 100%; display: grid; grid-template-columns: 210px minmax(0, 1fr) 330px; grid-template-rows: auto minmax(0, 1fr); gap: 14px; }
+#room[hidden], #door[hidden] { display: none; }
+
+/* header: the host's banner, with the room's people and voice right on it */
+#banner { grid-column: 1 / -1; position: relative; height: 128px; border-radius: 14px; overflow: hidden; display: flex; align-items: flex-end; gap: 16px; padding: 16px 18px;
+  background: radial-gradient(70% 120% at 85% 0%, rgba(181,140,255,.55), transparent 60%), radial-gradient(60% 120% at 10% 100%, rgba(34,192,138,.55), transparent 60%), linear-gradient(120deg, #13233a, #0d1a24); }
+#banner::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 30%, rgba(0,0,0,.45)); }
+#banner > * { position: relative; }
+.bnText { flex: 1; min-width: 0; }
+.bnText b { display: block; font: 700 26px/1.1 var(--font-display); letter-spacing: -.01em; }
+.bnText span { color: rgba(255,255,255,.75); font-size: 13.5px; }
+.bnFaces { display: flex; align-items: center; }
+.bnFaces .face { margin-left: -8px; box-shadow: 0 0 0 2px #10192a; }
+.bnFaces .face.speak { animation: ring 1.1s ease-in-out infinite; }
+.bnFaces .more { margin-left: 8px; color: rgba(255,255,255,.8); font-size: 12.5px; }
+.bnActs { display: flex; gap: 8px; }
+.bnActs .btn.ghost { background: rgba(0,0,0,.35); backdrop-filter: blur(8px); }
+#bnMenu { position: absolute; top: 12px; right: 14px; background: rgba(0,0,0,.35); border: 0; border-radius: 8px; padding: 3px 10px; color: var(--ink); }
+
+/* left: rooms and channels */
+#rail { min-height: 0; display: flex; flex-direction: column; gap: 14px; padding-right: 4px; }
+.roomBtn { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px 8px; border: 0; border-radius: 10px; background: transparent; text-align: left; transition: background var(--t-quick); }
+.roomBtn:hover { background: var(--card); }
+.roomBtn.on { background: var(--card-hi); }
+.roomBtn .sw { width: 30px; height: 30px; border-radius: 9px; flex: none; }
+.roomBtn .nm { flex: 1; min-width: 0; }
+.roomBtn .nm b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.roomBtn .nm em { font-style: normal; font-size: 11.5px; color: var(--dim); }
+.roomBtn.off { opacity: .55; }
+.chan { display: flex; align-items: center; width: 100%; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--dim); text-align: left; }
+.chan:hover { color: var(--ink); background: var(--card); }
+.chan.on { color: var(--ink); background: var(--card-hi); }
+.chan > span:first-child { flex: 1; }
+.chan.add { color: var(--faint); }
+.railFoot { margin-top: auto; display: grid; gap: 6px; }
+
+/* centre: the chat */
+#chatCol { min-height: 0; min-width: 0; display: flex; flex-direction: column; border-inline: 1px solid var(--line); padding-inline: 14px; }
+#chHead { display: flex; align-items: baseline; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+#chHead b { font-size: 15px; }
+#chHead span { color: var(--faint); font-size: 12px; }
+#chList { flex: 1; min-height: 0; padding: 12px 4px 8px 0; display: flex; flex-direction: column; gap: 14px; }
+.msg { display: flex; gap: 11px; animation: fadeIn var(--t-pop) var(--ease); }
+.msg .body { min-width: 0; }
+.msg .by { display: flex; align-items: baseline; gap: 8px; }
+.msg .by b { font-weight: 600; }
+.msg .by time { color: var(--faint); font-size: 11px; }
+.msg p { margin: 2px 0 0; color: rgba(255,255,255,.86); font-size: 13.5px; }
+.msg .pic { margin-top: 6px; width: min(360px, 100%); aspect-ratio: 16 / 9; border-radius: 10px; background: linear-gradient(135deg, #2b4a6b, #1a2a3a 50%, #3a2a5a); display: grid; place-items: center; color: var(--dim); font-size: 12px; }
+.msg.event { align-items: center; color: var(--dim); font-size: 12.5px; padding-left: 4px; }
+.msg.event .dotI { width: 26px; text-align: center; }
+.msg.event button { margin-left: 6px; border: 0; background: transparent; color: var(--accent); font-weight: 600; padding: 0; }
+#compose { display: flex; align-items: flex-end; gap: 8px; padding: 9px 10px; border-radius: 12px; background: rgba(255,255,255,.05); box-shadow: inset 0 0 0 1px var(--line); }
+#compose:focus-within { box-shadow: inset 0 0 0 1px var(--accent); }
+#compose textarea { flex: 1; border: 0; outline: 0; background: transparent; resize: none; font-size: 14px; max-height: 120px; padding: 3px 0; }
+#compose .tool { border: 0; background: transparent; color: var(--dim); font-size: 17px; width: 28px; height: 28px; border-radius: 7px; }
+#compose .tool:hover { background: var(--card-hi); color: var(--ink); }
+
+/* right: what's going on, and who's here */
+#aside { min-height: 0; display: flex; flex-direction: column; gap: 16px; padding-right: 4px; }
+.cards { display: grid; gap: 8px; }
+.act { position: relative; display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 11px; align-items: center; padding: 9px; border-radius: 12px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); transition: background var(--t-quick), box-shadow var(--t-quick); animation: popIn var(--t-pop) var(--ease); }
+.act:hover { background: var(--card-hi); }
+.act.in { box-shadow: inset 0 0 0 1px var(--accent); }
+.act .thumb { height: 52px; border-radius: 8px; display: grid; place-items: center; font-size: 20px; overflow: hidden; position: relative; }
+.act .thumb .live { position: absolute; left: 5px; top: 5px; font-size: 9px; font-weight: 800; letter-spacing: .06em; padding: 1px 5px; border-radius: 4px; background: var(--danger); color: #fff; }
+.act .what b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.act .what em { display: block; font-style: normal; font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.act .who { display: flex; align-items: center; gap: 6px; margin-top: 5px; }
+.act .who .face { margin-right: -10px; box-shadow: 0 0 0 2px #121822; }
+.act .who .face:last-of-type { margin-right: 0; }
+.act .who .btn { margin-left: auto; padding: 4px 12px; font-size: 12px; }
+.start { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.start button { display: grid; justify-items: center; gap: 4px; padding: 10px 4px; border: 1px dashed rgba(255,255,255,.16); border-radius: 10px; background: transparent; color: var(--dim); font-size: 12px; }
+.start button i { font-style: normal; font-size: 18px; }
+.start button:hover { color: var(--ink); border-color: var(--accent); }
+
+.people { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pcard { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); border: 0; text-align: left; transition: background var(--t-quick); }
+.pcard:hover { background: var(--card-hi); }
+.pcard::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--c); }
+.pcard .top { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.pcard .top div { min-width: 0; }
+.pcard .top b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pcard .top em { display: block; font-style: normal; font-size: 11px; color: var(--accent); }
+.pcard .line { color: var(--dim); font-size: 12px; font-style: italic; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.pcard .doing { display: flex; align-items: center; gap: 6px; font-size: 12px; color: rgba(255,255,255,.8); }
+.pcard .doing .mic { margin-left: auto; color: var(--dim); font-size: 12px; }
+.pmenu { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; padding: 5px; border-radius: 10px; background: var(--popup); box-shadow: 0 0 0 1px var(--line), 0 10px 30px rgba(0,0,0,.5); animation: popIn var(--t-pop) var(--ease); }
+.pmenu button { display: block; width: 100%; padding: 6px 9px; border: 0; border-radius: 7px; background: transparent; text-align: left; }
+.pmenu button:hover { background: var(--card-hi); }
+.pmenu button.danger { color: var(--danger); }
+.invite { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px; border: 1px dashed rgba(255,255,255,.18); border-radius: 12px; background: transparent; color: var(--dim); }
+.invite:hover { color: var(--ink); border-color: var(--accent); }
+
+#toast { position: fixed; left: 50%; top: 22px; transform: translateX(-50%); padding: 9px 16px; border-radius: 10px; background: var(--popup); box-shadow: 0 0 0 1px var(--line); animation: popIn var(--t-pop) var(--ease); }
+#toast[hidden] { display: none; }
+
+/* ---------- the front door: no rooms yet ---------- */
+#door { height: 100%; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 28px; align-items: center; padding: 10px 30px; }
+#door h1 { margin: 0 0 8px; font: 700 34px/1.1 var(--font-display); letter-spacing: -.02em; }
+#door .lede { margin: 0 0 22px; max-width: 520px; color: var(--dim); font-size: 15px; }
+.doorActs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 560px; }
+.doorCard { padding: 18px; border-radius: 14px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-direction: column; gap: 10px; }
+.doorCard h3 { margin: 0; font-size: 15px; }
+.doorCard p { margin: 0; color: var(--dim); font-size: 12.5px; flex: 1; }
+.doorCard input { width: 100%; padding: 9px 11px; border: 0; border-radius: 9px; background: rgba(0,0,0,.3); box-shadow: inset 0 0 0 1px var(--line); outline: 0; }
+.doorCard input:focus { box-shadow: inset 0 0 0 1px var(--accent); }
+.perks { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.perk { padding: 16px; border-radius: 14px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
+.perk i { font-style: normal; font-size: 22px; }
+.perk b { display: block; margin: 6px 0 3px; }
+.perk span { color: var(--dim); font-size: 12.5px; }
+.saved { margin-top: 22px; max-width: 560px; }
+.savedRow { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.savedRoom { height: 70px; border: 0; border-radius: 12px; padding: 10px 12px; text-align: left; display: flex; flex-direction: column; justify-content: flex-end; position: relative; overflow: hidden; }
+.savedRoom::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent, rgba(0,0,0,.55)); }
+.savedRoom > * { position: relative; }
+.savedRoom b { font-weight: 600; }
+.savedRoom em { font-style: normal; font-size: 11.5px; color: rgba(255,255,255,.7); }
+
+/* ---------- narrower screens: chat first, the rest under a switch ---------- */
+#asideBtn { display: none; }
+@media (max-width: 1100px) {
+  #room { grid-template-columns: 180px minmax(0, 1fr); }
+  #aside { display: none; }
+  #asideBtn { display: inline-flex; }
+  #room.showAside #chatCol { display: none; }
+  #room.showAside #aside { display: flex; grid-column: 2; }
+  .people { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+}
+@media (max-width: 760px) {
+  #room { grid-template-columns: minmax(0, 1fr); }
+  #rail { display: none; }
+  #room.showAside #aside { grid-column: 1; }
+  #chatCol { border: 0; padding: 0; }
+  #banner { height: auto; flex-wrap: wrap; }
+  .bnText b { font-size: 20px; }
+  #door { grid-template-columns: minmax(0, 1fr); overflow-y: auto; padding: 4px; align-items: start; }
+  .doorActs, .perks { grid-template-columns: minmax(0, 1fr); }
+  #tabs .tab span { display: none; }
+  #protoBar .lbl { display: none; }
+}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="toast" hidden></div>
+
+<div id="panel">
+  <div id="page">
+    <!-- inside a room -->
+    <div id="room">
+      <header id="banner">
+        <div class="bnText"><b id="rmName"></b><span id="rmTag"></span></div>
+        <div class="bnFaces" id="bnFaces"></div>
+        <div class="bnActs">
+          <button class="btn ghost" id="asideBtn">What's on</button>
+          <button class="btn" id="voiceBtn">🎧 Join voice</button>
+          <button class="btn ghost" id="muteBtn" hidden>🎙 Mute</button>
+        </div>
+        <button id="bnMenu" title="Banner and look, invites, settings for this room">⋯</button>
+      </header>
+
+      <nav id="rail" class="scroll">
+        <div>
+          <div class="secHead">Rooms</div>
+          <div id="rooms"></div>
+        </div>
+        <div>
+          <div class="secHead">Channels</div>
+          <div id="chans"></div>
+        </div>
+        <div class="railFoot">
+          <button class="btn ghost">⚙ Options</button>
+          <button class="btn ghost">? Help</button>
+        </div>
+      </nav>
+
+      <main id="chatCol">
+        <div id="chHead"><b id="chTitle"></b><span>Kept on this PC until Drift closes</span></div>
+        <div id="chList" class="scroll"></div>
+        <div id="compose">
+          <button class="tool" title="Send a picture or a file">＋</button>
+          <textarea id="chInput" rows="1" placeholder="Message #general"></textarea>
+          <button class="tool" title="Emoji">☺</button>
+        </div>
+      </main>
+
+      <aside id="aside" class="scroll">
+        <section>
+          <div class="secHead">Happening now <span class="n" id="actN"></span></div>
+          <div class="cards" id="acts"></div>
+        </section>
+        <section>
+          <div class="secHead">Start something</div>
+          <div class="start">
+            <button data-start="watch"><i>🎬</i>Watch a video</button>
+            <button data-start="surf"><i>🌐</i>Surf together</button>
+            <button data-start="share"><i>🖥</i>Share screen</button>
+          </div>
+        </section>
+        <section>
+          <div class="secHead">People <span class="n" id="pplN"></span></div>
+          <div class="people" id="people"></div>
+          <button class="invite" style="width:100%;margin-top:8px" id="inviteBtn">＋ Copy an invite <span style="color:var(--faint)">· works for 7 days</span></button>
+        </section>
+      </aside>
+    </div>
+
+    <!-- no rooms yet -->
+    <div id="door" hidden>
+      <div>
+        <h1>Rooms: your friends, inside Drift</h1>
+        <p class="lede">A room is a small private place for you and your friends, hosted on one of your own PCs. No server, no company, no account in between.</p>
+        <div class="doorActs">
+          <div class="doorCard">
+            <h3>Host a room</h3>
+            <p>Make one on this PC and send friends an invite. It's online whenever you are.</p>
+            <button class="btn big" id="hostBtn">Host a room</button>
+          </div>
+          <div class="doorCard">
+            <h3>Join friends</h3>
+            <p>Got an invite? Paste it here.</p>
+            <input type="search" placeholder="Paste an invite code" spellcheck="false">
+            <button class="btn ghost big" id="joinBtn">Join</button>
+          </div>
+        </div>
+        <div class="saved" id="saved">
+          <div class="secHead">Your rooms, offline</div>
+          <div class="savedRow">
+            <button class="savedRoom" style="background:linear-gradient(120deg,#5a3a8a,#1a2a4a)" title="Double-click to go online"><b>Friday Film Club</b><em>Juniper's · last on 2 days ago</em></button>
+            <button class="savedRoom" style="background:linear-gradient(120deg,#8a5a2a,#2a1a1a)" title="Double-click to go online"><b>The Den</b><em>Yours · double-click to open</em></button>
+          </div>
+        </div>
+      </div>
+      <div class="perks">
+        <div class="perk"><i>🎧</i><b>Talk</b><span>Voice with noise suppression, encrypted from your PC to theirs.</span></div>
+        <div class="perk"><i>🎬</i><b>Watch together</b><span>A video or song plays on everyone's PC in step, straight from yours.</span></div>
+        <div class="perk"><i>🌐</i><b>Surf together</b><span>One shared browser everyone can drive.</span></div>
+        <div class="perk"><i>🃏</i><b>Play</b><span>Hold'em, Blackjack, Roulette, Sketch &amp; Guess at the room's table.</span></div>
+        <div class="perk"><i>🖥</i><b>Share a screen</b><span>A monitor or one app, with sound.</span></div>
+        <div class="perk"><i>🎨</i><b>Make it yours</b><span>A banner, a name and a look everyone in the room sees.</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="tabs">
+    <button class="tab"><span>✦</span><span>Scenes</span></button>
+    <button class="tab"><span>▶</span><span>Media</span></button>
+    <button class="tab"><span>🌐</span><span>Surf</span></button>
+    <button class="tab"><span>🖥</span><span>Share</span></button>
+    <div class="sep"></div>
+    <button class="tab on" id="roomsTab"><span>👥</span><span>Rooms</span></button>
+    <button class="tab"><span>⚙</span><span>Settings</span></button>
+    <div class="spacer"></div>
+    <div id="protoBar"><span class="lbl">Prototype:</span>
+      <button data-view="room" class="on">In a room</button>
+      <button data-view="door">No rooms yet</button>
+      <button data-view="quiet">Nothing on</button>
+      <button data-view="small">Old size</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+function h(tag, attrs, ...kids) {
+  const [name, ...cls] = tag.split('.'); const el = document.createElement(name);
+  if (cls.length) el.className = cls.join(' ');
+  for (const [k, v] of Object.entries(attrs || {})) { if (v == null) continue; if (k.startsWith('on')) el[k] = v; else if (k === 'style') el.style.cssText = v; else el.setAttribute(k, v); }
+  for (const k of kids.flat()) if (k != null && k !== false) el.append(k.nodeType ? k : document.createTextNode(k));
+  return el;
+}
+function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; el.style.animation = 'none'; el.offsetWidth; el.style.animation = ''; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, 2200); }
+
+// ---- fake room ----
+const people = [
+  { id: 'me', name: 'River', c: '#22c08a', host: true, line: 'Up for a game of Hold\'em', doing: '👥 In Rooms', mic: 'on' },
+  { id: 'jun', name: 'Juniper', c: '#b58cff', line: 'finally off work 🎉', doing: '🎬 Watching Arrival', mic: 'speak' },
+  { id: 'sol', name: 'Sol', c: '#ffb454', line: 'brb dinner', doing: '🃏 At Hold\'em', mic: 'muted', away: true },
+  { id: 'mika', name: 'Mika', c: '#5ab8ff', line: '', doing: '🌐 Surf: youtube.com', mic: 'speak' },
+  { id: 'theo', name: 'Theo', c: '#ff7aa8', line: 'no mic tonight, typing only', doing: '🃏 At Hold\'em', mic: 'none' },
+];
+const P = Object.fromEntries(people.map((p) => [p.id, p]));
+const rooms = [
+  { id: 'r1', name: 'River\'s room', tag: 'Movie night at 9 · bring snacks', sw: 'linear-gradient(135deg,#22c08a,#5a3a8a)', mine: true, on: 5, unread: 0 },
+  { id: 'r2', name: 'Friday Film Club', sw: 'linear-gradient(135deg,#5a3a8a,#1a2a4a)', on: 3, unread: 4 },
+  { id: 'r3', name: 'The Den', sw: 'linear-gradient(135deg,#8a5a2a,#2a1a1a)', off: true },
+];
+const chans = [{ id: 'general', n: 0 }, { id: 'movies', n: 2 }, { id: 'games', n: 0 }];
+const logs = {
+  general: [
+    { by: 'jun', t: '8:41 PM', text: 'Movie night at 9? I found the director\'s cut' },
+    { ev: '🎬', text: 'Juniper put on Arrival (2016) for everyone', join: 'watch' },
+    { by: 'mika', t: '8:44 PM', text: 'Surf has the trailer up, come look' },
+    { by: 'sol', t: '8:45 PM', text: 'dealing Hold\'em while we wait, two seats left', pic: false },
+    { ev: '🃏', text: 'Sol and Theo sat down at Hold\'em', join: 'poker' },
+    { by: 'theo', t: '8:46 PM', text: 'snack run report', pic: true },
+  ],
+  movies: [{ by: 'jun', t: 'Yesterday', text: 'next week: something with subtitles?' }, { by: 'me', t: 'Yesterday', text: 'yes, Past Lives' }],
+  games: [{ by: 'sol', t: 'Mon', text: 'new record pot at Hold\'em, 4,820 🙃' }],
+};
+let acts = [
+  { id: 'watch', icon: '🎬', bg: 'linear-gradient(135deg,#3a2a1a,#7a5a3a)', live: true, title: 'Arrival (2016)', sub: 'Juniper is playing it · 34:12 of 1:56:00', who: ['jun'], btn: 'Watch' },
+  { id: 'voice', icon: '🎧', bg: 'linear-gradient(135deg,#12382c,#22c08a)', title: 'Voice', sub: 'Juniper and Mika are talking', who: ['jun', 'mika'], btn: 'Join' },
+  { id: 'surf', icon: '🌐', bg: 'linear-gradient(135deg,#132a44,#3a6aa0)', title: 'Surf stream', sub: 'youtube.com · Arrival trailer', who: ['mika'], btn: 'Look' },
+  { id: 'poker', icon: '🃏', bg: 'linear-gradient(135deg,#0f3a22,#1f6a3a)', title: 'Hold\'em', sub: '2 seated · 4 seats free · pot 640', who: ['sol', 'theo'], btn: 'Sit down' },
+];
+let st = { room: 'r1', chan: 'general', voice: false, muted: false, menu: '', joined: new Set(), quiet: false };
+
+function face(p, cls = '') {
+  const f = h('span.face' + cls, { style: `background:${p.c}`, title: p.name }, p.name[0]);
+  if (p.mic === 'speak' || (p.id === 'me' && st.voice && !st.muted)) f.classList.add('speak');
+  return f;
+}
+
+function drawBanner() {
+  const r = rooms.find((x) => x.id === st.room);
+  $('#rmName').textContent = r.name; $('#rmTag').textContent = r.tag || 'A room on Juniper\'s PC';
+  $('#bnFaces').replaceChildren(...people.slice(0, 5).map((p) => face(p)), h('span.more', {}, `${people.length} here`));
+  const v = $('#voiceBtn'); v.textContent = st.voice ? 'Leave voice' : '🎧 Join voice'; v.className = st.voice ? 'btn ghost' : 'btn';
+  const m = $('#muteBtn'); m.hidden = !st.voice; m.textContent = st.muted ? '🔇 Unmute' : '🎙 Mute'; m.classList.toggle('on', st.muted);
+}
+function drawRail() {
+  $('#rooms').replaceChildren(...rooms.map((r) => h('button.roomBtn' + (r.id === st.room ? '.on' : '') + (r.off ? '.off' : ''), { title: r.off ? 'Double-click to go online' : '', onclick: () => { if (r.off) return toast('Double-click an offline room to go online in it'); st.room = r.id; r.unread = 0; drawAll(); } },
+    h('span.sw', { style: `background:${r.sw}` }), h('span.nm', {}, h('b', {}, r.name), h('em', {}, r.off ? 'offline' : `${r.on} here${r.mine ? ' · yours' : ''}`)), r.unread ? h('span.badge', {}, r.unread) : null)));
+  $('#chans').replaceChildren(...chans.map((c) => h('button.chan' + (c.id === st.chan ? '.on' : ''), { onclick: () => { st.chan = c.id; c.n = 0; drawAll(); } }, h('span', {}, '# ' + c.id), c.n ? h('span.badge', {}, c.n) : null)),
+    h('button.chan.add', { onclick: () => toast('A new channel: type its name') }, '＋ New channel'));
+}
+function drawChat(scroll = true) {
+  $('#chTitle').textContent = '# ' + st.chan; $('#chInput').placeholder = 'Message #' + st.chan;
+  const list = $('#chList'); list.replaceChildren();
+  for (const m of logs[st.chan]) {
+    if (m.ev) { list.append(h('div.msg.event', {}, h('span.dotI', {}, m.ev), m.text, m.join && acts.find((a) => a.id === m.join) ? h('button', { onclick: () => joinAct(m.join) }, st.joined.has(m.join) ? 'Joined' : 'Join →') : null)); continue; }
+    const p = P[m.by];
+    list.append(h('div.msg', {}, face(p), h('div.body', {}, h('div.by', {}, h('b', { style: `color:${p.c}` }, p.name), h('time', {}, m.t)), h('p', {}, m.text), m.pic ? h('div.pic', {}, '🖼 picture') : null)));
+  }
+  if (scroll) list.scrollTop = list.scrollHeight;
+}
+function joinAct(id) {
+  if (id === 'voice') { st.voice = !st.voice; st.joined[st.voice ? 'add' : 'delete']('voice'); drawAll(false); return toast(st.voice ? 'You joined voice' : 'You left voice'); }
+  if (st.joined.has(id)) { st.joined.delete(id); drawAll(false); return; }
+  st.joined.add(id); drawAll(false);
+  toast({ watch: 'Watching Arrival with Juniper: the panel would close over the video', surf: 'Opening the Surf stream', poker: 'Sitting down at Hold\'em' }[id] || 'Joined');
+}
+function drawActs() {
+  const list = st.quiet ? [] : acts;
+  $('#actN').textContent = list.length ? list.length : '';
+  $('#acts').replaceChildren(...(list.length ? list.map((a) => {
+    const inIt = st.joined.has(a.id) || (a.id === 'voice' && st.voice);
+    const who = a.id === 'voice' && st.voice ? [...a.who, 'me'] : a.who;
+    return h('div.act' + (inIt ? '.in' : ''), {},
+      h('div.thumb', { style: `background:${a.bg}` }, a.live ? h('span.live', {}, 'LIVE') : null, a.icon),
+      h('div.what', {}, h('b', {}, a.title), h('em', {}, a.sub),
+        h('div.who', {}, ...who.map((id) => face(P[id], '.sm')), h('button.btn' + (inIt ? '.ghost' : ''), { onclick: () => joinAct(a.id) }, inIt ? (a.id === 'voice' ? 'Leave' : 'Leave') : a.btn))));
+  }) : [h('p', { style: 'margin:0;color:var(--dim);font-size:12.5px' }, 'Nothing on right now. Start something and everyone here gets a card to join.')]));
+}
+function drawPeople() {
+  $('#pplN').textContent = `${people.length} here`;
+  $('#people').replaceChildren(...people.map((p) => {
+    const mic = { on: '🎙', speak: '🔊', muted: '🔇', none: 'no mic' }[p.mic];
+    const card = h('button.pcard', { style: `--c:${p.c}`, onclick: (e) => { e.stopPropagation(); st.menu = st.menu === p.id ? '' : p.id; drawPeople(); } },
+      h('div.top', {}, face({ ...p, mic: p.mic }, '.lg'), h('div', {}, h('b', {}, p.name + (p.id === 'me' ? ' (you)' : '')), p.host ? h('em', {}, 'host') : p.away ? h('em', { style: 'color:#e0b040' }, 'away') : null)),
+      p.line ? h('div.line', {}, '“' + p.line + '”') : null,
+      h('div.doing', {}, p.id === 'me' && st.voice ? '🎧 In voice' : p.doing, h('span.mic', {}, p.id === 'me' ? (st.voice ? (st.muted ? '🔇' : '🔊') : '') : mic)));
+    if (st.menu === p.id) {
+      const items = p.id === 'me' ? [['Edit your profile…'], ['Change your picture…']] :
+        [['Go to them', () => toast(`Jumping to what ${p.name} is looking at`)], ['Profile and safety number'], ['Hide their messages'], ['Remove from the room', null, 'danger']];
+      card.append(h('div.pmenu', {}, ...items.map(([t, fn, cls]) => h('button' + (cls ? '.' + cls : ''), { onclick: (e) => { e.stopPropagation(); st.menu = ''; (fn || (() => toast(t)))(); drawPeople(); } }, t))));
+    }
+    return card;
+  }));
+}
+function drawAll(scroll = true) { drawBanner(); drawRail(); drawChat(scroll); drawActs(); drawPeople(); }
+
+// ---- wiring ----
+$('#voiceBtn').onclick = () => joinAct('voice');
+$('#muteBtn').onclick = () => { st.muted = !st.muted; drawAll(false); };
+$('#asideBtn').onclick = () => { const on = $('#room').classList.toggle('showAside'); $('#asideBtn').textContent = on ? 'Back to chat' : 'What\'s on'; };
+$('#bnMenu').onclick = () => toast('Banner and look…, invites, leave the room');
+$('#inviteBtn').onclick = () => toast('Invite copied. It works for 7 days.');
+document.querySelectorAll('[data-start]').forEach((b) => b.onclick = () => toast({ watch: 'Pick a video in Media: it asks "just you, or the room?"', surf: 'Opening the room\'s Surf stream', share: 'Opening Share' }[b.dataset.start]));
+document.addEventListener('click', () => { if (st.menu) { st.menu = ''; drawPeople(); } });
+const input = $('#chInput');
+input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = input.scrollHeight + 'px'; });
+input.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.shiftKey) return;
+  e.preventDefault(); const t = input.value.trim(); if (!t) return;
+  const now = new Date(); logs[st.chan].push({ by: 'me', t: now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), text: t });
+  input.value = ''; input.style.height = 'auto'; drawChat();
+});
+$('#hostBtn').onclick = () => setView('room');
+$('#joinBtn').onclick = () => setView('room');
+document.querySelectorAll('#protoBar button').forEach((b) => b.onclick = () => setView(b.dataset.view));
+function setView(v) {
+  document.querySelectorAll('#protoBar button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+  $('#door').hidden = v !== 'door'; $('#room').hidden = v === 'door';
+  $('#panel').classList.toggle('small', v === 'small');
+  st.quiet = v === 'quiet'; drawAll();
+}
+drawAll();
+</script>
+</body>
+</html>

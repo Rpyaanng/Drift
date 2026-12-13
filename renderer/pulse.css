@@ -167,10 +167,10 @@
 #plTable .plFeedRow { padding: 5px 9px; border-radius: 9px; font: 700 11px/1.25 "Segoe UI Variable Text", "Segoe UI", system-ui;
   background: rgba(8, 10, 24, .78); color: rgba(255, 255, 255, .86);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); }
-#plTable .plFeedRow.atk { border-left: 3px solid #ff4f86; }
-#plTable .plFeedRow.sent { border-left: 3px solid #4df8ff; }
-#plTable .plFeedRow.ctr { border-left: 3px solid #ffe566; color: #fff4b8; }
-#plTable .plFeedRow.ko { border-left: 3px solid #ff5df2; color: #ffd4fa; }
+#plTable .plFeedRow.atk { box-shadow: inset 0 0 0 1px color-mix(in srgb, #ff4f86 55%, transparent); }
+#plTable .plFeedRow.sent { box-shadow: inset 0 0 0 1px color-mix(in srgb, #4df8ff 55%, transparent); }
+#plTable .plFeedRow.ctr { box-shadow: inset 0 0 0 1px color-mix(in srgb, #ffe566 55%, transparent); color: #fff4b8; }
+#plTable .plFeedRow.ko { box-shadow: inset 0 0 0 1px color-mix(in srgb, #ff5df2 55%, transparent); color: #ffd4fa; }
 
 /* Rival mini-board wings */
 #plTable .plWing { width: 100%; max-width: 340px; max-height: 70vh; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }

@@ -509,8 +509,18 @@
   const OVERLAY_NUM = { none: 0, bars: 1, wave: 2, halo: 3 };
   const frameAge = [99, 99, 99, 99];
   const frameDrawOpts = { view: [0, 0, 1, 1], aspect: 1, time: 0, audio, bright: 1, colors: null, sim: null, spec: specNow, peak: peakNow, react: 0, beat: 0, beatAge: frameAge, atime: 0, overlay: 0, wp: null, wpMouse };
-  let nextDraw = 0, covered = false, stillKey = '', rafId = 0, gameBgAt = 0;
+  let nextDraw = 0, covered = false, stillKey = '', rafId = 0, idleTimer = 0, gameBgAt = 0;
   const uncoverCbs = new Set();
+  function stopFrame() {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
+  }
+  function wakeFrame() {
+    if (covered) return;
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
+    nextDraw = 0;
+    if (!rafId) rafId = requestAnimationFrame(frame);
+  }
   window.driftFrame = {
     fps: () => Math.min(S.fps, S.sceneFps || S.fps),
     covered: () => covered,
@@ -521,22 +531,27 @@
     if (on === covered) return;
     covered = on;
     document.body.classList.toggle('covered', covered);
-    if (covered) { if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } }
+    if (covered) stopFrame();
     else {
-      nextDraw = 0; stillKey = '';
-      if (!rafId) rafId = requestAnimationFrame(frame);
+      stillKey = '';
+      wakeFrame();
       for (const fn of uncoverCbs) try { fn(); } catch {}
     }
   }
   function frame(now) {
     rafId = 0;
     if (covered) return;
-    rafId = requestAnimationFrame(frame);
     const w = S.web || {}, surfPlays = !!w.audible || !!S.surfVideo || (!!w.open && !!w.stream && !!w.live);
     const bcLive = bcOn && bcList.some((t) => t.live);
-    const opaqueIdle = (webUp || bcOn) && !panel.classList.contains('show') && (!S.cat || surfPlays || bcLive || (!!S.videoLeader && !S.video.paused));
+    const opaqueIdle = (webUp || bcOn) && !panel.classList.contains('show') && (!S.cat || surfPlays || bcLive || !!S.extVideo || (!!S.videoLeader && !S.video.paused));
+    if (opaqueIdle) {
+      // Sleep the host window's rAF loop while Surf/Broadcast fills the screen so Chromium doesn't wake BeginMainFrame at 60-240Hz
+      if (!idleTimer) idleTimer = setTimeout(() => { idleTimer = 0; if (!covered && !rafId) rafId = requestAnimationFrame(frame); }, 250);
+    } else {
+      rafId = requestAnimationFrame(frame);
+    }
     const iv = opaqueIdle ? 250 : 1000 / Math.min(S.fps, S.sceneFps || S.fps);
-    if (now < nextDraw - 2) return;
+    if (!opaqueIdle && now < nextDraw - 2) return;
     nextDraw = now - nextDraw > iv ? now + iv : nextDraw + iv;
     if (!webUp && !bcOn) {
       const needSpec = S.reactivity > 0 || S.overlay !== 'none' || mbOn;
@@ -1280,8 +1295,9 @@
     // the clock holds still (its colon stops pulsing, the minute rule moves once a second) and the breathing ring moves 10 times a second.
     const w = S.web || {}, surfPlays = !!w.audible || !!S.surfVideo || (!!w.open && !!w.stream && !!w.live);       // (surfVideo: a video playing there, sound or not: main.js)
     const bcLive = bcOn && bcList.some((t) => t.live);
-    const mediaPlays = (!!S.videoLeader && !S.video.paused) || surfPlays || bcLive;
-    const showClock = !!(S.clock && showHere);
+    const mediaPlays = (!!S.videoLeader && !S.video.paused) || surfPlays || bcLive || !!S.extVideo;
+    const surfFull = document.body.classList.contains('surf-full');
+    const showClock = !!(S.clock && showHere && !surfFull);
     const stillClock = mediaPlays || webUp || bcOn;
     clockEl.classList.toggle('on', showClock);
     clockEl.classList.toggle('still', stillClock);
@@ -1290,14 +1306,16 @@
       if (clockEl.dataset.look !== look) { clockEl.dataset.look = look; clockEl.className = clockEl.className.replace(/\b(p|s)-\S+|\bnodate\b/g, '').trim() + ' ' + look; clockRect = null; }
       const d = new Date(), f = clockFmt(!!o.secs), t = f.format(d) + look;
       if (t !== lastClock) {
+        const lenChanged = t.length !== lastClock.length;
         lastClock = t;
-        clockRect = null;
+        if (lenChanged) clockRect = null;
         const parts = f.formatToParts(d), ap = parts.filter((x) => x.type === 'dayPeriod').map((x) => x.value).join('');
         // the hours and minutes, with the colon wrapped so it can pulse; AM/PM (where the locale uses it) set small beside them
         clockHm.innerHTML = parts.filter((x) => x.type !== 'dayPeriod').map((x) => x.type === 'literal' ? (/[:.]/.test(x.value) ? '<b>' + x.value.trim() + '</b>' : '') : x.value).join('');
         clockAp.textContent = ap; clockDate.textContent = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
       }
-      const rule = `scaleX(${((d.getSeconds() + (stillClock ? 0 : d.getMilliseconds() / 1000)) / 60).toFixed(4)})`;      // fills across each minute
+      // Over Surf or while media plays (unless seconds are explicitly shown), hold the minute bar steady so nothing mutates over the video every second
+      const rule = stillClock && !o.secs ? 'scaleX(1)' : `scaleX(${((d.getSeconds() + (stillClock ? 0 : d.getMilliseconds() / 1000)) / 60).toFixed(4)})`;      // fills across each minute
       if (clockRule.style.transform !== rule) clockRule.style.transform = rule;
       // the colon breathes (.9 → .3 → .9 every 2 s), on the wall clock so every monitor's pulses together; held at .6 while media plays or over Surf/Broadcast
       const op = stillClock ? '0.6' : (0.9 - 0.6 * wave(Date.now() / 2000)).toFixed(2);
@@ -1377,7 +1395,7 @@
   function getSP() {
     if (!SP && window.SCENE_TERMS && window.driftScenePics) {
       SP = window.driftScenePics.composer(window.SCENE_TERMS, (id) => `scenes/${id}.png`);
-      SP.ready.then(() => { if (thumbsWanted()) makeThumbs(); });
+      SP?.ready.then(() => { if (thumbsWanted()) makeThumbs(); });
     }
     return SP;
   }
@@ -1388,9 +1406,16 @@
     if (!c || !c.classList.contains('thumb')) { c = document.createElement('canvas'); c.className = 'thumb'; c.width = w; c.height = h; el.prepend(c); }
     return c;
   };
+  // Each row stays in the composer's preserved canvas until its palette changes.
+  const paintedRows = new Map();
+  let thumbColors;
   function paintScenePic(el, id) {       // (also Scene Slots' cards: opts.paint) false while there's no picture for it yet
     const sp = getSP();
     if (!sp || !sp.has(id) || thumbPalette === null) return false;
+    if (paintedRows.get(id) !== thumbPalette) {
+      if (!sp.paint(id, thumbColors)) return false;
+      paintedRows.set(id, thumbPalette);
+    }
     if (!sp.copy(thumbCanvas(el, sp.W, sp.H).getContext('2d'), id)) return false;
     el.dataset.thumb = thumbPalette; return true;
   }
@@ -1399,10 +1424,21 @@
   // to the next as it blends; a palette of your own or What's playing, the built-in one closest to it (its main colour,
   // the accent, counting double: it's most of a table's colour).
   const gamePics = {};       // '<id>.<palette>' -> its Image, once loaded
-  let gameKey = '';
+  let gameKey = '', gamePaintQueued = false;
   function gamePic(id, p) {
     const k = id + '.' + p;
-    if (!(k in gamePics)) { gamePics[k] = null; const i = new Image(); i.src = `games/${k}.jpg`; i.decode().then(() => { gamePics[k] = i; gameKey = ''; }, () => {}); }       // (loaded: painted on the next look)
+    if (!(k in gamePics)) {
+      gamePics[k] = null;
+      const i = new Image(); i.src = `games/${k}.jpg`;
+      i.decode().then(() => {
+        gamePics[k] = i;
+        // Coalesce decodes without waiting for the next 250 ms palette check.
+        if (!gamePaintQueued) {
+          gamePaintQueued = true;
+          requestAnimationFrame(() => { gamePaintQueued = false; makeThumbs(); });
+        }
+      }, () => {});
+    }
     return gamePics[k];
   }
   function gameMix() {
@@ -1417,9 +1453,11 @@
   }
   function paintGames() {
     const [a, b, k0] = gameMix(), k = Math.round(k0 * 50) / 50, key = `${a} ${b} ${k}`;       // (the fade in 50 steps: a few a second)
-    if (key === gameKey) return;
+    const groupKey = scCatNow + ':' + key;
+    if (groupKey === gameKey) return;
     let all = true;
-    for (const el of document.querySelectorAll('.tile.game[data-id]')) {
+    for (const el of document.querySelectorAll('#tiles .tgroup.on .tile.game:not([data-id="pulse"])')) {
+      if (el.dataset.thumb === key) continue;
       const A = gamePic(el.dataset.id, a), B = k > 0 ? gamePic(el.dataset.id, b) : A;
       if (!A || !B) { all = false; continue; }
       const c = thumbCanvas(el, A.naturalWidth, A.naturalHeight), x = c.getContext('2d');
@@ -1427,24 +1465,25 @@
       if (B !== A) { x.globalAlpha = k; x.drawImage(B, 0, 0, c.width, c.height); x.globalAlpha = 1; }
       el.dataset.thumb = key;
     }
-    if (all) gameKey = key;       // (one still loading: tried again on the next look)
+    gameKey = all ? groupKey : '';       // a partial paint invalidates the previous palette too
   }
   function makeThumbs() {
     if (!thumbsWanted()) return;
-    if (panel.classList.contains('show') && tab === 'scenes' && scViewNow === 'pick') paintGames();
+    const picker = panel.matches('.show.open') && tab === 'scenes' && scViewNow === 'pick';
+    const games = scCatNow === 'games' || scCatNow === 'multi';
+    if (picker && games) paintGames();
+    if ((!picker || games) && !slOn) return;
     const sp = getSP();
     if (!sp || !sp.loaded) return;
-    const cols = currentColors(), palKey = cols.map(toHex).join('');
-    const needRender = thumbPalette !== palKey;
-    if (needRender) { thumbPalette = palKey; sp.render(cols); }
-    if (panel.classList.contains('show') && tab === 'scenes' && scViewNow === 'pick') {
+    thumbColors = currentColors();
+    thumbPalette = thumbColors.map(toHex).join('');
+    if (picker && !games) {
       for (const el of document.querySelectorAll('#tiles .tgroup.on .tile[data-id]')) {
-        const sid = el.dataset.id === 'pulse' && !gamePic('pulse', gameMix()[0]) ? 'nebula' : el.dataset.id;
-        if (needRender || el.dataset.thumb !== palKey) paintScenePic(el, sid);
+        if (el.dataset.thumb !== thumbPalette) paintScenePic(el, el.dataset.id);
       }
     }
     if (slOn) {
-      for (const pic of document.querySelectorAll('#slTable .slPic')) if (needRender || pic.dataset.thumb !== palKey) { if (paintScenePic(pic, pic.parentNode.dataset.id)) pic.classList.remove('none'); }
+      for (const pic of document.querySelectorAll('#slTable .slPic')) if (pic.dataset.thumb !== thumbPalette) { if (paintScenePic(pic, pic.parentNode.dataset.id)) pic.classList.remove('none'); }
     }
   }
 
@@ -1550,8 +1589,11 @@
   // dimmed under a padlock until a scene token unlocks it at Scene Slots, docs/plans/scene-slots.md)
   const tileHtml = (s) => {
     const i = SCENES.indexOf(s);
-    const tile = `<button class="tile${s.game ? ' game' : ''}" data-id="${s.id}"${s.game ? ` style="background-image:url(games/${s.id}.aurora.jpg)"` : ''}>${s.game ? '' : '<i class="lock" aria-hidden="true"></i>'}<kbd>${i < 9 ? i + 1 : ''}</kbd><span>${s.name}</span></button>`;
-    if (s.game) return tile;
+    if (s.game) {
+      const pulse = '<svg class="pulseArt" viewBox="0 0 200 90" aria-hidden="true"><circle cx="100" cy="45" r="36"/><circle cx="100" cy="45" r="28"/><path d="M10 45h42l6-8 7 16 9-26 9 35 12-50 12 66 10-43 8 19 7-14 6 5h52"/></svg>';
+      return `<button class="tile game" data-id="${s.id}">${s.id === 'pulse' ? pulse : ''}<span>${s.name}</span></button>`;
+    }
+    const tile = `<button class="tile" data-id="${s.id}"><i class="lock" aria-hidden="true"></i><kbd>${i < 9 ? i + 1 : ''}</kbd><span>${s.name}</span></button>`;
     return `<div class="sceneTile">${tile}<button class="rot" role="checkbox" aria-checked="true" aria-label="Include ${s.name} in automatic scene changes" title="Include in automatic scene changes"></button></div>`;
   };
   const isLocked = (id) => (S.locked || []).includes(id);
@@ -1561,7 +1603,18 @@
   const SC_GROUPS = [['abstract', 'Abstract', 'Abstract'], ['land', 'Landscapes', 'Landscapes'], ['weather', 'Weather', 'Weather'], ['algo', 'Algorithms', 'Algorithms'], ['3d', '3D', '3D geometry'],
     ['geo', 'Geometry', 'Mathematical geometry'], ['studio', 'Wallpaper', 'Wallpaper Maker'], ['games', 'Games', 'Games room'], ['multi', 'Multiplayer', 'Multiplayer only']];
   const groupOf = (id) => { const s = SCENES.find((x) => x.id === id); return s && !(s.id === 'video') ? s.group || 'abstract' : null; };       // (a video, or the Broadcast grid: no category)
-  $('#scCats').innerHTML = SC_GROUPS.map(([g, chip]) => `<button data-g="${g}" role="tab">${chip}</button>`).join('');
+  const categoryIcons = {
+    abstract: 'M2 12C6 0 8 24 12 12S18 0 22 12M2 18Q7 10 12 18T22 18',
+    land: 'M2 19 9 6l5 9 3-5 5 9ZM6 12l3 1 3-1M17 4v2',
+    weather: 'M6 16a4 4 0 0 1 0-8 6 6 0 0 1 11 1 3.5 3.5 0 0 1 1 7M9 15l-2 5m7-5-2 5',
+    algo: 'M4 20V10m5 10V4m6 16v-7m5 7V7',
+    '3d': 'M12 2 3 7v10l9 5 9-5V7ZM3 7l9 5 9-5M12 12v10',
+    geo: 'M12 2 2 19h20ZM12 22 2 5h20Z',
+    studio: 'M3 4h18v16H3ZM3 16l5-5 5 5 3-3 5 5M15 8h1v1h-1Z',
+    games: 'M8 6h8q4 0 5 6l1 5q-1 5-6-1H8q-5 6-6 1l1-5q1-6 5-6ZM6 11h4m-2-2v4m7-1h.2m2-2h.2',
+    multi: 'M3 20a7 7 0 0 1 14 0M10 11a4 4 0 1 0 0-8 4 4 0 1 0 0 8Zm7-7a4 4 0 0 1 0 7m1 3q4 1 4 6',
+  };
+  $('#scCats').innerHTML = SC_GROUPS.map(([g, chip]) => `<button data-g="${g}" role="tab"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="${categoryIcons[g]}"/></svg>${chip}</button>`).join('');
   $('#tiles').innerHTML = SC_GROUPS.map(([g, , head]) => `<div class="tgroup" data-g="${g}"><h3 class="sub">${head}</h3><div class="tilegrid">${SCENES.filter((s) => (s.group || 'abstract') === g).map(tileHtml).join('')}</div></div>`).join('');
   let scCatNow = 'abstract';
   try { const g = localStorage.getItem('drift.scCat'); if (SC_GROUPS.some((x) => x[0] === g)) scCatNow = g; } catch {}
@@ -1708,6 +1761,7 @@
   function showPanel(open) {
     panel.classList.add('show'); document.body.classList.remove('idle');
     if (open !== undefined) panel.classList.toggle('open', open);
+    wakeFrame();
     placeInk();
     if (thumbsWanted()) makeThumbs();
     armHide();
@@ -2202,8 +2256,8 @@
     if (on !== mbOn) { mbOn = on; mbEl.classList.toggle('on', on); syncCanvas(); if (on) measureMbLean(); }
     if (!on) return;
     if (mbRole() !== mbRoleWas) { mbRoleWas = mbRole(); mbPan(mbScene); }       // (into Span or out of it: this monitor's own scene, or the arrows back)
-    // a video playing on another monitor shares the GPU with this screen: its drifting lights hold still meanwhile (tickMediaBack)
-    const vidElsewhere = S.mode === 'mix' && !!S.videoUrl && !S.video.paused && Object.entries(S.perDisplay || {}).some(([k, v]) => k !== me.key && v === 'video');
+    // a video playing on another monitor (Drift video, Surf, or external browser) shares the GPU with this screen: rest heavy animations meanwhile
+    const vidElsewhere = (S.mode === 'mix' && !!S.videoUrl && !S.video.paused && Object.entries(S.perDisplay || {}).some(([k, v]) => k !== me.key && v === 'video')) || !!S.surfVideo || !!S.extVideo;
     mbEl.classList.toggle('rest', vidElsewhere);
     // another app's song (Spotify, Apple Music, a browser...: main.js appNowWatch) when none of Drift's own is playing (a paused
     // playlist doesn't hide it) and it has played (appNowShown)
@@ -2260,7 +2314,7 @@
   const mbOrbs = [...mbEl.querySelectorAll('.mbOrb')], mbWaves = [...mbEl.querySelectorAll('.mbWaves i')], mbFlash = mbEl.querySelector('.mbFlash');
   const mbGlow = mbEl.querySelector('.mbGlow'), mbRings = mbEl.querySelector('.mbRings'), mbBarsEl = mbEl.querySelector('.mbBars');
   const mbLabel = mbEl.querySelector('.mbLabel'), stillMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  let mbSpin = 0, mbAT = 0, mbT = 0;
+  let mbSpin = 0, mbAT = 0, mbT = 0, mbRestAt = 0;
   // The record and the sleeve each lean toward the pointer: aim is where the pointer is from its middle (-1..1 across the screen), tilt the lean so far
   const mbDisc = mbEl.querySelector('.mbDisc'), mbLean = [{ el: mbDisc, aim: [0, 0], tilt: [0, 0], deg: 7, cx: 0, cy: 0 }, { el: mbSleeve, aim: [0, 0], tilt: [0, 0], deg: 8, cx: 0, cy: 0 }];
   const measureMbLean = () => { for (const m of mbLean) { const r = m.el.getBoundingClientRect(); m.cx = r.left + r.width / 2; m.cy = r.top + r.height / 2; } };
@@ -2282,10 +2336,11 @@
   function tickMediaBack() {
     if (!mbOn) return;
     const now = performance.now(), dt = Math.min(0.1, (now - (mbT || now)) / 1000); mbT = now;
+    const resting = mbEl.classList.contains('rest');
     // the lights drift slowly about, there and back over 38 s and 46 s (here, not a CSS animation: that ran at the monitor's rate
     // whatever the frame cap), a whole pixel at a time: a few steps a second, where a fraction of one each frame had it all drawn
     // again for nothing. Resting (a video playing on another monitor: syncMediaBack) they hold where they are.
-    if (!stillMotion.matches && !mbEl.classList.contains('rest')) {
+    if (!stillMotion.matches && !resting) {
       mbDrift += dt;
       const vm = Math.max(innerWidth, innerHeight) / 100, a = thereAndBack(mbDrift, 38), b = thereAndBack(mbDrift, 46);
       const ta = `${Math.round(14 * a * vm)}px ${Math.round(10 * a * vm)}px`, tb = `${Math.round(-12 * b * vm)}px ${Math.round(-8 * b * vm)}px`;
@@ -2293,6 +2348,14 @@
       if (tb !== mbAt[1]) mbOrbs[1].style.translate = mbAt[1] = tb;
     }
     if (!mbEl.classList.contains('music')) return;
+    if (resting) {
+      // While a video plays on another monitor, skip 64-bar/orb/disc/wave GPU layer churn and only tick controls & lyrics at ~4 Hz
+      if (now - mbRestAt < 250) return;
+      mbRestAt = now;
+      mbCtlTick();
+      mbLyrTick();
+      return;
+    }
     mbCtlTick();
     mbLyrTick();
     for (let i = 0; i < 32; i++) {
@@ -2888,7 +2951,7 @@
   let sbTimer = null, sbOver = false, sbKey = '', bmKey = '';
   function surfHideSoon(ms = 900) {
     clearTimeout(sbTimer);
-    sbTimer = setTimeout(() => { if (sbOver || (S.surfPin && !S.windowed && !(S.web || {}).full) || window.driftMenu?.isOpen() || document.activeElement === $('#sbUrl') || !$('#sbDlPop').hidden || !$('#sbSitePop').hidden) surfHideSoon(); else surfBar.classList.remove('show'); }, ms);
+    sbTimer = setTimeout(() => { if (sbOver || (S.surfPin && !S.windowed && !(S.web || {}).full) || window.driftMenu?.isOpen() || document.activeElement === $('#sbUrl') || (kbNav && surfBar.contains(document.activeElement)) || !$('#sbDlPop').hidden || !$('#sbSitePop').hidden) surfHideSoon(); else surfBar.classList.remove('show'); }, ms);
   }
   const surfPeek = () => { if ((S.web || {}).full) return; surfBar.classList.add('show'); surfHideSoon(3500); };       // a first look at where it is
   surfEdge.addEventListener('mouseenter', () => { surfBar.classList.add('show'); surfHideSoon(1500); });
@@ -2965,15 +3028,39 @@
   };
   let sbChipKey = '';
   const bmEl = $('#sbMarks'), sitePop = $('#sbSitePop');
+  const tabStrip = $('#sbTabs'), tabScroll = $('#sbScroll');
+  const [scrollLeftBtn, scrollRightBtn] = tabScroll.children;
+  function tabScrollState() {
+    const left = tabStrip.scrollLeft;
+    scrollLeftBtn.disabled = left < 1;
+    scrollRightBtn.disabled = left + tabStrip.clientWidth >= tabStrip.scrollWidth - 1;
+  }
+  function fitTabs() {
+    if (!tabStrip.clientWidth) return;
+    // Measure against the space we'd have without the arrows, so they disappear as soon as the tabs fit.
+    tabScroll.hidden = tabStrip.scrollWidth <= tabStrip.clientWidth + tabScroll.offsetWidth;
+    tabStrip.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (!tabScroll.hidden) tabScrollState();
+  }
+  new ResizeObserver(fitTabs).observe($('#sbRail'));
+  tabStrip.addEventListener('scroll', tabScrollState);
+  scrollLeftBtn.onclick = () => { tabStrip.scrollLeft -= tabStrip.clientWidth * 0.8; };
+  scrollRightBtn.onclick = () => { tabStrip.scrollLeft += tabStrip.clientWidth * 0.8; };
   function syncSurfBar() {
     const w = S.web || {}, k = JSON.stringify([w.tabs, w.active, w.hubId]);
     if (k !== sbKey) {
       sbKey = k;
-      const strip = $('#sbTabs'), changed = strip.dataset.active !== String(w.active);
-      strip.dataset.active = String(w.active);
-      strip.innerHTML = tabsHtml(w) + '<button class="sbAdd" data-new="1" title="New tab (Ctrl+T)" aria-label="New tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>';
+      // Only tab position, pinning and selection affect layout. A favicon or title update
+      // should leave the strip where the user scrolled it.
+      const layout = (w.tabs || []).map(t => (t.pinned ? 'p' : '') + t.id).join(',');
+      const changed = tabStrip.dataset.active !== String(w.active) || tabStrip.dataset.layout !== layout;
+      tabStrip.dataset.layout = layout;
+      const focused = document.activeElement.closest('#sbTabs .sbTab')?.dataset.id;
+      tabStrip.dataset.active = String(w.active);
+      tabStrip.innerHTML = tabsHtml(w);
       sbFaces(w);
-      if (changed) strip.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (focused) (tabStrip.querySelector(`[data-id="${focused}"]`) || tabStrip.querySelector('.active'))?.focus({ preventScroll: true });
+      if (changed) fitTabs();
     }
     for (const [id, available] of [['#sbBack', w.back], ['#sbFwd', w.fwd]]) {
       const button = $(id);
@@ -2997,15 +3084,18 @@
     ob.hidden = !!w.stream || !w.ext;
     ob.title = w.out ? `Open in ${w.out}: close its window to come back to Surf` : `Open this page in ${w.ext || 'your browser'} (for sign-ins Surf can't do, like Google). Friends watch it but can't click in it`;
     ob.classList.toggle('off', !!w.out);
+    ob.disabled = !!w.out;
     $('#sbPick').hidden = !!w.stream || !!w.out || !(S.share || {}).adblock || isHome;       // uBlock Origin's element picker: the host's own, with blocking on, on a web page
     const mb = $('#sbMirror');       // show the page on every other monitor too: this PC's own browser, with more than one monitor
     mb.hidden = !!w.stream || !((S.screens || 0) > 1);
     mb.classList.toggle('lit', !!S.surfMirror);
+    mb.ariaPressed = String(!!S.surfMirror);
     mb.title = w.gpu ? (S.surfMirror ? 'Surf is on every monitor, each on a tab of its own. Click to stop' : 'Show Surf on every monitor: they start on this tab, and each can pick its own')
       : S.surfMirror ? 'Showing this page on your other monitors too. Click to stop' : 'Show this page on your other monitors too';
     const pb = $('#sbPin');
     pb.hidden = !!S.windowed || !!w.stream;
     pb.classList.toggle('lit', !!S.surfPin);
+    pb.ariaPressed = String(!!S.surfPin);
     pb.title = S.surfPin ? 'Unpin Surf bar (auto-hide in full screen)' : 'Keep the Surf bar pinned across the top';
     const u = $('#sbUrl'), url = /^drift:\/\/home\//i.test(w.url || '') ? '' : w.url || '';       // Drift's start page: an empty box to type in
     if (document.activeElement !== u && u.value !== url) u.value = url;
@@ -3017,6 +3107,7 @@
     const star = $('#sbStar');
     star.hidden = !own || !w.canStar; star.classList.toggle('lit', !!w.star);
     star.title = w.star ? 'Remove this bookmark (Ctrl+D)' : 'Bookmark this page (Ctrl+D)';
+    star.ariaPressed = String(!!w.star);
     const zb = $('#sbZoom'), z = +w.zoom || 100;
     zb.hidden = !own || z === 100; zb.lastElementChild.textContent = z + '%';
     u.placeholder = own && w.engine ? `Search ${w.engine} or type a web address` : 'Search or type a web address';
@@ -3095,7 +3186,7 @@
   $('#sbChip').addEventListener('click', (e) => {
     e.preventDefault(); e.stopPropagation();
     const w = S.web || {};
-    if (w.stream || w.hub || !w.canPage) return;
+    if (w.stream || w.hub || !w.canPage) { $('#sbUrl').focus(); return; }
     if (!sitePop.hidden) { closeSitePop(); return; }
     closeDlPop(); sugHide();
     drawSitePop(); sitePop.hidden = false; $('#sbChip').classList.add('lit'); surfBar.classList.add('show');
@@ -3362,7 +3453,17 @@
     else if (b && e.target.closest('[data-mute]')) { e.stopPropagation(); surf('mute', { id: +b.dataset.id }); }
     else if (b) surf(e.target.closest('[data-x]') ? 'close' : 'tab', { id: +b.dataset.id });
   };
-  $('#sbTabs').addEventListener('click', tabClick);
+  tabStrip.addEventListener('click', tabClick);
+  $('#sbRail .sbAdd').addEventListener('click', tabClick);
+  tabStrip.addEventListener('keydown', (e) => {
+    if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    const tabs = tabStrip.children, i = Array.prototype.indexOf.call(tabs, e.target);
+    if (i < 0) return;
+    const next = { Home: 0, End: tabs.length - 1, ArrowLeft: (i + tabs.length - 1) % tabs.length, ArrowRight: (i + 1) % tabs.length }[e.key];
+    if (typeof next !== 'number') return;
+    e.preventDefault(); e.stopPropagation();
+    tabs[next].focus();
+  });
   $('#sbTabs').addEventListener('wheel', (e) => {
     const strip = e.currentTarget;
     if (e.ctrlKey || e.deltaX || strip.scrollWidth <= strip.clientWidth) return;
@@ -3400,7 +3501,7 @@
   }
   $('#sbReload').addEventListener('click', (e) => surf(e.currentTarget.classList.contains('stop') ? 'stop' : 'reload'));
   $('#sbReload').addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); surf('dup'); } });       // middle-click Reload duplicates tab
-  $('#sbTabs').addEventListener('dblclick', (e) => { if (e.target === e.currentTarget) { surf('new'); $('#sbUrl').value = ''; $('#sbUrl').focus(); } });       // the empty strip, as in a browser: a new tab
+  $('#sbRail').addEventListener('dblclick', (e) => { if (e.target === e.currentTarget || e.target === tabStrip) { surf('new'); $('#sbUrl').value = ''; $('#sbUrl').focus(); } });
   $('#sbHome').addEventListener('click', () => surf('home'));
   $('#sbHome').addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); surf('new'); } });       // middle-click Home opens start page in new tab
   $('#sbOut').addEventListener('click', () => { surf('outside'); surfHideSoon(300); });
@@ -3431,6 +3532,9 @@
     out.splice(idx >= 0 ? idx + 1 : out.length, 0, { label: 'Paste and go', act: () => { sugHide(); surf('paste-go'); $('#sbUrl').blur(); toPage(); surfHideSoon(); } });
     return out;
   };
+  $('#sbOmni').addEventListener('click', (e) => {
+    if (!e.target.closest('button, input')) $('#sbUrl').focus();
+  });
   $('#sbUrl').addEventListener('focus', (e) => e.target.select());
   $('#sbUrl').addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !sugEl.hidden) { e.stopPropagation(); sugHide(); return; }       // Esc closes the suggestions first
@@ -5139,6 +5243,7 @@
     syncVideo();
     syncSubs();
     syncUI();
+    wakeFrame();
     if (prevPal !== S.palette + (S.customColors || []).join('') && panel.classList.contains('open')) { clearTimeout(thumbTimer); thumbTimer = setTimeout(makeThumbs, 0); }       // (at once; a colour being dragged is followed by the tick, a few times a second)
   });
   api.on('levels', (m) => {
@@ -5181,7 +5286,7 @@
       if (selfCtx === 'surf') { showSelf('surf', selfX, selfY, surfCur); selfClaimed = false; }       // (a new shape, not a mouse move)
       else if (selfCtx === 'ui' && (mouse.t === gpuEl || mouse.t === vidEl)) showSelf('ui', selfX, selfY, surfCur);
     }
-    else if (c.type === 'cats') catAt = Array.isArray(c.at) ? c.at : [];
+    else if (c.type === 'cats') { catAt = Array.isArray(c.at) ? c.at : []; wakeFrame(); }
     else if (c.type === 'music-pos') musicPos = { t: +c.t || 0, d: +c.d || 0, path: String(c.path || ''), at: performance.now() };       // (path: which song, for the lyrics' clock)
     else if (c.type === 'ptrs') showPtrs(Array.isArray(c.list) ? c.list : []);
     else if (c.type === 'vptrs') showVptrs(Array.isArray(c.list) ? c.list : []);

@@ -45,13 +45,19 @@ if (sharedTexture && sharedTexture.setSharedTextureReceiver) {
   sharedTexture.setSharedTextureReceiver(async ({ importedSharedTexture: tex }) => {
     try {
       const c = gc && gc.isConnected ? gc : document.getElementById('webGpu');
-      if (!c) return;
+      if (!c) {
+        if (ro) { ro.disconnect(); ro = null; }
+        gc = null; g = null;
+        return;
+      }
       const f = tex.getVideoFrame();
       try {
         if (c !== gc) {
           if (ro) { ro.disconnect(); ro = null; }
           gc = c;
-          g = c.getContext('2d', { alpha: false, desynchronized: true });
+          // Standard GPU-composited 2D context (no desynchronized: true, which uses a low-latency
+          // DXGI swapchain on Windows that stalls/stutters with sharedTexture VideoFrames and DOM overlays)
+          g = c.getContext('2d', { alpha: false });
           lastCw = lastCh = lastFw = lastFh = 0;
           measure();
           if (typeof ResizeObserver === 'function') {

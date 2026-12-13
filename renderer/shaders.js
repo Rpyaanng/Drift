@@ -108,10 +108,12 @@ float fbm3(vec2 p){
 float spec(float x){ if (uReact < 0.001) return 0.0; return texture2D(uSpec, vec2(clamp(x, 0.0, 1.0) * (63.0 / 64.0) + 0.5 / 64.0, 0.25)).r * uReact; }
 float wave(float x){ return (texture2D(uSpec, vec2(clamp(x, 0.0, 1.0) * (63.0 / 64.0) + 0.5 / 64.0, 0.75)).r - 0.5) * 2.0; }
 float beatRings(vec2 p, vec2 c, float speed){      // a soft ring expands from c on every beat
+  if (uReact <= 0.0) return 0.0;
   float r = length(p - c), s = 0.0;
   for (int i = 0; i < 4; i++){
     float a = uBeatAge[i];
-    s += exp(-pow((r - a * speed) * 14.0, 2.0)) * exp(-a * 1.3) * step(a, 5.0);
+    float d = (r - a * speed) * 14.0;
+    s += exp(-d*d - a * 1.3) * step(a, 5.0);
   }
   return s * uReact;
 }
@@ -138,10 +140,12 @@ window.SHADER_TAIL = `
 float ovSpec(float x){ return texture2D(uSpec, vec2(clamp(x, 0.0, 1.0) * (63.0 / 64.0) + 0.5 / 64.0, 0.25)).r; }
 float ovPeak(float x){ return texture2D(uSpec, vec2(clamp(x, 0.0, 1.0) * (63.0 / 64.0) + 0.5 / 64.0, 0.25)).g; }
 float ovWaveAt(float i){ return (texture2D(uSpec, vec2((clamp(i, 0.0, 63.0) + 0.5) / 64.0, 0.75)).r - 0.5) * 2.0; }
-float ovWave(float x){                                   // the waveform through its 64 points as a smooth curve (Catmull-Rom)
+vec2 ovWave(float x){ // Catmull-Rom height and slope from the same four samples
   float f = clamp(x, 0.0, 1.0) * 63.0, i = floor(f), t = f - i;
   float a = ovWaveAt(i - 1.0), b = ovWaveAt(i), c = ovWaveAt(i + 1.0), d = ovWaveAt(i + 2.0);
-  return b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)));
+  float j = 2.0 * a - 5.0 * b + 4.0 * c - d, k = 3.0 * (b - c) + d - a;
+  return vec2(b + 0.5*t*(c-a + t*(j + t*k)),
+              x >= 1.0 ? 0.0 : 31.5*(c-a + t*(2.0*j + 3.0*t*k)));
 }
 float ovCapsule(vec2 q, float hw, float h){ return length(vec2(q.x, q.y - clamp(q.y, hw, max(h - hw, hw)))) - hw; }   // upright, from y=0 to y=h
 float ovBox(vec2 q, float hw, float h){ vec2 d = vec2(abs(q.x), abs(q.y - h * 0.5)) - vec2(hw, h * 0.5); return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0); }   // sharp, from y=0 to y=h
@@ -157,7 +161,7 @@ vec3 overlay(vec3 col, vec2 uv, vec2 p){
     // fourth, see-through and fading out upward, a little brighter on the beat
     float N = 32.0, H = 0.24, padW = W * 0.97;          // 32 bars a side, 24% of the height, a 1.5% margin at each edge
     float m = abs(p.x) / padW;
-    if (m < 1.0){
+    if (m < 1.0 && uv.y < H){
       float bi = floor(m * N), cellW = padW / N;
       float lx = (fract(m * N) - 0.5) * cellW, hw = max(cellW * 0.5 - px * 1.5, px * 0.5);       // a 3px gap between bars
       float v = clamp((ovSpec(2.0 * bi / 63.0) + ovSpec((2.0 * bi + 1.0) / 63.0)) * 0.5, 0.0, 1.0);   // two bands to a bar
@@ -180,8 +184,8 @@ vec3 overlay(vec3 col, vec2 uv, vec2 p){
     col += pal(0.6) * exp(-abs(uv.y - 0.5) * 9.0) * e * 0.18 * glowB;
     for (int k = 0; k < 3; k++){
       float fk = float(k), amp = (k == 0 ? 0.17 : (k == 1 ? -0.09 : 0.06)) * env, sh = fk * 0.012;
-      float y = 0.5 + ovWave(uv.x + sh) * amp, eps = 0.002;
-      float slope = (ovWave(uv.x + sh + eps) - ovWave(uv.x + sh - eps)) * amp / (2.0 * eps) / uAspect;
+      vec2 curve = ovWave(uv.x + sh);
+      float y = 0.5 + curve.x * amp, slope = curve.y * amp / uAspect;
       float d = abs(uv.y - y) / sqrt(1.0 + slope * slope);
       vec3 lc = pal(mix(0.5, 0.95, uv.x) - fk * 0.12) * (k == 0 ? 1.25 : 0.8);
       float w = k == 0 ? 2.0 : 0.9;
@@ -242,8 +246,14 @@ vec3 scene(vec2 uv, vec2 p){
   float w = (0.5 - p.y) * 0.34 + 0.1;
   float cone = smoothstep(w, w * 0.4, abs(p.x)) * smoothstep(-0.25, 0.45, p.y);
   float t = uTime * 0.035;
-  float haze = fbm(vec2(p.x * 2.4 + t, p.y * 3.2 - t * 0.7)) * fbm(vec2(p.x * 1.1 - t * 0.5, p.y * 1.7 + 4.0));
-  col += lamp * pool * (0.2 + 0.05 * uAudio.x) + lamp * cone * haze * 0.22;
+  float haze = fbm3(vec2(p.x * 2.4 + t, p.y * 3.2 - t * 0.7));
+  // Fluted side walls catch a narrow rim of coloured light, clear of the play area.
+  float side = abs(p.x) / uAspect;
+  float rib = fract(side * 42.0);
+  float rim = smoothstep(0.65, 1.0, rib) * (1.0 - smoothstep(0.96, 1.0, rib));
+  float wash = smoothstep(0.19, 0.42, side) * (1.0 - smoothstep(0.39, 0.52, side));
+  col += mix(uC1, uC2, rim * 0.38) * wash * (0.12 + 0.36 * uv.y * uv.y);
+  col += lamp * pool * (0.2 + 0.05 * uAudio.x) + lamp * cone * haze * 0.14;
   col += lamp * exp(-dot(p - vec2(0.0, 0.5), p - vec2(0.0, 0.5)) * 30.0) * 0.25;       // the shade itself, glowing at the top
   col *= 1.0 - 0.55 * smoothstep(0.35, 0.95, length(p * vec2(0.6, 1.0)));
   return col;
@@ -257,14 +267,18 @@ vec3 scene(vec2 uv, vec2 p){
   for (int i = 0; i < 3; i++){
     float fi = float(i);
     float x = p.x * (0.75 + fi * 0.22) + fi * 3.7;
-    float w = fbm(vec2(x * 0.7 + t * (1.0 + fi * 0.3), t * 0.6 + fi * 2.0));
+    float w = fbm3(vec2(x * 0.7 + t * (1.0 + fi * 0.3), t * 0.6 + fi * 2.0)) + 0.046;
     float eq = spec(uv.x * 0.85 + 0.05 + fi * 0.04);
     float base = -0.36 + fi * 0.11 + (w - 0.5) * 0.42 - 0.09 * eq;
     float d = p.y - base;
     float ray = noise(vec2(x * 13.0 + w * 6.0, t * 1.6 + fi * 5.0));
-    float curtain = smoothstep(-0.04, 0.11, d) * exp(-max(d, 0.0) * (2.4 + ray * 3.4));
-    curtain *= 0.3 + 0.7 * ray;
-    col += pal(0.42 + 0.14 * fi + d * 0.55) * curtain * (0.75 + 0.6 * uAudio.y + 1.2 * eq);
+    float fibre = noise(vec2(x * 86.0 + w * 21.0 - d * 3.0, t + fi));
+    float curtain = smoothstep(-0.022, 0.065, d) * exp(-max(d, 0.0) * (2.6 + ray * 3.4));
+    curtain *= (0.18 + 0.86 * ray) * (0.58 + 0.84 * fibre);
+    float hem = 1.0 - smoothstep(0.0, 0.038, abs(d - 0.026));
+    vec3 light = pal(0.42 + 0.115 * fi + d * 0.72) * curtain;
+    light += mix(uC2, uC3, fi * 0.24) * hem * (0.055 + 0.24 * ray);
+    col += light * (0.75 + 0.6 * uAudio.y + 1.2 * eq);
   }
   col += pal(0.85) * beatRings(p, vec2(0.0, -0.6), 0.5) * 0.25;
   float hz = smoothstep(-0.52, -0.4, p.y);
@@ -277,7 +291,10 @@ vec3 scene(vec2 uv, vec2 p){
   vec2 w = vec2(fbm3(q + vec2(t, -t)), fbm3(q + vec2(5.2, 1.3) - t));
   vec2 r = vec2(fbm3(q + 2.0 * w + vec2(1.7, 9.2) + t * 0.7), fbm3(q + 2.0 * w + vec2(8.3, 2.8) - t * 0.5));
   float f = fbm(q + 2.4 * r);
+  float dust = 1.0 - smoothstep(0.0, 0.13, abs(f - 0.48));
   vec3 col = pal(f * f * 1.7 + 0.2 * length(r) - 0.06);
+  col *= 1.0 - dust * (0.28 + 0.56 * w.x);
+  col += uC3 * smoothstep(0.48, 0.62, f) * (1.0 - smoothstep(0.62, 0.74, f)) * r.y * 0.34;
   col *= 0.1 + 1.9 * f * f * (1.0 + 0.6 * uAudio.x) + 0.6 * spec(f * 0.8) * f;
   float s = stars(p, 30.0) + 0.7 * stars(p + 5.1, 55.0);
   col += vec3(1.0, 0.97, 0.92) * s * (1.0 - 0.75 * f) * (1.0 + 2.5 * uAudio.z);
@@ -316,8 +333,10 @@ vec3 scene(vec2 uv, vec2 p){
   float c = web(p * 3.2 + vec2(0.0, t * 0.15), t);
   float depth = smoothstep(-0.6, 0.6, p.y);
   vec3 col = pal(0.06 + 0.42 * depth);
-  float rays = fbm(vec2(p.x * 2.6 + p.y * 0.9, t * 0.35)) * fbm(vec2(p.x * 5.0 + p.y * 1.6 + 4.0, -t * 0.25));
-  col += pal(0.8) * rays * depth * 0.9;
+  float shaft = (p.x + 0.32) / (1.6 - p.y);
+  float rays = fbm3(vec2(shaft * 5.0, t * 0.35)) * fbm3(vec2(shaft * 17.0 + 4.0, -t * 0.25));
+  col += mix(uC2, uC3, depth * depth) * rays * depth * (0.55 + depth);
+  col += uC3 * c * c * depth * depth * 0.065;
   col += pal(0.92) * c * (0.10 + 0.22 * depth) * (1.0 + 1.6 * uAudio.y + 1.2 * spec(uv.x));
   col += pal(0.9) * beatRings(p, vec2(0.0, 0.7), 0.5) * 0.3;
   return col;
@@ -2261,16 +2280,16 @@ vec3 wpFetchRaw(vec2 uv, float t, float extraBlur){
   vec2 iuv = wpMapUv(uv, fit, t);
   bool inBox = iuv.x >= 0.0 && iuv.x <= 1.0 && iuv.y >= 0.0 && iuv.y <= 1.0;
   if (!inBox){
-    // Soft ambient blurred backdrop behind contained or zoomed-out image
+    // Soft ambient blurred backdrop behind contained or zoomed-out image.
+    // When called inside a blur/bloom pass (extraBlur > 0), take 1 tap to avoid nested O(N*M) texture stalls.
     vec2 buv = clamp(wpMapUv(uv, 0.0, t), 0.002, 0.998);
-    vec3 bg = vec3(0.0);
-    float rad = 0.022 + extraBlur * 0.02;
-    for (int i = 0; i < 8; i++){
-      float a = float(i) * 0.78539816;
-      vec2 o = vec2(cos(a), sin(a)) * rad * vec2(1.0 / max(uWp0.y, 0.2), 1.0);
-      bg += texture2D(uWpTex, clamp(buv + o, 0.002, 0.998)).rgb;
-    }
-    return (bg / 8.0) * 0.42;
+    if (extraBlur > 0.001) return texture2D(uWpTex, buv).rgb * 0.42;
+    vec2 r = vec2(0.022 / max(uWp0.y, 0.2), 0.022);
+    vec3 bg = texture2D(uWpTex, clamp(buv + vec2(r.x, r.y), 0.002, 0.998)).rgb
+            + texture2D(uWpTex, clamp(buv + vec2(-r.x, r.y), 0.002, 0.998)).rgb
+            + texture2D(uWpTex, clamp(buv + vec2(r.x, -r.y), 0.002, 0.998)).rgb
+            + texture2D(uWpTex, clamp(buv + vec2(-r.x, -r.y), 0.002, 0.998)).rgb;
+    return bg * 0.105;
   }
   vec4 tex = texture2D(uWpTex, clamp(iuv, 0.001, 0.999));
   if (tex.a < 0.999) {
@@ -2285,34 +2304,33 @@ vec3 wpSample(vec2 uv, float t, float blurAmt, float chromaAmt){
   vec2 dir = (uv - 0.5) * cAmt;
   if (blurAmt < 0.004){
     if (cAmt < 0.0002) return wpFetchRaw(uv, t, 0.0);
-    float r = wpFetchRaw(uv + dir, t, 0.0).r;
+    float r = wpFetchRaw(uv + dir, t, 1.0).r;
     float g = wpFetchRaw(uv, t, 0.0).g;
-    float b = wpFetchRaw(uv - dir, t, 0.0).b;
+    float b = wpFetchRaw(uv - dir, t, 1.0).b;
     return vec3(r, g, b);
   }
-  // 12-tap dual-ring circular bokeh blur
+  // 8-tap dual-ring golden-angle bokeh blur (avoids multiplying taps by 3x for chroma)
   float rad = blurAmt * 0.036;
   vec2 asp = vec2(1.0 / max(uAspect, 0.2), 1.0);
   vec3 acc = wpFetchRaw(uv, t, blurAmt) * 1.4;
   float wSum = 1.4;
-  for (int i = 0; i < 12; i++){
+  for (int i = 0; i < 8; i++){
     float fi = float(i);
-    float ring = fi < 5.0 ? 0.52 : 1.0;
+    float ring = fi < 3.0 ? 0.52 : 1.0;
     float ang = fi * 2.3999632;       // golden angle
     vec2 off = vec2(cos(ang), sin(ang)) * rad * ring * asp;
-    float w = fi < 5.0 ? 1.0 : 0.72;
-    if (cAmt < 0.0002){
-      acc += wpFetchRaw(uv + off, t, blurAmt) * w;
-    } else {
-      vec3 s;
-      s.r = wpFetchRaw(uv + off + dir, t, blurAmt).r;
-      s.g = wpFetchRaw(uv + off, t, blurAmt).g;
-      s.b = wpFetchRaw(uv + off - dir, t, blurAmt).b;
-      acc += s * w;
-    }
+    float w = fi < 3.0 ? 1.0 : 0.75;
+    acc += wpFetchRaw(uv + off, t, blurAmt) * w;
     wSum += w;
   }
-  return acc / wSum;
+  vec3 col = acc / wSum;
+  if (cAmt >= 0.0002){
+    float cr = wpFetchRaw(uv + dir, t, 1.0).r;
+    float cb = wpFetchRaw(uv - dir, t, 1.0).b;
+    col.r = mix(col.r, cr, 0.72);
+    col.b = mix(col.b, cb, 0.72);
+  }
+  return col;
 }
 
 // Raindrops sliding down glass: returns (refrX, refrY, trailClear)
@@ -2535,16 +2553,17 @@ vec3 scene(vec2 uv, vec2 p){
     col += mix(vec3(0.82, 0.92, 1.0), pal(0.92), 0.35) * glint * 0.24 * rain;
   }
 
-  // 7. Bloom / dreamy highlight glow
+  // 7. Bloom / dreamy highlight glow (8 alternating inner/outer taps, never nested blur)
   if (bloom > 0.005){
     vec3 bAcc = vec3(0.0);
     vec2 asp = vec2(1.0 / max(uAspect, 0.2), 1.0);
     float bRad = 0.018 + 0.014 * bloom;
     for (int i = 0; i < 8; i++){
-      float a = float(i) * 0.78539816 + 0.39;
-      vec3 s1 = wpFetchRaw(suv + vec2(cos(a), sin(a)) * bRad * asp, t, effBlur);
-      vec3 s2 = wpFetchRaw(suv + vec2(cos(a), sin(a)) * bRad * 2.1 * asp, t, effBlur);
-      bAcc += max(s1 - 0.48, 0.0) * 0.65 + max(s2 - 0.44, 0.0) * 0.35;
+      float fi = float(i);
+      float a = fi * 0.78539816 + 0.39;
+      float rMul = mod(fi, 2.0) < 0.5 ? 1.0 : 2.1;
+      vec3 s = wpFetchRaw(suv + vec2(cos(a), sin(a)) * bRad * rMul * asp, t, 1.0);
+      bAcc += max(s - 0.46, 0.0) * (rMul < 1.5 ? 1.3 : 0.7);
     }
     col += (bAcc / 8.0) * bloom * (1.35 + 0.45 * uAudio.y + 0.25 * uBeat * uReact);
   }

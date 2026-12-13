@@ -568,6 +568,7 @@ module.exports = function createWeb(hooks, opts = {}) {
       ready(); hooks.changed();
     };
     page.on('did-navigate', moved);
+    if (!headless) watchGoogleRejection(page, hostWc, () => mine() && on && !parked && cur() === t);
     page.on('did-fail-load', (_e, code, _description, url, main) => {
       // Cancelled navigations (including downloads) and embedded frames don't replace the page.
       if (!mine() || headless || !main || code === -3 || !isWeb(url)) return;
@@ -628,7 +629,9 @@ module.exports = function createWeb(hooks, opts = {}) {
     // a tab brought back from last time: its page mustn't start playing by itself (it was paused when Drift closed, as far as anyone knows)
     page.on('dom-ready', () => { if (mine() && t.hold && isWeb(page.getURL())) { t.hold = false; page.executeJavaScript(HOLD).catch(() => {}); } });
     restream(t);
-    go(t); hooks.changed();
+    go(t);
+    if (!gpu) painting();
+    hooks.changed();
   }
   // What a page (or one of its pop-ups) gets when it opens a window. Sign-in buttons open a small window and wait for it to
   // report back through window.opener: refused, the button just spins. Such a window opens over Drift, on this PC only (friends
@@ -650,11 +653,44 @@ module.exports = function createWeb(hooks, opts = {}) {
       webPreferences: { nodeIntegration: false, nodeIntegrationInSubFrames: true, contextIsolation: true, sandbox: true, offscreen: false },       // as the page itself (the password guard runs in it too), but on screen
     } };
   }
+  // Google may refuse embedded browsers. Restart at a clean site origin in
+  // the system browser, without carrying over OAuth state or callback URLs.
+  function watchGoogleRejection(wc, owner, active, opener) {
+    let offered = false, site = '';
+    function remember(url) {
+      if (!URL.canParse(url)) return;
+      const u = new URL(url);
+      if (u.protocol === 'https:' && u.hostname !== 'accounts.google.com') site = u.origin;
+    }
+    if (opener) remember(opener.getURL());
+    async function check() {
+      if (offered || wc.isDestroyed() || owner.isDestroyed()) return;
+      const url = wc.getURL();
+      if (!/^https:\/\/accounts\.google\.com\//i.test(url)) { remember(url); return; }
+      const path = new URL(url).pathname;
+      if (!/\/(?:deniedsigninrejected|rejected|disallowed_useragent)(?:\/|$)/i.test(path)) return;
+      const parent = BrowserWindow.fromWebContents(owner);
+      if (!parent || !parent.isFocused() || !active()) return;
+      offered = true;
+      const target = site || 'https://accounts.google.com';
+      const { response } = await dialog.showMessageBox(parent, {
+        type: 'info', title: 'Google sign-in', message: 'Google blocked sign-in in Drift.',
+        detail: 'Open ' + target + ' in your default browser and sign in there. Your session will stay in that browser.',
+        buttons: ['Open in default browser', 'Cancel'], defaultId: 1, cancelId: 1,
+      });
+      if (response === 0) await shell.openExternal(target + '/').catch(() =>
+        dialog.showErrorBox('Google sign-in', 'Could not open your default browser. Visit ' + target + ' there.'));
+    }
+    wc.on('did-navigate', check);
+    wc.on('did-navigate-in-page', (_event, _url, main) => { if (main) check(); });
+    wc.on('did-finish-load', check);
+  }
   function popup(w, page, hostWc, mine, t) {
     const wc = w.webContents, parent = BrowserWindow.fromWebContents(hostWc);
     w.setMenuBarVisibility(false);
     if (parent && parent.isAlwaysOnTop()) w.setAlwaysOnTop(true, 'screen-saver');       // above Drift, when Drift stays above everything
     watchInput(wc);
+    watchGoogleRejection(wc, wc, mine, page);
     wc.setWindowOpenHandler((d) => opened(d, wc, hostWc, () => mine() && !wc.isDestroyed(), t));
     wc.on('did-create-window', (c) => popup(c, page, hostWc, mine, t));
     wc.on('will-navigate', (e, u) => { if (!isPage(u) || isInternal(u)) e.preventDefault(); });
@@ -1594,19 +1630,21 @@ module.exports = function createWeb(hooks, opts = {}) {
     if (onNow) covered.add(wc); else covered.delete(wc);
     if (had !== onNow) painting();
   }
-  // Frame rate for offscreen tab `t`: matches the fastest monitor actually viewing *this* tab (not always the primary Surf monitor).
-  // When multiple tabs paint at once (e.g. 60Hz + 120Hz + 60Hz all playing content), caps high-refresh tabs to 60 fps so one
-  // 120Hz+ tab doesn't double shared-texture/compositor traffic; under GPU strain, non-video tabs step down to 30 fps.
+  // Frame rate for offscreen tab `t`: matches the fastest monitor actually viewing *this* tab (capped at 120 fps so
+  // 144-240Hz monitors don't flood shared-texture IPC/GPU transfers). Tabs playing video cap at 60 fps (matching video
+  // cadence and preventing strain oscillation back and forth to high refresh rates); when multiple tabs paint at once
+  // or under GPU strain, all tabs cap at 60 fps and non-video tabs step down to 30 fps.
   function tabFps(t, activeCount) {
     if (headless) return 30;
     const ks = shownOn(t);
     let hz = 0;
     for (const k of ks) { const fd = hooks.display(k); hz = Math.max(hz, Math.round((fd && fd.displayFrequency) || 60)); }
     if (!hz) { const fd = hooks.display(key); hz = Math.round((fd && fd.displayFrequency) || 60); }
-    let fps = Math.max(30, Math.min(240, hz || 60));
+    let fps = Math.max(30, Math.min(120, hz || 60));
+    const playingVid = !!(t.vidAt && Date.now() - t.vidAt < 5000);
     const strain = hooks.strain ? hooks.strain() : 0;
-    if (activeCount > 1 || strain > 0) fps = Math.min(fps, 60);
-    if (activeCount > 1 && strain > 0 && !(t.vidAt && Date.now() - t.vidAt < 5000)) fps = Math.min(fps, 30);
+    if (playingVid || activeCount > 1 || strain > 0) fps = Math.min(fps, 60);
+    if (activeCount > 1 && strain > 0 && !playingVid) fps = Math.min(fps, 30);
     return fps;
   }
   // Only the tabs someone is looking at draw (each once, however many windows show it). This PC's own browser always draws the
@@ -1617,10 +1655,12 @@ module.exports = function createWeb(hooks, opts = {}) {
   // tab leaves the others' pages alone. (t.drawn: the windows it was last drawn for; null while it isn't drawing.)
   function painting() {
     if (!gpu) {
-      // Even in <webview> mode, throttle hidden background tabs that aren't playing audio
+      // Even in <webview> mode, throttle hidden/covered background tabs that aren't playing audio
       if (on && !headless) {
         const shown = new Set();
-        if (!parked) shown.add(cur());
+        const hw = !parked ? hooks.win(key) : null;
+        const hostCovered = !!(hw && !hw.isDestroyed() && hw.webContents && !hw.webContents.isDestroyed() && covered.has(hw.webContents));
+        if (!parked && (!hostCovered || (hooks.sharing && hooks.sharing()))) shown.add(cur());
         for (const t of tabs) if (live(t)) {
           const throt = !shown.has(t) && !t.wc.isCurrentlyAudible();
           if (t.throttled !== throt) { t.throttled = throt; try { t.wc.setBackgroundThrottling(throt); } catch {} }

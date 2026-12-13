@@ -128,11 +128,12 @@ async function deliver(wc, r, ev) {
   let at;
   const now = Date.now();
   if (r.capture) at = { s: r.capture.s, x: x - r.capture.ox, y: y - r.capture.oy };
-  else if (ev.type === 'mouseMove' && r.lastAt && now - r.moveAt < 80 && !r.lastAt.s && Math.abs(x - r.lastAt.x) < 12 && Math.abs(y - r.lastAt.y) < 12) {
-    at = { s: '', x, y };       // tiny hover jitter on the main page: skip CDP hit-test round-trip
+  else if (ev.type === 'mouseMove' && r.lastAt && now - r.moveAt < 65 && (!r.lastAt.s || r.frames.has(r.lastAt.s))) {
+    // Throttle hover hit-tests (~15 Hz max) so moving the mouse over a video doesn't force 60 Hz Blink layout/hit-tests via CDP
+    at = r.lastAt.s ? { s: r.lastAt.s, x: x - r.lastAt.ox, y: y - r.lastAt.oy } : { s: '', x, y };
   } else {
     at = await hit(wc, r, x, y);
-    if (ev.type === 'mouseMove') { r.moveAt = now; r.lastAt = { s: at.s, x, y }; }
+    if (ev.type === 'mouseMove') { r.moveAt = now; r.lastAt = { s: at.s, ox: x - at.x, oy: y - at.y }; }
   }
   if (ev.type === 'mouseDown') { r.capture = { s: at.s, ox: x - at.x, oy: y - at.y }; r.focus = at.s; }
   if (ev.type === 'mouseUp') r.capture = null;
