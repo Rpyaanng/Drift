@@ -192,7 +192,11 @@
         r.classList.toggle('on', f > 0);
       });
     }
-    setInterval(tickTimers, 100);
+    let tickTimer = 0;
+    const syncTick = (on) => {
+      if (on && !tickTimer) tickTimer = setInterval(tickTimers, 100);
+      else if (!on && tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
+    };
     function flash() {
       const m = me(); if (!m || !m.inHand) return;
       const k = m.net > 0 ? (m.won >= 1000 ? 'fBj' : 'fWin') : m.net < 0 && !m.folded ? 'fLose' : '';
@@ -204,7 +208,7 @@
     }
 
     return {
-      view(nv, m) { v = nv; mode = m || ''; got = Date.now(); draw(); },
+      view(nv, m) { syncTick(!!nv); v = nv; mode = m || ''; got = Date.now(); draw(); },
       note(text) {
         noteEl.textContent = text; noteEl.classList.add('on');
         clearTimeout(noteTimer); noteTimer = setTimeout(() => noteEl.classList.remove('on'), 3200);

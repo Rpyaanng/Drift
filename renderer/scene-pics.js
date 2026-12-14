@@ -55,8 +55,10 @@ void main(){
   gl_FragColor = vec4(max(col, 0.0), 1.0);
 }`;
   function composer(terms, src) {
-    const ids = Object.keys(terms), n = ids.length, row = Object.fromEntries(ids.map((id, i) => [id, i]));
-    const cv = document.createElement('canvas'); cv.width = W; cv.height = H * n;
+    const ids = Object.keys(terms), n = ids.length, idx = Object.fromEntries(ids.map((id, i) => [id, i]));
+    // Compact 2D grid atlas (e.g. 2048x864 for 48 scenes instead of 256x6912) to stay well below WebGL max renderbuffer height
+    const COLS = Math.min(8, Math.max(1, n)), ROWS = Math.ceil(n / COLS);
+    const cv = document.createElement('canvas'); cv.width = W * COLS; cv.height = H * ROWS;
     const gl = cv.getContext('webgl', { antialias: false, alpha: false, depth: false, preserveDrawingBuffer: true, powerPreference: 'low-power' });
     if (!gl) return null;
     const p = program(gl, COMPOSE); gl.useProgram(p); triangle(gl);
@@ -64,28 +66,38 @@ void main(){
     gl.uniform1i(U('uT'), 0);
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     const tex = {}, drawn = {};
+    const pos = (id) => { const i = idx[id]; return [i % COLS, Math.floor(i / COLS)]; };
     const c = {
       W, H, loaded: false,
       has: (id) => !!tex[id],
-      ready: Promise.all(ids.map(async (id) => {       // (each scene's five pictures, decoded once and kept on the graphics card: ~0.7 MB each)
-        const img = new Image(); img.src = src(id);
-        try { await img.decode(); } catch { return; }
-        tex[id] = texture(gl, gl.NEAREST); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
-      })).then(() => { c.loaded = true; }),
+      ready: (async () => {
+        // Bounded concurrency (6 at a time) avoids a 48-way simultaneous PNG decode burst on the main/decoder threads
+        let next = 0;
+        const worker = async () => {
+          while (next < ids.length) {
+            const id = ids[next++];
+            const img = new Image(); img.src = src(id);
+            try { await img.decode(); } catch { continue; }
+            tex[id] = texture(gl, gl.NEAREST); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(6, ids.length) }, worker));
+        c.loaded = true;
+      })(),
       paint(id, cols) {       // one scene, in these colours (four [r, g, b], 0..1), into its place
         if (!tex[id]) return false;
-        const y = (n - 1 - row[id]) * H;       // (drawn bottom-up)
-        gl.viewport(0, y, W, H); gl.uniform2f(uOrg, 0, y);
+        const [gx, gy] = pos(id), x = gx * W, y = (ROWS - 1 - gy) * H;       // (drawn bottom-up)
+        gl.viewport(x, y, W, H); gl.uniform2f(uOrg, x, y);
         gl.bindTexture(gl.TEXTURE_2D, tex[id]); gl.uniform1fv(uA, terms[id]);
-        cols.forEach((k, i) => i < 4 && gl.uniform3f(uC[i], k[0], k[1], k[2]));
+        sceneColors(id, cols).forEach((k, i) => i < 4 && gl.uniform3f(uC[i], k[0], k[1], k[2]));
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         return (drawn[id] = true);
       },
       render(cols) { for (const id of ids) c.paint(id, cols); },       // every scene (a few ms for all)
-      copy(ctx, id) { if (!drawn[id]) return false; ctx.drawImage(cv, 0, row[id] * H, W, H, 0, 0, W, H); return true; },       // a scene's picture into a 2D canvas of W × H
+      copy(ctx, id) { if (!drawn[id]) return false; const [gx, gy] = pos(id); ctx.drawImage(cv, gx * W, gy * H, W, H, 0, 0, W, H); return true; },       // a scene's picture into a 2D canvas of W × H
       pixels(id, cols) {       // (scripts/scene-pics.js: checked against the scene drawn live) bottom-up rows, as readPixels gives them
-        c.paint(id, cols); const o = new Uint8Array(W * H * 4);
-        gl.readPixels(0, (n - 1 - row[id]) * H, W, H, gl.RGBA, gl.UNSIGNED_BYTE, o); return o;
+        c.paint(id, cols); const [gx, gy] = pos(id), o = new Uint8Array(W * H * 4);
+        gl.readPixels(gx * W, (ROWS - 1 - gy) * H, W, H, gl.RGBA, gl.UNSIGNED_BYTE, o); return o;
       },
     };
     return c;
@@ -120,6 +132,7 @@ void main(){
         gl.uniform1i(U('uData'), 0); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, specT); gl.uniform1i(U('uSpec'), 1); gl.activeTexture(gl.TEXTURE0);
         gl.uniform2f(U('uRes'), W, H); gl.uniform4f(U('uView'), 0, 0, 1, 1); gl.uniform1f(U('uAspect'), 16 / 9); gl.uniform1f(U('uTime'), TIME);
         gl.uniform1f(U('uBright'), 1); gl.uniform4f(U('uBeatAge'), 99, 99, 99, 99);
+        if (id === 'flipclock') gl.uniform3f(U('uLocal'), 10, 24, 30);
       };
       const draw = (U, cols, fb, Arr, type) => {
         cols.forEach((c, i) => gl.uniform3f(U('uC' + i), ...c));
@@ -140,7 +153,7 @@ void main(){
         }
       });
       x.putImageData(img, 0, 0);
-      const live = (cols) => { const U2 = prog(tail); setup(U2); return draw(U2, cols, fByte, Uint8Array, gl.UNSIGNED_BYTE); };       // (the scene as the app draws it: to check the pictures against)
+      const live = (cols) => { const U2 = prog(tail); setup(U2); return draw(U2, sceneColors(id, cols), fByte, Uint8Array, gl.UNSIGNED_BYTE); };       // (the scene as the app draws it: to check the pictures against)
       out[id] = { png: pic.toDataURL('image/png'), a, live };
     }
     return out;

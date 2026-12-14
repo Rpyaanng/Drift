@@ -576,7 +576,11 @@
       const m = me();
       if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); if (o) o.textContent = String(Math.ceil(ms / 1000)); }
     }
-    setInterval(tickTimers, 200);
+    let tickTimer = 0;
+    const syncTick = (on) => {
+      if (on && !tickTimer) tickTimer = setInterval(tickTimers, 200);
+      else if (!on && tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
+    };
     function note(text) {
       noteEl.textContent = text; noteEl.classList.add('on');
       clearTimeout(noteTimer); noteTimer = setTimeout(() => noteEl.classList.remove('on'), 3200);
@@ -587,6 +591,7 @@
     let fxTimer = 0, viewGen = 0;
     return {
       view(nv, m) {
+        syncTick(!!nv);
         const gen = nv ? viewGen : ++viewGen;
         // (the view comes LAG ahead of the balls you see: shown when they are, so a pocket's pay lands with its ball)
         const show = () => {

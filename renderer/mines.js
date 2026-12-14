@@ -220,7 +220,11 @@
       const m = me();
       if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); if (o) o.textContent = String(Math.ceil(ms / 1000)); }
     }
-    setInterval(tickTimers, 200);
+    let tickTimer = 0;
+    const syncTick = (on) => {
+      if (on && !tickTimer) tickTimer = setInterval(tickTimers, 200);
+      else if (!on && tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
+    };
 
     // ---------- the moments: a mine (a flash and a short shake), a cash-out (the lamp warms), the token (big) ----------
     function moments() {
@@ -261,6 +265,7 @@
 
     return {
       view(nv, m) {
+        syncTick(!!nv);
         v = nv; mode = m || ''; got = Date.now();
         if (!v) { lastGame = ''; tokSeen = -1; set = false; }
         draw();

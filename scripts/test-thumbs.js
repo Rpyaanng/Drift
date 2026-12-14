@@ -24,8 +24,8 @@ p.on('exit', () => {
     && lines.some((l) => l.includes('palette change: redrawn true') && all(l))
     && lines.some((l) => /cycle: (\d+) sets/.test(l) && +l.match(/cycle: (\d+) sets/)[1] >= 3 && all(l) && l.includes('same canvas true')
       && /the tables' (\d+)/.test(l) && +l.match(/the tables' (\d+)/)[1] >= 3)
-    && lines.some((l) => /thumbs games: 7\/7 game tiles \((\w+) \1 0\)/.test(l))
-    && lines.some((l) => l.includes('thumbs games custom: 7/7 game tiles (ember ember 0)'))
+    && lines.some((l) => /thumbs games: 12\/12 game tiles \((\w+) \1 0\)/.test(l))
+    && lines.some((l) => l.includes('thumbs games custom: 12/12 game tiles (ember ember 0)'))
     && lines.some((l) => /all summed in (\d+) ms/.test(l) && +l.match(/all summed in (\d+) ms/)[1] < 500 && l.includes('off its sum by 0/255'));
   console.log(ok ? 'PASS' : 'FAIL');
   process.exitCode = ok ? 0 : 1;

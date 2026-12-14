@@ -320,7 +320,11 @@
       const m = me();
       if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); if (o) o.textContent = String(Math.ceil(ms / 1000)); }
     }
-    setInterval(tickTimers, 200);
+    let tickTimer = 0;
+    const syncTick = (on) => {
+      if (on && !tickTimer) tickTimer = setInterval(tickTimers, 200);
+      else if (!on && tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
+    };
 
     function draw(was) {
       if (!v) { holder.classList.remove('live'); return; }
@@ -338,6 +342,7 @@
 
     return {
       view(nv, m) {
+        syncTick(!!nv);
         const was = v;
         v = nv; mode = m || ''; got = Date.now();
         if (v && !was) { const a = getComputedStyle(holder).getPropertyValue('--bjAccent').trim(); if (a) accent = hex(a); }       // (the palette, before colors() has come)

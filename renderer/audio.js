@@ -279,6 +279,7 @@
   const hearPC = () => S.needAudioLevels !== false && (!!(S.spotify || {}).lead || (!!S.videoLeader && !S.video.paused) || !!(S.web || {}).audible);
   let pcStream = null, pcSrc = null, pcAnalyser = null, pcBusy = false, pcFailed = false, pcAgain = false;
   function dropPC() {
+    if (pcQuietTimer) { clearInterval(pcQuietTimer); pcQuietTimer = 0; }
     if (pcSrc) { pcSrc.disconnect(); pcSrc = null; }
     if (pcStream) { const st = pcStream; pcStream = null; st.getTracks().forEach((t) => t.stop()); }
     pcAnalyser = null;
@@ -296,6 +297,7 @@
       else {
         pcStream = st; pcLastStart = Date.now(); pcAnalyser = ctx.createAnalyser(); pcAnalyser.fftSize = 2048; pcAnalyser.smoothingTimeConstant = 0.75;
         pcSrc = ctx.createMediaStreamSource(st); pcSrc.connect(pcAnalyser);
+        if (!pcQuietTimer) pcQuietTimer = setInterval(checkPcQuiet, 1000);
         // the capture ends when Windows' sound output goes away (headphones unplugged, a new default device…): start a new one
         for (const t of st.getAudioTracks()) t.addEventListener('ended', () => { if (pcStream === st) restartPC('capture ended'); });
       }
@@ -318,15 +320,15 @@
   // backstop for a change that doesn't announce itself: a capture giving exact digital silence for a while is started again
   // (real music is never exactly zero; a paused song is, which just costs a quiet restart now and then)
   const pcBins = new Uint8Array(1024);
-  let pcQuietSince = 0;
-  setInterval(() => {
+  let pcQuietSince = 0, pcQuietTimer = 0;
+  function checkPcQuiet() {
     if (!pcAnalyser || pcBusy) { pcQuietSince = 0; return; }
     pcAnalyser.getByteFrequencyData(pcBins);
     if (pcBins.some((v) => v > 0)) { pcQuietSince = 0; return; }
     const now = Date.now();
     if (!pcQuietSince) pcQuietSince = now;
     else if (now - pcQuietSince > 8000 && now - pcLastStart > 20000) { pcQuietSince = 0; restartPC('capture went silent'); }
-  }, 1000);
+  }
 
   // ---------- watch together: this PC's music goes to friends, or a friend's music plays here ----------
   // Ambient and My music are sent as one live stream (WebRTC, straight between the PCs), so everyone hears the same moment

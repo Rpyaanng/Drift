@@ -139,8 +139,8 @@ body:has(#panel.open.show) #mediaBack .mbAbout { -webkit-line-clamp: 4; }
 #mediaBack .mbPan:hover span { max-width: 260px; }
 body:has(#panel.open.show) #mediaBack .mbPan { top: 25%; }
 /* The lyrics scene (app.js mbLyrics), to the left of the song. The song's name at the left; its words at the right, the line being
-   sung held a little above the middle and lit, those either side fading out. Timed word by word, each word fills in from the left
-   as it's sung (app.js mbLyrTick sets --w on the one being sung). */
+   sung held a little above the middle and lit in the accent, those either side fading out. Timed word by word, each word fills in
+   from the left in the accent as it's sung, and is white once it's been sung (app.js mbLyrTick sets --w on the one being sung). */
 #mediaBack .mbLyr { position: absolute; left: -50%; top: 48%; transform: translate(-50%, -50%) scale(var(--mbScale, 1)); width: min(1180px, 84vw);
   display: flex; align-items: center; gap: clamp(36px, 5vw, 80px); transition: top var(--t-move) cubic-bezier(.22, 1, .36, 1), transform var(--t-move) cubic-bezier(.22, 1, .36, 1); }
 body:has(#panel.open.show) #mediaBack .mbLyr { top: 25%; --mbScale: .6; }
@@ -155,14 +155,14 @@ body:has(#panel.open.show) #mediaBack .mbLyr { top: 25%; --mbScale: .6; }
 #mediaBack .mbLyrLine { padding: .22em 0; font: 700 clamp(24px, 2.9vw, 42px)/1.2 var(--font-display); letter-spacing: -.02em; text-wrap: balance; overflow-wrap: anywhere;
   color: rgba(238,241,246,.3); transition: color .2s ease; }
 #mediaBack .mbLyrLine.past { color: rgba(238,241,246,.17); }
-#mediaBack .mbLyrLine.now { color: #fff; text-shadow: 0 0 28px color-mix(in srgb, var(--accent) 35%, transparent); }
+#mediaBack .mbLyrLine.now { color: var(--accent); text-shadow: 0 0 28px color-mix(in srgb, var(--accent) 35%, transparent); }
 #mediaBack .mbLyrLine.gap { letter-spacing: .3em; }
 #mediaBack .mbLyrLines.seek .mbLyrLine:not(.gap) { cursor: pointer; }
 #mediaBack .mbLyrLines.seek .mbLyrLine:not(.now, .gap):hover { color: rgba(238,241,246,.6); }
 #mediaBack .mbLyrLine.now.words { color: rgba(238,241,246,.38); }
 #mediaBack .mbLyrLine.now .w.sung { color: #fff; }
 #mediaBack .mbLyrLine.now .w.on { color: transparent; text-shadow: none; -webkit-background-clip: text; background-clip: text;       /* (a shadow would be drawn over the fill) */
-  background-image: linear-gradient(to right, #fff var(--w, 0%), rgba(238,241,246,.38) var(--w, 0%)); }
+  background-image: linear-gradient(to right, var(--accent) var(--w, 0%), rgba(238,241,246,.38) var(--w, 0%)); }
 /* words that aren't timed: all of them, smaller, to scroll through */
 #mediaBack .mbLyrView.plain { overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.22) transparent; -webkit-mask: linear-gradient(to bottom, transparent, #000 8%, #000 88%, transparent); }
 #mediaBack .mbLyrView.plain .mbLyrLines { position: static; transform: none; padding: 7vh 0 9vh; }
@@ -996,6 +996,10 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 14px; height:
 #vbar input { margin: 0; flex: 1; }
 #vbar span { min-width: 38px; text-align: center; }
 #seekTime { position: absolute; bottom: 22px; translate: -50% 0; pointer-events: none; padding: 4px 8px; border-radius: 7px; background: rgba(10,12,18,.9); color: #fff; }
+#seekTime b { font-weight: inherit; }
+#seekTime canvas { display: none; border-radius: 4px; background: #000; }       /* the moment under the pointer (app.js scrubTo); width and height set to the video's shape */
+#seekTime.pic { padding: 4px 4px 3px; }
+#seekTime.pic canvas { display: block; margin-bottom: 3px; }
 #qvol { width: 96px; margin: 0; flex: none; }
 #mixBtn svg, .mixIco svg { width: 18px; height: 18px; display: block; }
 #mixBtn.lit { background: rgba(255,255,255,.12); }
@@ -1680,6 +1684,25 @@ section[data-tab="settings"] { --set-card-x: 22px; --set-row-y: 14px; --set-row-
   --page-max-h: min(900px, 84vh, calc(100vh - 158px));
   --page-min-h: 0px;
 }
+/* Rooms spans ~80% of the viewport: use a lighter blur over ambient scenes and drop full-viewport blur over video / Surf */
+#panel.show.open:has(section.active[data-tab="hub"]) {
+  background-color: rgba(11,13,19,.82);
+  backdrop-filter: blur(14px) saturate(135%);
+}
+body.web #panel.show.open:has(section.active[data-tab="hub"]),
+#panel.show.open.hasvideo:has(section.active[data-tab="hub"]) {
+  background-color: rgba(11,13,19,.94);
+  backdrop-filter: none;
+}
+body.theme-day #panel.show.open:has(section.active[data-tab="hub"]) {
+  background-color: rgba(240,242,247,.95);
+  backdrop-filter: blur(14px) saturate(120%);
+}
+body.theme-day.web #panel.show.open:has(section.active[data-tab="hub"]),
+body.theme-day #panel.show.open.hasvideo:has(section.active[data-tab="hub"]) {
+  background-color: rgba(240,242,247,.98);
+  backdrop-filter: none;
+}
 #chBanner { grid-area: 1 / 1 / 2 / -1; height: clamp(82px, 13vh, 152px); margin-bottom: 16px; gap: 14px; padding: 18px 22px; }
 #chBanner .bnText { flex: 1; }
 #chBanner .bnText b { font-size: clamp(21px, 2vw, 30px); }
@@ -2063,7 +2086,9 @@ body.theme-day #cbCard .ccBtn:not(.go):hover { background: color-mix(in srgb, va
 @keyframes cbBubIn { from { opacity: 0; transform: translate(-6px, -50%) scale(.96); } }
 /* chat over the video */
 #chatOverlay { position: fixed; left: 28px; bottom: 18px; width: min(440px, 40vw); z-index: 30; pointer-events: none; display: flex; flex-direction: column; gap: 6px; transition: opacity .22s ease; }
-#chatOverlay.moving { opacity: 0; }
+/* moving (lift in chat.js) it fades out and back in, all but a cat up singing on the lyrics (app.js catSing): it stays put on its word */
+#chatOverlay > :not(#coCats), #coCats > .coCat { transition: opacity .22s ease; }
+#chatOverlay.moving > :not(#coCats), #chatOverlay.moving .coCat:not(.singing), #chatOverlay.moving #coCatTag { opacity: 0; }
 #chatOverlay:not(.cat) { padding-bottom: 10px; }
 #chatOverlay.cat { bottom: 0; }       /* nothing under them (no panel): the cats sit on the bottom edge of the screen. On the panel, lift in chat.js sets bottom itself */
 #catCountRow[hidden] { display: none; }       /* without the cat, a little air above the panel */       /* fading out to move to the other spot (see lift in chat.js) */

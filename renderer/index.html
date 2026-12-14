@@ -339,6 +339,7 @@
           <div class="optCard">
             <h3>Playback</h3>
             <label class="chk optRow"><span class="optText"><b>Autoplay</b><em>Play the next video in the folder when one ends.</em></span><input type="checkbox" id="videoAuto"><i></i></label>
+            <label class="chk optRow"><span class="optText"><b>Seek bar previews</b><em>Show a picture of that moment while you point at or drag the seek bar. Turn off to avoid spoilers: just the time.</em></span><input type="checkbox" id="scrubPreview"><i></i></label>
             <label class="chk optRow"><span class="optText"><b>Shuffle music</b></span><input type="checkbox" id="shuffle"><i></i></label>
             <div class="optRow fitRow">
               <div class="optText"><span class="optTitle"><b>Video size</b><button class="infoBtn" type="button" data-info="info-vfit" aria-expanded="false" aria-controls="info-vfit" aria-label="More info about Video size" title="More info"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg></button></span></div>
@@ -992,7 +993,7 @@
   <div id="vbar">
     <span id="vcur">0:00</span>
     <input type="range" id="seek" aria-label="Playback position" min="0" max="1" step="0.01" value="0">
-    <span id="seekTime" hidden aria-hidden="true"></span>
+    <span id="seekTime" hidden aria-hidden="true"><canvas id="seekPic" width="160" height="90"></canvas><b></b></span>
     <span id="vdur">0:00</span>
   </div>
   <div id="bar">

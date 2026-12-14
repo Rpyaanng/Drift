@@ -60,7 +60,8 @@
     const s = x && (x.suspect || []).find((y) => y.id === id);       // someone the hub sent a bad key for: still named, so the warning makes sense
     return s ? s.name : id === info.me.id ? (info.me.name || 'You') : 'Someone who left';
   };
-  const hubTabVisible = () => $('#panel').classList.contains('open') && $('section[data-tab="hub"]').classList.contains('active');
+  const hubPanelEl = $('#panel'), hubSecEl = $('section[data-tab="hub"]');
+  const hubTabVisible = () => hubPanelEl.classList.contains('show') && hubPanelEl.classList.contains('open') && hubSecEl.classList.contains('active');
   const narrow = matchMedia('(max-width: 1000px)'), compact = matchMedia('(max-width: 680px)');
   function roomPane(pane) {
     $('#chat').dataset.pane = pane;
@@ -954,7 +955,7 @@
     img.hidden = false;
   }
   setInterval(() => {
-    if (hubTabVisible() && $('#roomNow').offsetWidth) {
+    if (hubTabVisible() && !(window.driftFrame && window.driftFrame.covered()) && $('#roomNow').offsetWidth) {
       for (const img of document.querySelectorAll('#roomActivity img[data-bc]')) refreshStill(img);
     }
   }, 5000);

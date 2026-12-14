@@ -345,7 +345,11 @@
       const ms = m.outMs ? m.outMs : m.go && m.go.state === 'choose' ? m.go.msLeft : 0;
       const cs = String(Math.ceil(msLeftOf(ms) / 1000)); if (c.textContent !== cs) c.textContent = cs;       // (written only when it changes)
     }
-    setInterval(tickTimers, 200);
+    let tickTimer = 0;
+    const syncTick = (on) => {
+      if (on && !tickTimer) tickTimer = setInterval(tickTimers, 200);
+      else if (!on && tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
+    };
 
     // ---------- the moments: what changed in your own go between two views ----------
     let seen = null;       // { n, state, end, seq } of your go as last drawn
@@ -390,6 +394,7 @@
 
     return {
       view(nv, m) {
+        syncTick(!!nv);
         const was = v;
         v = nv; mode = m || ''; got = Date.now();
         backDirty = true;

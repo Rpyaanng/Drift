@@ -616,11 +616,16 @@
       const d = bar.querySelector('.cpDrop'); if (!d) return;
       d.classList.toggle('wait', performance.now() < readyUntil);
     }
-    setInterval(() => {
+    let tickTimer = 0;
+    const tickPusher = () => {
       if (!v || !holder.classList.contains('on') || (window.driftFrame && window.driftFrame.covered())) return;
       readyDraw();
       const m = me(); if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); if (o) o.textContent = String(Math.ceil(ms / 1000)); }
-    }, 150);
+    };
+    const syncTick = (on) => {
+      if (on && !tickTimer) tickTimer = setInterval(tickPusher, 150);
+      else if (!on && tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
+    };
     function note(text) {
       noteEl.textContent = text; noteEl.classList.add('on');
       clearTimeout(noteTimer); noteTimer = setTimeout(() => noteEl.classList.remove('on'), 3200);
@@ -647,6 +652,7 @@
     let viewGen = 0;
     return {
       view(nv, m) {
+        syncTick(!!nv);
         const gen = nv ? viewGen : ++viewGen;
         // (the view comes LAG ahead of the discs you see: shown when they are, so "+100" and the chips line up)
         const show = () => {

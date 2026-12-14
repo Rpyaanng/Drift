@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Turn every monitor you own into one calm, living picture, and share it with your friends.</b><br>
-  36 ambient scenes and a games room (blackjack, roulette, Texas Hold'em and Sketch & Guess), your own videos and music, a web browser and a place to hang out with friends, all in one app.
+  47 ambient scenes, Wallpaper Maker and a games room, your own videos and music, a web browser and a place to hang out with friends, all in one app.
 </p>
 
 <p align="center">
@@ -103,10 +103,15 @@ Drift's ambient sound, your music, or Spotify.
 | <img src="docs/images/scene-globe.jpg" alt="Wire Globe"><br>Wire Globe | <img src="docs/images/scene-tunnel.jpg" alt="Hex Tunnel"><br>Hex Tunnel | <img src="docs/images/scene-polyhedra.jpg" alt="Platonic Solids"><br>Platonic Solids | <img src="docs/images/scene-menger.jpg" alt="Menger Sponge"><br>Menger Sponge |
 
 <details>
-<summary><b>All 40 scenes</b></summary>
+<summary><b>Explore the scene picker</b></summary>
 
 - **Ambient**: Aurora, Nebula, Silk, Deep Water, Starfield, Lava Lamp, Ridgelines, Ripples, Mandala, Bokeh, Horizon Lines
 - **Landscapes**: Mountain Lake, Misty Forest, Desert Dunes, Ocean Sunset, Rolling Hills, Canyon Night
+- **Weather** includes Rainy Window, Thunderstorm, Snowfall and Valley Fog.
+- **Nostalgia** includes Bouncing Logo, Glow Stars, Back Seat, Late-Night TV, Mystify, Flip Clock and Fish Tank.
+  Bouncing Logo is free. Unlock the other six in Scene Slots. All seven respond to music.
+  Bouncing Logo and Mystify target up to 60 fps, the other five up to 30 fps. Lower playback and display limits still apply.
+  Flip Clock shows local time and skips repeat frames between flips when the scene is quiet and the palette is steady.
 - **Algorithms**: Sierpiński Zoom, Sorting, Game of Life, Maze Solver, Julia Set, Hilbert Curve, Voronoi
 - **3D geometry**: Platonic Solids, Wire Globe, Hex Tunnel, Cube City, Lattice, Menger Sponge
 - **Mathematical geometry**: Quasicrystal (crossing waves that never repeat), Hyperbolic Tiling ({7,3}, {5,4}, {8,3} and
@@ -635,6 +640,7 @@ Tests (each starts its own copies of Drift, with their own settings):
 | `node scripts/test-surf-views.js` | Your own Surf on two pretend monitors, drawn on the graphics card: each monitor's own tab, bar, clicks and typing; one tab shown twice draws once; closing a tab moves the monitor on it (seconds) |
 | `node scripts/test-embed.js` | Surf drawn on the graphics card: clicks, typing and scrolling reach embeds from other sites (a video player in an iframe), and an embed inside one |
 | `node scripts/test-browser.js` | Surf as a browser: history and the address bar's suggestions, a bookmark, Find in page, a download into the list and its folder, `drift://downloads`, `history`, `bookmarks` and `settings`, and web pages kept out of them |
+| `node scripts/test-nostalgia.js` | Checks the seven Nostalgia shaders with simulated audio and the midnight flip, then reports 1080p draw times on the current GPU. |
 | `node scripts/test-thumbs.js` | The scenes' pictures: every tile and Scene Slots reel filled for the palette, and all redone at once for another; the Games room's tiles in the palette that's on, the closest for your own, fading through Cycle |
 | `node scripts/test-pick.js [--gpu]` | uBlock Origin's element picker in Surf: a box over a "video" picked and hidden, still hidden after a reload; Esc leaves it |
 | `node scripts/test-blackjack-engine.js` | Blackjack's rules, with stacked cards and a fake clock (no Electron needed; seconds) |

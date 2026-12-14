@@ -504,7 +504,11 @@
       const m = me();
       if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); const os = String(Math.ceil(ms / 1000)); if (o && o.textContent !== os) o.textContent = os; }
     }
-    setInterval(tickTimers, 200);
+    let tickTimer = 0;
+    const syncTick = (on) => {
+      if (on && !tickTimer) tickTimer = setInterval(tickTimers, 200);
+      else if (!on && tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
+    };
 
     // ---------- the moments: the lamp answers how your race went; the token, big ----------
     let lampRace = -1;
@@ -553,6 +557,7 @@
     const raceSeatKey = (s) => (s ? s.seats.map((x) => (x ? `${x.id}:${x.left ? 1 : 0}:${x.outMs ? 1 : 0}` : '')).join('|') + ':' + s.you + ':' + s.watching : '');
     return {
       view(nv, m) {
+        syncTick(!!nv);
         const was = v;
         v = nv; mode = m || ''; got = Date.now();
         if (!v) { tokSeen = -1; pick = []; flashedRace = -1; cu = null; clearTimeout(lineTimer); resEl.classList.remove('on'); photoEl.classList.remove('on'); draw(); return; }

@@ -76,15 +76,18 @@
     // keyed by GLSL source so all 12 game rooms sharing SCENE_SRC.blackjack reuse a single compiled program.
     const progs = {}, pending = {};
     const par = gl.getExtension('KHR_parallel_shader_compile');
+    let vertSh = null;
     const finish = (srcKey) => {
       const { p, vs, fs } = pending[srcKey]; delete pending[srcKey];
       if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
         for (const sh of [vs, fs]) if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) console.log('SHADER ERROR ' + gl.getShaderInfoLog(sh));
         console.log('scene failed: ' + gl.getProgramInfoLog(p));
+        gl.deleteShader(fs); gl.deleteProgram(p);
         return (progs[srcKey] = null);
       }
+      gl.detachShader(p, fs); gl.deleteShader(fs);
       const u = {};
-      for (const n of ['uRes', 'uView', 'uAspect', 'uTime', 'uAudio', 'uBright', 'uC0', 'uC1', 'uC2', 'uC3',
+      for (const n of ['uRes', 'uView', 'uAspect', 'uTime', 'uLocal', 'uAudio', 'uBright', 'uC0', 'uC1', 'uC2', 'uC3',
         'uData', 'uDataSize', 'uSpec', 'uReact', 'uBeat', 'uBeatAge', 'uATime', 'uOverlay',
         'uWpTex', 'uWp0', 'uWp1', 'uWp2', 'uWp3', 'uWp4', 'uWp5', 'uWp6', 'uWpMouse']) u[n] = gl.getUniformLocation(p, n);
       return (progs[srcKey] = { p, u });
@@ -95,7 +98,7 @@
       if (src in progs) return progs[src];
       if (!pending[src]) {
         const mk = (type, s) => { const sh = gl.createShader(type); gl.shaderSource(sh, s); gl.compileShader(sh); return sh; };
-        const vs = mk(gl.VERTEX_SHADER, SHADER_VERT), fs = mk(gl.FRAGMENT_SHADER, SHADER_HEAD + src + SHADER_TAIL);
+        const vs = vertSh || (vertSh = mk(gl.VERTEX_SHADER, SHADER_VERT)), fs = mk(gl.FRAGMENT_SHADER, SHADER_HEAD + src + SHADER_TAIL);
         const p = gl.createProgram(); gl.attachShader(p, vs); gl.attachShader(p, fs); gl.bindAttribLocation(p, 0, 'a'); gl.linkProgram(p);
         pending[src] = { p, vs, fs };
       }
@@ -156,9 +159,13 @@
         gl.uniform4f(pr.u.uView, o.view[0], o.view[1], o.view[2], o.view[3]);
         gl.uniform1f(pr.u.uAspect, o.aspect);
         gl.uniform1f(pr.u.uTime, o.time);
+        if (pr.u.uLocal) {
+          const d = new Date(o.wall);
+          gl.uniform3f(pr.u.uLocal, d.getHours(), d.getMinutes(), d.getSeconds() + d.getMilliseconds() / 1000);
+        }
         gl.uniform3f(pr.u.uAudio, o.audio[0], o.audio[1], o.audio[2]);
         gl.uniform1f(pr.u.uBright, o.bright);
-        const cs = o.colors;
+        const cs = sceneColors(id, o.colors);
         gl.uniform3f(pr.u.uC0, cs[0][0], cs[0][1], cs[0][2]);
         gl.uniform3f(pr.u.uC1, cs[1][0], cs[1][1], cs[1][2]);
         gl.uniform3f(pr.u.uC2, cs[2][0], cs[2][1], cs[2][2]);
@@ -448,7 +455,7 @@
   }
   let thumbTimer = 0;
   // the controls take the palette's main colour, lifted when it is too dim to see on the panel (the Dark palette)
-  const accentHex = () => { const c = currentColors()[2], m = Math.max(...c, 0.001); return toHex(m < 0.6 ? c.map((v) => Math.min(1, v * 0.6 / m)) : c); };
+  const accentHex = () => toHex(driftAccentRGB(currentColors()[2]));
   const toHex = (c) => '#' + c.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
   function luminance(colour) {
     const [r, g, b] = hex(colour).map((v) => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
@@ -459,8 +466,7 @@
   let accentSent = '', accentDomKey = '';
   let coverPal = null;       // the cover's colours while Media's screen shows another app's song (coverColors): they're that screen's, in place of the palette
   function setAccent() {
-    const pc = currentColors(), c2 = pc[2], m = Math.max(c2[0], c2[1], c2[2], 0.001);
-    const a = toHex(m < 0.6 ? [Math.min(1, c2[0] * 0.6 / m), Math.min(1, c2[1] * 0.6 / m), Math.min(1, c2[2] * 0.6 / m)] : c2);
+    const pc = currentColors(), a = toHex(driftAccentRGB(pc[2]));
     const b = toHex(pc[3]);
     const mbCols = coverPal || [toHex(pc[0]), toHex(pc[1]), a, b];
     const domKey = a + '|' + mbCols.join(',');
@@ -509,6 +515,9 @@
   const OVERLAY_NUM = { none: 0, bars: 1, wave: 2, halo: 3 };
   const frameAge = [99, 99, 99, 99];
   const frameDrawOpts = { view: [0, 0, 1, 1], aspect: 1, time: 0, audio, bright: 1, colors: null, sim: null, spec: specNow, peak: peakNow, react: 0, beat: 0, beatAge: frameAge, atime: 0, overlay: 0, wp: null, wpMouse };
+  // Limit only the scene pass. Cats, controls and audio sampling keep their usual cadence.
+  const sceneCaps = new Map(SCENES.filter(s => s.fps).map(s => [s.id, s.fps]));
+  let cappedId = '', nextSceneDraw = 0, lastSceneStill = false;
   let nextDraw = 0, covered = false, stillKey = '', rafId = 0, idleTimer = 0, gameBgAt = 0;
   const uncoverCbs = new Set();
   function stopFrame() {
@@ -518,6 +527,7 @@
   function wakeFrame() {
     if (covered) return;
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
+    lastSceneStill = false;
     nextDraw = 0;
     if (!rafId) rafId = requestAnimationFrame(frame);
   }
@@ -533,19 +543,27 @@
     document.body.classList.toggle('covered', covered);
     if (covered) stopFrame();
     else {
-      stillKey = '';
+      stillKey = ''; lastSceneStill = false;
       wakeFrame();
       for (const fn of uncoverCbs) try { fn(); } catch {}
     }
+    syncBgTimer(); syncSubsTimer();
   }
   function frame(now) {
     rafId = 0;
     if (covered) return;
     const w = S.web || {}, surfPlays = !!w.audible || !!S.surfVideo || (!!w.open && !!w.stream && !!w.live);
     const bcLive = bcOn && bcList.some((t) => t.live);
-    const opaqueIdle = (webUp || bcOn) && !panel.classList.contains('show') && (!S.cat || surfPlays || bcLive || !!S.extVideo || (!!S.videoLeader && !S.video.paused));
+    const mediaPlays = (!!S.videoLeader && !S.video.paused) || surfPlays || bcLive || !!S.extVideo;
+    const panelShown = panel.classList.contains('show');
+    const catsQuiet = !S.cat || mediaPlays;
+    const surfBcIdle = (webUp || bcOn) && !panelShown && catsQuiet;
+    const vidIdle = shown === 'video' && !panelShown && catsQuiet && !S.breathing;
+    const mbRestIdle = mbOn && mbEl.classList.contains('rest') && !panelShown && catsQuiet && !S.breathing;
+    const sceneIdle = lastSceneStill && shown !== 'video' && !mbOn && !webUp && !bcOn && !panelShown && catsQuiet && !S.breathing && S.palette !== 'cycle' && (!S.clock || mediaPlays);
+    const opaqueIdle = surfBcIdle || vidIdle || mbRestIdle || sceneIdle;
     if (opaqueIdle) {
-      // Sleep the host window's rAF loop while Surf/Broadcast fills the screen so Chromium doesn't wake BeginMainFrame at 60-240Hz
+      // Sleep the host window's rAF loop while video, Surf, Broadcast, resting Media, or a static scene fills the screen
       if (!idleTimer) idleTimer = setTimeout(() => { idleTimer = 0; if (!covered && !rafId) rafId = requestAnimationFrame(frame); }, 250);
     } else {
       rafId = requestAnimationFrame(frame);
@@ -554,35 +572,44 @@
     if (!opaqueIdle && now < nextDraw - 2) return;
     nextDraw = now - nextDraw > iv ? now + iv : nextDraw + iv;
     if (!webUp && !bcOn) {
-      const needSpec = S.reactivity > 0 || S.overlay !== 'none' || mbOn;
+      const mbResting = mbOn && mbEl.classList.contains('rest');
+      const needSpec = shown !== 'video' && !mbResting && (S.reactivity > 0 || S.overlay !== 'none' || mbOn);
       if (needSpec) {
         for (let i = 0; i < 3; i++) audio[i] += (audioTarget[i] * S.reactivity * 1.6 - audio[i]) * 0.12;
         for (let i = 0; i < 128; i++) specNow[i] += (specTarget[i] - specNow[i]) * (i < 64 ? 0.35 : 0.5);
         aTime += (aTimeTarget - aTime) * 0.15;
         tickPeaks(now);
-      }
+      } else audio.fill(0);
       if (mbOn) tickMediaBack();
     }
     if (R && shown !== 'video' && !mbOn && !webUp && !bcOn) {       // (under Media, Surf, or Broadcast the scene rests)
       const drawId = scenePreview && shown === 'slots' ? scenePreview : shown;
       // Behind game tables, the slow blackjack background haze only needs ~8 fps unless Slots is previewing a won scene
       const isGameBg = !scenePreview && GAME_SCENES.includes(drawId);
-      if (!isGameBg || now - gameBgAt >= 125) {
+      const cap = sceneCaps.get(drawId);
+      if (drawId !== cappedId) { cappedId = drawId; nextSceneDraw = 0; lastSceneStill = false; }
+      if ((!isGameBg || now - gameBgAt >= 125) && (!cap || now >= nextSceneDraw - 2)) {
+        if (cap) {
+          const interval = 1000 / cap;
+          nextSceneDraw = (now - nextSceneDraw >= interval ? now : nextSceneDraw) + interval;
+        }
         const vp = viewParams(), t = sceneTime(), sm = simFor(drawId, vp.aspect);
         if (sm) sm.update(t);
         const wall = Date.now(), colors = currentColors();
         for (let i = 0; i < 4; i++) frameAge[i] = beats[i] ? (wall - beats[i]) / 1000 : 99;
         let still = '';
-        if (S.frozen) {       // (moving to sound, it isn't still: only when it's quiet or the scene doesn't listen)
+        // Between flips the clock is static unless the palette, overlays or music move.
+        const clockIdle = drawId === 'flipclock' && wall % 60000 > 500 && S.overlay === 'none';
+        if (S.frozen || clockIdle) {       // (moving to sound, it isn't still: only when it's quiet or the scene doesn't listen)
           const heard = S.reactivity > 0 && (audio[0] + audio[1] + audio[2] > 0.003 || frameAge[0] < 3 || frameAge[1] < 3 || frameAge[2] < 3 || frameAge[3] < 3);
-          if (!heard) still = [drawId, t, S.brightness, S.overlay, innerWidth, innerHeight, devicePixelRatio, vp.aspect.toFixed(4), vp.view.join(','), sm ? sm.version : '', colors.join(), drawId === 'wallpaper' ? JSON.stringify(S.wallpaper || '') + '|' + wpLayersHash + '|' + (wpLiveLayers ? Date.now() : '') : ''].join('|');
+          if (!heard) still = [drawId, clockIdle && !S.frozen ? Math.floor(wall / 60000) : t, S.brightness, S.overlay, innerWidth, innerHeight, devicePixelRatio, vp.aspect.toFixed(4), vp.view.join(','), sm ? sm.version : '', colors.join(), drawId === 'wallpaper' ? JSON.stringify(S.wallpaper || '') + '|' + wpLayersHash + '|' + (wpLiveLayers ? Date.now() : '') : ''].join('|');
         }
         if (drawId === 'wallpaper') {
           wpMouse[0] += (wpMouseTarget[0] - wpMouse[0]) * 0.08;
           wpMouse[1] += (wpMouseTarget[1] - wpMouse[1]) * 0.08;
         }
         if (!still || still !== stillKey) {
-          frameDrawOpts.view = vp.view; frameDrawOpts.aspect = vp.aspect; frameDrawOpts.time = t;
+          frameDrawOpts.view = vp.view; frameDrawOpts.aspect = vp.aspect; frameDrawOpts.time = t; frameDrawOpts.wall = wall;
           frameDrawOpts.bright = S.brightness; frameDrawOpts.colors = colors; frameDrawOpts.sim = sm;
           frameDrawOpts.react = S.reactivity * 1.6; frameDrawOpts.beat = Math.exp(-frameAge[0] * 4);
           frameDrawOpts.atime = aTime; frameDrawOpts.overlay = OVERLAY_NUM[S.overlay] || 0;
@@ -593,28 +620,29 @@
           stillKey = drew === false ? '' : still;
           if (isGameBg && drew !== false) gameBgAt = now;
         }
+        lastSceneStill = !!(still && still === stillKey);
         algoCaption(t, sm);
       }
-    } else if (!webUp) algoCaption(0, null);
+    } else { lastSceneStill = false; if (!webUp) algoCaption(0, null); }
     tickOverlays();
   }
 
   function setScene(id) {
     if (id === shown || fading) return;
     fading = true; stage.style.opacity = 0;
-    setTimeout(() => { shown = sceneFor(S); stillKey = ''; gameBgAt = 0; syncVideo(); stage.style.opacity = 1; fading = false; }, 720);
+    setTimeout(() => { shown = sceneFor(S); stillKey = ''; lastSceneStill = false; gameBgAt = 0; syncVideo(); syncSubsTimer(); syncGames(); wakeFrame(); stage.style.opacity = 1; fading = false; }, 720);
   }
 
   // ---------- your own video ----------
   // Every monitor plays the same file and chases one shared timeline, so Span shows one picture across all screens.
   const stage = $('#stage'), video = $('#v');
   const vbg = $('#vbg'), vbgCtx = vbg.getContext('2d', { alpha: false });
-  let bgOn = false, bgAspect = 16 / 9, lastBgTime = -1;
+  let bgOn = false, bgAspect = 16 / 9, lastBgTime = -1, bgTimer = 0;
   // soft blurred copy of the picture behind it, so bars beside a vertical video aren't plain black.
   // It is blurred and dimmed here, at its small size, rather than with a CSS filter on a screen-sized layer (a 48px blur over the whole
   // monitor, done again by the GPU every time the picture changed). And it is kept big enough (192 wide) for Chromium to draw it on
   // the GPU: a canvas under 128×129 is drawn by the processor, so each copy pulled the video's whole frame back from the graphics card.
-  setInterval(() => {
+  function drawVbg() {
     if (covered || !bgOn || video.readyState < 2) return;
     if (video.paused && video.currentTime === lastBgTime) return;
     lastBgTime = video.currentTime;
@@ -625,7 +653,12 @@
       vbgCtx.filter = 'blur(2.5px) brightness(.45) saturate(1.2)';
       vbgCtx.drawImage(video, (w - vw * k) / 2, (h - vh * k) / 2, vw * k, vh * k);
     } catch { /* frame not ready */ }
-  }, 120);
+  }
+  function syncBgTimer() {
+    const want = bgOn && !covered;
+    if (want && !bgTimer) bgTimer = setInterval(drawVbg, 120);
+    else if (!want && bgTimer) { clearInterval(bgTimer); bgTimer = 0; }
+  }
   let seekHold = 0, curUrl = '', seeking = false, lastJump = 0;
   // the song from the library: the audio window says where it is (music-pos); the bar shows it when no video is up
   let musicPos = { t: 0, d: 0, at: 0 };
@@ -723,7 +756,11 @@
     const want = (shown === 'video' && !!S.videoUrl) || webUp || mbOn || bcOn ? 'none' : 'block';
     if (canvas.style.display !== want) canvas.style.display = want;
   };
-  let vidStyleKey = '';
+  let vidStyleKey = '', vidSyncTimer = 0;
+  function syncVideoTimer(on) {
+    if (on && !vidSyncTimer) vidSyncTimer = setInterval(syncVideo, 250);
+    else if (!on && vidSyncTimer) { clearInterval(vidSyncTimer); vidSyncTimer = 0; }
+  }
   function syncVideo() {
     const on = shown === 'video' && !!S.videoUrl;
     const wantDisp = on ? 'block' : 'none';
@@ -733,7 +770,8 @@
       if (!on && video.error) curUrl = '';       // opening the file again should retry it
     }
     syncCanvas();
-    if (!on) { clearStill(); if (!video.paused) video.pause(); syncSound(false); if (vbg.style.display !== 'none') vbg.style.display = 'none'; bgOn = false; vidStyleKey = ''; return; }
+    syncVideoTimer(on);
+    if (!on) { clearStill(); if (!video.paused) video.pause(); syncSound(false); if (vbg.style.display !== 'none') vbg.style.display = 'none'; bgOn = false; syncBgTimer(); vidStyleKey = ''; if (scrub.src || scrub.frames.size) scrubRelease(true); syncSubsTimer(); return; }
     const x = useX(), url = x ? `${S.xc.base}&t=${S.xc.start}&e=${S.xc.epoch}` : S.videoUrl;
     if (curUrl !== url) {
       if (x && sourceVideo === S.videoUrl) keepStill(); else clearStill();
@@ -752,6 +790,7 @@
     let fit = S.video.fit;
     if (fit === 'auto') fit = spanIt ? (va < 1 ? 'contain' : 'cover') : (Math.max(va / ta, ta / va) > 1.15 ? 'contain' : 'cover');
     bgOn = fit === 'contain' && Math.max(va / ta, ta / va) > 1.02; bgAspect = ta;
+    syncBgTimer();
     const b = me.bounds, U = me.union;
     const sk = `${fit}|${bgOn}|${spanIt}|${spanIt ? `${U.x - b.x},${U.y - b.y},${U.width},${U.height}` : 'full'}`;
     if (sk !== vidStyleKey) {
@@ -860,7 +899,16 @@
     cueBusy = true;
     try { const r = await api.subCues(); cues = r.cues || []; cueSeq = r.seq; } catch { cues = []; }
     cueBusy = false; cueKey = '';
+    syncSubsTimer();
     if (cueSeq !== (S.subsInfo || {}).seq) syncSubs();
+  }
+  let subTimer = 0;
+  function syncSubsTimer() {
+    const info = S.subsInfo || {};
+    const want = !covered && shown === 'video' && !!S.videoUrl && !!info.sel && cues.length > 0 && (S.mode !== 'span' || subMine());
+    if (want && !subTimer) { drawSubs(); subTimer = setInterval(drawSubs, 50); }
+    else if (!want && subTimer) { clearInterval(subTimer); subTimer = 0; drawSubs(); }
+    else if (!want && cueKey) drawSubs();
   }
   let lastRaise = '', lastRaiseAt = 0;
   function drawSubs() {
@@ -916,9 +964,8 @@
     else if (late) vfCleanAt = now;
     else if (S.sceneFps < S.fps && now - vfCleanAt > 10000) { vfCleanAt = now; api.cmd({ type: 'video-strain', more: false }); }       // smooth for a while: try more
   }, 2000);
-  setInterval(drawSubs, 50);
   setInterval(checkSilent, 1000);
-  setInterval(syncVideo, 250);
+  syncSubsTimer();
   video.addEventListener('loadedmetadata', syncVideo);
   video.addEventListener('ended', () => {
     if (xOn && vDur() - vTime() > 4) { videoNotice('The converted video stopped early.'); api.cmd({ type: 'xc-trouble', index: S.video.index, hard: true }); return; }
@@ -970,12 +1017,19 @@
   const CAT_PERS = CAT_NAMES.map((_, k) => ({ energy: 0.6 + catRand(k, 1) * 0.9, bops: catRand(k, 2) < 0.65, patience: 3 + Math.floor(catRand(k, 3) * 4) }));
   const CAT_NAP_AFTER = 4 * 60 * 1000, CAT_SAY = 1300;       // nobody about this long and they doze off; how long a picture over its head lasts
   const CAT_ACTS = { hop: 420, tilt: 1400, stretch: 1500, flick: 800 };       // how long each lasts, ms (a stroll: as long as its walk)
-  let catInputAt = performance.now(), catPtr = null, catRow = { left: 0, top: 0, at: -1e9 }, catW = 36;       // (catW: measured as each lands)
+  let catInputAt = performance.now(), catPtr = null, catRow = { left: 0, top: 0, bottom: 0, at: -1e9 }, catW = 36;       // (catW: measured as each lands)
+  let coCatsEl = null, mbLyrScrollAt = 0;
+  const catRange = document.createRange();
+  let catPerchPos = { el: null, x: 0, y: 0, at: -1e9 };
+  // singing along: while Media's lyrics are up here and timed, mbLyrTick puts the word being sung (or, timed by the line, the line)
+  // in catPerch each time it ticks, and one cat here (catSinger) hops onto it, word to word, and back to its spot when they stop
+  let catPerch = { el: null, at: 0 }, catSinger = null, catLyrSent = false;
   function catState(c) {
     return c.cs || (c.cs = { act: null, next: performance.now() + 8000, face: 1, faceTo: 1, lookX: null, lookUntil: 0, joyUntil: 0, say: null,
       pets: [], nap: 0, napAt: 0, greetAt: 0, last: performance.now(), tailPh: 0, beatSeen: 0, beatN: 0 });
   }
-  const catRowMeasure = () => { const r = $('#coCats').getBoundingClientRect(); catRow = { left: r.left, top: r.top, at: performance.now() }; catW = catEls[0].offsetWidth || catW; };
+  const catRowMeasure = () => { const el = coCatsEl || $('#coCats'); if (!el) return; const r = el.getBoundingClientRect(); catRow = { left: r.left, top: r.top, bottom: r.bottom, at: performance.now() }; catW = catEls[0].offsetWidth || catW; };
+  addEventListener('resize', () => { catRow.at = -1e9; catPerchPos.el = null; mbLyrScrollAt = performance.now(); }, { passive: true });
   const catXOf = (c) => parseFloat(c.style.getPropertyValue('--cat-x')) || 0;
   const catAwakeHere = () => catEls.filter((c) => c.classList.contains('here') && !c.classList.contains('leaving') && !catState(c).nap && !coEl.classList.contains('asleep'));
   function catAct(c, kind, o = {}) {
@@ -1026,15 +1080,51 @@
     else if (pick === 'note') { catAct(c, 'tilt', { dir: Math.random() < 0.5 ? -1 : 1 }); catSay(c, 'note'); }
     else catAct(c, pick, pick === 'tilt' ? { dir: Math.random() < 0.5 ? -1 : 1 } : {});
   }
-  // asleep: the whole overlay's (a video plays); still: reduced motion; music: { age } of the last beat while music plays
-  function catMotion(c, asleep, still, music) {
+  // where a singing cat's paws go: on top of the word (a whole line: the middle of its first row of text), in the window
+  function catPerchAt(el, now) {
+    // Reuse measured coordinates while the lyrics aren't actively scrolling/panning, avoiding 60 fps forced layouts
+    if (catPerchPos.el === el && now - mbLyrScrollAt > 350 && now - catPerchPos.at < 500) return catPerchPos;
+    let r = el.getBoundingClientRect();
+    if (!el.classList.contains('w')) { catRange.selectNodeContents(el); r = catRange.getClientRects()[0] || r; }
+    catPerchPos = { el, x: r.left + r.width / 2, y: r.top + r.height * 0.14, at: now };       // (a little into the box: on the letters, not above them)
+    return catPerchPos;
+  }
+  // singing along: where it is on a hop to the word being sung, or sitting on it (following it as the lines scroll), or on its way
+  // back to its spot on the edge, as an offset from that spot. Each new word is a new hop from wherever it is, mid-air or not.
+  // null: on the edge as usual
+  function catSing(c, cs, perch, now) {
+    if (!perch && !cs.sing) return null;
+    if (now - catRow.at > 500) catRowMeasure();
+    const hx = catRow.left + catXOf(c) + catW / 2, hy = catRow.bottom;       // (its paws rest on the row's bottom)
+    let to = { x: 0, y: 0 };
+    if (perch) {
+      const p = catPerchAt(perch, now);
+      to = { x: Math.max(catW / 2, Math.min(innerWidth - catW / 2, p.x)) - hx, y: Math.max(catW * 0.7, Math.min(innerHeight, p.y)) - hy };       // (kept on screen while the camera pans)
+    }
+    const s = cs.sing;
+    if (!s || s.el !== perch) {
+      const fx = s ? s.ax : 0, fy = s ? s.ay : 0, dist = Math.hypot(to.x - fx, to.y - fy);
+      cs.sing = { el: perch, t0: now, d: Math.max(160, Math.min(450, 120 + dist * 0.3)), fx, fy, ax: fx, ay: fy,
+        dir: to.x < fx - 2 ? -1 : to.x > fx + 2 ? 1 : 0, lift: Math.min(catW * 0.9, catW * 0.3 + dist * 0.1) };
+      if (!s) { cs.act = null; catTagOff(+c.dataset.k); }
+      else if (perch && Math.random() < (perch.classList.contains('w') ? 0.04 : 0.15)) catSay(c, 'note');       // (now and then a note over its head)
+    }
+    const g = cs.sing, q = Math.min(1, (now - g.t0) / g.d), e = ease(q), air = Math.sin(Math.PI * q), since = now - g.t0 - g.d;
+    if (q >= 1 && !perch) { cs.sing = null; return null; }       // home
+    g.ax = g.fx + (to.x - g.fx) * e; g.ay = g.fy + (to.y - g.fy) * e - air * g.lift;
+    return { x: g.ax, y: g.ay, dir: q < 1 ? g.dir : 0, air, squash: since >= 0 && since < 120 ? Math.sin(Math.PI * since / 120) : 0 };       // (a little squash as it lands)
+  }
+  // asleep: the whole overlay's (a video plays); still: reduced motion; music: { age } of the last beat while music plays; perch:
+  // the word it's to sit on (catSing)
+  function catMotion(c, asleep, still, music, perch = null) {
     const p = c.catParts || (c.catParts = { eyes: c.querySelectorAll('.cl-eyes'), tail: c.querySelectorAll('.cl-tail, .cl-haloTail'), bang: c.querySelectorAll('.cl-bang, .cl-haloBang'),
       clip: c.querySelector('.catClip'), say: c.querySelector('.catEmote') });
     const cs = catState(c), now = performance.now(), dt = Math.min(200, now - cs.last), k = +c.dataset.k || 0;
     cs.last = now;
     // dozing off with nobody about, one by one over a minute and a half; waking, one by one, when someone's back
     if (!asleep) {
-      const idle = now - catInputAt > CAT_NAP_AFTER;
+      if (perch && cs.nap > now + 1500) cs.nap = now + 400;       // (singing along: one dozing wakes up for it, and it stays awake)
+      const idle = !perch && now - catInputAt > CAT_NAP_AFTER;
       if (idle && !cs.nap) { if (!cs.napAt) cs.napAt = now + Math.random() * 90000; else if (now >= cs.napAt) { cs.nap = Infinity; cs.napAt = 0; } }
       if (!idle) { cs.napAt = 0; if (cs.nap === Infinity) cs.nap = now + 150 + Math.random() * 1300; }
       if (cs.nap && now >= cs.nap) { cs.nap = 0; cs.act = null; catAct(c, 'stretch'); cs.joyUntil = now + CAT_ACTS.stretch; cs.next = now + 6000 + Math.random() * 6000; }
@@ -1044,10 +1134,12 @@
       catSet(c, 'transform', ''); catSet(p.clip, 'transform', '');
       for (const l of [...p.eyes, ...p.tail]) catSet(l, 'transform', '');
       for (const l of p.bang) catSet(l, 'opacity', '');
-      catClass(c, 'joy', false); catClass(p.say, 'on', false); cs.say = null;
+      catClass(c, 'joy', false); catClass(p.say, 'on', false); cs.say = null; cs.sing = null;
       if (!cs.nap) cs.act = null;
       return;
     }
+    const sg = catSing(c, cs, perch, now);
+    if (sg) { cs.next = Math.max(cs.next, now + 3000); if (cs.act && (cs.act.kind === 'walk' || cs.act.kind === 'hop')) cs.act = null; }       // (nothing else to do meanwhile)
     if (!cs.act && now > cs.next) catIdle(c, cs, now, music);
     const t = now / 1000 - (c.catT0 || 0), tb = t - (c.catBreath || 0), br = tb > 0 ? wave(tb / 3.6) : 0;
     let tx = 0, ty = 0, rot = 0, sx = 1 + 0.035 * br, sy = 1 - 0.03 * br, flick = 0, brisk = now < cs.joyUntil;
@@ -1072,9 +1164,15 @@
       }
       if (q >= 1) cs.act = null;
     }
-    // which way it faces: where it's walking, else what it's looking at (a newcomer, the chat), else the mouse when it's near
+    if (sg) {
+      tx = sg.x; ty += sg.y; sy *= (1 - 0.14 * sg.squash) * (1 + 0.06 * sg.air); sx *= 1 + 0.1 * sg.squash;
+      if (sg.air > 0.05) brisk = true;       // (pleased mid-hop: happy eyes and a quick tail)
+    }
+    // which way it faces: where it's hopping or walking, else what it's looking at (a newcomer, the chat), else the mouse when it's near
     const mid = catXOf(c) + tx + catW / 2;
-    if (a && a.kind === 'walk') cs.faceTo = a.dx > 0 ? -1 : 1;
+    if (sg && sg.dir) cs.faceTo = sg.dir;
+    else if (sg) { /* sitting on a word: it keeps facing the way it hopped */ }
+    else if (a && a.kind === 'walk') cs.faceTo = a.dx > 0 ? -1 : 1;
     else if (now < cs.lookUntil && cs.lookX !== null) cs.faceTo = cs.lookX < mid - 4 ? -1 : cs.lookX > mid + 4 ? 1 : cs.faceTo;
     else if (catPtr && now - catPtr.at < 4000 && Math.abs(catPtr.y - catRow.top) < 240) {
       const px = catPtr.x - catRow.left;
@@ -1185,7 +1283,7 @@
   // a stack of those (all the cats share them), which CSS only moves. They sit in a row under the chat.
   const catEls = (() => {
     const tpl = $('#coCat'), row = document.createElement('div'), out = [];
-    row.id = 'coCats'; tpl.replaceWith(row); Cats.start(tpl);
+    row.id = 'coCats'; coCatsEl = row; tpl.replaceWith(row); Cats.start(tpl);
     for (let k = 0; k < CAT_MAX; k++) out.push(row.appendChild(Cats.make()));
     out.forEach((c, k) => { c.dataset.k = k; landAt(c, 0); });
     // each has its own name (the same cat k on every screen), shown in a little tag above it while the mouse is on it
@@ -1193,6 +1291,7 @@
     out.forEach((c, k) => {
       c.dataset.name = CAT_NAMES[k]; c.setAttribute('role', 'img'); c.setAttribute('aria-label', CAT_NAMES[k]);
       c.addEventListener('mouseenter', () => {
+        if (catState(c).sing) return;       // (up on the lyrics: its tag would show back on the edge)
         tag.textContent = CAT_NAMES[k]; tag.dataset.for = k;
         tag.style.left = Math.round((parseFloat(c.style.getPropertyValue('--cat-x')) || 0) + (c.getBoundingClientRect().width || 33) / 2) + 'px';
         tag.classList.add('on');
@@ -1232,7 +1331,11 @@
     shooAt = performance.now(); api.cmd({ type: 'cat-shoo', from: me.index });
   });
   function scatterCats() {       // the edge moved (lift in chat.js): every cat here takes a new spot on it
-    const here = catEls.filter((c) => c.classList.contains('here') && !c.classList.contains('leaving'));
+    catRow.at = -1e9;
+    const all = catEls.filter((c) => c.classList.contains('here') && !c.classList.contains('leaving'));
+    // one up singing on the lyrics stays on its word, and its spot moves to the new edge quietly, for when it hops back down
+    const here = all.filter((c) => !catState(c).sing);
+    for (const c of all) if (catState(c).sing) c.style.setProperty('--cat-x', Math.round(catSpot(c)) + 'px');
     $('#coCatTag').classList.remove('on');
     here.forEach((c) => c.style.removeProperty('--cat-x'));
     here.forEach((c) => { c.classList.remove('here'); const cs = catState(c); cs.act = null; cs.say = null; });
@@ -1288,6 +1391,7 @@
   };
   tickBarClock(); setInterval(tickBarClock, 1000);
   let ringWas = '', ringAt = 0;
+  const sleepOut = $('#o-sleep');
   function tickOverlays() {
     const showHere = S.mode !== 'span' || isCenter;
     // Media playing: a video, a Surf page making sound or playing a video, a friend's live Surf stream. Anything here that moves
@@ -1325,21 +1429,34 @@
       clockEl.classList.remove('hover-hide');
     }
     breathEl.classList.toggle('on', S.breathing && showHere && !bcOn);
-    const catsHere = catEls.map((c, k) => !!S.cat && k < catCount() && catAt[k] === me.index), catKey = catsHere.join();
+    const maxCats = S.cat ? catCount() : 0;
+    let catKey = '', anyCatWant = false;
+    if (maxCats > 0 || catWas) {
+      for (let k = 0; k < CAT_MAX; k++) {
+        const here = k < maxCats && catAt[k] === me.index;
+        if (here) anyCatWant = true;
+        catKey += here ? '1' : '0';
+      }
+      if (!anyCatWant) catKey = '';
+    }
     if (catKey !== catWas) {       // one arrived or left. One that's leaving fades away; the ones arriving land in free spots
-      if (catsHere.some(Boolean)) Cats.ensure();
-      const was = catWas.split(','); catWas = catKey;
+      if (anyCatWant) Cats.ensure();
+      const was = catWas; catWas = catKey;
       let landing = 0;
       const landed = [], settled = catEls.filter((c) => c.classList.contains('here') && !c.classList.contains('leaving'));
       catEls.forEach((c, k) => {
-        if (catsHere[k]) { c.classList.remove('leaving'); if (!c.classList.contains('here')) { c.classList.add('here'); placeCat(c, landing++); landed.push(c); } }
-        else if (c.classList.contains('here') && was[k] === 'true' && S.cat && k < catCount()) { fadeOff(c); catTagOff(k); }
+        if (catKey[k] === '1') { c.classList.remove('leaving'); if (!c.classList.contains('here')) { c.classList.add('here'); placeCat(c, landing++); landed.push(c); } }
+        else if (c.classList.contains('here') && was[k] === '1' && S.cat && k < catCount()) { fadeOff(c); catTagOff(k); }
         else { c.classList.remove('here', 'leaving'); catTagOff(k); }
       });
       // the ones already here look round at a newcomer (the last to land, if several)
       if (landed.length) { const to = catXOf(landed[landed.length - 1]) + catW / 2, now = performance.now(); for (const c of settled) { const cs = catState(c); cs.lookX = to; cs.lookUntil = now + 2800; } }
     }
-    coEl.classList.toggle('cat', catEls.some((c) => c.classList.contains('here')));       // (one fading away still counts, till it's gone)
+    let hasCatHere = false;
+    if (anyCatWant || coEl.classList.contains('cat')) {
+      for (let k = 0; k < catEls.length; k++) if (catEls[k].classList.contains('here')) { hasCatHere = true; break; }
+    }
+    coEl.classList.toggle('cat', hasCatHere);       // (one fading away still counts, till it's gone)
     // While a video plays (on any screen: they all draw in Chromium's one GPU process) the cats fall asleep. Awake, their breathing,
     // blinking and tail have every window drawn again 60 times a second, and with a 4K video that left no room for its frames: it
     // froze. Asleep, only their "z Z Z" changes: a letter about once a second, then a beat with none.
@@ -1350,8 +1467,15 @@
     coEl.classList.toggle('asleep', asleep);
     // music playing (a beat in the last second and a half, the scenes listening): the cats that like to, bob to it
     const beatAge = beats[0] ? (Date.now() - beats[0]) / 1000 : 99, music = !asleep && beatAge < 1.5 && S.reactivity > 0 ? { age: beatAge, at: beats[0] } : null;
+    // singing along to the lyrics (catPerch, kept fresh by mbLyrTick while they're up and timed): the same cat till it goes
+    const perch = !asleep && !reduceMotion.matches && catPerch.el && catPerch.el.isConnected && performance.now() - catPerch.at < 400 ? catPerch.el : null;
+    const sits = (c) => c && c.classList.contains('here') && !c.classList.contains('leaving');
+    if (!perch) catSinger = null; else if (!sits(catSinger) || (catSinger !== catEls[0] && sits(catEls[0]))) catSinger = sits(catEls[0]) ? catEls[0] : catEls.find(sits) || null;       // (Miso, when here)
+    // this screen showing a playing song's lyrics: main.js keeps Miso here (catPin)
+    const lyrUp = !!S.cat && mbOn && mbScene === 'lyr' && mbLyrHas() && mbEl.classList.contains('playing');
+    if (lyrUp !== catLyrSent) { catLyrSent = lyrUp; api.cmd({ type: 'cat-lyrics', from: me.index, on: lyrUp }); }
     let napping = false;
-    for (const c of catEls) if (c.classList.contains('here') && !c.classList.contains('leaving')) { catMotion(c, asleep, reduceMotion.matches, music); napping = napping || !!catState(c).nap; }
+    for (const c of catEls) if (sits(c)) { catMotion(c, asleep, reduceMotion.matches, music, c === catSinger ? perch : null); napping = napping || !!catState(c).nap; catClass(c, 'singing', !!catState(c).sing); }
     const z = asleep || napping ? String(zStep > 3 ? 0 : zStep) : '';
     if (coEl.dataset.z !== z) coEl.dataset.z = z;
     if (S.breathing && showHere && !webUp && !bcOn && !(mediaPlays && performance.now() - ringAt < 100)) {
@@ -1385,9 +1509,9 @@
     if (vtEl.classList.contains('on')) syncPausedTitle(sceneFor(S));       // (moved while paused: where it is now)
     if (tab === 'media' && panel.classList.contains('show') && videoOn() && performance.now() - pgAt > 1000) { pgAt = performance.now(); paintProgress(); }
     if (S.palette === 'cycle' && performance.now() - accentAt > 500) { accentAt = performance.now(); setAccent(); }
+    if ((bjOn || gmOn || slOn) && S.palette === 'cycle') bjColors();
     if (performance.now() - thumbAt > 250) { thumbAt = performance.now(); if (thumbsWanted()) makeThumbs(); }       // (the scenes' pictures, when the colours have moved: Cycle, What's playing)
-    const sl = $('#o-sleep');
-    if (S.sleepAt > Date.now()) { const m = Math.ceil((S.sleepAt - Date.now()) / 60000); sl.textContent = m + ' min left'; } else if (sl.textContent) sl.textContent = '';
+    if (S.sleepAt > Date.now()) { const m = Math.ceil((S.sleepAt - Date.now()) / 60000); const sTxt = m + ' min left'; if (sleepOut.textContent !== sTxt) sleepOut.textContent = sTxt; } else if (sleepOut.textContent) sleepOut.textContent = '';
   }
 
   // ---------- thumbnails (created lazily on first Scenes picker / Scene Slots open) ----------
@@ -1601,11 +1725,12 @@
   // The scenes, one category at a time: a chip for each above the tiles (the one with the scene that's on wears a dot). Each
   // category keeps its full name as a heading over its grid, for screen readers and main.js's tests; the chip shows it.
   const SC_GROUPS = [['abstract', 'Abstract', 'Abstract'], ['land', 'Landscapes', 'Landscapes'], ['weather', 'Weather', 'Weather'], ['algo', 'Algorithms', 'Algorithms'], ['3d', '3D', '3D geometry'],
-    ['geo', 'Geometry', 'Mathematical geometry'], ['studio', 'Wallpaper', 'Wallpaper Maker'], ['games', 'Games', 'Games room'], ['multi', 'Multiplayer', 'Multiplayer only']];
+    ['geo', 'Geometry', 'Mathematical geometry'], ['retro', 'Nostalgia', 'Nostalgia'], ['studio', 'Wallpaper', 'Wallpaper Maker'], ['games', 'Games', 'Games room'], ['multi', 'Multiplayer', 'Multiplayer only']];
   const groupOf = (id) => { const s = SCENES.find((x) => x.id === id); return s && !(s.id === 'video') ? s.group || 'abstract' : null; };       // (a video, or the Broadcast grid: no category)
   const categoryIcons = {
     abstract: 'M2 12C6 0 8 24 12 12S18 0 22 12M2 18Q7 10 12 18T22 18',
     land: 'M2 19 9 6l5 9 3-5 5 9ZM6 12l3 1 3-1M17 4v2',
+    retro: 'M4 7h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V9q0-2 2-2Zm3-5 5 5 5-5M5 10h10v8H5zM18 11h1m-1 4h1',
     weather: 'M6 16a4 4 0 0 1 0-8 6 6 0 0 1 11 1 3.5 3.5 0 0 1 1 7M9 15l-2 5m7-5-2 5',
     algo: 'M4 20V10m5 10V4m6 16v-7m5 7V7',
     '3d': 'M12 2 3 7v10l9 5 9-5V7ZM3 7l9 5 9-5M12 12v10',
@@ -1761,6 +1886,8 @@
   function showPanel(open) {
     panel.classList.add('show'); document.body.classList.remove('idle');
     if (open !== undefined) panel.classList.toggle('open', open);
+    catPerchPos.el = null; mbLyrScrollAt = performance.now();
+    if (panelDirty) syncPanelUI();
     wakeFrame();
     placeInk();
     if (thumbsWanted()) makeThumbs();
@@ -1769,6 +1896,7 @@
   function hidePanel() {
     clearTimeout(hideTimer);
     panel.classList.remove('show'); mixOpen(false);
+    catPerchPos.el = null; mbLyrScrollAt = performance.now();
     if (!window.WallpaperStudio?.isOpen()) document.body.classList.add('idle');
   }
   function closePanel() {
@@ -1791,7 +1919,8 @@
     // Surf has no page of its own in the panel: the browser is it. Broadcast's grid is its scene, so picking it shows the grid;
     // picking it again (the grid already here) opens its page (Go live, how it's going) over it.
     panel.classList.toggle('open', t === 'surf' ? false : t === 'broadcast' ? bcWas && !same : !(toggle && same));
-    syncUI(); if (panel.classList.contains('open')) makeThumbs();
+    syncUI(); if (panelDirty && panel.classList.contains('open')) syncPanelUI();
+    if (panel.classList.contains('open')) makeThumbs();
   }
   // The Broadcast scene belongs to the Share tab: picking it shows the hub's broadcasts on this screen (moving them from
   // another monitor); picking Scenes, Media or Surf on its screen puts it away, and whatever was playing in it stops.
@@ -1998,6 +2127,7 @@
     if ((to === 'bio' && !mbBioNow) || (to === 'nums' && !mbStatsNow) || (to === 'lyr' && !mbLyrHas() && !(mbScene === 'lyr' && mbEl.classList.contains('music')))) to = 'song';
     if (to === 'nums' && mbScene !== 'nums') for (const c of mbNumsEl.querySelectorAll('.mbNum')) { c.style.animation = 'none'; void c.offsetWidth; c.style.animation = ''; }       // (the cards come in again as the camera arrives)
     if (to === 'lyr' && mbScene !== 'lyr') mbLyrAt = -2;       // (the line being sung is found and put in place again)
+    if (to !== mbScene) { mbLyrScrollAt = performance.now(); catPerchPos.el = null; }
     mbScene = to;
     mbEl.classList.toggle('bio', to === 'bio'); mbEl.classList.toggle('nums', to === 'nums'); mbEl.classList.toggle('lyr', to === 'lyr');
     for (const [el, s] of [[mbWorldCard, 'song'], [mbBioEl, 'bio'], [mbNumsEl, 'nums'], [mbLyrEl, 'lyr']]) { el.inert = to !== s; el.setAttribute('aria-hidden', String(to !== s)); }
@@ -2222,7 +2352,7 @@
       });
     }
     const rows = mbLyrRows;
-    if (mbScene !== 'lyr' || !rows.length || rows[0].t < 0) return;
+    if (mbScene !== 'lyr' || !rows.length || rows[0].t < 0) { catPerch.el = null; return; }
     const seek = mbLyrCanSeek();
     if (seek !== mbLyrSeek) { mbLyrSeek = seek; mbLyrLines.classList.toggle('seek', seek); }
     const ms = mbLyrPos(), now = ms < 0 ? -1 : ms + MB_LYR_LEAD;
@@ -2230,15 +2360,20 @@
     if (now >= 0) for (let j = 0; j < rows.length && rows[j].t <= now; j++) i = j;
     if (i !== mbLyrAt) {
       mbLyrAt = i; mbLyrWi = -2; mbLyrW = '';
+      // Read geometry before mutating row classes so line transitions never trigger forced synchronous layout
+      const at = rows[Math.max(0, i)].el;       // held 40% of the way down (before the first line: the first line there)
+      const scrollY = Math.round(mbLyrView.clientHeight * 0.4 - at.offsetTop - at.offsetHeight / 2);
       rows.forEach((r, j) => { r.el.classList.toggle('past', j < i); r.el.classList.toggle('now', j === i); });
       if (rows[i] && rows[i].w) for (const w of rows[i].w) { w.s.classList.remove('sung', 'on'); w.s.style.removeProperty('--w'); }       // (from the last time it was sung)
-      const at = rows[Math.max(0, i)].el;       // held 40% of the way down (before the first line: the first line there)
-      mbLyrLines.style.transform = `translateY(${Math.round(mbLyrView.clientHeight * 0.4 - at.offsetTop - at.offsetHeight / 2)}px)`;
+      mbLyrLines.style.transform = `translateY(${scrollY}px)`;
+      mbLyrScrollAt = performance.now(); catPerchPos.el = null;
     }
     const r = rows[i];
-    if (!r || !r.w) return;
+    catPerch = { el: r ? r.el : null, at: performance.now() };       // (where a cat sings along: the line, or below, its word; tickOverlays)
+    if (!r || !r.w || !r.w.length) return;
     let wi = -1;
     for (let j = 0; j < r.w.length && r.w[j].t <= now; j++) wi = j;
+    catPerch.el = r.w[Math.max(0, wi)].s;       // (a new line: onto its first word, ready)
     if (wi !== mbLyrWi) { mbLyrWi = wi; mbLyrW = ''; r.w.forEach((w, j) => { w.s.classList.toggle('sung', j < wi); w.s.classList.toggle('on', j === wi); }); }
     const w = r.w[wi];
     if (!w) return;
@@ -2330,6 +2465,7 @@
   }, { passive: true });
   const mbBarPrev = new Array(32).fill('');
   let mbLastGx = '', mbLastGy = '';
+  const mbPrev = { glowS: '', glowO: '', sleeveS: '', ringsO: '', barsO: '', orb0T: '', orb0O: '', orb1T: '', orb1O: '', flashO: '', spin: '' };
   let mbDrift = 0; const mbAt = ['', ''];
   const mbEqBars = [...mbEl.querySelectorAll('.mbEq i')], mbEqAt = ['', '', ''], MB_EQ = [[0, 8], [8, 24], [24, 48]];       // (the spectrum's 64 bands, low to high: which each bar follows)
   const thereAndBack = (t, secs) => { const p = (t / secs) % 2, x = p < 1 ? p : 2 - p; return x * x * (3 - 2 * x); };       // 0 → 1 → 0, eased (as CSS's ease-in-out alternate)
@@ -2358,6 +2494,7 @@
     }
     mbCtlTick();
     mbLyrTick();
+    if (mbScene !== 'song') return;       // off-screen song stage (disc, 64 bars, sleeve, waves) rests while on Lyrics / Bio / Numbers
     for (let i = 0; i < 32; i++) {
       const t = `scaleY(${(0.02 + 0.98 * Math.min(1, (specNow[i * 2] + specNow[i * 2 + 1]) / 510)).toFixed(3)})`;
       if (t !== mbBarPrev[i]) { mbBarPrev[i] = t; mbBars[31 - i].style.transform = t; mbBars[32 + i].style.transform = t; }
@@ -2372,15 +2509,24 @@
     }
     const ages = beats.map((b) => (b && playing ? (Date.now() - b) / 1000 : 99)), beat = Math.exp(-ages[0] * 4) * Math.min(1, S.reactivity);
     const lo = Math.min(1.5, audio[0]), mid = Math.min(1.5, audio[1]), hi = Math.min(1.5, audio[2]);
-    // set on the elements that use them, as scale and opacity: a custom property on #mediaBack had every style under it worked out again each frame
-    mbGlow.style.scale = (1 + Math.min(0.12, lo * 0.08) * 0.6).toFixed(3);
-    mbGlow.style.opacity = (0.72 + 0.28 * beat).toFixed(3);
-    mbSleeve.style.scale = (1 + 0.018 * beat).toFixed(4);       // a small kick on each beat
-    mbRings.style.opacity = (0.4 + 0.6 * Math.min(1, mid * 0.7)).toFixed(3);
-    mbBarsEl.style.opacity = (0.42 + 0.12 * beat).toFixed(3);
-    mbOrbs[0].style.transform = `scale(${(1 + lo * 0.1 + beat * 0.05).toFixed(3)})`; mbOrbs[0].style.opacity = (0.5 + lo * 0.18).toFixed(3);
-    mbOrbs[1].style.transform = `scale(${(1 + hi * 0.12).toFixed(3)})`; mbOrbs[1].style.opacity = (0.32 + hi * 0.2).toFixed(3);
-    mbFlash.style.opacity = (beat * 0.18).toFixed(3);
+    // set on the elements that use them, as scale and opacity (diff-guarded so silent/paused frames don't dirty styles)
+    const glowS = (1 + Math.min(0.12, lo * 0.08) * 0.6).toFixed(3), glowO = (0.72 + 0.28 * beat).toFixed(3);
+    if (glowS !== mbPrev.glowS) mbGlow.style.scale = mbPrev.glowS = glowS;
+    if (glowO !== mbPrev.glowO) mbGlow.style.opacity = mbPrev.glowO = glowO;
+    const sleeveS = (1 + 0.018 * beat).toFixed(4);       // a small kick on each beat
+    if (sleeveS !== mbPrev.sleeveS) mbSleeve.style.scale = mbPrev.sleeveS = sleeveS;
+    const ringsO = (0.4 + 0.6 * Math.min(1, mid * 0.7)).toFixed(3);
+    if (ringsO !== mbPrev.ringsO) mbRings.style.opacity = mbPrev.ringsO = ringsO;
+    const barsO = (0.42 + 0.12 * beat).toFixed(3);
+    if (barsO !== mbPrev.barsO) mbBarsEl.style.opacity = mbPrev.barsO = barsO;
+    const orb0T = `scale(${(1 + lo * 0.1 + beat * 0.05).toFixed(3)})`, orb0O = (0.5 + lo * 0.18).toFixed(3);
+    if (orb0T !== mbPrev.orb0T) mbOrbs[0].style.transform = mbPrev.orb0T = orb0T;
+    if (orb0O !== mbPrev.orb0O) mbOrbs[0].style.opacity = mbPrev.orb0O = orb0O;
+    const orb1T = `scale(${(1 + hi * 0.12).toFixed(3)})`, orb1O = (0.32 + hi * 0.2).toFixed(3);
+    if (orb1T !== mbPrev.orb1T) mbOrbs[1].style.transform = mbPrev.orb1T = orb1T;
+    if (orb1O !== mbPrev.orb1O) mbOrbs[1].style.opacity = mbPrev.orb1O = orb1O;
+    const flashO = (beat * 0.18).toFixed(3);
+    if (flashO !== mbPrev.flashO) mbFlash.style.opacity = mbPrev.flashO = flashO;
     // the record and the sleeve lean a little toward the pointer (eased, so they follow rather than snap); the sleeve's sheen goes with it
     for (const { el, aim, tilt, deg } of mbLean) {
       tilt[0] += (aim[0] - tilt[0]) * Math.min(1, dt * 5); tilt[1] += (aim[1] - tilt[1]) * Math.min(1, dt * 5);
@@ -2400,7 +2546,11 @@
     }
     // the turn: 33⅓ at rest, gaining a little with every bit the audio clock runs ahead (it only runs while the music is loud)
     const dA = aTime - mbAT; mbAT = aTime;
-    if (playing && !stillMotion.matches) { mbSpin = (mbSpin + dt * 200 + Math.max(0, Math.min(1, dA)) * 140) % 360; mbLabel.style.setProperty('--spin', mbSpin.toFixed(1) + 'deg'); }
+    if (playing && !stillMotion.matches) {
+      mbSpin = (mbSpin + dt * 200 + Math.max(0, Math.min(1, dA)) * 140) % 360;
+      const sp = `rotate(${mbSpin.toFixed(1)}deg)`;
+      if (sp !== mbPrev.spin) mbLabel.style.transform = mbPrev.spin = sp;
+    }
   }
   window.appUI = { closePanel, toTable: (g) => { g = ['roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse'].includes(g) ? g : 'blackjack'; P(S.mode === 'mix' ? { perDisplay: { [me.key]: g } } : { scene: g }); window.appUI.setTab('scenes'); }, tab: () => tab, openTab: (t) => { showPanel(true); setTab(t); }, setTab: (t) => { if (panel.classList.contains('open')) setTab(t); else { tab = t; if (!SIDE_TABS.includes(t)) screenTab = t; pickScreen(t); tellTab(); syncUI(); } }, open: () => panel.classList.contains('open'), key: me.key };       // (a closed panel stays closed)       // (broadcast.js: its tab comes and goes)
   panel.addEventListener('mouseenter', () => { overPanel = true; });
@@ -2423,7 +2573,7 @@
     if (e.target.closest('#bjTable .bjFelt, #bjTable .bjBar, #rlTable .rlFelt, #rlTable .bjBar, #pkTable .pkFelt, #pkTable .bjBar, #skTable .skFelt, #skTable .bjBar, #paTable .paCab, #paTable .bjBar, #crTable .crCab, #crTable .bjBar')) return;       // a game's table and its buttons (the room around it still brings the panel)
     if (!panel.contains(e.target) && !confirmEl.contains(e.target) && !$('#mixer').contains(e.target)) { if (panel.classList.contains('open')) { panel.classList.remove('open'); } else showPanel(); } });
 
-  const fill = (el) => el.style.setProperty('--fill', ((el.value - el.min) / (el.max - el.min)) * 100 + '%');
+  const fill = (el) => { const p = ((el.value - el.min) / (el.max - el.min)) * 100 + '%'; if (el._fill !== p) { el._fill = p; el.style.setProperty('--fill', p); } };
   const setVal = (el, v) => { if (document.activeElement !== el || el.tagName !== 'INPUT') { el.value = v; } if (el.type === 'range') fill(el); };
   // a nature sound's tile (Scenes → Sound): lit while it plays, with its level
   const syncNat = (x) => { const t = x.closest('.nat'); if (!t) return; const v = +x.value; t.classList.toggle('on', v > 0); t.querySelector('output').textContent = v > 0 ? Math.round(v * 100) + '%' : 'Off'; t.querySelector('.natIcon').setAttribute('aria-pressed', String(v > 0)); };
@@ -2448,13 +2598,41 @@
     inkAt = at;
   }
   new ResizeObserver(() => placeInk(true)).observe($('.tabGroup'));
+  let panelDirty = false, panelInited = false;
   function syncUI() {
     syncContentPal();
     setAccent();
-    $('#cycleSecs').value = String(S.cycleSecs); $('#cycleSecs').disabled = S.palette !== 'cycle';
-    $('#overlay').value = S.overlay; $('#algoInfo').checked = !!S.algoInfo;
     const cur = sceneFor(S);
     syncWallpaperImg();
+    const sbTheme = S.surfTheme || 'glass';       // System-wide interface style (Settings → Appearance → Interface style, also drift://settings)
+    for (const c of [...$('#surfBar').classList]) if (c.startsWith('t-') && c !== 't-' + sbTheme) $('#surfBar').classList.remove(c);
+    $('#surfBar').classList.add('t-' + sbTheme);
+    for (const c of [...document.body.classList]) if (c.startsWith('theme-') && c !== 'theme-' + sbTheme) document.body.classList.remove(c);
+    document.body.classList.add('theme-' + sbTheme);
+    if (S.hubHeld && JSON.stringify(S.hubHeld.map((d) => d.id)) !== JSON.stringify(heldList.map((d) => d.id))) drawHeld(S.hubHeld);       // (a window that opened while one waits)
+    $('#scrubPreview').checked = S.video.scrubPreview !== false;
+    panel.classList.toggle('hasvideo', videoOn()); panel.classList.toggle('surf', ctx() === 'surf');
+    const c = ctx(), sp = S.spotify || { status: 'unsupported', title: '' }, spOn = c === 'spotify';
+    const sc = SCENES.find((x) => x.id === cur);
+    syncMediaBack();
+    if (window.WallpaperStudio) window.WallpaperStudio.sync(S, cur === 'wallpaper' && !mbOn && !webUp && !bcOn);
+    syncGames();
+    syncPausedTitle(cur);
+    const tm = theirMusic(), tmName = tm ? (tm.src === 'files' ? tm.title || 'Music' : (PRESETS.find((x) => x.id === tm.preset) || { name: 'Ambient' }).name) : '';
+    const playing = c === 'scene' ? !S.frozen : c === 'video' ? videoOn() && !S.video.paused : c === 'surf' ? false : spOn ? sp.status === 'playing' : musicPlaying();
+    const nowName = c === 'scene' ? (cur === 'video' ? 'My Video' : sc ? sc.name : '')
+      : c === 'video' ? (S.videoName ? S.videoName.replace(/\.[^.]+$/, '') : 'No video chosen')
+      : c === 'surf' ? ((S.web || {}).has ? (S.web.title || S.web.url || 'New tab') : 'No page open')
+      : spOn ? (sp.title || 'Spotify (paused)') : tm ? `${tmName} · from ${S.p2p.host || 'your friend'}` : filesOn() ? (S.nowPlaying.title || 'Music') : 'No music chosen';
+    syncWinBar({ cur, c, nowName, playing, tm, tmName });
+    if (!panelInited || panel.classList.contains('show')) syncPanelUI();
+    else panelDirty = true;
+  }
+  function syncPanelUI() {
+    panelDirty = false; panelInited = true;
+    const cur = sceneFor(S);
+    $('#cycleSecs').value = String(S.cycleSecs); $('#cycleSecs').disabled = S.palette !== 'cycle';
+    $('#overlay').value = S.overlay; $('#algoInfo').checked = !!S.algoInfo;
     $$('.tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
     syncSideButtons();
     $$('#content section').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
@@ -2496,11 +2674,7 @@
     $('#catCountRow').hidden = !S.catsUnlocked;
     $('#catName').textContent = S.catsUnlocked ? 'Summon the cats' : 'Summon the cat';
     for (const k of ['autoCycle', 'quality', 'fps']) $('#' + k).value = String(S[k]);
-    const sbTheme = S.surfTheme || 'glass';       // System-wide interface style (Settings → Appearance → Interface style, also drift://settings)
-    for (const c of [...$('#surfBar').classList]) if (c.startsWith('t-') && c !== 't-' + sbTheme) $('#surfBar').classList.remove(c);
-    $('#surfBar').classList.add('t-' + sbTheme);
-    for (const c of [...document.body.classList]) if (c.startsWith('theme-') && c !== 'theme-' + sbTheme) document.body.classList.remove(c);
-    document.body.classList.add('theme-' + sbTheme);
+    const sbTheme = S.surfTheme || 'glass';
     if ($('#surfTheme')) $('#surfTheme').value = sbTheme;
     for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'autoUpdate', 'ambientYields']) $('#' + k).checked = !!S[k];
     {       // the clock's and the breathing guide's Customise options
@@ -2515,7 +2689,6 @@
     }
     $('#hsCard').hidden = !S.hosting;       // the hub's Surf stream: its host's to set
     if (S.hubSurf) { $('#hsNoDl').checked = !!S.hubSurf.noDownloads; $('#hsSpecs').checked = !!S.hubSurf.showSpecs; $('#hsBrowsing').checked = !!S.hubSurf.showBrowsing; if (document.activeElement !== $('#hsLan')) $('#hsLan').value = S.hubSurf.allowLan || ''; }
-    if (S.hubHeld && JSON.stringify(S.hubHeld.map((d) => d.id)) !== JSON.stringify(heldList.map((d) => d.id))) drawHeld(S.hubHeld);       // (a window that opened while one waits)
     syncUpdate();
     $('#shuffle').checked = !!S.music.shuffle;
     if (!(S.sleepAt > Date.now())) $('#sleep').value = '0';
@@ -2541,16 +2714,11 @@
       : va.mode === 'transcode' && va.ffmpeg !== false ? `Now playing: ${S.videoName}${from} — its ${va.codec.toUpperCase().replace('EAC3', 'Dolby Digital Plus (E-AC-3)').replace(/^AC3$/, 'Dolby Digital (AC-3)')} sound is being converted live so you can hear it.`
       : va.mode === 'none' ? `Now playing: ${S.videoName}${from} — this file has no audio track.` : `Now playing: ${S.videoName}${from}${pp.own ? ' — playing your own copy of this file.' : ''}`;
     renderFolders(); markPlaying();
-    panel.classList.toggle('hasvideo', videoOn()); panel.classList.toggle('surf', ctx() === 'surf');
     syncMixer();
     setVal($('#qvol'), volNow());
     $('#qvol').title = $('#qvol').ariaLabel = volIsSurf() ? 'Surf volume (every web page)' : volIsGame() ? 'Game sounds volume' : volIsVideo() ? 'Media volume (videos and your music)' : !volIsSpotify() ? 'Ambient volume (music and nature sounds)' : sp.volMode === 'app' ? 'Spotify volume' : sp.volMode === 'system' ? 'PC volume (Spotify is not playing yet)' : 'Spotify volume is not available';
     const c = ctx();
     $('#ctxTag').textContent = { scene: 'Scene', video: 'Video', music: 'Music', surf: 'Surf', spotify: 'Spotify' }[c];
-    // in the tabs' pill, the one on this screen now: a broadcast being watched here, else what the bar's controls are for
-    syncMediaBack();
-    if (window.WallpaperStudio) window.WallpaperStudio.sync(S, cur === 'wallpaper' && !mbOn && !webUp && !bcOn);
-    slSync();
     const onScreen = S.bcView && S.bcView.key === me.key ? 'broadcast' : c === 'surf' ? 'surf' : mbOn ? 'media' : c === 'scene' && cur !== 'video' ? 'scenes' : 'media';
     for (const b of $$('.tabGroup button')) setPressed(b, b.dataset.tab === onScreen, 'showing');
     placeInk();
@@ -2563,7 +2731,6 @@
     const prevLabel = c === 'surf' ? 'Back' : 'Previous', nextLabel = c === 'surf' ? 'Forward' : 'Next';
     $('#prevTrack').title = prevLabel + keyHint('prev'); $('#prevTrack').setAttribute('aria-label', prevLabel);
     $('#nextTrack').title = nextLabel + keyHint('next'); $('#nextTrack').setAttribute('aria-label', nextLabel);       // (the keys as set in Settings → Shortcuts)
-    syncPausedTitle(cur);
     const noStep = c === 'scene' && cur === 'video';       // on Scenes with a video on screen: no scene playing to step from
     const wb = S.web || {};       // (on Surf: Back and Forward, when the page has somewhere to go)
     $('#prevTrack').disabled = noStep || (c === 'surf' && !wb.back); $('#nextTrack').disabled = noStep || (c === 'surf' && !wb.fwd);
@@ -2578,7 +2745,6 @@
     const playLabel = playing ? 'Pause' : 'Play';
     $('#play').dataset.now = nowName; $('#play').title = playLabel + (nowName ? `: ${nowName}` : '') + keyHint('play');
     $('#play').setAttribute('aria-label', playLabel);
-    syncWinBar({ cur, c, nowName, playing, tm, tmName });
     const pp2 = S.p2p || {}, mine = S.music.source === 'files' || S.music.source === 'generative';
     $('#mShare').textContent = tm ? `You are listening to ${pp2.host || 'your friend'}'s music${tm.on ? '' : ' (paused)'}: ${tmName}. Your own music waits until you leave${pp2.ctrl ? '. Play, pause and skip work on theirs' : `. Only ${pp2.host || 'your friend'} can change it`}.`
       : pp2.role === 'host' ? (spOn ? 'Spotify can\'t be sent to friends. Ambient sound and music from your library can.' : mine ? `Friends${(pp2.peers || []).length ? '' : ' who join'} hear your ${S.music.source === 'files' ? 'music' : 'ambient sound'} with you.` : '') : S.mediaSolo || '';       // (mediaSolo: why what you play isn't on the hub's stream: main.js mediaRefused)
@@ -2825,27 +2991,28 @@
   // Span (the others have the room's light without a table). While it's up main.js is told, and seats you: at the active hub's
   // table when you're online in one, at your own otherwise. Online, the others' pointers over the table show on it, and yours goes to them.
   const bjEl = $('#bjTable'), bjPtrBox = $('#bjPtrs'), bjPtrEls = new Map();
-  let bjPtrList = [], bjColKey = '', bjHub = '';       // bjHub: the hub whose table it is ('' alone)
-  // at a hub's table, each seat wears its player's picture from the hub (renderer/chat.js face: their initial without one)
-  const bjT = window.driftBJ(bjEl, (m) => api.cmd({ type: 'bj', ...m }), { face: (id) => (bjHub && window.chatUI ? window.chatUI.face(bjHub, id, '') : null),
-    me: () => (window.chatUI ? window.chatUI.info().me.id || '' : '') });       // (you, on the hub's board of biggest pots)
+  let bjPtrList = [], bjColKey = '', bjHub = '', bjT = null;       // bjHub: the hub whose table it is ('' alone)
+  // Lazily initialized on first open so unused game DOM, canvases and timers aren't allocated at startup
+  const getBjT = () => bjT || (bjT = window.driftBJ(bjEl, (m) => api.cmd({ type: 'bj', ...m }), { face: (id) => (bjHub && window.chatUI ? window.chatUI.face(bjHub, id, '') : null),
+    me: () => (window.chatUI ? window.chatUI.info().me.id || '' : '') }));       // (you, on the hub's board of biggest pots)
   const bjHere = () => shown === 'blackjack' && sceneFor(S) === 'blackjack' && (S.mode !== 'span' || isCenter) && !webUp && !mbOn && !bcHere();
   function bjSync() {
     const on = bjHere();
     if (on !== bjOn) {
       bjOn = on; bjEl.classList.toggle('on', on);
-      if (on && lastGameLook) bjT.colors(lastGameLook);
-      if (!on) { bjT.view(null); bjPtrList = []; drawPtrs(bjPtrBox, bjPtrEls, null, []); }
+      if (on) { getBjT(); if (lastGameLook) bjT.colors(lastGameLook); }
+      if (!on) { if (bjT) bjT.view(null); bjPtrList = []; drawPtrs(bjPtrBox, bjPtrEls, null, []); }
       api.cmd({ type: 'bj', op: 'here', on, key: me.key });
       syncMediaBack();       // (where you are, for friends' hub bars)
     }
-    bjColors();
+    if (on) bjColors();
   }
-  setInterval(bjSync, 250);
   function bjCmd(c) {
-    if (c.note && bjOn) bjT.note(c.note);
-    if ('v' in c && bjOn) { bjHub = String(c.hub || ''); bjT.view(c.v || null, c.mode); }
-    if (Array.isArray(c.ptrs)) { bjPtrList = c.ptrs; drawPtrs(bjPtrBox, bjPtrEls, bjOn ? bjT.box() : null, bjPtrList); }
+    if (!bjOn) return;
+    const t = getBjT();
+    if (c.note) t.note(c.note);
+    if ('v' in c) { bjHub = String(c.hub || ''); t.view(c.v || null, c.mode); }
+    if (Array.isArray(c.ptrs)) { bjPtrList = c.ptrs; drawPtrs(bjPtrBox, bjPtrEls, t.box(), bjPtrList); }
   }
   let bjHeld = false, lastGameLook = null, bjColAt = 0;
   addEventListener('pointerdown', () => { bjHeld = true; }, true);
@@ -2862,14 +3029,14 @@
     const lamp = toHex(hex(a).map((v, i) => v * 0.7 + [1, 0.91, 0.78][i] * 0.3));
     const look = lastGameLook = { colorOf: (n) => window.driftPtrColor(n, a), self: window.driftSelfColor(a),
       vars: { '--bjAccent': a, '--bjFelt': hslToHex(fh, fs, 0.2), '--bjFeltDeep': hslToHex(fh, fs, 0.075), '--bjHi': toHex(pc[3]), '--bjDark': toHex(pc[0]), '--bjLamp': lamp } };
-    if (bjOn) bjT.colors(look);
-    if (gmOn && GM[gmOn]) GM[gmOn].t.colors(look);
-    if (slOn) slT.colors(look);
+    if (bjOn && bjT) bjT.colors(look);
+    if (gmOn && GM[gmOn] && GM[gmOn].t) GM[gmOn].t.colors(look);
+    if (slOn && slT) slT.colors(look);
   }
-  addEventListener('resize', () => { if (bjPtrEls.size) drawPtrs(bjPtrBox, bjPtrEls, bjOn ? bjT.box() : null, bjPtrList); });
+  addEventListener('resize', () => { if (bjPtrEls.size && bjT) drawPtrs(bjPtrBox, bjPtrEls, bjOn ? bjT.box() : null, bjPtrList); });
   // (your pointer isn't sent from this table: each player sees it turned so their own seat is in the middle, so it wouldn't
   // land where you aimed it. main.js leaves the others' out too.)
-  setInterval(() => { for (const q of bjPtrEls.values()) q.el.classList.toggle('idle', Date.now() - q.at > 6000); }, 1000);
+  setInterval(() => { if (!bjPtrEls.size) return; for (const q of bjPtrEls.values()) q.el.classList.toggle('idle', Date.now() - q.at > 6000); }, 1000);
 
   // ---------- the Games room's other tables: Roulette and Hold'em (renderer/roulette.js, renderer/poker.js; main.js gmMove) ----------
   // The same as the Blackjack table's above, one holder each: up on this screen while it shows that scene, seated by main.js at
@@ -2879,72 +3046,76 @@
   const GM = { roulette: { el: $('#rlTable'), make: window.driftRoulette }, poker: { el: $('#pkTable'), make: window.driftPoker }, sketch: { el: $('#skTable'), make: window.driftSketch }, pachinko: { el: $('#paTable'), make: window.driftPachinko }, crane: { el: $('#crTable'), make: window.driftCrane },
     pusher: { el: $('#cpTable'), make: window.driftPusher }, stacker: { el: $('#stTable'), make: window.driftStacker }, scratch: { el: $('#scTable'), make: window.driftScratch },
     derby: { el: $('#dyTable'), make: window.driftDerby }, mines: { el: $('#mnTable'), make: window.driftMines }, pulse: { el: $('#plTable'), make: window.driftPulse } };       // (1.14.0's games: docs/plans/new-games-contract.md)
-  for (const [g, x] of Object.entries(GM)) if (typeof x.make !== 'function' || !x.el) delete GM[g];       // (a game whose drawing didn't load: left out, not the others with it)
-  for (const [g, x] of Object.entries(GM)) {
-    x.on = false;
-    x.t = x.make(x.el, (m) => api.cmd({ type: 'game', g, ...m }), { face: (id) => (gmHub && window.chatUI ? window.chatUI.face(gmHub, id, '') : null),
+  for (const [g, x] of Object.entries(GM)) if (typeof x.make !== 'function' || !x.el) delete GM[g]; else { x.on = false; x.t = null; }       // (a game whose drawing didn't load: left out, not the others with it)
+  const getGmT = (g) => {
+    const x = GM[g]; if (!x) return null;
+    if (!x.t) x.t = x.make(x.el, (m) => api.cmd({ type: 'game', g, ...m }), { face: (id) => (gmHub && window.chatUI ? window.chatUI.face(gmHub, id, '') : null),
       me: () => (window.chatUI ? window.chatUI.info().me.id || '' : '') });
-  }
+    return x.t;
+  };
   const gmHere = (g) => shown === g && sceneFor(S) === g && (S.mode !== 'span' || isCenter) && !webUp && !mbOn && !bcHere();
-  const gmBox = () => (gmOn ? GM[gmOn].t.box() : null);
+  const gmBox = () => (gmOn && GM[gmOn] && GM[gmOn].t ? GM[gmOn].t.box() : null);
   function gmPtrOff() { if (gmPtrOut) { const g = gmPtrOut; gmPtrOut = false; api.cmd({ type: 'game', g, op: 'ptr', x: -1, y: -1 }); } }
   function gmSync() {
     for (const [g, x] of Object.entries(GM)) {
       const on = gmHere(g);
-      if (on && x.t.tokens) x.t.tokens(S.tokens || 0);       // (the crane's and Pachinko's bars show your scene tokens: yours, not the table's)
+      if (on && x.t && x.t.tokens) x.t.tokens(S.tokens || 0);       // (the crane's and Pachinko's bars show your scene tokens: yours, not the table's)
       if (on === x.on) continue;
       x.on = on; x.el.classList.toggle('on', on);
-      if (on) { gmOn = g; bjColors(true); } else if (gmOn === g) gmOn = '';
-      if (!on) { x.t.view(null); gmPtrList = []; drawPtrs(gmPtrBox, gmPtrEls, null, []); if (gmPtrOut === g) gmPtrOff(); }
+      if (on) { const t = getGmT(g); gmOn = g; if (t && t.tokens) t.tokens(S.tokens || 0); bjColors(true); } else if (gmOn === g) gmOn = '';
+      if (!on) { if (x.t) x.t.view(null); gmPtrList = []; drawPtrs(gmPtrBox, gmPtrEls, null, []); if (gmPtrOut === g) gmPtrOff(); }
       api.cmd({ type: 'game', g, op: 'here', on, key: me.key });
       syncMediaBack();
     }
   }
-  setInterval(gmSync, 250);
   function gmCmd(c) {
     const x = GM[c.g]; if (!x) return;
-    if (c.note && x.on) x.t.note(c.note);
-    if ('v' in c && x.on) { gmHub = String(c.hub || ''); x.t.view(c.v || null, c.mode); }
-    if (c.ink && x.t.ink) x.t.ink(c.ink);       // (Sketch & Guess: the drawing as it grows)
-    if (c.settings && x.t.settings) x.t.settings(c.settings);       // (and its settings)
+    if (!x.on && !x.t) return;
+    const t = x.on ? getGmT(c.g) : x.t;
+    if (!t) return;
+    if (c.note && x.on) t.note(c.note);
+    if ('v' in c && x.on) { gmHub = String(c.hub || ''); t.view(c.v || null, c.mode); }
+    if (c.ink && t.ink) t.ink(c.ink);       // (Sketch & Guess: the drawing as it grows)
+    if (c.settings && t.settings) t.settings(c.settings);       // (and its settings)
     if (Array.isArray(c.ptrs) && gmOn === c.g) { gmPtrList = c.ptrs; drawPtrs(gmPtrBox, gmPtrEls, gmBox(), gmPtrList); }
   }
   addEventListener('resize', () => { if (gmPtrEls.size) drawPtrs(gmPtrBox, gmPtrEls, gmBox(), gmPtrList); });
   addEventListener('mousemove', (e) => {       // your pointer over the table, for the others at it (main.js sends it only online, with cursor sharing on)
     if (!gmOn || gmOn === 'poker') return;       // (none from Hold'em's table: it's turned for each player, as Blackjack's is)
-    const x0 = GM[gmOn], b = x0.t.box(), over = !!b && x0.el.contains(e.target);
+    const x0 = GM[gmOn], b = x0 && x0.t ? x0.t.box() : null, over = !!b && x0.el.contains(e.target);
     const x = over ? (e.clientX - b.l) / b.w : -1, y = over ? (e.clientY - b.t) / b.h : -1;
     if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) { gmPtrOff(); return; }
     if (Date.now() - gmPtrAt < 40) return;       // at most 25 a second
     gmPtrAt = Date.now(); gmPtrOut = gmOn;
     api.cmd({ type: 'game', g: gmOn, op: 'ptr', x: +x.toFixed(4), y: +y.toFixed(4) });
   });
-  setInterval(() => { for (const q of gmPtrEls.values()) q.el.classList.toggle('idle', Date.now() - q.at > 6000); }, 1000);
+  setInterval(() => { if (!gmPtrEls.size) return; for (const q of gmPtrEls.values()) q.el.classList.toggle('idle', Date.now() - q.at > 6000); }, 1000);
 
   // ---------- Scene Slots (renderer/slots.js; docs/plans/scene-slots.md): always your own machine, never a hub's ----------
   // Up on this screen while it shows the scene, like the tables. It's given your tokens and the scenes still locked (S.tokens,
   // S.locked: main.js), asks main.js for a scene when you pull (slotsSpin), and spins round to the one it's told.
   const slEl = $('#slTable'), SCENE_NAMES = Object.fromEntries(SCENES.filter((s) => !s.game).map((s) => [s.id, s.name]));
-  const slT = window.driftSlots(slEl, (m) => api.cmd({ type: 'slots', ...m }), {
+  let slT = null;
+  const getSlT = () => slT || (slT = window.driftSlots(slEl, (m) => api.cmd({ type: 'slots', ...m }), {
     names: SCENE_NAMES, preview: (id) => { scenePreview = id && SCENE_NAMES[id] ? id : ''; }, warm: (id) => { if (R && SCENE_NAMES[id]) R.warm(id); },
     paint: (pic, id) => !!SCENE_NAMES[id] && paintScenePic(pic, id),       // (the picker's own pictures, in the palette that's on: makeThumbs)
-    go: (id) => P(S.mode === 'mix' ? { perDisplay: { [me.key]: id } } : { scene: id }) });
+    go: (id) => P(S.mode === 'mix' ? { perDisplay: { [me.key]: id } } : { scene: id }) }));
   const slHere = () => shown === 'slots' && sceneFor(S) === 'slots' && (S.mode !== 'span' || isCenter) && !webUp && !mbOn && !bcHere();
   function slSync() {
     const on = slHere();
     if (on !== slOn) {
       slOn = on; slEl.classList.toggle('on', on); slViewKey = '';
-      if (on) bjColors(true); else slT.view(null);
+      if (on) { getSlT(); bjColors(true); } else if (slT) slT.view(null);
       syncMediaBack();
     }
     if (on) {
       makeThumbs();
       const locked = (S.locked || []).filter((id) => SCENE_NAMES[id]);
       const vk = `${S.tokens || 0}|${locked.length}|${(S.unlocked || []).length}|${JSON.stringify(S.stats || null)}`;
-      if (vk !== slViewKey) { slViewKey = vk; slT.view({ tokens: S.tokens || 0, locked, unlocked: S.unlocked || [], total: Object.keys(SCENE_NAMES).length, stats: S.stats || null }); }
+      if (vk !== slViewKey) { slViewKey = vk; getSlT().view({ tokens: S.tokens || 0, locked, unlocked: S.unlocked || [], total: Object.keys(SCENE_NAMES).length, stats: S.stats || null }); }
     }
   }
-  setInterval(slSync, 250);
+  function syncGames() { bjSync(); gmSync(); slSync(); }
 
   // ---------- the browser's bar: tabs, back and forward, home and the address. It floats at the top and keeps out of the way ----------
   const surf = (what, more) => api.cmd({ type: 'surf', do: what, ...more });
@@ -4045,6 +4216,7 @@
       bcOn = here;
       document.body.classList.toggle('bc', here);
       syncCanvas();
+      syncGames();
       if (!here) { bcPreviewOff(); for (const id of [...bcRx.keys()]) bcHang(id); for (const tl of bcTiles.values()) tl.el.remove(); bcTiles.clear(); bcList = []; bcSetFull(''); bcCertP = null; bcBarDraw(); }
     }
     if (!here) { bcSoundSync(); return; }
@@ -4684,6 +4856,7 @@
   $('#shOverlay').addEventListener('change', (e) => P({ share: { overlay: e.target.value } }));
   $('#videoFit').addEventListener('change', (e) => P({ video: { fit: e.target.value } }));
   $('#videoAuto').addEventListener('change', (e) => P({ video: { autoplay: e.target.checked } }));
+  $('#scrubPreview').addEventListener('change', (e) => { P({ video: { scrubPreview: e.target.checked } }); if (!e.target.checked) scrubRelease(true); });
   $('#stopVideo').addEventListener('click', () => api.cmd({ type: 'stop-video', key: me.key }));
   $('#addVFolder').addEventListener('click', () => api.cmd({ type: 'add-video-folder' }));
   $('#vfolders').addEventListener('click', (e) => {
@@ -4846,18 +5019,127 @@
     jumpPos = pos;
     skipTimer = setTimeout(() => jumpTo(pos), 110);
   }
-  const seekTime = $('#seekTime');
+  const seekTime = $('#seekTime'), seekText = seekTime.querySelector('b');
+  // A picture of the moment under the pointer, from a hidden, silent copy of the video. Only this PC's own files: a friend's
+  // stream would be fetched a second time. One seek at a time, always to the latest spot, so dragging never queues up;
+  // frames already seen are kept (per spot, about 1/400 of the video), so going back over them is instant.
+  // Media → Playback → Seek bar previews off: no picture, just the time (no spoilers).
+  const scrubCv = $('#seekPic'), scrubG = scrubCv.getContext('2d');
+  const scrubStage = document.createElement('canvas'), scrubStageG = scrubStage.getContext('2d');
+  const scrubProbe = document.createElement('canvas'); scrubProbe.width = 1; scrubProbe.height = 1;
+  const scrubProbeG = scrubProbe.getContext('2d', { willReadFrequently: true });
+  const scrub = { v: null, src: '', url: '', want: -1, busy: false, bad: false, probed: false, frames: new Map(), stall: 0, idle: 0, loadT: 0, tries: 0 };
+  const scrubOk = () => S.video.scrubPreview !== false && /^file:/i.test(S.videoUrl || '');
+  const scrubKey = (t) => Math.round(t / Math.max(1, vDur() / 400));
+  function scrubClearFrames() {
+    for (const bmp of scrub.frames.values()) { if (bmp && typeof bmp.close === 'function') bmp.close(); }
+    scrub.frames.clear();
+  }
+  function scrubRelease(forget) {       // let the decoder go (after a while away from the bar); forget: the frames too
+    clearTimeout(scrub.idle); clearTimeout(scrub.stall); clearTimeout(scrub.loadT); scrub.loadT = 0;
+    if (scrub.v && scrub.src) { scrub.v.removeAttribute('src'); scrub.v.load(); }
+    scrub.src = ''; scrub.busy = false; scrub.want = -1; scrub.probed = false;
+    if (forget) { scrubClearFrames(); scrub.url = ''; seekTime.classList.remove('pic'); }
+  }
+  function scrubShow(c) {       // a kept frame onto the preview
+    if (scrubCv.width !== c.width || scrubCv.height !== c.height) { scrubCv.width = c.width; scrubCv.height = c.height; }
+    scrubG.drawImage(c, 0, 0); seekTime.classList.add('pic');
+  }
+  function scrubNext() {
+    const v = scrub.v;
+    if (scrub.want < 0 || !v || v.readyState < 1) { scrub.busy = false; return; }       // (before the metadata: loadedmetadata comes back here)
+    scrub.busy = true;
+    v.currentTime = Math.min(scrub.want, Math.max(0, v.duration - 0.05)); scrub.want = -1;
+    clearTimeout(scrub.stall); scrub.stall = setTimeout(() => { scrub.busy = false; scrubNext(); }, 2500);       // (a seek that never lands mustn't stop the rest)
+  }
+  function scrubLoad() {
+    if (!scrub.v) {
+      const v = scrub.v = document.createElement('video'); v.muted = true; v.preload = 'metadata';
+      v.onloadedmetadata = () => { scrubNext(); };
+      v.onerror = () => { if (scrub.src) { scrub.bad = true; scrub.busy = false; seekTime.classList.remove('pic'); } };       // (a file this PC can't play by itself: just the time)
+      v.onseeked = () => {
+        if (v.readyState < 2) { v.addEventListener('loadeddata', v.onseeked, { once: true }); return; }       // (the first seek can land before any picture is decoded)
+        clearTimeout(scrub.stall);
+        const vw = v.videoWidth, vh = v.videoHeight;
+        if (vw && vh) {
+          const k = Math.min(160 / vw, 120 / vh), w = Math.round(vw * k), h = Math.round(vh * k);       // (160 wide, or 120 tall for a phone video)
+          if (scrubStage.width !== w || scrubStage.height !== h) { scrubStage.width = w; scrubStage.height = h; }
+          scrubStageG.drawImage(v, 0, 0, w, h);
+          // Only probe for an empty first decoded frame once per loaded src, using a 1x1 willReadFrequently canvas
+          if (!scrub.probed) {
+            scrubProbeG.clearRect(0, 0, 1, 1);
+            scrubProbeG.drawImage(scrubStage, w >> 1, h >> 1, 1, 1, 0, 0, 1, 1);
+            if (!scrubProbeG.getImageData(0, 0, 1, 1).data[3] && scrub.tries++ < 3) {
+              if (scrub.want < 0) scrub.want = v.currentTime;
+              scrub.busy = false; setTimeout(() => { if (!scrub.busy) scrubNext(); }, 80); return;
+            }
+            scrub.probed = true;
+          }
+          scrub.tries = 0;
+          if (!seekTime.hidden) scrubShow(scrubStage);
+          const key = scrubKey(v.currentTime), urlAt = scrub.url;
+          if (typeof createImageBitmap === 'function') {
+            createImageBitmap(scrubStage).then((bmp) => {
+              if (scrub.url !== urlAt) { bmp.close(); return; }
+              const old = scrub.frames.get(key);
+              if (old && typeof old.close === 'function') old.close();
+              scrub.frames.set(key, bmp);
+              if (scrub.frames.size > 150) {
+                const fk = scrub.frames.keys().next().value, fv = scrub.frames.get(fk);
+                if (fv && typeof fv.close === 'function') fv.close();
+                scrub.frames.delete(fk);
+              }
+            }).catch(() => {});
+          }
+        }
+        scrub.busy = false; scrubNext();
+      };
+    }
+    if (scrub.url !== S.videoUrl) { scrubClearFrames(); scrub.url = S.videoUrl; scrub.bad = false; seekTime.classList.remove('pic'); }
+    if (scrub.src !== S.videoUrl) { clearTimeout(scrub.stall); scrub.src = S.videoUrl; scrub.busy = false; scrub.probed = false; scrub.tries = 0; scrub.v.src = S.videoUrl; }
+  }
+  function scrubTo(t) {
+    if (!scrubOk()) { seekTime.classList.remove('pic'); return; }
+    clearTimeout(scrub.idle);
+    if (scrub.url === S.videoUrl) {
+      if (scrub.bad) return;
+      const c = scrub.frames.get(scrubKey(t));
+      if (c) { scrubShow(c); return; }       // (otherwise the last picture stays up until this one lands)
+    }
+    scrub.want = t;
+    if (scrub.src !== S.videoUrl) {
+      // Brief debounce before spinning up a second hardware video decoder on incidental mouse passes
+      if (!scrub.loadT) scrub.loadT = setTimeout(() => { scrub.loadT = 0; if (!seekTime.hidden && scrubOk()) { scrubLoad(); if (!scrub.bad && !scrub.busy) scrubNext(); } }, 60);
+      return;
+    }
+    if (!scrub.busy) scrubNext();
+  }
+  let seekTipW = 0, seekTipPic = false, seekTipLen = 0;
   function previewTime(e) {
     if (!videoOn() || !vDur()) return;
-    const r = seekBar.getBoundingClientRect(), width = Math.max(1, r.width - 14);       // 14px thumb
+    // Read bar/container layout before any DOM writes to avoid forced synchronous reflow on every pointermove
+    const r = seekBar.getBoundingClientRect(), barLeft = seekBar.offsetLeft, room = seekTime.parentElement.clientWidth;
+    const width = Math.max(1, r.width - 14);       // 14px thumb
     const f = seeking ? +seekBar.value / +seekBar.max : Math.max(0, Math.min(1, (e.clientX - r.left - 7) / width));
-    seekTime.textContent = clockStr(seeking ? +seekBar.value : f * +seekBar.max);
-    seekTime.style.left = seekBar.offsetLeft + 7 + f * width + 'px'; seekTime.hidden = false;
+    const t = seeking ? +seekBar.value : f * +seekBar.max;
+    const txt = clockStr(t);
+    if (seekText.textContent !== txt) seekText.textContent = txt;
+    const wasHidden = seekTime.hidden;
+    if (wasHidden) seekTime.hidden = false;
+    scrubTo(t);
+    const hasPic = seekTime.classList.contains('pic');
+    if (wasHidden || !seekTipW || hasPic !== seekTipPic || (!hasPic && txt.length !== seekTipLen)) {
+      seekTipPic = hasPic; seekTipLen = txt.length;
+      seekTipW = hasPic ? Math.max(scrubCv.width + 8, 60) : (seekTime.offsetWidth || 44);
+    }
+    const half = seekTipW / 2;       // (kept inside the bar at either end, with a picture)
+    seekTime.style.left = Math.max(half + 4, Math.min(room - half - 4, barLeft + 7 + f * width)) + 'px';
   }
+  const hideTime = () => { seekTime.hidden = true; clearTimeout(scrub.loadT); scrub.loadT = 0; clearTimeout(scrub.idle); scrub.idle = setTimeout(() => scrubRelease(false), 20000); };
   seekBar.addEventListener('pointermove', previewTime);
-  seekBar.addEventListener('pointerleave', () => { if (!seeking) seekTime.hidden = true; });
+  seekBar.addEventListener('pointerleave', () => { if (!seeking) hideTime(); });
   seekBar.addEventListener('pointerdown', (e) => { if (!e.button) { clearJump(); seeking = true; } });
-  const endSeek = () => { seeking = false; seekTime.hidden = true; };
+  const endSeek = () => { seeking = false; hideTime(); };
   seekBar.addEventListener('pointerup', endSeek);
   seekBar.addEventListener('pointercancel', endSeek);
   seekBar.addEventListener('input', () => {
@@ -5235,7 +5517,7 @@
   // ---------- state sync ----------
   api.on('state', (ns) => {
     const prevPal = S.palette + (S.customColors || []).join('');
-    if (S.videoUrl !== ns.videoUrl || S.p2p.file !== ns.p2p.file || sceneFor(S) !== sceneFor(ns) || S.p2p.ctrl !== ns.p2p.ctrl) { clearJump(); endSeek(); }
+    if (S.videoUrl !== ns.videoUrl || S.p2p.file !== ns.p2p.file || sceneFor(S) !== sceneFor(ns) || S.p2p.ctrl !== ns.p2p.ctrl) { clearJump(); endSeek(); if (S.videoUrl !== ns.videoUrl || sceneFor(ns) !== 'video') scrubRelease(true); }
     // A different jump supersedes a pending burst. A guest can also get the previous burst's echo while typing the next.
     else if (S.vclock.seq !== ns.vclock.seq && !(skipTimer && Math.abs(ns.vclock.pos - skipFrom) < 0.01)) clearJump();
     S = ns; resize(); syncWeb(); syncBcView(); selfSync(); syncKeys();
@@ -5292,7 +5574,7 @@
     else if (c.type === 'vptrs') showVptrs(Array.isArray(c.list) ? c.list : []);
     else if (c.type === 'bj') bjCmd(c);
     else if (c.type === 'game') gmCmd(c);
-    else if (c.type === 'slots') slT.result(c);       // (Scene Slots: the scene won, or why not)
+    else if (c.type === 'slots') getSlT().result(c);       // (Scene Slots: the scene won, or why not)
     else if (c.type === 'web-url') toBar();       // Ctrl+L in the web page
     else if (c.type === 'web-find') openFind(c.dir || '');       // Ctrl+F / Ctrl+G in the web page (web.js)
     else if (c.type === 'web-target') setSurfStatus(c.url);       // link hover preview pill (web.js update-target-url)

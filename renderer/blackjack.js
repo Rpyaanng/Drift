@@ -251,7 +251,11 @@
         r.classList.toggle('on', f > 0);
       });
     }
-    setInterval(tickTimers, 100);
+    let tickTimer = 0;
+    const syncTick = (on) => {
+      if (on && !tickTimer) tickTimer = setInterval(tickTimers, 100);
+      else if (!on && tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
+    };
     function flash() {       // the lamp answers how your hand went
       const me = v.you >= 0 ? v.seats[v.you] : null; if (!me || !me.hands.length) return;
       const k = me.hands.some((h) => h.result === 'blackjack') ? 'fBj' : me.net > 0 ? 'fWin' : me.net < 0 ? 'fLose' : '';
@@ -264,6 +268,7 @@
 
     return {
       view(nv, m) {
+        syncTick(!!nv);
         if (nv && v && nv.round !== v.round) stake = 0;
         if (nv && nv.phase === 'turns' && v && (v.phase !== 'turns' || !v.turn || !nv.turn || v.turn.seat !== nv.turn.seat || v.turn.hand !== nv.turn.hand)) nv.turnMs = nv.msLeft;       // (a turn's whole length, for its ring)
         else if (nv && v && nv.phase === 'turns') nv.turnMs = v.turnMs;

@@ -514,7 +514,11 @@
       if (clockNum.textContent !== sec) clockNum.textContent = sec;
       clockNum.classList.toggle('low', ms < 10000 && v.phase === 'drawing');
     }
-    setInterval(() => { if (v && holder.classList.contains('on') && !(window.driftFrame && window.driftFrame.covered())) tickClock(); }, 250);
+    let tickTimer = 0;
+    const syncTick = (on) => {
+      if (on && !tickTimer) tickTimer = setInterval(() => { if (v && holder.classList.contains('on') && !(window.driftFrame && window.driftFrame.covered())) tickClock(); }, 250);
+      else if (!on && tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
+    };
     function flash() {
       const m = me(); if (!m || !v.standings) return;
       const k2 = winners().ids.has(m.id) ? 'fBj' : 'fWin';
@@ -524,6 +528,7 @@
 
     return {
       view(nv, m) {
+        syncTick(!!nv);
         const wasDrawing = drawing();
         v = nv; mode = m || ''; got = Date.now();
         if (wasDrawing && !drawing()) { stroke = null; clearInterval(flushT); pending = []; drawLive(); }

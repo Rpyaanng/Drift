@@ -316,7 +316,11 @@
       const m = me();
       if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); const os = String(Math.ceil(ms / 1000)); if (o && o.textContent !== os) o.textContent = os; }
     }
-    setInterval(tickTimers, 200);
+    let tickTimer = 0;
+    const syncTick = (on) => {
+      if (on && !tickTimer) tickTimer = setInterval(tickTimers, 200);
+      else if (!on && tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
+    };
     function flash() {       // the lamp answers how your spin went
       const m = me(); if (!m || !m.played) return;
       const k = m.net > 0 ? (m.net >= 500 ? 'fBj' : 'fWin') : m.net < 0 ? 'fLose' : '';
@@ -333,6 +337,7 @@
 
     return {
       view(nv, m) {
+        syncTick(!!nv);
         const was = v;
         v = nv; mode = m || ''; got = Date.now();
         if (!v) { ballMode = 'none'; landFrom = null; }

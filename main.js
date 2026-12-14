@@ -105,7 +105,7 @@ const DEFAULTS = {
   // hdr: auto = convert HDR videos to SDR on screens that aren't showing HDR | always | never; tone = how bright highlights are squeezed in;
   // enc = which ffmpeg encoder converts (auto = the fastest that works on this PC); xq = picture height of converted video (auto = the screen's)
   video: { files: [], index: 0, fit: 'auto', paused: false, autoplay: true, volume: 0.8, folders: [], foldersInit: false,
-    hdr: 'auto', tone: 'hable', enc: 'auto', xq: 'auto', progress: {} },
+    hdr: 'auto', tone: 'hable', enc: 'auto', xq: 'auto', progress: {}, scrubPreview: true },       // scrubPreview: a picture over the seek bar (off: no spoilers)
   // watch together: internet = ask the router to let friends outside the home in; control = friends may play / pause / seek;
   // wait = pause for everyone while someone is loading; quality = picture size sent to (and asked from) friends
   share: { name: '', internet: true, control: true, wait: true, quality: 'original', port: 47800, adblock: true, overlay: 'all', cursor: true, keepLogs: true, onlineNotify: true },       // overlay: whose chat messages go over what you're watching (all / unheard / off); cursor: others see your pointer over broadcasts and a paused shared video (the hub bar's toggle); keepLogs: keep hosted room chat history across restarts; onlineNotify: toast when someone in your rooms goes online
@@ -204,7 +204,7 @@ let vclock = { startedAt: Date.now(), pos: 0 };   // shared video timeline so ev
 let vEnded = false;      // autoplay is off and the video stopped at its end, so play starts it again from the top
 let videoFails = 0, xcAt = 0, goodbye = false;
 let clock = { base: 0, ref: Date.now() };   // visual time: t = base + (now-ref)/1000*speed
-let saveTimer = null, cycleTimer = null, sleepTimer = null, rebuildTimer = null;
+let saveTimer = null, cycleTimer = null, sleepTimer = null, rebuildTimer = null, cycleStepping = false;
 let blockerId = null;
 let quitting = false;
 // A BrowserWindow's webContents is destroyed (and emits 'destroyed') before the window itself reports isDestroyed().
@@ -868,90 +868,131 @@ function startLocalServer() {
 // No account or API key: Drift presses the same media keys a keyboard has, and reads the song from Spotify's window title.
 // It is watched all the time: whenever Spotify is playing and Drift itself has no video or music on, the toolbar's controls are Spotify's.
 // `had`: it has played since it was opened, so "paused" means a song is paused (not just an idle window).
-let spotify = { status: process.platform === 'win32' ? 'closed' : 'unsupported', title: '', volMode: '', vol: 0, had: false }, spotifyProc = null;
+let spotify = { status: process.platform === 'win32' ? 'closed' : 'unsupported', title: '', volMode: '', vol: 0, had: false };
+let appNow = { id: '', title: '', artist: '', album: '', playing: false, had: false, key: 0, can: '', shuffle: false, dur: 0, pos: 0, at: 0 }, appArt = { key: 0, url: '' };
+let appSeekAt = 0;       // when Drift last seeked (the app's own position catches up a moment later: winHelper keeps Drift's meanwhile)
 const ps = (script, opts, first = []) => spawn('powershell.exe', [...first, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true, ...opts });
-const SPOTIFY_WATCH = `
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-while ($true) {
-  $all = @(Get-Process -Name Spotify -ErrorAction SilentlyContinue)
-  $w = $all | Where-Object { $_.MainWindowTitle } | Select-Object -First 1
-  if ($w) { [Console]::Out.WriteLine('T|' + $w.MainWindowTitle) } elseif ($all.Count -gt 0) { [Console]::Out.WriteLine('R|') } else { [Console]::Out.WriteLine('N|') }
-  Start-Sleep -Milliseconds 1500
-}`;
-function spotifyWatch(on) {
-  if (process.platform !== 'win32') return;
-  if (!on) { if (spotifyProc) { try { spotifyProc.kill(); } catch { /* gone */ } spotifyProc = null; } return; }
-  if (spotifyProc) return;
-  let buf = '';
-  const p = spotifyProc = ps(SPOTIFY_WATCH, { stdio: ['ignore', 'pipe', 'ignore'] });
-  p.on('error', () => { if (spotifyProc === p) spotifyProc = null; });
-  p.on('close', () => { if (spotifyProc === p) spotifyProc = null; });
-  p.stdout.setEncoding('utf8');
-  p.stdout.on('data', (d) => {
-    buf += d; const lines = buf.split(/\r?\n/); buf = lines.pop();
-    const line = lines.filter(Boolean).pop(); if (!line) return;
-    const kind = line[0], t = line.slice(2).trim();
-    // Spotify's window says "Artist - Song" while playing and just "Spotify ..." when paused
-    const next = kind === 'N' ? { status: 'closed', title: '' } : kind === 'R' ? { status: 'running', title: '' }
-      : /^Spotify( |$)/i.test(t) ? { status: 'paused', title: '' } : { status: 'playing', title: t };
-    if (next.status !== spotify.status || next.title !== spotify.title) {
-      const started = next.status === 'playing' && spotify.status !== 'playing';
-      spotify = { ...spotify, ...next, had: next.status === 'playing' || (spotify.had && next.status !== 'closed') };
-      spotifyVolWatch(spotifyLead());
-      pushState();
-      if (started) setTimeout(() => spotifyVolSend('?'), 800);   // Spotify's mixer slot appears once it plays
-    }
-  });
-}
-function spotifyDo(action) {
-  if (action === 'open') { shell.openExternal('spotify:').catch(() => {}); return; }
-  if (process.platform !== 'win32') return;
-  const key = { toggle: 179, next: 176, prev: 177 }[action];
-  if (!key) return;
-  if (spotify.status === 'closed') { shell.openExternal('spotify:').catch(() => {}); return; }
-  if (/spotify/i.test(appNow.id) && appNowDo(action)) return;       // straight to Spotify, through Windows' media controls (a key goes to whichever app Windows picks)
-  const p = ps(`(New-Object -ComObject WScript.Shell).SendKeys([char]${key})`, { stdio: 'ignore' });
-  p.on('error', () => {});
-}
 
-// What another app is playing (Spotify, Apple Music, a browser's YouTube Music...), with its cover, from Windows' media controls
-// (what the volume pop-up shows): the app tells Windows, and Drift reads it there, with no account or API key. Media's music
-// screen shows it when none of Drift's own music is on (app.js syncMediaBack). Of the apps there, one that's playing (Windows'
-// current one if it's among them), else Windows' current one; never Drift itself (its own music and Surf pages are there too,
-// under its program's name: DRIFT_SELF). Compiled C#, as PowerShell can't read a picture's stream itself, against Windows' own
-// metadata (no SDK needed), waiting on each step by its status; PowerShell runs -MTA, where those steps can finish while it
-// waits. Each line: S|app|title|artist|album|status|can|shuffle|length|position|asOf (the texts base64, UTF-8; can: the controls
-// the app allows, p play/pause, b back, n next, s seek, r shuffle; times in ms, asOf when the app last gave the position, Unix
-// ms); A|mime|picture (base64) when the picture's bytes change (an app can set the cover a moment after the title), A|none| when
-// it has none; or N| with nothing playing anywhere. It also controls the app it shows: a line on its input, toggle, next, prev,
-// seek <ms> or shuffle <0|1> (appNowDo), and it looks again soon after, so the screen follows at once.
-let appNow = { id: '', title: '', artist: '', album: '', playing: false, had: false, key: 0, can: '', shuffle: false, dur: 0, pos: 0, at: 0 }, appArt = { key: 0, url: '' }, appNowProc = null;
-let appSeekAt = 0;       // when Drift last seeked (the app's own position catches up a moment later: appNowWatch keeps Drift's meanwhile)
-const APP_NOW = `
+// Single consolidated Windows helper process (replaces 4 separate powershell.exe + Add-Type CLR processes:
+// covered-window detection, Spotify window title, Windows SMTC media/art/controls, and Spotify/master WASAPI volume).
+// Multiplexed over stdin commands (COVER, SPOTIFY, APPNOW, MEDIA, VOL) and atomic stdout prefixes (READY|, C|, SP|, S|, A|, N|, V|).
+const WIN_HELPER = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $fw = [System.Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory(); $wm = "$env:SystemRoot\\System32\\WinMetadata"
-$src = @'
-using System; using System.Text; using System.Threading;
+$hasSmtc = (Test-Path "$wm\\Windows.Foundation.winmd") -and (Test-Path "$wm\\Windows.Media.winmd") -and (Test-Path "$wm\\Windows.Storage.winmd")
+$smtcDef = if ($hasSmtc) { "#define HAS_SMTC\`n" } else { "" }
+$src = $smtcDef + @'
+using System; using System.Collections.Generic; using System.Diagnostics; using System.Globalization; using System.Runtime.InteropServices; using System.Text; using System.Threading;
+#if HAS_SMTC
 using Windows.Foundation; using Windows.Media.Control; using Windows.Storage.Streams;
-public static class DriftNow {
+#endif
+namespace DriftWin {
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator {}
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator { int NotImpl1(); [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice dev); }
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice { [PreserveSig] int Activate(ref Guid iid, int clsCtx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
+[Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionManager2 { int NotImpl1(); int NotImpl2(); [PreserveSig] int GetSessionEnumerator(out IAudioSessionEnumerator e); }
+[Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionEnumerator { [PreserveSig] int GetCount(out int n); [PreserveSig] int GetSession(int i, out IAudioSessionControl2 s); }
+[Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionControl2 { int f0(); int f1(); int f2(); int f3(); int f4(); int f5(); int f6(); int f7(); int f8(); int g0(); int g1(); [PreserveSig] int GetProcessId(out uint pid); }
+[Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ISimpleAudioVolume { [PreserveSig] int SetMasterVolume(float l, ref Guid ctx); [PreserveSig] int GetMasterVolume(out float l); }
+[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioEndpointVolume { int f0(); int f1(); int f2(); int f3(); [PreserveSig] int SetMasterVolumeLevelScalar(float l, ref Guid ctx); int f5(); [PreserveSig] int GetMasterVolumeLevelScalar(out float l); }
+
+public static class Helper {
+  static readonly object outLock = new object();
+  static void Emit(string s) { lock (outLock) { Console.Out.WriteLine(s); Console.Out.Flush(); } }
+
+  // ---- covered windows ----
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
+  [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] static extern int DwmGetBounds(IntPtr h, int a, out RECT v, int size);
+  [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
+  [DllImport("gdi32.dll")] static extern int CombineRgn(IntPtr dst, IntPtr a, IntPtr b, int mode);
+  [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+  const uint GW_HWNDPREV = 3;
+  const long SEE_THROUGH = 0x80000 | 0x20;
+  const int RGN_DIFF = 4, NULLREGION = 1;
+  static bool Bounds(IntPtr h, out RECT r) { if (DwmGetBounds(h, 9, out r, 16) == 0) return true; return GetWindowRect(h, out r); }
+  static int CoverState(IntPtr h) {
+    if (!IsWindow(h)) return -1;
+    if (IsIconic(h)) return 2;
+    RECT me; if (!Bounds(h, out me) || me.R <= me.L || me.B <= me.T) return 0;
+    IntPtr left = CreateRectRgn(me.L, me.T, me.R, me.B);
+    int n = 0, got = 0;
+    try {
+      for (IntPtr w = GetWindow(h, GW_HWNDPREV); w != IntPtr.Zero && n < 2000; w = GetWindow(w, GW_HWNDPREV), n++) {
+        if (!IsWindowVisible(w) || IsIconic(w)) continue;
+        int cloaked; if (DwmGetWindowAttribute(w, 14, out cloaked, 4) == 0 && cloaked != 0) continue;
+        if ((GetWindowLongPtr(w, -20).ToInt64() & SEE_THROUGH) != 0) continue;
+        RECT r; if (!Bounds(w, out r) || r.R <= me.L || r.L >= me.R || r.B <= me.T || r.T >= me.B) continue;
+        IntPtr cut = CreateRectRgn(r.L, r.T, r.R, r.B);
+        got = CombineRgn(left, left, cut, RGN_DIFF);
+        DeleteObject(cut);
+        if (got == NULLREGION) return 1;
+      }
+      return 0;
+    } finally { DeleteObject(left); }
+  }
+  static volatile string coverWant = "";
+
+  // ---- Spotify window title ----
+  static volatile bool spotOn = false;
+  static string PollSpotify() {
+    var ps = Process.GetProcessesByName("Spotify");
+    try {
+      if (ps.Length == 0) return "SP|N|";
+      foreach (var p in ps) {
+        try { var t = p.MainWindowTitle; if (!string.IsNullOrEmpty(t)) return "SP|T|" + t; } catch { }
+      }
+      return "SP|R|";
+    } finally { foreach (var p in ps) { try { p.Dispose(); } catch { } } }
+  }
+
+  // ---- Spotify / system volume ----
+  static string VolApply(float v, bool set) {
+    IMMDevice d; ((IMMDeviceEnumerator)(new MMDeviceEnumerator())).GetDefaultAudioEndpoint(0, 1, out d);
+    Guid g = Guid.Empty; object o; int hit = 0; float cur = 0;
+    Guid iid = typeof(IAudioSessionManager2).GUID; d.Activate(ref iid, 23, IntPtr.Zero, out o);
+    IAudioSessionEnumerator en; ((IAudioSessionManager2)o).GetSessionEnumerator(out en); int n; en.GetCount(out n);
+    for (int i = 0; i < n; i++) {
+      try {
+        IAudioSessionControl2 c; en.GetSession(i, out c); uint pid; c.GetProcessId(out pid);
+        if (pid == 0) continue;
+        string pname;
+        using (var pr = Process.GetProcessById((int)pid)) pname = pr.ProcessName;
+        if (!string.Equals(pname, "spotify", StringComparison.OrdinalIgnoreCase)) continue;
+        ISimpleAudioVolume sv = (ISimpleAudioVolume)c; if (set) sv.SetMasterVolume(v, ref g); sv.GetMasterVolume(out cur); hit++;
+      } catch { }
+    }
+    if (hit > 0) return "V|S|" + cur.ToString("0.000", CultureInfo.InvariantCulture);
+    iid = typeof(IAudioEndpointVolume).GUID; d.Activate(ref iid, 23, IntPtr.Zero, out o);
+    IAudioEndpointVolume ev = (IAudioEndpointVolume)o; if (set) ev.SetMasterVolumeLevelScalar(v, ref g); ev.GetMasterVolumeLevelScalar(out cur);
+    return "V|M|" + cur.ToString("0.000", CultureInfo.InvariantCulture);
+  }
+
+  // ---- SMTC media watcher ----
+  static volatile bool nowOn = false;
+  static AutoResetEvent nowPoke = new AutoResetEvent(false);
+#if HAS_SMTC
   static T Wait<T>(IAsyncOperation<T> op) { while (op.Status == AsyncStatus.Started) Thread.Sleep(5); return op.GetResults(); }
   static T Wait<T, P>(IAsyncOperationWithProgress<T, P> op) { while (op.Status == AsyncStatus.Started) Thread.Sleep(5); return op.GetResults(); }
   static GlobalSystemMediaTransportControlsSessionManager mgr;
   static uint lastArt;
-  static string lastKey = ""; static int artLooks;       // the cover is read for a few looks after the song changes, not every look
+  static string lastKey = ""; static int artLooks;
   static string B(string s) { return Convert.ToBase64String(Encoding.UTF8.GetBytes(s ?? "")); }
-  static volatile GlobalSystemMediaTransportControlsSession shown;       // the one the last look picked: commands go to it
-  static AutoResetEvent poke = new AutoResetEvent(false);
-  // commands come in on their own thread, as Drift sends them; Drift gone (its end of the pipe closed), this goes too
-  public static void Listen() {
-    var t = new Thread(() => {
-      string l;
-      while ((l = Console.In.ReadLine()) != null) { try { Do(l.Trim()); } catch { } poke.Set(); }
-      Environment.Exit(0);
-    });
-    t.IsBackground = true; t.Start();
-  }
-  static void Do(string l) {
+  static volatile GlobalSystemMediaTransportControlsSession shown;
+  static void MediaDo(string l) {
     var s = shown; if (s == null) return;
     var a = l.Split(' ');
     if (a[0] == "toggle") {
@@ -962,13 +1003,11 @@ public static class DriftNow {
     else if (a[0] == "seek" && a.Length > 1) Wait(s.TryChangePlaybackPositionAsync(s.GetTimelineProperties().StartTime.Ticks + long.Parse(a[1]) * 10000));
     else if (a[0] == "shuffle" && a.Length > 1) Wait(s.TryChangeShuffleActiveAsync(a[1] == "1"));
   }
-  // between looks: 1.5 s, or, after a command, long enough for the app to have done it
-  public static bool Nap(int ms) { if (!poke.WaitOne(ms)) return false; Thread.Sleep(400); return true; }
   static bool Mine(GlobalSystemMediaTransportControlsSession s, string self) {
     foreach (var x in (self ?? "").Split(',')) if (x.Length > 0 && s.SourceAppUserModelId.IndexOf(x, StringComparison.OrdinalIgnoreCase) >= 0) return true;
     return false;
   }
-  public static string Poll(string self) {
+  static string PollNow(string self) {
     if (mgr == null) mgr = Wait(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
     GlobalSystemMediaTransportControlsSession cur = null, pick = null;
     try { cur = mgr.GetCurrentSession(); } catch { }
@@ -988,8 +1027,6 @@ public static class DriftNow {
     var line = "S|" + B(pick.SourceAppUserModelId) + "|" + B(p.Title) + "|" + B(p.Artist) + "|" + B(p.AlbumTitle) + "|" + info.PlaybackStatus
       + "|" + can + "|" + (info.IsShuffleActive == true ? "1" : "0") + "|" + (long)(tl.EndTime - tl.StartTime).TotalMilliseconds
       + "|" + (long)(tl.Position - tl.StartTime).TotalMilliseconds + "|" + at;
-    // (reading the picture, up to 8 MB, and hashing it every 1.5 s was most of this helper's work: now only for the first
-    // eight looks, about 12 s, after the app or the song changes, as an app can set its cover a moment after its title)
     var key = pick.SourceAppUserModelId + "|" + p.Title + "|" + p.Artist + "|" + p.AlbumTitle;
     if (key != lastKey) { lastKey = key; artLooks = 8; }
     if (artLooks <= 0) return line;
@@ -1009,62 +1046,196 @@ public static class DriftNow {
     lastArt = h;
     return line + "\\n" + "A|" + type + "|" + Convert.ToBase64String(bytes);
   }
+#endif
+
+  public static void Run(string self) {
+    var tCover = new Thread(() => {
+      string said = null;
+      while (true) {
+        var want = coverWant;
+        if (want.Length > 0) {
+          var sb = new StringBuilder("C|");
+          foreach (var s in want.Split(',')) { long v; if (s.Length > 0 && long.TryParse(s, out v)) sb.Append(s).Append('=').Append(CoverState(new IntPtr(v))).Append(';'); }
+          var line = sb.ToString();
+          if (line != said) { said = line; Emit(line); }
+        } else said = null;
+        Thread.Sleep(1000);
+      }
+    });
+    tCover.IsBackground = true; tCover.Start();
+
+    var tSpot = new Thread(() => {
+      string said = null;
+      while (true) {
+        if (spotOn) {
+          string line = "SP|N|";
+          try { line = PollSpotify(); } catch { }
+          if (line != said) { said = line; Emit(line); }
+        } else said = null;
+        Thread.Sleep(1500);
+      }
+    });
+    tSpot.IsBackground = true; tSpot.Start();
+
+    var tNow = new Thread(() => {
+      string said = "";
+      while (true) {
+        if (nowOn) {
+          string o = "N|";
+#if HAS_SMTC
+          try { o = PollNow(self); } catch { o = "N|"; }
+#endif
+          if (o != said) { said = o; Emit(o); }
+          if (nowPoke.WaitOne(1500)) { Thread.Sleep(400); said = ""; }
+        } else { said = ""; nowPoke.WaitOne(1500); }
+      }
+    });
+    tNow.IsBackground = true; tNow.Start();
+
+    Emit("READY|");
+    string l;
+    while ((l = Console.In.ReadLine()) != null) {
+      l = l.Trim();
+      if (l.StartsWith("COVER")) { coverWant = l.Length > 6 ? l.Substring(6).Trim() : ""; }
+      else if (l == "SPOTIFY 1") { spotOn = true; }
+      else if (l == "SPOTIFY 0") { spotOn = false; }
+      else if (l == "APPNOW 1") { nowOn = true; nowPoke.Set(); }
+      else if (l == "APPNOW 0") { nowOn = false; }
+      else if (l.StartsWith("MEDIA ")) {
+#if HAS_SMTC
+        try { MediaDo(l.Substring(6).Trim()); } catch { }
+        nowPoke.Set();
+#endif
+      } else if (l.StartsWith("VOL ")) {
+        var arg = l.Substring(4).Trim();
+        try {
+          if (arg == "?") Emit(VolApply(0, false));
+          else Emit(VolApply(float.Parse(arg, CultureInfo.InvariantCulture), true));
+        } catch { Emit("V|E|call"); }
+      }
+    }
+    Environment.Exit(0);
+  }
+}
 }
 '@
 $cp = New-Object System.CodeDom.Compiler.CompilerParameters
 $cp.GenerateInMemory = $true
-$cp.ReferencedAssemblies.AddRange([string[]]@((Join-Path $fw 'System.Runtime.dll'), "$wm\\Windows.Foundation.winmd", "$wm\\Windows.Media.winmd", "$wm\\Windows.Storage.winmd"))
+$refs = [System.Collections.Generic.List[string]]::new()
+$refs.Add('System.dll')
+$refs.Add((Join-Path $fw 'System.Runtime.dll'))
+if ($hasSmtc) { $refs.Add("$wm\\Windows.Foundation.winmd"); $refs.Add("$wm\\Windows.Media.winmd"); $refs.Add("$wm\\Windows.Storage.winmd") }
+$cp.ReferencedAssemblies.AddRange($refs.ToArray())
 $res = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromSource($cp, $src)
 if ($res.Errors.HasErrors) { [Console]::Out.WriteLine('E|' + ($res.Errors | Select-Object -First 1)); exit }
-$t = $res.CompiledAssembly.GetType('DriftNow'); $poll = $t.GetMethod('Poll'); $nap = $t.GetMethod('Nap'); $self = [string]$env:DRIFT_SELF; $last = ''
-[void]$t.GetMethod('Listen').Invoke($null, @())
-while ($true) {
-  $out = try { $poll.Invoke($null, @($self)) } catch { 'N|' }
-  if ($out -ne $last) { $last = $out; [Console]::Out.WriteLine($out) }
-  if ($nap.Invoke($null, @(1500))) { $last = '' }       # (after a command it says again, even unchanged: Drift guessed its outcome meanwhile)
-}`;
-function appNowWatch(on) {
-  if (process.platform !== 'win32') return;
-  if (!on) { if (appNowProc) { try { appNowProc.kill(); } catch { /* gone */ } appNowProc = null; } return; }
-  if (appNowProc) return;
+[void]$res.CompiledAssembly.GetType('DriftWin.Helper').GetMethod('Run').Invoke($null, @([string]$env:DRIFT_SELF))`;
+
+let winHelperProc = null, winSpotOn = false, winNowOn = false, winCoverWant = '';
+let volOn = false, volPoll = null, volSetAt = 0;
+function winHelperSend(line) {
+  if (winHelperProc && winHelperProc.stdin.writable) { try { winHelperProc.stdin.write(line + '\n'); return true; } catch { /* gone */ } }
+  return false;
+}
+function winHelperStop() {
+  clearInterval(volPoll); volPoll = null; volOn = false; winSpotOn = false; winNowOn = false; winCoverWant = '';
+  if (winHelperProc) { try { winHelperProc.stdin.end(); winHelperProc.kill(); } catch { /* gone */ } winHelperProc = null; }
+}
+function winHelperEnsure() {
+  if (process.platform !== 'win32' || quitting) return null;
+  if (winHelperProc) return winHelperProc;
   let buf = '';
-  const p = appNowProc = ps(APP_NOW, { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, DRIFT_SELF: path.basename(process.execPath) } }, ['-MTA']);
-  p.on('error', () => { if (appNowProc === p) appNowProc = null; });
-  p.on('close', () => { if (appNowProc === p) appNowProc = null; });
-  p.stdin.on('error', () => {});
+  const scriptPath = path.join(app.getPath('userData'), 'win-helper.ps1');
+  try { fs.mkdirSync(path.dirname(scriptPath), { recursive: true }); fs.writeFileSync(scriptPath, '\ufeff' + WIN_HELPER, 'utf8'); } catch { return null; }
+  const p = winHelperProc = spawn('powershell.exe', ['-MTA', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
+    { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, DRIFT_SELF: path.basename(process.execPath) } });
+  const gone = () => {
+    if (winHelperProc !== p) return;
+    winHelperProc = null; clearInterval(volPoll); volPoll = null;
+    for (const v of visWins) coverSet(v, false);
+    if (spotify.volMode) { spotify = { ...spotify, volMode: '' }; pushState(); }
+  };
+  p.on('error', gone); p.on('close', gone); p.stdin.on('error', () => {});
   p.stdout.setEncoding('utf8');
   const txt = (b) => { try { return Buffer.from(b || '', 'base64').toString('utf8').trim(); } catch { return ''; } };
   p.stdout.on('data', (d) => {
     buf += d; const lines = buf.split(/\r?\n/); buf = lines.pop();
     const wasShown = appNowShown(), wasExt = extVideo();
-    let changed = false;
+    let appChanged = false, coverLine = '';
     for (const line of lines) {
+      if (!line) continue;
+      if (line.startsWith('READY|')) { if (volOn) winHelperSend('VOL ?'); continue; }
+      if (line.startsWith('C|')) { coverLine = line; continue; }
+      if (line.startsWith('SP|')) {
+        const kind = line[3], t = line.slice(5).trim();
+        const next = kind === 'N' ? { status: 'closed', title: '' } : kind === 'R' ? { status: 'running', title: '' }
+          : /^Spotify( |$)/i.test(t) ? { status: 'paused', title: '' } : { status: 'playing', title: t };
+        if (next.status !== spotify.status || next.title !== spotify.title) {
+          const started = next.status === 'playing' && spotify.status !== 'playing';
+          spotify = { ...spotify, ...next, had: next.status === 'playing' || (spotify.had && next.status !== 'closed') };
+          spotifyVolWatch(spotifyLead());
+          pushState();
+          if (started) setTimeout(() => spotifyVolSend('?'), 800);   // Spotify's mixer slot appears once it plays
+        }
+        continue;
+      }
+      if (line.startsWith('V|')) {
+        const kind = line[2], v = parseFloat(line.slice(4));
+        if ((kind !== 'S' && kind !== 'M') || !(v >= 0)) continue;
+        const mode = kind === 'S' ? 'app' : 'system';
+        if (Date.now() - volSetAt < 1200 && mode === spotify.volMode) continue;     // don't fight the slider while it is being dragged
+        if (mode !== spotify.volMode || Math.abs(v - (spotify.vol || 0)) > 0.004) { spotify = { ...spotify, volMode: mode, vol: v }; pushState(); }
+        continue;
+      }
       const f = line.split('|');
       if (f[0] === 'A' && (f[1] === 'none' || (/^image\/(png|jpeg|jpg|gif|webp|bmp)$/i.test(f[1]) && f[2]))) {
         appArt = { key: appArt.key + 1, url: f[1] === 'none' ? '' : `data:${f[1].toLowerCase()};base64,${f[2]}` };
-        appNow = { ...appNow, key: appArt.key }; changed = true;
+        appNow = { ...appNow, key: appArt.key }; appChanged = true;
       } else if (f[0] === 'S' || f[0] === 'N') {
         const next = f[0] === 'S' ? { id: txt(f[1]), title: txt(f[2]), artist: txt(f[3]), album: txt(f[4]), playing: f[5] === 'Playing',
           can: (f[6] || '').replace(/[^pbnsr]/g, ''), shuffle: f[7] === '1', dur: Math.max(0, +f[8] || 0), pos: Math.max(0, +f[9] || 0), at: +f[10] || 0 }
           : { id: '', title: '', artist: '', album: '', playing: false, can: '', shuffle: false, dur: 0, pos: 0, at: 0 };
         next.had = next.playing || (appNow.had && !!next.id && next.id === appNow.id);       // it has played since Drift saw it (the same app)
-        // (an app that never says when it gave the position: from now. A position that agrees with Drift's, within a second, keeps
-        // Drift's: Spotify gives it again every few seconds, paused too, and each would redraw every window. Just after a seek of
-        // Drift's, for the same song, Drift's own position stands until the app's catches up. Also ignore live-stream duration ticks.)
         if (!(next.at > 1e12 && next.at < Date.now() + 5000)) next.at = Date.now();
         const same = next.title === appNow.title && Math.abs(next.dur - appNow.dur) < 3000 && next.playing === appNow.playing;
         const off = next.playing ? (next.pos - next.at) - (appNow.pos - appNow.at) : next.pos - appNow.pos;
         if (same && (Math.abs(off) < 1200 || Date.now() - appSeekAt < 1500)) { next.pos = appNow.pos; next.at = appNow.at; next.dur = appNow.dur; }
-        if (['id', 'title', 'artist', 'album', 'playing', 'had', 'can', 'shuffle', 'dur', 'pos', 'at'].some((k) => next[k] !== appNow[k])) { appNow = { ...appNow, ...next }; changed = true; }
+        if (['id', 'title', 'artist', 'album', 'playing', 'had', 'can', 'shuffle', 'dur', 'pos', 'at'].some((k) => next[k] !== appNow[k])) { appNow = { ...appNow, ...next }; appChanged = true; }
       }
     }
-    if (changed && (appNowShown() || wasShown || extVideo() !== wasExt)) pushState();
+    if (coverLine) {
+      const said = new Map(coverLine.slice(2).split(';').filter(Boolean).map((x) => x.split('=')));
+      for (const v of visWins) { const s = said.get(v.hwnd); if (s !== undefined) coverSet(v, s === '1' || s === '2'); }
+    }
+    if (appChanged && (appNowShown() || wasShown || extVideo() !== wasExt)) pushState();
   });
+  return p;
+}
+function spotifyWatch(on) {
+  if (process.platform !== 'win32') return;
+  winSpotOn = !!on;
+  if (!on) { winHelperSend('SPOTIFY 0'); return; }
+  winHelperEnsure(); winHelperSend('SPOTIFY 1');
+}
+function spotifyDo(action) {
+  if (action === 'open') { shell.openExternal('spotify:').catch(() => {}); return; }
+  if (process.platform !== 'win32') return;
+  const key = { toggle: 179, next: 176, prev: 177 }[action];
+  if (!key) return;
+  if (spotify.status === 'closed') { shell.openExternal('spotify:').catch(() => {}); return; }
+  if (/spotify/i.test(appNow.id) && appNowDo(action)) return;       // straight to Spotify, through Windows' media controls (a key goes to whichever app Windows picks)
+  const p = ps(`(New-Object -ComObject WScript.Shell).SendKeys([char]${key})`, { stdio: 'ignore' });
+  p.on('error', () => {});
+}
+function appNowWatch(on) {
+  if (process.platform !== 'win32') return;
+  winNowOn = !!on;
+  if (!on) { winHelperSend('APPNOW 0'); return; }
+  winHelperEnsure(); winHelperSend('APPNOW 1');
 }
 // Media's music screen's buttons for the other app's song (and the toolbar's, for Spotify: spotifyDo). The screen shows the
-// outcome at once, Drift's guess, until the helper looks again a moment later (APP_NOW Nap) and says how it really went.
+// outcome at once, Drift's guess, until the helper looks again a moment later and says how it really went.
 function appNowDo(action, value) {
-  if (!appNowProc || !appNowProc.stdin.writable || !appNow.id) return false;
+  if (!winHelperProc || !winHelperProc.stdin.writable || !appNow.id) return false;
   const now = Date.now(), at = (a) => (a.playing ? Math.min(a.dur || Infinity, a.pos + Math.max(0, now - a.at)) : a.pos);
   let line = '';
   if (action === 'toggle') { line = 'toggle'; appNow = { ...appNow, pos: at(appNow), at: now, playing: !appNow.playing, had: true }; }
@@ -1074,7 +1245,7 @@ function appNowDo(action, value) {
     line = 'seek ' + ms; appSeekAt = now; appNow = { ...appNow, pos: ms, at: now };
   } else if (action === 'shuffle' && appNow.can.includes('r')) { line = 'shuffle ' + (value ? 1 : 0); appNow = { ...appNow, shuffle: !!value }; }
   if (!line) return false;
-  try { appNowProc.stdin.write(line + '\n'); } catch { return false; }
+  if (!winHelperSend('MEDIA ' + line)) return false;
   pushState();
   return true;
 }
@@ -1445,90 +1616,23 @@ function contentTick() {
 }
 setInterval(contentTick, 4000);
 
-// Volume while Spotify has the toolbar. Drift turns down Spotify's own slot in the Windows volume mixer;
-// if Spotify has no slot there (it has not played anything yet), it changes the PC's main volume instead.
-const SPOTIFY_VOL = `
-$src = @'
-using System; using System.Runtime.InteropServices; using System.Diagnostics; using System.Globalization;
-namespace DriftAudio {
-[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator {}
-[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IMMDeviceEnumerator { int NotImpl1(); [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice dev); }
-[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IMMDevice { [PreserveSig] int Activate(ref Guid iid, int clsCtx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
-[Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IAudioSessionManager2 { int NotImpl1(); int NotImpl2(); [PreserveSig] int GetSessionEnumerator(out IAudioSessionEnumerator e); }
-[Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IAudioSessionEnumerator { [PreserveSig] int GetCount(out int n); [PreserveSig] int GetSession(int i, out IAudioSessionControl2 s); }
-[Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IAudioSessionControl2 { int f0(); int f1(); int f2(); int f3(); int f4(); int f5(); int f6(); int f7(); int f8(); int g0(); int g1(); [PreserveSig] int GetProcessId(out uint pid); }
-[Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface ISimpleAudioVolume { [PreserveSig] int SetMasterVolume(float l, ref Guid ctx); [PreserveSig] int GetMasterVolume(out float l); }
-[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IAudioEndpointVolume { int f0(); int f1(); int f2(); int f3(); [PreserveSig] int SetMasterVolumeLevelScalar(float l, ref Guid ctx); int f5(); [PreserveSig] int GetMasterVolumeLevelScalar(out float l); }
-public static class Vol {
-  public static string Apply(float v, bool set) {
-    IMMDevice d; ((IMMDeviceEnumerator)(new MMDeviceEnumerator())).GetDefaultAudioEndpoint(0, 1, out d);
-    Guid g = Guid.Empty; object o; int hit = 0; float cur = 0;
-    Guid iid = typeof(IAudioSessionManager2).GUID; d.Activate(ref iid, 23, IntPtr.Zero, out o);
-    IAudioSessionEnumerator en; ((IAudioSessionManager2)o).GetSessionEnumerator(out en); int n; en.GetCount(out n);
-    for (int i = 0; i < n; i++) {
-      try {
-        IAudioSessionControl2 c; en.GetSession(i, out c); uint pid; c.GetProcessId(out pid);
-        if (pid == 0) continue;
-        string pname;
-        using (var pr = Process.GetProcessById((int)pid)) pname = pr.ProcessName;
-        if (!string.Equals(pname, "spotify", StringComparison.OrdinalIgnoreCase)) continue;
-        ISimpleAudioVolume sv = (ISimpleAudioVolume)c; if (set) sv.SetMasterVolume(v, ref g); sv.GetMasterVolume(out cur); hit++;
-      } catch { }
-    }
-    if (hit > 0) return "S|" + cur.ToString("0.000", CultureInfo.InvariantCulture);
-    iid = typeof(IAudioEndpointVolume).GUID; d.Activate(ref iid, 23, IntPtr.Zero, out o);
-    IAudioEndpointVolume ev = (IAudioEndpointVolume)o; if (set) ev.SetMasterVolumeLevelScalar(v, ref g); ev.GetMasterVolumeLevelScalar(out cur);
-    return "M|" + cur.ToString("0.000", CultureInfo.InvariantCulture);
-  }
-} }
-'@
-try { Add-Type -TypeDefinition $src } catch { [Console]::Out.WriteLine('E|type'); exit }
-[Console]::Out.WriteLine('READY|')
-while ($true) {
-  $l = [Console]::In.ReadLine(); if ($l -eq $null) { break }
-  try {
-    if ($l -eq '?') { [Console]::Out.WriteLine([DriftAudio.Vol]::Apply(0, $false)) }
-    else { [Console]::Out.WriteLine([DriftAudio.Vol]::Apply([single]::Parse($l, [System.Globalization.CultureInfo]::InvariantCulture), $true)) }
-  } catch { [Console]::Out.WriteLine('E|call') }
-}`;
-let volProc = null, volPoll = null, volSetAt = 0;
-function spotifyVolSend(line) { if (volProc && volProc.stdin.writable) { try { volProc.stdin.write(line + '\n'); } catch { /* gone */ } } }
+// Volume while Spotify has the toolbar (handled by the consolidated WIN_HELPER process above).
+function spotifyVolSend(line) { winHelperSend('VOL ' + line); }
 function spotifyVolWatch(on) {
   if (process.platform !== 'win32') return;
   if (!on) {
-    clearInterval(volPoll); volPoll = null;
-    if (volProc) { try { volProc.stdin.end(); volProc.kill(); } catch { /* gone */ } volProc = null; }
+    volOn = false; clearInterval(volPoll); volPoll = null;
     return;
   }
-  if (volProc) return;
-  let buf = '';
-  const p = volProc = ps(SPOTIFY_VOL, { stdio: ['pipe', 'pipe', 'ignore'] });
-  const gone = () => { if (volProc === p) { volProc = null; clearInterval(volPoll); volPoll = null; if (spotify.volMode) { spotify = { ...spotify, volMode: '' }; pushState(); } } };
-  p.on('error', gone); p.on('close', gone); p.stdin.on('error', () => {});
-  p.stdout.setEncoding('utf8');
-  p.stdout.on('data', (d) => {
-    buf += d; const lines = buf.split(/\r?\n/); buf = lines.pop();
-    for (const line of lines) {
-      const kind = line[0], v = parseFloat(line.slice(2));
-      if (line.startsWith('READY')) { spotifyVolSend('?'); continue; }
-      if ((kind !== 'S' && kind !== 'M') || !(v >= 0)) continue;
-      const mode = kind === 'S' ? 'app' : 'system';
-      if (Date.now() - volSetAt < 1200 && mode === spotify.volMode) continue;     // don't fight the slider while it is being dragged
-      if (mode !== spotify.volMode || Math.abs(v - (spotify.vol || 0)) > 0.004) { spotify = { ...spotify, volMode: mode, vol: v }; pushState(); }
-    }
-  });
+  if (volOn) return;
+  volOn = true;
+  winHelperEnsure();
+  spotifyVolSend('?');
   volPoll = setInterval(() => { if (Date.now() - volSetAt > 1200) spotifyVolSend('?'); }, 3000);   // follow changes made in Spotify or Windows
 }
 function spotifyVolSet(v) {
   v = Math.max(0, Math.min(1, +v || 0));
-  if (!volProc || !spotify.volMode) return;
+  if (!winHelperProc || !spotify.volMode) return;
   volSetAt = Date.now(); spotify = { ...spotify, vol: v };
   spotifyVolSend(v.toFixed(3)); pushState();
 }
@@ -1588,6 +1692,9 @@ function surfCovers(key) {
 const screenOpaque = (key) => surfCovers(key) || (showsVideo(key) && !!cur()) || (!!bcScene && bcSceneKey() === key);
 const allSurf = () => visWins.length > 0 && visWins.every((v) => v.win.isDestroyed() || v.covered || surfCovers(v.key));
 const allOpaque = () => visWins.length > 0 && visWins.every((v) => v.win.isDestroyed() || v.covered || screenOpaque(v.key));
+const anyMediaBack = () => visWins.some((v) => !v.win.isDestroyed() && !v.covered && !screenOpaque(v.key) && tabOf[v.key] === 'media');
+// Only capture PC audio / compute 30 Hz FFT & levels IPC when an uncovered non-opaque monitor actually reacts to sound or shows Media
+const needAudioLevels = () => !allOpaque() && (!!SHOT_DIR || state.reactivity >= 0.01 || state.overlay !== 'none' || anyMediaBack());
 let lanCache = '', lanAt = 0;
 function cachedLan() {
   const now = Date.now();
@@ -1623,7 +1730,7 @@ function publicState() {
   const one = state.windowed ? { mode: state.mode === 'span' ? 'mirror' : state.mode, surfMirror: false, winBounds: undefined } : {};
   return { ...state, ...one, surf: undefined, locked: lockedScenes(), video, subs: { ...state.subs, perFile: undefined }, subsInfo: subInfo, time: clock, nowPlaying, vclock,
     videoUrl: c ? (c.path ? pathToFileURL(c.path).href : c.src) : '', videoName: c ? c.name : '', videoPath: c ? c.path : '', videoLeader: lead && c ? lead.key : '',
-    sceneFps: sceneFps(), surfVideo: surfVideo(), extVideo: extVideo(), needAudioLevels: !allOpaque(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: { ...appNow, show: appNowShown(), app: appName(appNow.id) }, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
+    sceneFps: sceneFps(), surfVideo: surfVideo(), extVideo: extVideo(), needAudioLevels: needAudioLevels(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: { ...appNow, show: appNowShown(), app: appName(appNow.id) }, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
     xc: { ...xc, ...xcWant(), base: xcBase() }, encoders: xcoder.list(), canTonemap: !xcoder.ready() || xcoder.canTonemap(),
     p2p: { ...p2p.info(), ctrl: !remote || !!remote.ctrl, own: !!(c && c.remote && c.path), viaHost: viaHost(), quality: shareQuality(), waitingFor: heldFor || [], defaultName: shareName(true), file: remote ? remote.file || '' : '', music: remote ? remote.music : null, chatHub: sessionHub(), lan: cachedLan() },
     mediaSolo: mediaSolo ? mediaSolo.text : '',       // why what this PC plays isn't on the hub's stream (mediaRefused)       // music: a friend's, playing here in place of ours; chatHub: the hub this session is in; lan: this PC's address on its network (Help)
@@ -1642,6 +1749,10 @@ function pushState() {
   const s = publicState(), own = surfModeWas === 'own' && visWins.length > 1;
   for (const v of visWins) {
     if (!winLive(v.win)) continue;
+    if (!process.env.DRIFT_HIDDEN) {
+      const throt = !!v.covered && !showsVideo(v.key);
+      if (v.bgThrottled !== throt) { v.bgThrottled = throt; try { v.win.webContents.setBackgroundThrottling(throt); } catch {} }
+    }
     if (v.covered && !screenOpaque(v.key)) { v.stateDirty = true; continue; }
     v.stateDirty = false;
     v.win.webContents.send('state', own ? { ...s, web: surfView(v.key) } : s);
@@ -1676,13 +1787,25 @@ function catMiddle() {       // the middle screen from left to right; of two in 
   const two = ws.slice(ws.length / 2 - 1, ws.length / 2 + 1), main = allDisplays().find((d) => d.primary);
   return (two.find((v) => main && v.index === main.index) || two[0]).index;
 }
+// Miso (cat 0) sings along to the lyrics (catSing in app.js), so while a screen shows a playing song's lyrics (it says so: 'cat-lyrics')
+// Miso goes there and stays: wandering, shooing and gathering leave Miso be. catPin puts Miso back after any of them moves the cats
+const catLyrics = new Set();       // the screens showing a playing song's lyrics
+function catPin() {
+  const on = catScreens(), to = [...catLyrics].find((i) => on.includes(i));
+  if (to === undefined || catAt[0] === to) return false;
+  catAt[0] = to; return true;
+}
+function catLyricsSay(from, up) {
+  if (up) catLyrics.add(from); else catLyrics.delete(from);
+  if (state.cat && catPin()) catSend();
+}
 const catSend = () => broadcast('cmd', { type: 'cats', at: catAt }, false);
 function catGather() {
   catGathering.forEach(clearTimeout); catGathering = [];
   const order = [...Array(CAT_MAX).keys()].sort(() => Math.random() - 0.5), shown = state.catsUnlocked ? Math.max(1, Math.min(CAT_MAX, Math.round(+state.catCount || 3))) : 1;
   const seen = order.filter((k) => k < shown), rest = order.filter((k) => k >= shown);       // the ones you can see come first, one at a time
   catStayTill = Date.now() + seen.length * CAT_GATHER_GAP + CAT_GATHER_STAY;
-  seen.forEach((k, i) => catGathering.push(setTimeout(() => { const m = catMiddle(); if (m >= 0 && catAt[k] !== m) { catAt[k] = m; catSend(); } }, (i + 1) * CAT_GATHER_GAP)));
+  seen.forEach((k, i) => catGathering.push(setTimeout(() => { const m = catMiddle(); if (m >= 0 && catAt[k] !== m) { catAt[k] = m; catPin(); catSend(); } }, (i + 1) * CAT_GATHER_GAP)));
   const m = catMiddle(); for (const k of rest) catAt[k] = m;
 }
 function catTick() {
@@ -1694,6 +1817,7 @@ function catTick() {
     if (now < catStayTill || on.length < 2) continue;
     if (Math.random() < CAT_WANDER) { catAt[k] = catPick(on.filter((i) => i !== catAt[k])); moved = true; }
   }
+  if (catPin()) moved = true;
   if (moved) catSend();
   if (now >= catGatherAt) { catGatherAt = now + CAT_GATHER_EVERY; catGather(); }
 }
@@ -1704,14 +1828,16 @@ function catShoo(from) {       // every cat on that screen, each most likely
     if (catAt[k] !== from || Math.random() > CAT_SHOO) continue;
     catAt[k] = catPick(others); moved = true;
   }
-  if (moved) catSend();
+  if (moved) { catPin(); catSend(); }
 }
 // The windows were rebuilt (a monitor turned off or on, or plugged in or out): a cat on a screen Drift no longer shows on would
 // sit out of sight there till the next tick, so it moves to one that is showing straight away.
 function catRehome() {
+  catLyrics.clear();       // (the new windows say again if they show lyrics)
   const on = catScreens(); if (!on.length) return;
   let moved = false;
   for (let k = 0; k < CAT_MAX; k++) if (!on.includes(catAt[k])) { catAt[k] = catPick(on); moved = true; }
+  if (catPin()) moved = true;
   if (moved) catSend();
 }
 setInterval(catTick, CAT_TICK);
@@ -4131,8 +4257,11 @@ function notesShow(since, auto = true, tries = 40) {
   v.win.webContents.send('cmd', { type: 'whats-new', auto, since });
 }
 function notesCheck() {
-  const now = app.getVersion(), seen = state.notesSeen || '';
-  if (seen && !require('./updater').newer(now, seen)) return;
+  const now = app.getVersion(), seen = state.notesSeen || '', { newer } = require('./updater');
+  // Seen notes for a version newer than this one (a dev branch run with these settings, or going back a version): count this
+  // one as seen instead, or nothing would open by itself again until a release passed that version
+  if (seen && newer(seen, now)) { state.notesSeen = now; saveSoon(); return; }
+  if (seen && !newer(now, seen)) return;
   fs.promises.access(path.join(NOTES_DIR, `${now}.md`)).then(() => {
     setTimeout(() => notesShow(seen), 1800);       // (after the scene has come up, so it lands on something)
   }, () => {});
@@ -4631,78 +4760,16 @@ function winWatch(win) {
   win.webContents.on('did-finish-load', tell);
 }
 
-// ---- covered windows ----
-// Drift's windows draw in the background too (backgroundThrottling off, so scenes, videos and the cats stay in step), which
-// means Chromium never learns when one can't be seen and keeps drawing its scene: under a full-screen game, or minimised. So a
-// small helper asks Windows about each window once a second. Minimised, or with what's above it in Windows' stack of windows
-// covering all of it (the taskbar too), it's told 'covered' and its scene rests until it shows again (app.js frame). Windows
-// that let what's behind them show through (layered or click-through: game and recording overlays) and cloaked ones (apps
-// Windows keeps hidden) don't count as covering. A Drift window that gets the focus is shown again at once, not a second later.
-const COVER_WATCH = `
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Add-Type -TypeDefinition @'
-using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text; using System.Threading;
-public static class DriftCover {
-  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
-  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
-  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
-  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
-  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
-  [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
-  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
-  [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] static extern int DwmGetBounds(IntPtr h, int a, out RECT v, int size);
-  [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
-  [DllImport("gdi32.dll")] static extern int CombineRgn(IntPtr dst, IntPtr a, IntPtr b, int mode);
-  [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
-  const uint GW_HWNDPREV = 3;
-  const long SEE_THROUGH = 0x80000 | 0x20;       // WS_EX_LAYERED, WS_EX_TRANSPARENT
-  const int RGN_DIFF = 4, NULLREGION = 1;
-  // where a window is on screen, without its shadow
-  static bool Bounds(IntPtr h, out RECT r) { if (DwmGetBounds(h, 9, out r, 16) == 0) return true; return GetWindowRect(h, out r); }
-  // 0 seen, 1 covered by what's above it, 2 minimised, -1 gone
-  static int State(IntPtr h) {
-    if (!IsWindow(h)) return -1;
-    if (IsIconic(h)) return 2;
-    RECT me; if (!Bounds(h, out me) || me.R <= me.L || me.B <= me.T) return 0;
-    IntPtr left = CreateRectRgn(me.L, me.T, me.R, me.B);
-    int n = 0, got = 0;
-    try {
-      for (IntPtr w = GetWindow(h, GW_HWNDPREV); w != IntPtr.Zero && n < 2000; w = GetWindow(w, GW_HWNDPREV), n++) {
-        if (!IsWindowVisible(w) || IsIconic(w)) continue;
-        int cloaked; if (DwmGetWindowAttribute(w, 14, out cloaked, 4) == 0 && cloaked != 0) continue;
-        if ((GetWindowLongPtr(w, -20).ToInt64() & SEE_THROUGH) != 0) continue;
-        RECT r; if (!Bounds(w, out r) || r.R <= me.L || r.L >= me.R || r.B <= me.T || r.T >= me.B) continue;
-        IntPtr cut = CreateRectRgn(r.L, r.T, r.R, r.B);
-        got = CombineRgn(left, left, cut, RGN_DIFF);
-        DeleteObject(cut);
-        if (got == NULLREGION) return 1;
-      }
-      return 0;
-    } finally { DeleteObject(left); }
-  }
-  static volatile string want = "";
-  public static void Run() {
-    var read = new Thread(() => { string l; while ((l = Console.In.ReadLine()) != null) want = l; Environment.Exit(0); });
-    read.IsBackground = true; read.Start();
-    string said = null;
-    while (true) {
-      var sb = new StringBuilder("C|");
-      foreach (var s in want.Split(',')) { long v; if (s.Length > 0 && long.TryParse(s, out v)) sb.Append(s).Append('=').Append(State(new IntPtr(v))).Append(';'); }
-      var line = sb.ToString();
-      if (line != said) { said = line; Console.Out.WriteLine(line); Console.Out.Flush(); }
-      Thread.Sleep(1000);
-    }
-  }
-}
-'@
-[DriftCover]::Run()`;
-let coverProc = null;
+// ---- covered windows (handled by the consolidated WIN_HELPER process above) ----
 const hwndOf = (win) => { try { const b = win.getNativeWindowHandle(); return String(b.length >= 8 ? b.readBigUInt64LE(0) : b.readUInt32LE(0)); } catch { return ''; } };
 function coverSet(entry, on) {
   if (!!entry.covered === on || !winLive(entry.win)) return;
-  const wasAll = allOpaque(), wasExt = extVideo();
+  const wasAll = allOpaque(), wasExt = extVideo(), wasLevels = needAudioLevels();
   entry.covered = on;
+  if (!process.env.DRIFT_HIDDEN) {
+    const throt = on && !showsVideo(entry.key);
+    if (entry.bgThrottled !== throt) { entry.bgThrottled = throt; try { entry.win.webContents.setBackgroundThrottling(throt); } catch {} }
+  }
   entry.win.webContents.send('cmd', { type: 'covered', on });
   web.setCovered(entry.win.webContents, on);
   if (hubWeb) hubWeb.setCovered(entry.win.webContents, on);
@@ -4711,27 +4778,15 @@ function coverSet(entry, on) {
     const s = publicState(), own = surfModeWas === 'own' && visWins.length > 1;
     entry.win.webContents.send('state', own ? { ...s, web: surfView(entry.key) } : s);
   }
-  if (allOpaque() !== wasAll || extVideo() !== wasExt) pushStateSoon();
+  if (allOpaque() !== wasAll || extVideo() !== wasExt || needAudioLevels() !== wasLevels) pushStateSoon();
 }
 // which windows to look at (again whenever they're made anew)
 function coverWatch() {
   if (process.platform !== 'win32' || process.env.DRIFT_HIDDEN || FAKE > 1) return;       // (dev runs: hidden windows, or several in one monitor)
-  if (!coverProc) {
-    let buf = '';
-    const p = coverProc = ps(COVER_WATCH, { stdio: ['pipe', 'pipe', 'ignore'] });
-    p.on('error', () => { if (coverProc === p) coverProc = null; });
-    p.on('close', () => { if (coverProc === p) { coverProc = null; for (const v of visWins) coverSet(v, false); } });       // (gone: draw everywhere, as before)
-    p.stdin.on('error', () => {});
-    p.stdout.setEncoding('utf8');
-    p.stdout.on('data', (d) => {
-      buf += d; const lines = buf.split(/\r?\n/); buf = lines.pop();
-      const line = lines.filter((l) => l.startsWith('C|')).pop(); if (!line) return;
-      const said = new Map(line.slice(2).split(';').filter(Boolean).map((x) => x.split('=')));
-      for (const v of visWins) { const s = said.get(v.hwnd); if (s !== undefined) coverSet(v, s === '1' || s === '2'); }
-    });
-  }
+  winHelperEnsure();
   for (const v of visWins) if (!v.hwnd && !v.win.isDestroyed()) v.hwnd = hwndOf(v.win);
-  try { coverProc.stdin.write(visWins.map((v) => v.hwnd).filter(Boolean).join(',') + '\n'); } catch { /* gone */ }
+  winCoverWant = visWins.map((v) => v.hwnd).filter(Boolean).join(',');
+  winHelperSend('COVER ' + winCoverWant);
 }
 
 function createAudioWindow() {
@@ -4752,9 +4807,11 @@ function applySideEffects(prev) {
   // always on top
   if (!prev || prev.onTop !== state.onTop) for (const v of visWins) if (!v.win.isDestroyed()) v.win.setAlwaysOnTop(!!state.onTop && !(webAway && v.key === web.info().key), 'screen-saver');       // (not over the PC's own browser)
   // auto-cycle
-  if (!prev || prev.autoCycle !== state.autoCycle) {
+  // (picking a scene yourself starts the wait over, so it gets the full time before the rotation moves on)
+  const pickedScene = prev && !cycleStepping && (prev.scene !== state.scene || JSON.stringify(prev.perDisplay) !== JSON.stringify(state.perDisplay));
+  if (!prev || prev.autoCycle !== state.autoCycle || (pickedScene && state.autoCycle > 0)) {
     clearInterval(cycleTimer); cycleTimer = null;
-    if (state.autoCycle > 0) cycleTimer = setInterval(() => stepScene(1, state.cycleShuffle, true), state.autoCycle * 60000);
+    if (state.autoCycle > 0) cycleTimer = setInterval(() => { cycleStepping = true; try { stepScene(1, state.cycleShuffle, true); } finally { cycleStepping = false; } }, state.autoCycle * 60000);
   }
   // sleep timer
   if (!prev || prev.sleepAt !== state.sleepAt) {
@@ -4775,11 +4832,13 @@ function applySideEffects(prev) {
   spotifyVolWatch(spotifyLead());
 }
 
+const NOSTALGIA = ['bounce', 'glowstars', 'backseat', 'latenight', 'mystify', 'flipclock', 'fishtank'];
 const SCENES = ['aurora', 'nebula', 'silk', 'water', 'stars', 'lava', 'ridges', 'ripples', 'mandala', 'bokeh', 'lines',
   'sierpinski', 'sorting', 'life', 'maze', 'julia', 'hilbert', 'voronoi',
   'polyhedra', 'globe', 'tunnel', 'cubes', 'lattice', 'menger',
   'quasi', 'hyperbolic', 'apollonian', 'phyllotaxis', 'rose', 'chladni',
-  'lake', 'pines', 'dunes', 'seaside', 'meadow', 'canyon', 'rain', 'storm', 'snow', 'fog', 'wallpaper', 'blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse', 'slots'];
+  'lake', 'pines', 'dunes', 'seaside', 'meadow', 'canyon', 'rain', 'storm', 'snow', 'fog',
+  ...NOSTALGIA, 'wallpaper', 'blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse', 'slots'];
 // The Games room's scenes (docs/plans/blackjack.md §1): picked from their tile only. Neither the automatic changes nor Next /
 // Previous land on one, and an automatic change never takes you away from one (you may be in the middle of a hand).
 const GAMES = ['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse', 'slots'];
@@ -4787,9 +4846,14 @@ const GAMES = ['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 
 // is open to begin with. The rest are unlocked one at a time, at random, by spending a scene token at Scene Slots (slotsSpin);
 // a token comes with the crane machine's grand prize or a Pachinko fever round filled (tokenWon). Test runs open them all
 // (they visit scenes freely), unless one asks for the locks (DRIFT_LOCKS).
-const FREE_SCENES = ['aurora', 'lake', 'rain', 'sierpinski', 'polyhedra', 'quasi', 'wallpaper'];
+const FREE_SCENES = ['aurora', 'lake', 'rain', 'bounce', 'sierpinski', 'polyhedra', 'quasi', 'wallpaper'];
 const LOCKS_OFF = !!SHOT_DIR && !process.env.DRIFT_LOCKS;
-const sceneOpen = (id) => id === 'video' || GAMES.includes(id) || FREE_SCENES.includes(id) || LOCKS_OFF || state.unlocked.includes(id);
+// Preview in the checkout only. The same executable is zipped for releases, so BUILD-INFO alone isn't a dev flag.
+const buildRoot = path.dirname(path.dirname(process.execPath));
+const previewNostalgia = !process.env.DRIFT_LOCKS && (!app.isPackaged ||
+  (path.basename(buildRoot) === 'dev-build' && fs.existsSync(path.resolve(buildRoot, '../scripts/dev-build.js'))));
+const sceneOpen = (id) => id === 'video' || GAMES.includes(id) || FREE_SCENES.includes(id) || LOCKS_OFF ||
+  (previewNostalgia && NOSTALGIA.includes(id)) || state.unlocked.includes(id);
 const lockedScenes = () => SCENES.filter((id) => !sceneOpen(id));
 const wpEditing = new Set();       // display keys with the Wallpaper Maker editor open (auto-cycle / shuffle pauses on them)
 let wpPicking = false;
@@ -4851,6 +4915,7 @@ function patch(p, soon = false) {
       const v = state.video = { ...state.video, ...p.video };
       delete v.layout;
       v.autoplay = v.autoplay !== false;
+      v.scrubPreview = v.scrubPreview !== false;
       if (!['auto', 'always', 'never'].includes(v.hdr)) v.hdr = 'auto';
       if (!['hable', 'mobius', 'reinhard'].includes(v.tone)) v.tone = 'hable';
       if (!/^[a-z0-9_]{1,24}$/.test(v.enc)) v.enc = 'auto';
@@ -5308,6 +5373,7 @@ ipcMain.on('cmd', async (e, c) => {
       break;
     }
     case 'cat-shoo': catShoo(+c.from); break;
+    case 'cat-lyrics': catLyricsSay(+c.from, !!c.on); break;
     case 'update-check': if (updater) updater.check(); break;
     case 'update-download': if (updater) updater.download(); break;
     case 'update-page': if (updater) shell.openExternal(updater.info().page).catch(() => {}); break;
@@ -5682,9 +5748,11 @@ ipcMain.on('cmd', async (e, c) => {
       break;
     }
     case 'tab-focus': {       // the panel tab a window is on: kept for a rebuild, and friends see how many are on each
+      const wasLevels = needAudioLevels();
       const v = visWins.find((x) => x.win.webContents === e.sender);
       if (v) tabOf[v.key] = String(c.tab || '').slice(0, 20);
       p2p.setTab(String(c.tab || ''));
+      if (needAudioLevels() !== wasLevels) pushStateSoon();
       // Mix: a window that opens on Media shows what Media is playing on the other monitors, as picking it there would have.
       // A video: it goes up here too. Songs: Media's music screen is what's there, so a video left over from before comes down.
       if (v && !tabSeen.has(e.sender)) {
@@ -5798,9 +5866,9 @@ else {
     if (updater) updater.install(false);       // a downloaded update goes in once Drift has closed
     if (pttProc) { try { pttProc.kill(); } catch { /* gone */ } }
     if (bcFollowProc) { try { bcFollowProc.kill(); } catch { /* gone */ } bcFollowProc = null; }
-    if (coverProc) { try { coverProc.kill(); } catch { /* gone */ } coverProc = null; }
+    winHelperStop();
     if (bcSnd) { try { bcSnd.h.stop(); } catch { /* gone */ } bcSnd = null; }
-    spotifyWatch(false); spotifyVolWatch(false); appNowWatch(false); xcoder.stopAll(); for (const k of audioKids) { try { k.kill(); } catch { /* gone */ } } noteProgress(); saveNow(); });
+    xcoder.stopAll(); for (const k of audioKids) { try { k.kill(); } catch { /* gone */ } } noteProgress(); saveNow(); });
 }
 
 // ---- dev-only screenshot harness -------------------------------------------------
@@ -6338,6 +6406,38 @@ async function runShots() {
         const mode = converted ? 'converted' : 'direct';
         if (converted) { videoInfo.force = true; videoJump(2, true); }
         need(mode + ' playing', await until(async () => !probing && xcActive() === converted && (await positions(converted)).every((p) => p > (converted ? 2.1 : 1))));
+        if (!converted) {       // seek bar previews: a picture of each spot pointed at, a different one for another spot, and none with the setting off
+          const point = (f) => pageRun(wc, async (f) => {
+            const bar = document.querySelector('#seek'), tip = document.querySelector('#seekTime'), cv = document.querySelector('#seekPic'), r = bar.getBoundingClientRect();
+            const t0 = performance.now(); let sum = -1;
+            bar.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + 7 + f * (r.width - 14), clientY: r.top + r.height / 2 }));
+            for (let i = 0; i < 60; i++) {
+              await new Promise((res) => setTimeout(res, 50));
+              if (!tip.classList.contains('pic')) continue;
+              const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; let s = 0; for (let k = 0; k < d.length; k += 4) s += d[k] * 3 + d[k + 1] * 5 + d[k + 2] * 7;
+              if (s > 0 && s !== window.testScrubLast) { sum = s; break; }
+            }
+            window.testScrubLast = sum;
+            const out = { ms: Math.round(performance.now() - t0), sum, alpha: cv.getContext('2d').getImageData(80, 45, 1, 1).data[3], pic: tip.classList.contains('pic'), text: tip.querySelector('b').textContent, size: `${cv.width}x${cv.height}` };
+            bar.dispatchEvent(new PointerEvent('pointerleave'));
+            return out;
+          }, f);
+          const a = await point(0.25), b = await point(0.75);
+          res['preview spots'] = { a, b };
+          res['preview ok'] = a.pic && b.pic && a.sum > 0 && b.sum > 0 && a.sum !== b.sum && a.size === '160x90' && a.ms < 2500 && b.ms < 2500;
+          patch({ video: { scrubPreview: false } }); await wait(200);
+          const off = await pageRun(wc, async () => {
+            const bar = document.querySelector('#seek'), tip = document.querySelector('#seekTime'), r = bar.getBoundingClientRect();
+            bar.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+            await new Promise((res) => setTimeout(res, 600));
+            const out = { shown: !tip.hidden, pic: tip.classList.contains('pic'), text: tip.querySelector('b').textContent, box: document.querySelector('#scrubPreview').checked };
+            bar.dispatchEvent(new PointerEvent('pointerleave'));
+            return out;
+          });
+          res['preview off'] = off;
+          res['preview off ok'] = off.shown && !off.pic && /^\d+:\d\d$/.test(off.text) && !off.box;
+          patch({ video: { scrubPreview: true } });
+        }
         for (const action of ['forward', 'burst', 'back', 'drag']) {
           if (action === 'burst') { patch({ video: { paused: true } }); await wait(150); }
           const name = mode + ' ' + action, seq = vclock.seq, epoch = xc.epoch, before = vpos();
@@ -6830,6 +6930,13 @@ async function runShots() {
     notesCheck();
     await wait(3500);
     tl('starting again, it doesn\'t open by itself', !(await wn()));
+    {       // seen notes from a version ahead of this one (a dev branch's): this one counts as seen, so the next release opens again
+      const [a, b, c] = now.split('.').map(Number);
+      state.notesSeen = `${a}.${b + 1}.${c}`;
+      notesCheck();
+      await wait(2500);
+      tl('seen notes from a newer version (a dev branch) go back to this one, without opening', state.notesSeen === now && !(await wn()));
+    }
     wc.send('cmd', { type: 'show-panel', tab: 'settings' }); await wait(600);
     await pageRun(wc, () => document.querySelector('#wnBtn').click());
     need('Settings → What\'s new opens it, on this version', await until(async () => { const x = await wn(); return !!x && x.version === now && !x.auto; }, 5000));
@@ -7868,7 +7975,7 @@ async function runShots() {
       tl('picking a locked scene leaves you where you were', state.scene === 'aurora');
       await pageRun(wc, () => document.querySelector('#tiles .tile[data-id="nebula"]').click()); await wait(500);
       tl('so does clicking its tile', state.scene === 'aurora');
-      const went = []; for (let k = 0; k < 7; k++) { stepScene(1, false); went.push(state.scene); }
+      const went = []; for (let k = 0; k < FREE_SCENES.length; k++) { stepScene(1, false); went.push(state.scene); }
       tl(`Next goes through the open ones only (${went.join(' ')})`, went.every((id) => FREE_SCENES.includes(id)) && new Set(went).size === FREE_SCENES.length);
       await pageRun(wc, () => window.drift.patch({ tokens: 50, unlocked: ['nebula'] })); await wait(500);
       tl('a screen can\'t give itself tokens or scenes', state.tokens === 0 && state.unlocked.length === 0);
@@ -9501,11 +9608,17 @@ async function runShots() {
     const tl = (x) => { log.push(x); console.log('[test] ' + x); };
     try {
       const look = (wc) => pageRun(wc, () => {       // (done: a picture's canvas in it, in the colours the first tile's in. same: the first tile's canvas the one it had first, not a new one)
+        // Only visible categories paint. Visit each in turn, including Nostalgia.
+        if (!document.querySelector('#slTable').classList.contains('on')) return { on: false };
+        if (!document.querySelector('#panel.show.open .tabs button.active[data-tab=scenes]')) document.querySelector('.tabs button[data-tab=scenes]').click();
+        document.querySelector('#panel').classList.add('show', 'open');
+        document.querySelector('#scView button[data-v=pick]').click();
+        for (const b of document.querySelectorAll('#scCats button')) b.click();
         const t = [...document.querySelectorAll('#tiles .tile[data-id]:not(.game)')].filter((x) => x.dataset.id !== 'video'), p = [...document.querySelectorAll('#slTable .slPic')];
         const first = (t[0] && t[0].dataset.thumb) || '', cv = t[0] && t[0].firstElementChild;
         const done = (l) => l.filter((x) => x.firstElementChild && x.firstElementChild.matches('canvas.thumb') && x.dataset.thumb === first).length;
         if (first && !window.testThumbCv) window.testThumbCv = cv;
-        const g = [...document.querySelectorAll('#tiles .tile.game[data-id]')], gk = (g[0] && g[0].dataset.thumb) || '';       // (the Games room's: pictures of the tables, keyed '<palette> <next> <fade>')
+        const g = [...document.querySelectorAll('#tiles .tile.game:not([data-id=pulse])')], gk = (g[0] && g[0].dataset.thumb) || '';       // Pulse has inline artwork
         const gDone = g.filter((x) => x.firstElementChild && x.firstElementChild.matches('canvas.thumb') && x.dataset.thumb === gk).length;
         return { on: document.querySelector('#slTable').classList.contains('on'), tiles: t.length, tilesDone: done(t), pics: p.length, picsDone: done(p), first, same: cv === window.testThumbCv,
           games: `${gDone}/${g.length} game tiles (${gk})`, gk };
@@ -9528,16 +9641,21 @@ async function runShots() {
         const before = s.first, pal = state.palette === 'sunset' ? 'ocean' : 'sunset'; t0 = Date.now(); patch({ palette: pal });
         while (Date.now() - t0 < 5000) { s = await look(w.win.webContents); if (s.first !== before && s.tilesDone === s.tiles && s.picsDone === s.pics) break; await wait(20); }
         tl(`thumbs palette change: redrawn ${s.first !== before}, ${s.tilesDone}/${s.tiles} tiles, ${s.picsDone}/${s.pics} reel pictures in ${Date.now() - t0} ms`);
-        while (Date.now() - t0 < 5000 && !(s.gk === `${pal} ${pal} 0` && s.games.startsWith('7/7'))) { await wait(50); s = await look(w.win.webContents); }       // (the tables' pictures load the first time they're needed)
+        while (Date.now() - t0 < 5000 && !(s.gk === `${pal} ${pal} 0` && s.games.startsWith('12/12'))) { await wait(50); s = await look(w.win.webContents); }       // (the tables' pictures load the first time they're needed)
         tl(`thumbs games: ${s.games} for ${pal}`);
         // A palette of your own: the tables in the built-in one closest to it (here Ember's colours, a little off)
         patch({ palette: 'custom', customColors: ['#0b0504', '#5c1409', '#e6621e', '#fdd07c'] }); t0 = Date.now();
-        while (Date.now() - t0 < 5000 && !(s.gk === 'ember ember 0' && s.games.startsWith('7/7'))) { await wait(50); s = await look(w.win.webContents); }
+        while (Date.now() - t0 < 5000 && !(s.gk === 'ember ember 0' && s.games.startsWith('12/12'))) { await wait(50); s = await look(w.win.webContents); }
         tl(`thumbs games custom: ${s.games}`);
         // Cycle: one name, the colours always moving. Its fastest (a step each 5 s, the last 35% of it a blend): the pictures follow
         patch({ palette: 'cycle', cycleSecs: 5 }); await wait(500);
         const seen = new Set(), seenG = new Set(); t0 = Date.now();
         while (Date.now() - t0 < 6000) { s = await look(w.win.webContents); seen.add(s.first); seenG.add(s.gk); await wait(100); }
+        // Sequential category visits can straddle a colour change. Check equality during the next steady part of Cycle.
+        const settle = Date.now();
+        while (Date.now() - settle < 2500 && (s.tilesDone !== s.tiles || s.picsDone !== s.pics)) {
+          await wait(100); s = await look(w.win.webContents);
+        }
         tl(`thumbs cycle: ${seen.size} sets of pictures in 6 s, ${s.tilesDone}/${s.tiles} tiles, ${s.picsDone}/${s.pics} reel pictures, same canvas ${s.same}; the tables' ${seenG.size} (${s.games})`);
         tl('thumbs timing: ' + await pageRun(w.win.webContents, async () => {       // (a composer of its own: the pictures loaded, then all summed and copied out)
           const c = window.driftScenePics.composer(window.SCENE_TERMS, (id) => `scenes/${id}.png`), cols = [[0, 0, 0], [0.2, 0.1, 0.3], [0.9, 0.4, 0.2], [1, 0.9, 0.6]];

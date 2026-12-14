@@ -473,7 +473,11 @@
       bar.dataset.key = key;
       bar.replaceChildren(...(line ? [el('span', 'bjLine', line)] : []), ...kids);
     }
-    setInterval(() => { if (v && holder.classList.contains('on') && !(window.driftFrame && window.driftFrame.covered())) clockDraw(); }, 200);
+    let tickTimer = 0;
+    const syncTick = (on) => {
+      if (on && !tickTimer) tickTimer = setInterval(() => { if (v && holder.classList.contains('on') && !(window.driftFrame && window.driftFrame.covered())) clockDraw(); }, 200);
+      else if (!on && tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
+    };
     function note(text) {
       noteEl.textContent = text; noteEl.classList.add('on');
       clearTimeout(noteTimer); noteTimer = setTimeout(() => noteEl.classList.remove('on'), 3200);
@@ -484,6 +488,7 @@
     let fxTimer = 0, viewGen = 0;
     return {
       view(nv, m) {
+        syncTick(!!nv);
         const gen = nv ? viewGen : ++viewGen;
         // (the view comes LAG ahead of the claw you see: shown when it is, so "Grab!" comes as it closes)
         const show = () => {
