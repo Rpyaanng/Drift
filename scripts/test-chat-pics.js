@@ -31,6 +31,7 @@ const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); i
     ok(view?.now && view.side && view.chat && view.rooms === (width > 680), `Rooms navigation at ${width}px (${JSON.stringify(view)})`);
   }
   ok(R.hub, 'Host: the hub is up and the message box is on');
+  ok(R.rail?.chat && R.rail.share && R.rail.screen, 'Room bar opens chat and offers channel attachments and screen sharing ' + JSON.stringify(R.rail));
   const e = R.emojiPicker || {};
   ok(e.all > 300 && e.focused, `the emoji picker opens with its search focused (${e.all} emoji)`);
   ok(e.first === '🔥' && e.closed && e.input === '🔥', `"fire" finds 🔥 first, and Enter puts it in the box and closes the picker (${JSON.stringify(e)})`);
@@ -56,6 +57,8 @@ const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); i
   const fs2 = R.enterFromSlider || {}, sl = fs2.slider || {}, bx = fs2.box || {};
   ok(sl.had && sl.quick && bx.had && bx.quick, `Enter still opens the quick box after a slider or a tick box was used (${JSON.stringify(fs2)})`);
   ok(R.enterOverSurf && R.enterOverSurf.quick && !R.enterOverSurf.main, 'over Surf, with the page not holding the keys, Enter opens the quick box too');
+  ok(R.railReveal?.bottom && R.railReveal.pinned && R.railReveal.hidden && R.railEdge,
+    'Room bar follows bottom controls, pin and left edge ' + JSON.stringify(R.railReveal));
   const sb = R.surfButton || {};
   ok(sb.shown === 'grid' && sb.opens && sb.closes, `over Surf, a chat button in the overlay's corner opens the quick box, and closes it pressed again (${JSON.stringify(sb)})`);
   ok(sb.beside === 6 && sb.level, 'it sits just left of the box, level with it');

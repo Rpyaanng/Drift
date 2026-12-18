@@ -43,6 +43,19 @@ async function until(pred, what, ms = 8000) {
   await until(() => ana.hub(H).members.filter((m) => m.online).length === 3, 'the host sees three people online');
   const general = ben.hub(H).channels[0].id;
 
+  const benFlair = () => cat.hub(H).members.find(m => m.id === ben.chat.info().me.id)?.flair;
+  ben.chat.setFlair({ card: { scene: 'koi', motion: true, tint: '#ffaabb', title: 'Wave rider', finish: 'etched', frame: 'gold', crest: 'moon' } });
+  await until(() => benFlair()?.card?.scene === 'koi', 'friends see the player card');
+  ok(benFlair()?.card?.motion && benFlair().card.tint === '#ffaabb', 'card motion and colour sync');
+  const foil = benFlair()?.card;
+  ok(foil?.title === 'Wave rider' && foil.finish === 'etched' && foil.frame === 'gold' && foil.crest === 'moon', 'card details reach friends');
+  ben.chat.setFlair({ card: { scene: 'unknown', title: '<Hello>', finish: 'url()', frame: 1, crest: '__proto__', tint: 'url(bad)', motion: 'yes' } });
+  await until(() => benFlair()?.card?.scene === 'alpine', 'card changes without a new status');
+  ok(!benFlair()?.card?.motion && !benFlair()?.card?.tint, 'invalid card styles fall back safely');
+
+  const fallback = benFlair()?.card;
+  ok(fallback?.title === 'Hello' && fallback.finish === 'prism' && fallback.frame === 'chrome' && fallback.crest === 'nova', 'invalid decoration is filtered');
+
   // ---- messages ----
   const sent = await ben.chat.send(H, general, 'hello **everyone** <img src=x onerror=alert(1)>');
   ok(sent.msg && sent.msg.id, 'a message is sent');
@@ -264,7 +277,12 @@ async function until(pred, what, ms = 8000) {
   ok(!!(await ana.chat.setLook(H, { banner: 'data:image/png;base64,' + Buffer.from('not a png at all').toString('base64') })).error, '...and so is one that isn\'t really a PNG');
   ok(!(await ana.chat.setLook(H, { banner: PIC, name: 'Look hub', look: { style: 'neon', accent: '#FF5FA2', tagline: '  Movie   nights <b>\n' } })).error, 'the host sets a banner, name, tagline, style and colour');
   await until(() => ben.hub(H).look.banner && ben.chat.banner(H).data === PIC, 'friends get the banner');
+  ok(!!(await ben.chat.setLook(H, { picture: PIC })).error, 'only hosts change the room picture');
+  ok(!!(await ana.chat.setLook(H, { picture: 'data:image/svg+xml;base64,PHN2Zz4=' })).error, 'reject SVG room pictures');
+  ok(!(await ana.chat.setLook(H, { picture: PIC, look: { frame: 'gold', crest: 'moon', finish: 'etched', motion: true } })).error, 'set room picture and decoration');
+  await until(() => ben.hub(H).look.picture && ben.chat.banner(H, 'picture').data === PIC, 'friends see the room picture');
   const bl = ben.hub(H).look;
+  ok(bl.frame === 'gold' && bl.crest === 'moon' && bl.finish === 'etched' && bl.motion, 'friends see room decorations');
   ok(ben.hub(H).name === 'Look hub' && bl.style === 'neon' && bl.accent === '#ff5fa2' && bl.tagline === 'Movie nights <b>', `...and the rest, cleaned (${JSON.stringify(bl)})`);
   ok(!(await ana.chat.setLook(H, { look: { style: 'nope', accent: 'red' } })).error && (await until(() => ben.hub(H).look.style === 'calm', 'an unknown style falls back')) && ben.hub(H).look.accent === '' && ben.hub(H).look.tagline === 'Movie nights <b>', 'an unknown style or colour falls back, and the tagline stays');
   ok(!(await ana.chat.setLook(H, { name: 'Test hub', look: { style: 'cozy', accent: '#3fa7ff' } })).error, 'the host changes it again');
@@ -342,20 +360,28 @@ async function until(pred, what, ms = 8000) {
   ok((await ben.chat.history(H, general)).msgs.some((m) => m.text === 'from Dev'), 'history survived');
   ok(ben.hub(H).look.style === 'cozy' && ben.hub(H).look.accent === '#3fa7ff' && ben.chat.banner(H).data === PIC, 'the hub\'s look survived too');
   ok(!(await ana.chat.setLook(H, { banner: '' })).error && await until(() => !ben.hub(H).look.banner && !ben.chat.banner(H).data, 'the banner is taken away'), 'the host takes the banner away');
+  ok(ben.chat.banner(H, 'picture').data === PIC && ben.hub(H).look.crest === 'moon', 'room picture survives restart and banner removal');
+  await ana.chat.setLook(H, { picture: '' });
+  await until(() => !ben.hub(H).look.picture && !ben.chat.banner(H, 'picture').data, 'room picture removed');
   await ben.chat.bj(H, { t: 'bj-watch' });       // looking on, not sitting
   await until(() => bjView(ben) && Array.isArray(bjView(ben).board), 'Ben looks at the table');
   ok(bjView(ben).board.some((x) => x.name === 'Dev' && x.win === best) && bjView(ben).you === -1, 'the biggest pots survive the hub restarting (and looking on takes no seat)');
   await ben.chat.bj(H, { t: 'bj-leave' });
 
   // ---- a second copy of Ana's chat (Drift restarted): the identity and hubs come back from disk ----
+  ana.chat.setFlair({ card: { scene: 'silk', tint: '#123456', motion: true } });
   const n = ana.chat.myId();
   await ana.chat.stop();
-  const again = createChat({ dir: path.join(root, 'Ana'), addrs: () => ['127.0.0.1'], changed: () => {} });
+  let keepLogs = true;
+  const again = createChat({ dir: path.join(root, 'Ana'), addrs: () => ['127.0.0.1'], changed: () => {}, keepLogs: () => keepLogs });
   ok(again.myId() === n, 'the identity key is kept');
+  const restored = again.info().me.card;
+  ok(restored?.scene === 'silk' && restored.tint === '#123456' && restored.motion, 'player card survives restart');
   await again.start();
   await until(() => again.info().hubs.some((h) => h.id === H && h.status === 'connected' && h.host), 'Ana\'s Drift restarts, hosts again and reconnects');
-  ok(!(await again.history(H, general)).msgs.length, 'messages last one session: closing Drift wiped them');
+  ok((await again.history(H, general)).msgs.some(m => m.text === 'from the host'), 'the host keeps chat history across restarts by default');
   await until(() => again.info().hubs.find((h) => h.id === H).members.some((m) => m.id === ben.chat.myId() && m.online), '...but members are kept: Ben gets back in by himself, without a new invite');
+  keepLogs = false;
   await again.stop();
   // As Drift runs it (connectOnStart false): her hub doesn't run until she presses Host, which starts it and puts her online in it.
   const third = createChat({ dir: path.join(root, 'Ana'), addrs: () => ['127.0.0.1'], changed: () => {}, connectOnStart: false });
@@ -367,6 +393,7 @@ async function until(pred, what, ms = 8000) {
   await third.host({ internet: false });
   ok(third.info().hosting && third.info().hosting.id === H && third.info().hosting.name === 'Test hub', 'Host starts the same hub, with the same name');
   await until(() => third.info().hubs.some((h) => h.id === H && h.status === 'connected'), '...and she is online in it');
+  ok(!(await third.history(H, general)).msgs.length, 'turning off chat logs clears messages when Drift closes');
   await third.unhost();
   ok(third.info().canHost && third.info().hostName === 'Test hub', 'Stop hosting keeps the hub to host again');
   await third.stop();

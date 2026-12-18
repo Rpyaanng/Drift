@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 300">
+<defs>
+  <radialGradient id="pool"><stop stop-color="#1e9298"/><stop offset="1" stop-color="#082642"/></radialGradient>
+  <linearGradient id="ivory" x2="0" y2="1"><stop stop-color="#ffdfae"/><stop offset=".45" stop-color="#fffdf1"/><stop offset="1" stop-color="#f49162"/></linearGradient>
+  <pattern id="wave" width="80" height="40" patternUnits="userSpaceOnUse">
+    <path id="arc" d="M-40 40A40 40 0 0 1 40 40M-31 40A31 31 0 0 1 31 40M-22 40A22 22 0 0 1 22 40M-13 40A13 13 0 0 1 13 40" fill="#123956" stroke="#7be6cc" stroke-width="1.5"/>
+    <use href="#arc" x="80"/><use href="#arc" x="40" y="20"/><use href="#arc" x="40" y="-20"/>
+  </pattern>
+  <g id="fish" stroke="#982e29" stroke-width="1.5">
+    <path fill="url(#ivory)" d="M195 8Q233 2 250-32Q261-52 292-41Q265-37 257-5Q249 16 225 21Q259 28 263 67Q235 40 214 45Q196 40 183 20Z"/>
+    <path fill="url(#ivory)" d="M70-23Q74-73 134-71Q103-47 105-15M64 26Q80 82 146 73Q108 56 105 15"/>
+    <path fill="#ff5a32" d="M79-27Q84-53 115-63L94-33ZM77 30Q88 64 132 70L95 47Z"/>
+    <path fill="url(#ivory)" d="M0 0C5-45 75-58 131-23Q190 15 217 6L220 27Q172 18 117 34C71 53 9 48 0 0Z"/>
+    <path fill="#f44429" stroke="none" d="M14 1Q21-34 55-31L63-16 51 13 31 22ZM97-36Q119-31 146-13L130 0 101-4 89-20ZM79 15Q85 3 113 9L125 30 86 42 65 34ZM149 10Q169-2 196 10L183 24 148 26Z"/>
+    <path fill="#202335" stroke="none" d="M64-28L77-37 91-31 86-12 67-10ZM48 31L54 15 69 22 62 37ZM134 3L151-5 148 15 126 18Z"/>
+    <path fill="none" stroke="#c77b50" d="M40-34Q79-4 45 35M109-24Q123-7 109 8M117-20Q134-4 118 6M129-17Q145-2 131 7M5-5Q-14-8-16-23M5 6Q-15 9-19 24"/>
+    <circle cx="19" cy="-20" r="5" fill="#102132"/><circle cx="19" cy="20" r="5" fill="#102132"/>
+  </g>
+  <path id="petal" fill="#ffb7b6" d="M0 0Q0-16 19-17L16-12 22-12Q19 2 0 0"/>
+</defs>
+<path fill="url(#pool)" d="M0 0H640V300H0Z"/><path fill="url(#wave)" opacity=".24" d="M0 0H640V300H0Z"/>
+<g stroke="#ffe697" fill="none"><circle cx="320" cy="150" r="135"/><circle cx="320" cy="150" r="125" stroke-dasharray="2 5"/><circle cx="320" cy="150" r="96"/></g>
+<circle cx="320" cy="150" r="84" fill="#fa7053"/>
+<use href="#fish" transform="translate(171 161) rotate(-24) scale(1.12)"/>
+<use href="#fish" transform="translate(495 151) rotate(157) scale(.89)"/>
+<use href="#petal" x="106" y="107"/><use href="#petal" x="458" y="84"/><use href="#petal" x="526" y="222"/><use href="#petal" x="163" y="231"/>
+<use href="#petal" transform="translate(140 91) rotate(62)"/><use href="#petal" transform="translate(506 86) rotate(95)"/>
+</svg>

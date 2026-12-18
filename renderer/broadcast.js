@@ -44,6 +44,18 @@
     window.driftSetAccent(section, x?.look?.accent);
     tabBtn.hidden = !x;
     tabBtn.classList.toggle('onair', !!mine);
+    const dashShare = $('#dashShare');
+    if (dashShare) {
+      dashShare.hidden = !x;
+      const lbl = dashShare.querySelector('span');
+      if (lbl) lbl.textContent = mine ? 'Manage broadcast' : 'Share & watch';
+    }
+    const status = $('#dashStatus');
+    if (status) {
+      status.hidden = !x;
+      const note = x ? '· In voice' : '';
+      if (status.textContent !== note) status.textContent = note;
+    }
     $('#bcOff').style.display = x ? 'none' : '';
     $('#bcOn').style.display = x ? '' : 'none';
     if (!x) {       // not connected any more: the tab goes, and whoever was on it is taken back to the Hub tab

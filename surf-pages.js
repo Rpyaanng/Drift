@@ -282,11 +282,12 @@ module.exports = function createPages(part, hooks) {
       return json({ error: String((e && e.message) || e) }, 500);
     }
   }
+  const renderIcons = require('./renderer/icons');
   const htmlCache = new Map();
-  async function page(fileName) {
+  async function page(fileName, pack) {
     let html = htmlCache.get(fileName);
     if (!html) { html = (await fs.promises.readFile(fileName, 'utf8')).replace('__DRIFT_PAGE_TOKEN__', TOKEN); htmlCache.set(fileName, html); }
-    return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+    return new Response(renderIcons(html, pack), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
   }
 
   return { PAGES, api, page, settings, engine, searchUrl, downloadsDir, visit, titled, suggest, marked, toggleMark, listMarks, removeMarkById, toggleBmBar, forget, flush: () => { historyS.flush(); marksS.flush(); settingsS.flush(); } };

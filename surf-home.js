@@ -240,11 +240,12 @@ module.exports = function createHome(part, opts = {}) {
   }
   function forget() { stats = { days: {} }; dirty = true; save(); }
   // the page itself, with the token its requests must carry (cached in memory)
+  const renderIcons = require('./renderer/icons');
   const htmlCache = new Map();
-  async function page(file) {
+  async function page(file, pack) {
     let html = htmlCache.get(file);
     if (!html) { html = (await fs.promises.readFile(file, 'utf8')).replace('__DRIFT_HOME_TOKEN__', TOKEN); htmlCache.set(file, html); }
-    return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+    return new Response(renderIcons(html, pack), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
   }
 
   return { api, page, visit, forget, browsing };

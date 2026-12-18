@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="450" viewBox="0 0 1440 450">
+<defs>
+    <g id="catFlat" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M1150 800C1300 812 1452 730 1456 590C1459 494 1400 440 1335 448C1284 455 1266 502 1284 532C1300 558 1334 582 1327 640C1319 702 1268 742 1196 762Z" fill="#22c08a" stroke="#1a1230" stroke-width="34"/>
+      <path d="M345 355C340 250 380 150 440 125C510 105 590 160 645 225C710 205 790 205 845 225C900 160 980 105 1050 125C1110 150 1145 250 1140 355C1220 430 1260 560 1245 660C1230 760 1170 820 1080 835C900 860 600 860 420 835C320 820 250 740 240 620C235 520 270 420 345 355Z" fill="#22c08a" stroke="#1a1230" stroke-width="34"/>
+      <path d="M425 335C425 262 445 205 468 198C508 194 552 224 580 258C524 274 474 300 425 335Z" fill="#128a62"/>
+      <path d="M1059 335C1059 262 1039 205 1016 198C976 194 932 224 904 258C960 274 1010 300 1059 335Z" fill="#128a62"/>
+      <path d="M408 820C400 760 450 722 512 722C576 722 620 762 618 812C616 850 560 858 510 858C450 858 412 852 408 820Z" fill="#22c08a" stroke="#1a1230" stroke-width="30"/>
+      <path d="M918 820C910 760 960 722 1022 722C1086 722 1130 762 1128 812C1126 850 1070 858 1020 858C960 858 922 852 918 820Z" fill="#22c08a" stroke="#1a1230" stroke-width="30"/>
+      <path d="M478 790v40M548 790v40M988 790v40M1058 790v40" fill="none" stroke="#1a1230" stroke-width="12" opacity=".7"/>
+      <ellipse cx="470" cy="630" rx="58" ry="30" fill="#ff8fb8" opacity=".45"/><ellipse cx="1025" cy="630" rx="58" ry="30" fill="#ff8fb8" opacity=".45"/>
+      <path d="M690 552C690 594 738 596 750 562C762 596 810 594 810 552" fill="none" stroke="#1a1230" stroke-width="22"/>
+    </g>
+    <g id="catOpen"><circle cx="545" cy="530" r="70" fill="#f4fff4" stroke="#1a1230" stroke-width="26"/><circle cx="950" cy="530" r="70" fill="#f4fff4" stroke="#1a1230" stroke-width="26"/><circle cx="553" cy="536" r="32" fill="#1b1030"/><circle cx="958" cy="536" r="32" fill="#1b1030"/><circle cx="541" cy="522" r="10" fill="#fff"/><circle cx="946" cy="522" r="10" fill="#fff"/></g>
+    <g id="catShut" fill="none" stroke="#1a1230" stroke-width="28" stroke-linecap="round"><path d="M478 522Q545 586 612 522"/><path d="M883 522Q950 586 1017 522"/></g>
+<linearGradient id="night"><stop stop-color="#100d30"/><stop offset=".34" stop-color="#20114a"/><stop offset=".58" stop-color="#241246" stop-opacity="0"/></linearGradient>
+<linearGradient id="rail"><stop stop-color="#7947ee"/><stop offset=".65" stop-color="#ff70ad"/><stop offset="1" stop-color="#70fafa"/></linearGradient>
+<path id="spark" d="M0-16Q1-1 12 0Q1 1 0 16Q-1 1-12 0Q-1-1 0-16" fill="#fff7cc"/>
+</defs>
+<rect width="1440" height="450" fill="#100d30"/>
+<svg x="480" width="960" height="450" viewBox="0 0 640 300">
+<defs>
+  <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#180d40"/><stop offset=".4" stop-color="#9c3dce"/><stop offset=".7" stop-color="#ff678f"/><stop offset="1" stop-color="#ffc778"/></linearGradient>
+  <linearGradient id="sun" x2="0" y2="1"><stop stop-color="#fffdce"/><stop offset="1" stop-color="#ff8374"/></linearGradient>
+  <pattern id="lights" width="16" height="23" patternUnits="userSpaceOnUse"><path fill="#7647bd" d="M0 0h11v4H0zM0 8h5v4H0z"/><path fill="#55c9ff" d="M7 8h4v4H7z"/></pattern>
+  <pattern id="pink" width="10" height="19" patternUnits="userSpaceOnUse"><path fill="#f755bf" d="M0 0h6v9H0z"/></pattern>
+  <g id="tower"><path fill="#100f34" d="M0 0H55V250H0z"/><path fill="url(#lights)" d="M6 9H41V250H6z"/><path stroke="#fc6df8" stroke-width="3" d="M0 0H55V250" fill="none"/></g>
+</defs>
+<path fill="url(#sky)" d="M0 0H640V300H0Z"/>
+<circle fill="url(#sun)" cx="373" cy="151" r="102"/>
+<path fill="#ff94b7" d="M0 111 324 116 0 119ZM640 155 392 148 640 144ZM80 178 455 170 150 188Z"/>
+<path fill="#ac469c" d="M0 210 208 149 308 199 415 180 555 132 640 214V300H0Z"/>
+<path fill="#592675" d="M0 300V102H130V180H175V125H203V210H221V192H272V229H320V206H345V248H412V217H454V188H489V118H530V148H640V300"/>
+<path fill="#211741" d="M284 263 304 161H300V155H307L313 73 319 155H326V161H322L342 263 313 211ZM296 181H330V188H296Z"/>
+<path stroke="#ff6688" stroke-width="3" d="M313 72V118M305 158H321M298 184H328"/>
+<use href="#tower" x="84" y="80"/><use href="#tower" x="485" y="152"/><use href="#tower" x="212" y="203"/>
+<path fill="#141137" d="M0 20H60V166H116V143H143V128H184V242H267V284H401V226H452V248H525V106H556V71H594V0H640V300H0Z"/>
+<path fill="url(#pink)" d="M0 38H45V228H0ZM151 145H181V241H151ZM537 115H573V244H537Z"/>
+<path fill="url(#lights)" d="M74 173H136V300H74ZM407 233H441V300H407ZM596 13H631V300H596Z"/>
+<path stroke="#53e9fa" stroke-width="4" fill="none" d="M61 60V191M144 133H186V210M527 209V105H556V71H580M456 246V300"/>
+<path fill="none" stroke="#1a1036" stroke-width="3" d="M0 54Q183 210 248 190M0 58Q133 202 248 190M615 10Q562 132 423 194M615 3Q552 125 423 194"/>
+<path fill="#ff42aa" d="M193 160H204V216H193ZM500 178H513V239H500Z"/><path stroke="#fff" stroke-width="3" d="M198 165V208M506 184V230"/>
+</svg>
+
+<rect width="1440" height="450" fill="url(#night)"/>
+<g fill="none" stroke="#ad92fa" opacity=".36" stroke-width="2">
+<rect x="56" y="62" width="543" height="330" rx="22"/>
+<path d="M56 120H599M85 392V411H619V101H599"/>
+</g>
+<g fill="#ff7dac"><circle cx="96" cy="92" r="7"/><circle cx="121" cy="92" r="7" fill="#ffd17c"/><circle cx="146" cy="92" r="7" fill="#51edc5"/></g>
+<g font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="bold">
+<text x="190" y="100" letter-spacing="5" font-size="22" fill="#acf8e6">DRIFT  /  1.16.0</text>
+<text x="88" y="236" font-size="110" letter-spacing="-5" fill="#fff5eb">Room</text>
+<text x="88" y="350" font-size="110" letter-spacing="-5" fill="#6ef3d1">to roam</text>
+</g>
+<use href="#spark" x="508" y="184"/><use href="#spark" x="680" y="265"/><use href="#spark" x="879" y="52"/><use href="#spark" x="1156" y="105"/>
+<path d="M650 450V389H1440V450" fill="#100d30"/>
+<rect x="650" y="386" width="790" height="8" rx="4" fill="url(#rail)"/>
+<path d="M710 410H1440M840 427H1410" stroke="#493279" stroke-width="4"/>
+<g transform="translate(1015 387) scale(-.21 .21) translate(-742 -858)"><use href="#catFlat"/><use href="#catOpen"/></g>
+<g transform="translate(1200 387) scale(.145) translate(-742 -858)"><use href="#catFlat"/><use href="#catShut"/></g>
+</svg>

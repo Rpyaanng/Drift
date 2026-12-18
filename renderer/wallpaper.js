@@ -232,17 +232,17 @@
 
       <div class="wpFab">
         <button class="wpPill" id="wpOpenBtn" title="Customize wallpaper, images, and effects">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.8L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.7z"/><path d="M19 15l.9 2.3 2.3.9-2.3.9L19 21.4l-.9-2.3-2.3-.9 2.3-.9z"/></svg>
+          ${window.driftIcons.svg("sliders")}
           <span id="wpFabLabel">Edit Wallpaper</span>
         </button>
         <button class="wpPill iconOnly" id="wpFabExport" title="Save wallpaper as PNG" aria-label="Save wallpaper as PNG" hidden>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M8 11l4 4 4-4M5 19h14"/></svg>
+          ${window.driftIcons.svg("download")}
         </button>
       </div>
 
       <div class="wpEmpty" id="wpEmpty" hidden>
         <div class="wpEmptyIco" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+          ${window.driftIcons.svg("studio")}
         </div>
         <h2>Wallpaper Maker</h2>
         <p>Import one or multiple images, arrange and layer them freely on screen, and add real-time rain, particles, bloom, CRT, light rays, and color grading.</p>
@@ -255,7 +255,7 @@
 
       <div class="wpDrop" aria-hidden="true">
         <div class="wpDropBox">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+          ${window.driftIcons.svg("studio")}
           Drop image(s) to add to wallpaper
           <span>PNG, JPG, WebP, GIF, BMP, or AVIF — multiple files supported</span>
         </div>
@@ -264,7 +264,7 @@
       <aside class="wpDrawer" id="wpDrawer" role="region" aria-label="Wallpaper Maker controls">
         <div class="wpHead">
           <span class="wpTitle">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.8L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.7z"/></svg>
+            ${window.driftIcons.svg("studio")}
             Wallpaper Maker
           </span>
           <button class="wpClose" id="wpCloseBtn" title="Close (Esc)" aria-label="Close Wallpaper Maker">✕</button>
@@ -272,7 +272,7 @@
 
         <div class="wpImgCard">
           <div class="wpThumb" id="wpThumb">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+            ${window.driftIcons.svg("studio")}
           </div>
           <div class="wpImgMeta">
             <div class="wpImgName" id="wpImgName">Studio backdrop</div>
@@ -922,7 +922,7 @@
           thumbEl.innerHTML = `<img src="${esc(previewMedia.url)}" alt="">`;
         }
       } else if (!thumbEl.querySelector('svg')) {
-        thumbEl.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>';
+        thumbEl.innerHTML = window.driftIcons.svg('studio');
       }
     }
 

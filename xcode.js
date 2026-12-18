@@ -33,7 +33,7 @@ const AHEAD = 6e6;        // ffmpeg is held back once it is this far ahead of th
 
 module.exports = function createXcoder(ffmpegPath, opts = {}) {
   let caps = null, detecting = null;
-  const sessions = new Map(), bad = new Set();
+  const sessions = new Set(), bad = new Set();
   let lastError = '';
 
   const run = (args, ms = 15000) => new Promise((resolve) => {
@@ -156,16 +156,18 @@ module.exports = function createXcoder(ffmpegPath, opts = {}) {
     if (s.done && !c.waiting && c.at >= s.offset + s.chunks.length && !c.res.writableEnded) { if (!c.head) { c.head = true; c.res.writeHead(s.total ? 200 : 500); } c.res.end(); }
   }
   function flow(s) {
-    const cs = [...s.clients];
-    if (cs.length && s.total > REPLAY) {      // too much to keep: drop what everyone has already had
-      const keep = Math.min(...cs.map((c) => c.at));
+    if (s.dead) return;
+    if (!s.clients.size) { s.kid?.stdout.pause(); return; }
+    let keep = Infinity, sent = Infinity;
+    for (const c of s.clients) { keep = Math.min(keep, c.at); sent = Math.min(sent, c.sent); }
+    if (s.total > REPLAY) {      // too much to keep: drop what everyone has already had
       if (keep > s.base) {
         for (let i = s.base; i < keep; i++) s.chunks[i - s.offset] = null;
         s.base = keep; s.intact = false;
         if (s.base - s.offset >= 256) { s.chunks = s.chunks.slice(s.base - s.offset); s.offset = s.base; }
       }
     }
-    const behind = s.total - (cs.length ? Math.min(...cs.map((c) => c.sent)) : 0);
+    const behind = s.total - sent;
     if (s.kid && !s.done) { if (behind > AHEAD) s.kid.stdout.pause(); else s.kid.stdout.resume(); }
   }
   function start(s) {
@@ -186,7 +188,7 @@ module.exports = function createXcoder(ffmpegPath, opts = {}) {
     kid.on('error', () => over(-1)); kid.on('close', over);
   }
   function drop(s) {
-    s.dead = true; clearTimeout(s.idle); sessions.delete(s.key);
+    s.dead = true; clearTimeout(s.idle); sessions.delete(s);
     if (s.kid) { try { s.kid.kill(); } catch { /* gone */ } }
     for (const c of s.clients) { if (!c.head) { c.head = true; c.res.writeHead(503); } c.res.end(); }
     s.clients.clear(); s.chunks = [];
@@ -197,25 +199,28 @@ module.exports = function createXcoder(ffmpegPath, opts = {}) {
     await detect();
     if (gone) return;
     if (!ffmpegPath() || !caps.encoders.length) { res.writeHead(503); res.end(); return; }
-    let s = sessions.get(spec.key);
-    if (s && !s.intact) { res.writeHead(409); res.end(); return; }     // too far along to join: the caller asks for a fresh stream
+    // Older copies may still have viewers past the replay limit. All new arrivals
+    // share the one copy that can still send byte zero (at most 12 sessions).
+    let s = [...sessions].find((x) => x.spec.key === spec.key && x.intact);
     if (!s) {
-      if (sessions.size >= 12) drop([...sessions.values()].find((x) => !x.clients.size) || sessions.values().next().value);
-      s = { key: spec.key, spec, plans: plans(spec), plan: 0, chunks: [], base: 0, offset: 0, total: 0, clients: new Set(), kid: null, done: false, dead: false, intact: true, idle: null };
-      sessions.set(s.key, s); start(s);
+      if (sessions.size >= 12) drop([...sessions].find((x) => !x.clients.size) || sessions.values().next().value);
+      s = { spec, plans: plans(spec), plan: 0, chunks: [], base: 0, offset: 0, total: 0, clients: new Set(), kid: null, done: false, dead: false, intact: true, idle: null };
+      sessions.add(s); start(s);
     }
     const c = { res, at: 0, sent: 0, waiting: false, head: false };
     s.clients.add(c); clearTimeout(s.idle);
     res.on('close', () => {
       s.clients.delete(c);
-      if (s.clients.size || s.dead) { flow(s); return; }
+      if (s.dead) return;
+      if (s.clients.size) { flow(s); return; }
+      if (!s.intact) { drop(s); return; }
       // A seek gives all local screens a new URL. Stop encoding the abandoned stream while allowing a reconnect.
       if (s.kid) s.kid.stdout.pause();
-      s.idle = setTimeout(() => drop(s), s.done || s.key.startsWith('share|') ? 2500 : 250);
+      s.idle = setTimeout(() => drop(s), s.done || spec.key.startsWith('share|') ? 2500 : 250);
     });
     pump(s, c); flow(s);
   }
-  const stopAll = () => { for (const s of [...sessions.values()]) drop(s); };
+  const stopAll = () => { for (const s of sessions) drop(s); };
 
   return { detect, list, canTonemap, serve, stopAll, lastError: () => lastError, active: () => sessions.size, ready: () => !!caps, auto: () => (caps ? caps.auto : '') };
 };

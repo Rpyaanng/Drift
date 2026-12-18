@@ -164,7 +164,8 @@ function cleanBanner(d) {
 }
 const cleanLook = (l) => {
   l = l && typeof l === 'object' ? l : {};
-  return { style: LOOK_STYLES.includes(l.style) ? l.style : 'calm', accent: /^#[0-9a-f]{6}$/i.test(String(l.accent || '')) ? String(l.accent).toLowerCase() : '',
+  const { frame, crest, finish } = cleanCard(l);
+  return { frame, crest, finish: l.finish ? finish : 'matte', motion: l.motion === true, style: LOOK_STYLES.includes(l.style) ? l.style : 'calm', accent: /^#[0-9a-f]{6}$/i.test(String(l.accent || '')) ? String(l.accent).toLowerCase() : '',
     tagline: cleanText(l.tagline).replace(/\s+/g, ' ').slice(0, LIMITS.tagline) };
 };
 // A file's name as offered: no folders, nothing Windows can't keep in a name, and not too long (the receiving Drift cleans it again).
@@ -177,6 +178,19 @@ function cleanFileName(n) {
 const OFFER_ID = /^[A-Za-z0-9_-]{16,64}$/, ROOT = /^[A-Za-z0-9_-]{43}$/;
 const cleanMime = (t) => (/^[a-z0-9.+-]{1,40}\/[a-z0-9.+-]{1,80}$/i.test(String(t || '')) ? String(t).toLowerCase() : 'application/octet-stream');
 const cleanChannel = (n) => String(n || '').toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9_-]/g, '').replace(/-{2,}/g, '-').replace(/^-|-$/g, '').slice(0, LIMITS.channel);
+
+function cleanCard(card) {
+  const { scene, tint, motion, finish, frame, crest, title } = card || {};
+  return {
+    finish: ['prism', 'stardust', 'etched', 'matte'].includes(finish) ? finish : 'prism',
+    frame: ['chrome', 'gold', 'onyx', 'tint'].includes(frame) ? frame : 'chrome',
+    crest: ['nova', 'crown', 'bolt', 'moon', 'heart', 'flame'].includes(crest) ? crest : 'nova',
+    title: typeof title === 'string' ? title.replace(/[\x00-\x1f\x7f<>\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 18) : '',
+    scene: ['cosmos', 'metro', 'koi', 'alpine', 'sunset', 'aurora', 'silk', 'plain'].includes(scene) ? scene : 'alpine',
+    tint: typeof tint === 'string' && /^#[0-9a-f]{6}$/i.test(tint) ? tint.toLowerCase() : '',
+    motion: motion === true,
+  };
+}
 
 // opts: dir (where the database and key live), owner (the host's public key, raw 32 bytes), name (what the hub is
 // called), addrs() (the addresses to put in invites), port (to listen on, 0 = any), host (to listen on), gameSettings(g)
@@ -229,7 +243,8 @@ module.exports = function createHub(opts) {
   let look = cleanLook(null), banner = '', bannerId = '';
   try { look = cleanLook(JSON.parse(Buffer.from(meta('look')).toString())); } catch { /* never set */ }
   if (meta('banner')) { banner = cleanBanner(Buffer.from(meta('banner')).toString()) || ''; bannerId = avatarId(banner); }
-  const lookOut = () => ({ ...look, banner: bannerId });       // (banner: the picture's id; members fetch it with banner-get)
+  let picture = meta('picture') ? cleanAvatar(Buffer.from(meta('picture')).toString()) || '' : '';
+  const lookOut = () => ({ ...look, picture: avatarId(picture), banner: bannerId });       // (banner: the picture's id; members fetch it with banner-get)
   // Messages are kept in SQLite by default, or wiped between sessions when the host disables keeping chat logs (opts.fresh / clearMessages).
   let totalFileBytes = 0;
   function clearMessages(notify = false) {
@@ -341,7 +356,7 @@ module.exports = function createHub(opts) {
   const online = new Map();       // member id -> Set of sessions (a member may be on two PCs)
   const mics = new Map();         // member id -> does their PC have a microphone (only while online)
   const wheres = new Map();       // member id -> the screen their Drift shows ('scenes' | 'media' | 'surf' | 'broadcast' | 'blackjack' | 'roulette' | 'poker'), for the hub bar's jump to it (only while online)
-  const flairs = new Map();       // member id -> { accent, status }: their colour and a line about them, for the hub bar's card (only while online)
+  const flairs = new Map();       // member id -> { accent, status, card }: their colour and a line about them, for the hub bar's card (only while online)
   const lives = new Map();        // member id -> what they're sharing right now: { from, code, title, watching, since, reach, place }. Never stored.
   const liveList = () => [...lives.values()].map(({ place: _p, ...l }) => l);
   // ---- reach: can everyone online get to a share? ----
@@ -653,7 +668,7 @@ module.exports = function createHub(opts) {
 
   function onConnection(sock) {
     if (sessions.size >= LIMITS.connections) { sock.destroy(); return; }
-    const s = { id: null, nonce: crypto.randomBytes(24).toString('base64url'), wire: null, acts: { msg: [], other: [], live: [], sig: [], bc: [], react: [], part: [], offer: [], ft: [], bj: [], game: [] }, typed: 0, upload: null, place: placeOf(sock.remoteAddress) };
+    const s = { id: null, nonce: crypto.randomBytes(24).toString('base64url'), wire: null, acts: { msg: [], other: [], look: [], roomImage: [], live: [], sig: [], bc: [], react: [], part: [], offer: [], ft: [], bj: [], game: [] }, typed: 0, upload: null, place: placeOf(sock.remoteAddress) };
     sessions.add(s);
     const login = setTimeout(() => { if (!s.id) s.wire.close(); }, 15000);
     s.wire = wire(sock, null, (m) => { try { onMessage(s, m); } catch (e) { reply(s, m, { error: 'Something went wrong in the room.' }); if (opts.log) opts.log('hub: ' + (e && e.stack || e)); } }, () => {
@@ -928,25 +943,36 @@ module.exports = function createHub(opts) {
       case 'flair': {       // this member's colour (their accent) and a short line about them, shown on their card in friends' hub bars
         const accent = /^#[0-9a-f]{6}$/i.test(String(m.accent || '')) ? String(m.accent).toLowerCase() : '';
         const status = String(m.status || '').replace(/[\x00-\x1f\x7f<>]/g, '').trim().slice(0, 60);
-        const was = flairs.get(s.id) || { accent: '', status: '' };
-        if (was.accent === accent && was.status === status) return;
+        const card = m.card ? cleanCard(m.card) : null;
+        const was = flairs.get(s.id) || { accent: '', status: '', card: null };
+        if (was.accent === accent && was.status === status && JSON.stringify(was.card) === JSON.stringify(card)) return;
         if (slow(s, 'other')) return;
-        if (accent || status) flairs.set(s.id, { accent, status }); else flairs.delete(s.id);
+        if (accent || status || card) flairs.set(s.id, { accent, status, card }); else flairs.delete(s.id);
         membersNews();
         return;
       }
       case 'look': {       // the host changes how the hub looks: its name, banner ('' takes it away), tagline, style and colour; whatever is given
         if (!isHost) return reply(s, m, { error: 'Only the host can change how the room looks.' });
-        if (slow(s, 'other')) return reply(s, m, { error: 'Slow down a little.' });
+        const imageChange = m.banner !== undefined || m.picture !== undefined;
+        if (imageChange ? slow(s, 'roomImage') : slow(s, 'look', 40)) return reply(s, m, { error: 'Slow down a little.' });
         const name = m.name !== undefined ? cleanName(m.name) : hubName;
         if (!name) return reply(s, m, { error: 'Give the room a name.' });
         const b = m.banner !== undefined ? (m.banner ? cleanBanner(m.banner) : '') : banner;
         if (b === null) return reply(s, m, { error: 'That banner can\'t be used. Banners are WebP, JPEG or PNG pictures under 150 KB.' });
-        hubName = name; banner = b; bannerId = avatarId(banner); look = cleanLook({ ...look, ...(m.look && typeof m.look === 'object' ? m.look : {}) });
-        setMeta.run('name', hubName); setMeta.run('banner', banner); setMeta.run('look', JSON.stringify(look));
+        if (m.picture !== undefined) {
+          const data = m.picture ? cleanAvatar(m.picture) : '';
+          if (data === null) return reply(s, m, { error: 'Invalid room picture.' });
+          picture = data;
+          setMeta.run('picture', picture);
+        }
+        if (name !== hubName) { hubName = name; setMeta.run('name', hubName); }
+        if (b !== banner) { banner = b; bannerId = avatarId(banner); setMeta.run('banner', banner); }
+        look = cleanLook({ ...look, ...(m.look && typeof m.look === 'object' ? m.look : {}) });
+        setMeta.run('look', JSON.stringify(look));
         everyone({ t: 'look', hub: hubName, look: lookOut() });
         return reply(s, m, { look: lookOut() });
       }
+      case 'picture-get': return reply(s, m, { data: picture });
       case 'banner-get': return reply(s, m, { data: banner });
       case 'withdraw-invites': {
         if (!isHost) return reply(s, m, { error: 'Only the host can do that.' });
@@ -1351,4 +1377,4 @@ module.exports = function createHub(opts) {
     }),
   };
 };
-Object.assign(module.exports, { encodeInvite, decodeInvite, pinOfPeer, memberId, rawKey, loginText, cleanText, cleanAvatar, avatarId, cleanBanner, cleanLook, LOOK_STYLES, sniffImage, cleanEmoji, placeOf, cleanFileName, VERSION, LIMITS });
+Object.assign(module.exports, { encodeInvite, decodeInvite, pinOfPeer, memberId, rawKey, loginText, cleanText, cleanAvatar, avatarId, cleanBanner, cleanLook, LOOK_STYLES, sniffImage, cleanEmoji, placeOf, cleanFileName, VERSION, LIMITS, cleanCard });

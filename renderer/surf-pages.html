@@ -194,12 +194,12 @@
 <body>
 <aside>
   <div class="brand"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 14c3-4 6-4 9 0s6 4 9 0M3 9c3-4 6-4 9 0s6 4 9 0"/></svg></i><span>Surf<small>Drift's browser</small></span></div>
-  <label class="find" id="findBox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.4-4.4"/></svg><input id="q" type="search" autocomplete="off" spellcheck="false"></label>
+  <label class="find" id="findBox">__DRIFT_ICON_search__<input id="q" type="search" autocomplete="off" spellcheck="false"></label>
   <nav>
-    <a href="drift://downloads/" data-p="downloads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/></svg>Downloads<kbd>Ctrl+J</kbd></a>
-    <a href="drift://history/" data-p="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v4.5H8M12 7.5V12l3 2"/></svg>History<kbd>Ctrl+H</kbd></a>
-    <a href="drift://bookmarks/" data-p="bookmarks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>Bookmarks<kbd>Ctrl+Shift+O</kbd></a>
-    <a href="drift://settings/" data-p="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg>Settings</a>
+    <a href="drift://downloads/" data-p="downloads">__DRIFT_ICON_download__Downloads<kbd>Ctrl+J</kbd></a>
+    <a href="drift://history/" data-p="history">__DRIFT_ICON_history__History<kbd>Ctrl+H</kbd></a>
+    <a href="drift://bookmarks/" data-p="bookmarks">__DRIFT_ICON_star__Bookmarks<kbd>Ctrl+Shift+O</kbd></a>
+    <a href="drift://settings/" data-p="settings">__DRIFT_ICON_settings__Settings</a>
   </nav>
   <div class="foot" id="foot"></div>
 </aside>
@@ -225,18 +225,18 @@
   let toastT = 0;
   const toast = (t) => { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 2600); };
   const ICO = {
-    open: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>',
-    x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-    trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5"/></svg>',
-    edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/></svg>',
-    link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
-    plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
-    info: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6M8 4.9h.01"/></svg>',
+    open: '__DRIFT_ICON_external__',
+    x: '__DRIFT_ICON_close__',
+    trash: '__DRIFT_ICON_trash__',
+    edit: '__DRIFT_ICON_pencil__',
+    link: '__DRIFT_ICON_link__',
+    plus: '__DRIFT_ICON_plus__',
+    info: '__DRIFT_ICON_info__',
   };
   const EMPTY = {
-    downloads: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/></svg>',
-    history: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v4.5H8M12 7.5V12l3 2"/></svg>',
-    bookmarks: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>',
+    downloads: '__DRIFT_ICON_download__',
+    history: '__DRIFT_ICON_history__',
+    bookmarks: '__DRIFT_ICON_star__',
   };
   const empty = (kind, title, note) => `<div class="empty">${EMPTY[kind]}<b>${esc(title)}</b>${esc(note || '')}</div>`;
   const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
@@ -470,7 +470,7 @@
         ${row('theme bar tabs address glass graphite daylight aurora minimal interface style ui', 'Interface & bar style', 'The look of Drift\'s panels, menus, and Surf\'s tabs and address bar.', pick('surfTheme', 'Interface & bar style', themes, p.surfTheme))}
         ${swRow('bookmarks bar toolbar favorites ctrl shift b', 'bmBar', !!st.bmBar, 'Show bookmarks bar', 'Keep your saved pages one click away beneath the address bar (Ctrl+Shift+B).')}
         ${p.windowed ? '' : swRow('pin bar toolbar always show top fullscreen', 'surfPin', !!p.surfPin, 'Always show the Surf bar', 'Keep the tab and address bar pinned across the top in full screen, like a desktop browser.')}
-        ${p.windowed || p.displays.length < 2 ? '' : row('mirror span screens display', 'Mirrored page size', 'When a page shows on your other monitors too.', pick('surfFit', 'Mirrored page size', fits, fit), fitInfo)}
+        ${(p.screens > 1 || (!p.windowed && p.displays.length > 1)) ? row('mirror span screens display', 'Mirrored page size', 'When a page shows on your other monitors or windows too.', pick('surfFit', 'Mirrored page size', fits, fit), fitInfo) : ''}
         ${swRow('gpu graphics card hardware acceleration sharp smooth', 'surfGpu', p.surfGpu, 'Draw pages on the graphics card', 'Experimental. Mirrored pages stay sharp and smooth. Open pages reload when you change it.', gpuInfo)}
       </div>`;
   }

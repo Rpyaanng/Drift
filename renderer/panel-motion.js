@@ -27,7 +27,7 @@
   function ease() {
     const shown = panel.classList.contains('show'), open = panel.classList.contains('open');
     const appeared = shown && !wasShown; wasShown = shown;
-    if (!shown) { stop(); if (!open) fits = target = 0; return; }
+    if (!shown || panel.classList.contains('dashboardMode')) { stop(); fits = target = 0; return; }
     // where it's going, read without stopping a running ease (the page's own height doesn't change while the clip eases)
     const to = open ? page.offsetHeight + (parseFloat(getComputedStyle(clip).borderBottomWidth) || 0) : 0;
     if (going() && Math.abs(to - target) < 2) return;       // (same place: let it carry on)

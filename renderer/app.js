@@ -16,7 +16,9 @@
   };
   const init = await api.init();
   let S = init.state;
-  const me = { key: init.key, index: init.index, bounds: init.bounds, union: init.union };
+  const me = { key: init.key, index: init.index, bounds: init.bounds, union: init.union, peers: init.peers || [], displays: init.displays || [] };
+  const liveDisplays = () => (Array.isArray(S.displays) && S.displays.length ? S.displays : me.displays);
+  let winIsFull = false, winIsMax = false, winMonitor = 0, mediaFull = false;
   // The keyboard shortcuts that can be changed (Settings → Shortcuts; changed ones in S.keys, main.js keys), with the keys they
   // come with. vid: only while a video is on. A key is kept as KeyboardEvent.key, a letter in lower case (normKey).
   const KEY_ACTS = [
@@ -31,6 +33,7 @@
     { id: 'colour', name: 'Next colour', def: ['p'] },
     { id: 'clock', name: 'Clock', def: ['c'] },
     { id: 'breathing', name: 'Breathing guide', def: ['b'] },
+    { id: 'full', name: 'Full screen', def: ['f'], vid: true },
     { id: 'subs', name: 'Subtitles on / off', def: ['s'], vid: true },
     { id: 'subTrack', name: 'Next subtitle track', def: ['v'], vid: true },
     { id: 'subEarlier', name: 'Subtitles earlier', def: ['z'], vid: true },
@@ -386,7 +389,7 @@
     return api.exportWallpaper(bytes);
   }
   canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
-  canvas.addEventListener('webglcontextrestored', () => { R = makeRenderer(canvas); if (wpHasComposite && R) R.setWallpaper(wpComp); stillKey = ''; });       // (a fresh canvas: drawn again even if paused)
+  canvas.addEventListener('webglcontextrestored', () => { R = makeRenderer(canvas); if (wpHasComposite && R) R.setWallpaper(wpComp); stillKey = ''; lastSceneStill = false; resize(); wakeFrame(); });       // (a fresh canvas: drawn again even if paused)
 
   const sceneFor = (st) => (st.mode === 'mix' ? (st.perDisplay[me.key] || st.scene) : st.scene);
   let shown = sceneFor(S), fading = false;
@@ -556,14 +559,15 @@
     const bcLive = bcOn && bcList.some((t) => t.live);
     const mediaPlays = (!!S.videoLeader && !S.video.paused) || surfPlays || bcLive || !!S.extVideo;
     const panelShown = panel.classList.contains('show');
+    // Full-screen Dashboard pages are 100% opaque over the viewport: pause hidden WebGL, MediaBack and rAF churn while open.
+    const dashCovers = !S.windowed && !!S.dashboard && panelShown && panel.classList.contains('open') && !panel.classList.contains('notab');
     const catsQuiet = !S.cat || mediaPlays;
     const surfBcIdle = (webUp || bcOn) && !panelShown && catsQuiet;
-    const vidIdle = shown === 'video' && !panelShown && catsQuiet && !S.breathing;
-    const mbRestIdle = mbOn && mbEl.classList.contains('rest') && !panelShown && catsQuiet && !S.breathing;
-    const sceneIdle = lastSceneStill && shown !== 'video' && !mbOn && !webUp && !bcOn && !panelShown && catsQuiet && !S.breathing && S.palette !== 'cycle' && (!S.clock || mediaPlays);
-    const opaqueIdle = surfBcIdle || vidIdle || mbRestIdle || sceneIdle;
+    const vidIdle = videoOn() && !panelShown && catsQuiet && !S.breathing;
+    const sceneIdle = lastSceneStill && !videoOn() && !mbOn && !webUp && !bcOn && !panelShown && catsQuiet && !S.breathing && S.palette !== 'cycle' && (!S.clock || mediaPlays);
+    const opaqueIdle = surfBcIdle || vidIdle || sceneIdle || dashCovers;
     if (opaqueIdle) {
-      // Sleep the host window's rAF loop while video, Surf, Broadcast, resting Media, or a static scene fills the screen
+      // Sleep the host window's rAF loop while video, Surf, Broadcast, an opaque Dashboard page, or a static scene fills the screen
       if (!idleTimer) idleTimer = setTimeout(() => { idleTimer = 0; if (!covered && !rafId) rafId = requestAnimationFrame(frame); }, 250);
     } else {
       rafId = requestAnimationFrame(frame);
@@ -571,9 +575,8 @@
     const iv = opaqueIdle ? 250 : 1000 / Math.min(S.fps, S.sceneFps || S.fps);
     if (!opaqueIdle && now < nextDraw - 2) return;
     nextDraw = now - nextDraw > iv ? now + iv : nextDraw + iv;
-    if (!webUp && !bcOn) {
-      const mbResting = mbOn && mbEl.classList.contains('rest');
-      const needSpec = shown !== 'video' && !mbResting && (S.reactivity > 0 || S.overlay !== 'none' || mbOn);
+    if (!webUp && !bcOn && !dashCovers) {
+      const needSpec = !videoOn() && (S.reactivity > 0 || S.overlay !== 'none' || mbOn);
       if (needSpec) {
         for (let i = 0; i < 3; i++) audio[i] += (audioTarget[i] * S.reactivity * 1.6 - audio[i]) * 0.12;
         for (let i = 0; i < 128; i++) specNow[i] += (specTarget[i] - specNow[i]) * (i < 64 ? 0.35 : 0.5);
@@ -582,7 +585,7 @@
       } else audio.fill(0);
       if (mbOn) tickMediaBack();
     }
-    if (R && shown !== 'video' && !mbOn && !webUp && !bcOn) {       // (under Media, Surf, or Broadcast the scene rests)
+    if (R && shown !== 'video' && !mbOn && !webUp && !bcOn && !dashCovers) {       // (under Media, Surf, Broadcast or full-screen Dashboard the scene rests)
       const drawId = scenePreview && shown === 'slots' ? scenePreview : shown;
       // Behind game tables, the slow blackjack background haze only needs ~8 fps unless Slots is previewing a won scene
       const isGameBg = !scenePreview && GAME_SCENES.includes(drawId);
@@ -623,14 +626,23 @@
         lastSceneStill = !!(still && still === stillKey);
         algoCaption(t, sm);
       }
-    } else { lastSceneStill = false; if (!webUp) algoCaption(0, null); }
-    tickOverlays();
+    } else { lastSceneStill = false; if (!webUp && !dashCovers) algoCaption(0, null); }
+    tickOverlays(dashCovers);
   }
 
   function setScene(id) {
     if (id === shown || fading) return;
+    if (document.body.classList.contains('dash-open')) {
+      shown = id; stillKey = ''; lastSceneStill = false; gameBgAt = 0;
+      syncCanvas(); syncVideo(); syncSubsTimer(); syncGames(); wakeFrame();
+      stage.style.opacity = 1;
+      return;
+    }
     fading = true; stage.style.opacity = 0;
-    setTimeout(() => { shown = sceneFor(S); stillKey = ''; lastSceneStill = false; gameBgAt = 0; syncVideo(); syncSubsTimer(); syncGames(); wakeFrame(); stage.style.opacity = 1; fading = false; }, 720);
+    setTimeout(() => {
+      try { shown = sceneFor(S); stillKey = ''; lastSceneStill = false; gameBgAt = 0; syncVideo(); syncSubsTimer(); syncGames(); wakeFrame(); }
+      finally { stage.style.opacity = 1; fading = false; }
+    }, 720);
   }
 
   // ---------- your own video ----------
@@ -678,7 +690,7 @@
   const ctx = () => {
     // Hub, Share and Settings: the bar stays on what's on screen. A video or music that's up (a shared one, say) takes
     // it, and a Media context with nothing left in it goes back to the scene
-    if (tab === 'hub' || tab === 'settings' || tab === 'broadcast') {
+    if (tab === 'hub' || tab === 'broadcast') {
       if (lastCtx === 'surf') { /* the page stays */ }
       else if (videoOn() || musicOn()) { if (tab === 'hub' || lastCtx === 'scene') lastCtx = mediaCtx(); }
       else if (lastCtx === 'video' || lastCtx === 'music') lastCtx = spLead() ? 'spotify' : 'scene';
@@ -705,6 +717,7 @@
   // arrives converted, as a live stream that begins at S.xc.start. A stream can't be searched: every jump is a new stream.
   const useX = () => { const x = S.xc || {}; return !!x.base && (x.all || (x.sdr && !myHdr())); };
   let xOn = false, xStart = 0, xBehind = 0, holdTimer = 0, xSetAt = 0, lastTarget = 0, lastTSeq, lastTUrl = '';
+  let loadSetAt = 0, noPicAt = 0, loadRetries = 0;
   const vNotice = $('#vNotice'), still = $('#vStill');
   let sourceVideo = '';
   // Keep one frame across a stream replacement. No copying during normal playback.
@@ -730,12 +743,20 @@
   }
   // (only when it takes a moment: every jump in a converted video is a new stream, and a notice on each would flash)
   video.addEventListener('loadstart', () => { clearTimeout(vNoticeTimer); vNoticeTimer = setTimeout(() => videoNotice(xOn ? 'Converting video…' : 'Opening video…', true), 500); });
+  const onVideoReady = () => {
+    if (video.readyState >= 2 && video.videoWidth > 0) {
+      if (!video.requestVideoFrameCallback) clearStill();
+      clearTimeout(vNoticeTimer);
+      videoNotice('');
+      noPicAt = 0; loadRetries = 0;
+    }
+  };
   video.addEventListener('loadeddata', () => {
-    if (!video.requestVideoFrameCallback) clearStill();
-    clearTimeout(vNoticeTimer);
-    videoNotice('');
+    onVideoReady();
     if (xOn && xSetAt) { api.cmd({ type: 'xc-started', epoch: S.xc.epoch, ms: performance.now() - xSetAt }); xSetAt = 0; }
   });
+  video.addEventListener('canplay', onVideoReady);
+  video.addEventListener('playing', onVideoReady);
   const vTime = () => (xOn ? xStart : 0) + video.currentTime;
   const vDur = () => { const d = (S.videoInfo || {}).dur || 0; return !xOn && isFinite(video.duration) && video.duration > 0 ? video.duration : d; };
   // The clock stays at the jump position while the converter starts, even for a jump into the middle of a file.
@@ -771,11 +792,13 @@
     }
     syncCanvas();
     syncVideoTimer(on);
-    if (!on) { clearStill(); if (!video.paused) video.pause(); syncSound(false); if (vbg.style.display !== 'none') vbg.style.display = 'none'; bgOn = false; syncBgTimer(); vidStyleKey = ''; if (scrub.src || scrub.frames.size) scrubRelease(true); syncSubsTimer(); return; }
+    if (!on) { clearStill(); if (!video.paused) video.pause(); syncSound(false); if (vbg.style.display !== 'none') vbg.style.display = 'none'; bgOn = false; syncBgTimer(); vidStyleKey = ''; loadSetAt = 0; noPicAt = 0; loadRetries = 0; if (scrub.src || scrub.frames.size) scrubRelease(true); syncSubsTimer(); return; }
     const x = useX(), url = x ? `${S.xc.base}&t=${S.xc.start}&e=${S.xc.epoch}` : S.videoUrl;
     if (curUrl !== url) {
       if (x && sourceVideo === S.videoUrl) keepStill(); else clearStill();
+      const sameSource = sourceVideo === S.videoUrl;
       sourceVideo = S.videoUrl; curUrl = url; xOn = x; xStart = x ? S.xc.start : 0; xBehind = 0; farAt = 0;
+      loadSetAt = performance.now(); noPicAt = 0; if (!sameSource) loadRetries = 0;
       video.src = url; seekHold = 0; xSetAt = x ? performance.now() : 0; lastBgTime = -1;
     }
     const lead = S.videoLeader === me.key;
@@ -784,7 +807,7 @@
     video.muted = !lead || converted;
     video.volume = mixVideo();
     // Fit: Auto keeps the whole picture when its shape doesn't match the screen (vertical phone video), and fills when it nearly does.
-    const spanIt = S.mode === 'span';
+    const spanIt = S.mode === 'span' && !mediaFull;
     const ta = spanIt ? me.union.width / me.union.height : innerWidth / innerHeight;
     const va = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : !still.hidden ? still.width / still.height : ta;
     let fit = S.video.fit;
@@ -819,11 +842,37 @@
       drift = video.currentTime - target;
       if (jumped ? Math.abs(drift) > 0.01 : Math.abs(drift) > 0.3 && Math.abs(drift) < d - 0.3) {
         if (!jumped && far() && playing && drift > 0 && drift < 6 && !video.seeking) hold = true;       // (a skip back seeks rather than waiting for the clock)
+        else if (!jumped && video.seeking && now < seekHold + 6000) { /* let an in-flight seek finish decoding instead of re-seeking in a loop */ }
+        else if (!jumped && video.readyState < 2 && target < 2 && now - loadSetAt < 5000) { /* let the first frame decode before seeking */ }
         else if (now > seekHold) {
           const lead2 = far() && playing && !early ? farLead : 0;
           video.currentTime = Math.min(Math.max(0, d - 0.2), target + lead2); seekHold = now + (lead2 ? 5000 : 2000); farAt = lead2 ? now : 0;
         }
       } else if (Math.abs(drift) > 0.012 && Math.abs(drift) < 1) rate = Math.max(0.94, Math.min(1.06, 1 - drift * 0.6));
+    }
+    // Recovery watchdog: if the player is stuck buffering with no image (or decoded audio/metadata with videoWidth === 0),
+    // reload once cleanly and then fall back to ffmpeg conversion so the host never stays on a black buffering screen.
+    const hasPic = video.readyState >= 2 && video.videoWidth > 0;
+    if (hasPic) { noPicAt = 0; loadRetries = 0; }
+    else if (!video.error && curUrl) {
+      if (!noPicAt) noPicAt = now;
+      const stuckMs = now - noPicAt;
+      if (xOn) {
+        if (stuckMs > 10000) { noPicAt = now; api.cmd({ type: 'xc-trouble', index: S.video.index }); }
+      } else if (!far()) {
+        if (video.readyState >= 2 && video.videoWidth === 0 && stuckMs > 1500) {
+          noPicAt = now;
+          if (S.videoLeader === me.key) api.cmd({ type: 'video-failed', index: S.video.index });
+        } else if (video.readyState < 2 && stuckMs > 6000) {
+          if (loadRetries < 1) {
+            loadRetries++; noPicAt = now; loadSetAt = now; seekHold = now + 2000;
+            video.load();
+          } else {
+            noPicAt = now;
+            if (S.videoLeader === me.key) api.cmd({ type: 'video-failed', index: S.video.index });
+          }
+        }
+      }
     }
     lastTarget = target; lastTSeq = S.vclock.seq; lastTUrl = curUrl;
     if (!playing || hold) { if (!video.paused) video.pause(); } else if (video.paused && !video.ended) video.play().catch(() => {});
@@ -839,7 +888,8 @@
     const p = S.p2p || {};
     if (p.role !== 'guest' || p.status !== 'connected') { rdySent = ''; return; }
     const on = shown === 'video' && !!S.videoUrl;
-    if (on ? S.videoLeader !== me.key : me.index !== init.displays.filter((d) => !S.displaysOff.includes(d.index)).map((d) => d.index)[0]) return;     // one window speaks for this PC
+    const firstKey = S.windowed ? ((S.winList && S.winList[0] && S.winList[0].key) || me.key) : '';
+    if (on ? S.videoLeader !== me.key : (S.windowed ? me.key !== firstKey : me.index !== liveDisplays().filter((d) => !S.displaysOff.includes(d.index)).map((d) => d.index)[0])) return;     // one window speaks for this PC
     let ahead = 0; const t = video.currentTime, b = video.buffered;
     for (let i = 0; i < b.length; i++) if (b.start(i) <= t + 0.1 && b.end(i) > t) ahead = b.end(i) - t;
     const ok = !on || (!video.seeking && (video.readyState === 4 || (video.readyState >= 3 && ahead > 1.2)));
@@ -986,8 +1036,12 @@
   });
 
   // ---------- overlays ----------
-  const U = me.union, cx = U.x + U.width / 2, cy = U.y + U.height / 2, b = me.bounds;
-  const isCenter = cx >= b.x && cx < b.x + b.width && cy >= b.y && cy < b.y + b.height;
+  let cx = me.union.x + me.union.width / 2, cy = me.union.y + me.union.height / 2;
+  let isCenter = cx >= me.bounds.x && cx < me.bounds.x + me.bounds.width && cy >= me.bounds.y && cy < me.bounds.y + me.bounds.height;
+  function refreshCenter() {
+    cx = me.union.x + me.union.width / 2; cy = me.union.y + me.union.height / 2;
+    isCenter = cx >= me.bounds.x && cx < me.bounds.x + me.bounds.width && cy >= me.bounds.y && cy < me.bounds.y + me.bounds.height;
+  }
   const clockEl = $('#clockFace'), breathEl = $('#breath'), coEl = $('#chatOverlay'), ring = $('#breath .ring'), breathTxt = $('#breath span');
   // when a cat lands (catIn, 1.1 s in style.css) after waiting d seconds, then starts breathing, each cat out of step with the others
   const CAT_IN = 1.1;
@@ -1392,7 +1446,8 @@
   tickBarClock(); setInterval(tickBarClock, 1000);
   let ringWas = '', ringAt = 0;
   const sleepOut = $('#o-sleep');
-  function tickOverlays() {
+  function tickOverlays(dashCovers) {
+    if (!dashCovers) {
     const showHere = S.mode !== 'span' || isCenter;
     // Media playing: a video, a Surf page making sound or playing a video, a friend's live Surf stream. Anything here that moves
     // each frame has every window composited again 60 times a second (see the cats below), and the media stutters. So meanwhile
@@ -1401,7 +1456,8 @@
     const bcLive = bcOn && bcList.some((t) => t.live);
     const mediaPlays = (!!S.videoLeader && !S.video.paused) || surfPlays || bcLive || !!S.extVideo;
     const surfFull = document.body.classList.contains('surf-full');
-    const showClock = !!(S.clock && showHere && !surfFull);
+    const medFull = document.body.classList.contains('media-full');
+    const showClock = !!(S.clock && showHere && !surfFull && !medFull);
     const stillClock = mediaPlays || webUp || bcOn;
     clockEl.classList.toggle('on', showClock);
     clockEl.classList.toggle('still', stillClock);
@@ -1494,6 +1550,7 @@
       if (sc !== ringWas) { ringWas = sc; ring.style.transform = sc; }       // (still through a hold or a rest: nothing to draw again)
       if (breathTxt.textContent !== label) breathTxt.textContent = label;
     }
+    }
     const barMusic = musicBar();
     panel.classList.toggle('hasmusic', barMusic);
     if (panel.classList.contains('show') && (barMusic || (videoOn() && vDur() > 0))) {
@@ -1507,7 +1564,7 @@
       fill(sk); const d = clockStr(dur); if (vdurEl.textContent !== d) vdurEl.textContent = d;
     }
     if (vtEl.classList.contains('on')) syncPausedTitle(sceneFor(S));       // (moved while paused: where it is now)
-    if (tab === 'media' && panel.classList.contains('show') && videoOn() && performance.now() - pgAt > 1000) { pgAt = performance.now(); paintProgress(); }
+    if (tab === 'media' && panel.classList.contains('show') && videoOn() && performance.now() - pgAt > 1000) { pgAt = performance.now(); paintProgress(lib?.files.get(S.videoPath)); }
     if (S.palette === 'cycle' && performance.now() - accentAt > 500) { accentAt = performance.now(); setAccent(); }
     if ((bjOn || gmOn || slOn) && S.palette === 'cycle') bjColors();
     if (performance.now() - thumbAt > 250) { thumbAt = performance.now(); if (thumbsWanted()) makeThumbs(); }       // (the scenes' pictures, when the colours have moved: Cycle, What's playing)
@@ -1532,7 +1589,7 @@
   };
   // Each row stays in the composer's preserved canvas until its palette changes.
   const paintedRows = new Map();
-  let thumbColors;
+  let thumbColors, thumbDoneKey = '';
   function paintScenePic(el, id) {       // (also Scene Slots' cards: opts.paint) false while there's no picture for it yet
     const sp = getSP();
     if (!sp || !sp.has(id) || thumbPalette === null) return false;
@@ -1591,24 +1648,59 @@
     }
     gameKey = all ? groupKey : '';       // a partial paint invalidates the previous palette too
   }
+  // Give the selected view a frame before drawing the scene atlas. Rapid
+  // switches coalesce and makeThumbs checks whether it is still needed.
+  let thumbFrame = 0;
+  function scheduleDashboardThumbs() {
+    if (thumbFrame || !thumbsWanted()) return;
+    thumbFrame = requestAnimationFrame(() => {
+      thumbFrame = requestAnimationFrame(() => { thumbFrame = 0; makeThumbs(); });
+    });
+  }
   function makeThumbs() {
     if (!thumbsWanted()) return;
     const picker = panel.matches('.show.open') && tab === 'scenes' && scViewNow === 'pick';
     const games = scCatNow === 'games' || scCatNow === 'multi';
-    if (picker && games) paintGames();
+    if (picker && (games || scCatNow === 'all')) paintGames();
     if ((!picker || games) && !slOn) return;
     const sp = getSP();
     if (!sp || !sp.loaded) return;
     thumbColors = currentColors();
     thumbPalette = thumbColors.map(toHex).join('');
+    const doneKey = `${picker && !games ? scCatNow : ''}|${slOn ? 1 : 0}|${thumbPalette}`;
+    if (doneKey === thumbDoneKey) return;
+    // Batch all WebGL atlas draws before 2D canvas blits so Chromium flushes the WebGL pipeline once instead of per tile.
+    const todo = [], toPaint = new Set();
     if (picker && !games) {
-      for (const el of document.querySelectorAll('#tiles .tgroup.on .tile[data-id]')) {
-        if (el.dataset.thumb !== thumbPalette) paintScenePic(el, el.dataset.id);
+      for (const el of document.querySelectorAll('#tiles .tgroup.on .tile[data-id]:not(.game)')) {
+        const id = el.dataset.id;
+        if (el.dataset.thumb !== thumbPalette && sp.has(id)) {
+          todo.push([el, id, false]);
+          if (paintedRows.get(id) !== thumbPalette) toPaint.add(id);
+        }
       }
     }
     if (slOn) {
-      for (const pic of document.querySelectorAll('#slTable .slPic')) if (pic.dataset.thumb !== thumbPalette) { if (paintScenePic(pic, pic.parentNode.dataset.id)) pic.classList.remove('none'); }
+      for (const pic of document.querySelectorAll('#slTable .slPic')) {
+        const id = pic.parentNode.dataset.id;
+        if (pic.dataset.thumb !== thumbPalette && sp.has(id)) {
+          todo.push([pic, id, true]);
+          if (paintedRows.get(id) !== thumbPalette) toPaint.add(id);
+        }
+      }
     }
+    let all = true;
+    for (const id of toPaint) {
+      if (sp.paint(id, thumbColors)) paintedRows.set(id, thumbPalette);
+      else all = false;
+    }
+    for (const [el, id, isSlot] of todo) {
+      if (sp.copy(thumbCanvas(el, sp.W, sp.H).getContext('2d'), id)) {
+        el.dataset.thumb = thumbPalette;
+        if (isSlot) el.classList.remove('none');
+      } else all = false;
+    }
+    thumbDoneKey = all && !slOn ? doneKey : '';
   }
 
   // ---------- questions: "Close Drift?", and every other "are you sure?" ----------
@@ -1632,9 +1724,9 @@
     alt.style.display = o.alt ? '' : 'none'; alt.hidden = !o.alt;
     yes.disabled = !!o.yesOff;
     $('#confirmMon').style.display = o.mon ? '' : 'none';
-    confirmEl.classList.add('on'); (o.yesOff ? (o.alt ? alt : $('#confirmNo')) : yes).focus();
+    confirmEl.classList.add('on'); confirmEl.showModal(); (o.yesOff ? (o.alt ? alt : $('#confirmNo')) : yes).focus();
     return new Promise((resolve) => {
-      asking = { quit: !!o.quit, done: (v) => { asking = null; confirmEl.classList.remove('on'); document.activeElement?.blur(); resolve(v === 'alt' ? 'alt' : !!v); } };
+      asking = { quit: !!o.quit, done: (v) => { asking = null; confirmEl.classList.remove('on'); confirmEl.close(); resolve(v === 'alt' ? 'alt' : !!v); } };
     });
   }
   // A video or music picked while online in a hub (main.js mediaPlay): play it just here, share it to the hub (which asks
@@ -1657,7 +1749,12 @@
     const p = S.p2p || {}, n = (p.peers || []).length;
     const note = p.role === 'host' && n ? `${n === 1 ? p.peers[0].name : n + ' friends'} will stop seeing your video.`
       : p.role === 'guest' ? `You'll leave ${p.host || 'your friend'}'s video.` : 'Your settings are saved for next time.';
-    question({ title: 'Close Drift?', note, yes: 'Close Drift', no: 'Stay', quit: true, mon: !S.windowed && init.displays.filter((d) => !S.displaysOff.includes(d.index)).length > 1 })
+    const multiWin = S.windowed && (S.screens || 1) > 1;
+    const multiMon = !S.windowed && liveDisplays().filter((d) => !S.displaysOff.includes(d.index)).length > 1;
+    const monBtn = $('#confirmMon');
+    monBtn.textContent = multiWin ? 'Close this window' : 'Close this monitor';
+    monBtn.title = multiWin ? 'Close only this Drift window and keep the others open.' : 'Turn Drift off on this monitor only. Turn it back on in Settings.';
+    question({ title: 'Close Drift?', note, yes: 'Close Drift', no: 'Stay', quit: true, mon: multiWin || multiMon })
       .then((yes) => { if (yes) api.cmd({ type: 'quit' }); });
   }
   function closeAsk() { if (asking) asking.done(false); }
@@ -1669,13 +1766,15 @@
     button.classList.toggle(cls, on);
     button.ariaPressed = String(on);
   }
-  const inControls = (el) => el?.closest?.('#panel, #mixer, #surfBar, #winBar');
+  const inControls = (el) => el?.closest?.('#panel, #dashboard, #dashHome, #mixer, #surfBar, #winBar, #meCrop');
   // Is the user moving through the controls with the keyboard? Tab turns it on, any pointer press turns it off. A button clicked
   // with the mouse keeps focus too, so "focus is in the panel" alone would hold the panel up and steal Space, arrows and Escape.
   let kbNav = false;
-  addEventListener('pointerdown', () => { kbNav = false; }, true);
+  const setKbNav = (on) => { kbNav = on; document.body.classList.toggle('kb-nav', on); };
+  addEventListener('pointerdown', () => { setKbNav(false); }, true);
   const kbIn = (el) => kbNav && inControls(el);
   function focusPanelTab() {
+    if (S.dashboard) { ($('#dashboard').open ? ($('[aria-current]', $('#dashboard')) || $('[data-go]', $('#dashboard'))) : $('#dashHome'))?.focus(); return; }
     const buttons = $$('.tabs button', panel).filter((b) => !b.hidden && !b.disabled && b.checkVisibility({ visibilityProperty: true }));
     (buttons.find((b) => b.matches('.active')) || buttons.find((b) => b.matches('.showing')) || buttons[0])?.focus();
   }
@@ -1706,50 +1805,72 @@
   }
   // After the monitors change, the windows are made again: carry on with the tab this screen was on. Surf if the browser is here;
   // Surf's tab without its browser (that monitor went off and the browser moved) falls back to Scenes.
-  const TAB_IDS = ['scenes', 'media', 'surf', 'hub', 'broadcast', 'settings'];
+  const settingsDialog = $('#settingsDialog');
+  const settingsPage = $('section[data-tab="settings"]');
+  function openSettings() {
+    if (settingsDialog.open) return;
+    showPanel();
+    clearTimeout(hideTimer);
+    settingsDialog.showModal();
+  }
+  $('#settingsClose').onclick = () => settingsDialog.close();
+  settingsDialog.onclick = e => {
+    if (e.target === settingsDialog) {
+      const r = settingsDialog.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) settingsDialog.close();
+    }
+  };
+  settingsDialog.onclose = armHide;
+  const TAB_IDS = ['scenes', 'media', 'surf', 'hub', 'broadcast'];
   const webHere = () => { const w = S.web || {}; return !!w.open && w.key === me.key; };
   let tab = webHere() ? 'surf' : TAB_IDS.includes(init.tab) && init.tab !== 'surf' ? init.tab : 'scenes';
   // (a game has no rotation tick: the automatic changes never pick one, main.js GAMES. A scene can be locked, S.locked: it shows
   // dimmed under a padlock until a scene token unlocks it at Scene Slots, docs/plans/scene-slots.md)
+  const glyph = window.driftIcons.svg;
   const tileHtml = (s) => {
     const i = SCENES.indexOf(s);
     if (s.game) {
       const pulse = '<svg class="pulseArt" viewBox="0 0 200 90" aria-hidden="true"><circle cx="100" cy="45" r="36"/><circle cx="100" cy="45" r="28"/><path d="M10 45h42l6-8 7 16 9-26 9 35 12-50 12 66 10-43 8 19 7-14 6 5h52"/></svg>';
       return `<button class="tile game" data-id="${s.id}">${s.id === 'pulse' ? pulse : ''}<span>${s.name}</span></button>`;
     }
-    const tile = `<button class="tile" data-id="${s.id}"><i class="lock" aria-hidden="true"></i><kbd>${i < 9 ? i + 1 : ''}</kbd><span>${s.name}</span></button>`;
+    const tile = `<button class="tile" data-id="${s.id}"><i class="lock" aria-hidden="true">${glyph("lock", 22)}</i><kbd>${i < 9 ? i + 1 : ''}</kbd><span>${s.name}</span></button>`;
     return `<div class="sceneTile">${tile}<button class="rot" role="checkbox" aria-checked="true" aria-label="Include ${s.name} in automatic scene changes" title="Include in automatic scene changes"></button></div>`;
   };
   const isLocked = (id) => (S.locked || []).includes(id);
   const lockedSay = () => toast('Locked. Win a scene token at any game in the Games room and spend it at Scene Slots.', 4200);
-  // The scenes, one category at a time: a chip for each above the tiles (the one with the scene that's on wears a dot). Each
-  // category keeps its full name as a heading over its grid, for screen readers and main.js's tests; the chip shows it.
+  // All uses the existing tiles so rotation, locks and thumbnail caches stay in sync.
   const SC_GROUPS = [['abstract', 'Abstract', 'Abstract'], ['land', 'Landscapes', 'Landscapes'], ['weather', 'Weather', 'Weather'], ['algo', 'Algorithms', 'Algorithms'], ['3d', '3D', '3D geometry'],
     ['geo', 'Geometry', 'Mathematical geometry'], ['retro', 'Nostalgia', 'Nostalgia'], ['studio', 'Wallpaper', 'Wallpaper Maker'], ['games', 'Games', 'Games room'], ['multi', 'Multiplayer', 'Multiplayer only']];
   const groupOf = (id) => { const s = SCENES.find((x) => x.id === id); return s && !(s.id === 'video') ? s.group || 'abstract' : null; };       // (a video, or the Broadcast grid: no category)
-  const categoryIcons = {
-    abstract: 'M2 12C6 0 8 24 12 12S18 0 22 12M2 18Q7 10 12 18T22 18',
-    land: 'M2 19 9 6l5 9 3-5 5 9ZM6 12l3 1 3-1M17 4v2',
-    retro: 'M4 7h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V9q0-2 2-2Zm3-5 5 5 5-5M5 10h10v8H5zM18 11h1m-1 4h1',
-    weather: 'M6 16a4 4 0 0 1 0-8 6 6 0 0 1 11 1 3.5 3.5 0 0 1 1 7M9 15l-2 5m7-5-2 5',
-    algo: 'M4 20V10m5 10V4m6 16v-7m5 7V7',
-    '3d': 'M12 2 3 7v10l9 5 9-5V7ZM3 7l9 5 9-5M12 12v10',
-    geo: 'M12 2 2 19h20ZM12 22 2 5h20Z',
-    studio: 'M3 4h18v16H3ZM3 16l5-5 5 5 3-3 5 5M15 8h1v1h-1Z',
-    games: 'M8 6h8q4 0 5 6l1 5q-1 5-6-1H8q-5 6-6 1l1-5q1-6 5-6ZM6 11h4m-2-2v4m7-1h.2m2-2h.2',
-    multi: 'M3 20a7 7 0 0 1 14 0M10 11a4 4 0 1 0 0-8 4 4 0 1 0 0 8Zm7-7a4 4 0 0 1 0 7m1 3q4 1 4 6',
-  };
-  $('#scCats').innerHTML = SC_GROUPS.map(([g, chip]) => `<button data-g="${g}" role="tab"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="${categoryIcons[g]}"/></svg>${chip}</button>`).join('');
+  const categories = [['all', 'All'], ...SC_GROUPS];
+  $('#scCats').innerHTML = categories.map(([g, chip]) => `<button data-g="${g}" role="tab">${glyph(g)}${chip}</button>`).join('');
   $('#tiles').innerHTML = SC_GROUPS.map(([g, , head]) => `<div class="tgroup" data-g="${g}"><h3 class="sub">${head}</h3><div class="tilegrid">${SCENES.filter((s) => (s.group || 'abstract') === g).map(tileHtml).join('')}</div></div>`).join('');
-  let scCatNow = 'abstract';
-  try { const g = localStorage.getItem('drift.scCat'); if (SC_GROUPS.some((x) => x[0] === g)) scCatNow = g; } catch {}
+  for (const group of $$('#tiles .tgroup')) {
+    const heading = $('h3', group);
+    heading.dataset.count = $('.tilegrid', group).childElementCount;
+    heading.prepend($('#scCats [data-g="' + group.dataset.g + '"] svg').cloneNode(true));
+  }
+  let scCatNow = 'all';
+  try { const g = localStorage.getItem('drift.scCat'); if (categories.some((x) => x[0] === g)) scCatNow = g; } catch {}
   function scCat(g) {
-    if (!SC_GROUPS.some((x) => x[0] === g)) return;
+    if (!categories.some((x) => x[0] === g)) return;
+    if (g !== scCatNow) $('#tiles').scrollTop = 0;
     scCatNow = g;
     for (const b of $$('#scCats button')) { const on = b.dataset.g === g; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); }
-    for (const t of $$('#tiles .tgroup')) t.classList.toggle('on', t.dataset.g === g);
+    $('#tiles').classList.toggle('all', g === 'all');
+    for (const t of $$('#tiles .tgroup')) t.classList.toggle('on', g === 'all' || t.dataset.g === g);
     try { localStorage.setItem('drift.scCat', g); } catch {}
     if (thumbsWanted()) makeThumbs();
+  }
+  // Maximize the picture size for a fixed aspect ratio, including partial last rows.
+  function fitPictureGrid(n, width, height, gap, aspect) {
+    let best = { w: 0, cols: 1, rows: 1 };
+    for (let cols = 1; cols <= n; cols++) {
+      const rows = Math.ceil(n / cols);
+      const w = Math.min((width + gap) / cols - gap, ((height + gap) / rows - gap) * aspect);
+      if (w > best.w + .5) best = { w, cols, rows };
+    }
+    return best;
   }
   scCat(scCatNow);
   $('#scCats').addEventListener('click', (e) => { const b = e.target.closest('button[data-g]'); if (b) scCat(b.dataset.g); });
@@ -1777,8 +1898,56 @@
   // each a tile with a little picture of its mood (style.css .pArt), drawn from the palette, like the scene tiles
   $('#presets').innerHTML = PRESETS.map((p) => `<button class="preset" role="radio" data-id="${p.id}"><i class="pArt" aria-hidden="true"></i><b>${p.name}</b><span>${p.desc}</span></button>`).join('')
     + '<button class="preset off" role="radio" data-id="off"><i class="pArt" aria-hidden="true"></i><b>Off</b><span>Silence, or just nature sounds</span></button>';
-  // Settings' "Mirrored page size": after the styles, one choice per monitor, whose layout the mirrored page then takes
-  $('#monitors').innerHTML = init.displays.map((d) => `<button class="mon" data-i="${d.index}"><b>Monitor ${d.index + 1}</b>${d.width} × ${d.height}${d.index === me.index ? '<em>this screen</em>' : ''}</button>`).join('');
+  let monRenderKey = '', winMgrKey = '';
+  function syncMonitorsUI() {
+    const ds = liveDisplays(), onWin = !!S.windowed, wl = onWin && Array.isArray(S.winList) ? S.winList : [];
+    const mk = JSON.stringify([onWin, ds, S.displaysOff, wl.map((w) => [w.key, w.monitor]), me.index, winMonitor]);
+    if (mk !== monRenderKey) {
+      monRenderKey = mk;
+      $('#monitors').innerHTML = ds.map((d) => {
+        if (onWin) {
+          const here = wl.filter((w) => w.monitor === d.index);
+          const mine = here.some((w) => w.key === me.key);
+          const tag = mine ? (here.length > 1 ? `this window + ${here.length - 1}` : 'this window')
+            : here.length ? `${here.length} ${here.length === 1 ? 'window' : 'windows'}` : 'click to open here';
+          return `<button class="mon${here.length ? ' on' : ''}" data-i="${d.index}" aria-pressed="${here.length > 0}"><b>Monitor ${d.index + 1}</b>${d.width} × ${d.height}<em>${tag}</em></button>`;
+        }
+        const active = !S.displaysOff.includes(d.index);
+        return `<button class="mon${active ? ' on' : ''}" data-i="${d.index}" aria-pressed="${active}"><b>Monitor ${d.index + 1}</b>${d.width} × ${d.height}${d.index === me.index ? '<em>this screen</em>' : ''}</button>`;
+      }).join('');
+    }
+    const mn = $('#monNote');
+    if (mn) mn.textContent = onWin
+      ? (ds.length > 1 ? 'Click a monitor to open a Drift window on it, or focus one already there.' : 'Open extra windows below to place Drift side by side or move it to another monitor.')
+      : 'Turn a monitor off here to keep it free for other things.';
+    const mgr = $('#winMgr');
+    if (mgr) {
+      mgr.hidden = !onWin;
+      if (onWin) {
+        const allBtn = $('#winAllMons');
+        if (allBtn) {
+          const occupied = new Set(wl.map((w) => w.monitor));
+          allBtn.hidden = ds.length < 2;
+          allBtn.disabled = ds.every((d) => occupied.has(d.index));
+        }
+        const addBtn = $('#winAdd');
+        if (addBtn) addBtn.disabled = wl.length >= 6;
+        const wk = JSON.stringify([wl, ds.length, me.key]);
+        if (wk !== winMgrKey) {
+          winMgrKey = wk;
+          $('#winList').innerHTML = wl.map((w, idx) => {
+            const mine = w.key === me.key;
+            const monTxt = ds.length > 1 ? `Monitor ${(w.monitor || 0) + 1}` : `${w.width} × ${w.height}`;
+            const badge = w.full ? ' · Full screen' : w.max ? ' · Maximised' : '';
+            const moveOpts = ds.length > 1 ? `<button type="button" class="winAct winMove" data-k="${w.key}" title="Move to another monitor" aria-label="Move Window ${idx + 1} to another monitor">Move</button>` : '';
+            const closeBtn = wl.length > 1 ? `<button type="button" class="winAct winClose" data-k="${w.key}" title="Close this window" aria-label="Close Window ${idx + 1}">✕</button>` : '';
+            return `<div class="winItem${mine ? ' mine' : ''}" role="listitem" data-k="${w.key}"><button type="button" class="winGo" data-k="${w.key}" title="${mine ? 'This window' : 'Focus this window'}"><b>Window ${idx + 1}${mine ? ' <em>this</em>' : ''}</b><span>${monTxt}${badge}</span></button><span class="winItemBtns">${moveOpts}${closeBtn}</span></div>`;
+          }).join('');
+        }
+      }
+    }
+  }
+  syncMonitorsUI();
 
   // ---------- windowed (Settings → Show Drift → In a window; main.js buildWindows) ----------
   // Drift's own title bar over the top of the scene: it shows with the panel and the pointer, and goes with them (body.idle),
@@ -1793,9 +1962,44 @@
   const wbHost = (u) => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? { host: x.hostname.replace(/^www\./, ''), safe: x.protocol === 'https:' } : null; } catch { return null; } };
   let wbLast = null, wbOnAir = null;       // (null: not heard yet, so S.bcOnAir from the last state)
   api.on('chat', (c) => { if (c && c.type === 'bclive') { wbOnAir = !!c.live; if (S.windowed) syncWinBar(); } });
+  function syncMediaFullUI() {
+    const vid = videoOn();
+    if (!vid && mediaFull) {
+      mediaFull = false;
+      if (S.windowed && winIsFull) api.cmd({ type: 'win', op: 'full', on: false, source: 'media', auto: true });
+    }
+    const active = vid && (S.windowed ? winIsFull : mediaFull);
+    document.body.classList.toggle('media-full', active);
+    if (S.dashboard) syncDashBody();
+    const btn = $('#vFull');
+    if (btn) {
+      btn.hidden = !vid || !S.windowed;
+      setPressed(btn, active, 'lit');
+      const lbl = active ? 'Exit full screen' : 'Full screen';
+      btn.ariaLabel = lbl;
+      btn.title = lbl + keyHint('full');
+    }
+  }
+  function toggleMediaFull(want) {
+    if (!videoOn()) return;
+    if (S.windowed) {
+      const next = want !== undefined ? !!want : !winIsFull;
+      mediaFull = next;
+      if (next) closePanel();
+      api.cmd({ type: 'win', op: 'full', on: next, source: 'media' });
+      syncMediaFullUI();
+      syncVideo();
+    } else {
+      const next = want !== undefined ? !!want : !mediaFull;
+      mediaFull = next;
+      if (next) { closePanel(); toast('Full screen' + keyHint('full'), 2200); }
+      syncMediaFullUI();
+      syncVideo();
+      tickOverlays();
+    }
+  }
   function wbContext(a) {
     const open = panel.classList.contains('show') && panel.classList.contains('open');
-    if (open && tab === 'settings') return { ctx: 'settings', kind: '', title: 'Settings', sub: 'Saved as you change them' };
     if (open && tab === 'hub') { const pp = S.p2p || {}; return { ctx: 'hub', kind: 'Rooms', title: 'Friends', sub: pp.role === 'guest' ? `with ${pp.host || 'a friend'}` : pp.role === 'host' && (pp.peers || []).length ? `${pp.peers.length} watching with you` : '' }; }
     const bv = S.bcView;
     if (bv && bv.key === me.key) {
@@ -1825,11 +2029,12 @@
     return { ctx: 'scene', kind: 'Scene', title: a.nowName || 'Scene', sub: S.frozen ? 'Paused' : pal, ctl: a.cur === 'video' ? '' : 'media' };
   }
   function syncWinBar(a) {
-    const on = !!S.windowed;
+    const on = !!S.windowed, ds = liveDisplays(), nWins = (S.screens || 1);
     document.body.classList.toggle('windowed', on);
     $$('#windowed button').forEach((x) => setPressed(x, x.dataset.v === (on ? 'win' : 'full')));
-    $('#winNote').textContent = on ? 'One window you can move and resize. Monitor layouts come back in full screen.'
-      : init.displays.length > 1 ? 'Edge to edge on every monitor that\'s on.' : 'Edge to edge on your monitor.';
+    $('#winNote').textContent = on
+      ? (nWins > 1 ? `${nWins} Drift windows open. Move, resize, or full-screen any window individually.` : 'Movable, resizable window. Open more windows below or press F11 for full screen.')
+      : ds.length > 1 ? 'Edge to edge on every monitor that\'s on.' : 'Edge to edge on your monitor.';
     if (a) wbLast = a;
     if (!on || !wbLast) return;
     const k = wbContext(wbLast), w = S.web || {};
@@ -1851,8 +2056,53 @@
     $('#wbPlay').title = $('#wbPlay').ariaLabel = wbLast.playing ? (k.ctx === 'scene' ? 'Pause the scene' : 'Pause') : (k.ctx === 'scene' ? 'Play the scene' : 'Play');
     setPressed($('#wbTop'), !!S.onTop, 'lit');
     $('#wbTop').title = S.onTop ? 'Staying above other windows. Click to stop' : 'Stay above other windows';
+    setPressed($('#wbFull'), winIsFull, 'lit');
+    $('#wbFull').title = $('#wbFull').ariaLabel = winIsFull ? 'Exit full screen (F11)' : 'Full screen this window (F11)';
+    $('#wbNew').disabled = nWins >= 6;
+    $('#wbSpan').hidden = winIsFull && ds.length <= 1;
+    $('#wbSpan').title = $('#wbSpan').ariaLabel = ds.length > 1 ? 'Switch to full screen on every monitor' : 'Switch to full screen mode';
   }
-  new MutationObserver(() => { syncSideButtons(); if (S.windowed) syncWinBar(); }).observe(panel, { attributes: true, attributeFilter: ['class'] });       // Settings or the Hub opened or put away
+  const drawer = $('#dashboard'), videoButton = $('#videoLibrary');
+  const jumpDialog = $('#jumpDialog'), jumpSearch = $('#jumpSearch'), jumpResults = $('#jumpResults');
+  const homeBtn = $('#dashHome');
+  let hoverMenu = false, menuTimer;
+  function syncDrawerCurrent() {
+    const page = panelOpen() && tab !== 'surf';
+    const live = $('.tabGroup button.showing')?.dataset.tab;
+    const current = page ? tab : live;
+    for (const b of $$('[data-go]', drawer)) {
+      const selected = b.dataset.go === current;
+      if (selected) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+      b.classList.toggle('showing', b.dataset.go === live);
+    }
+  }
+  let roomsVisible;
+  function syncDashBody() {
+    const on = !!S.dashboard;
+    if (panel.classList.contains('notab') !== (tab === 'surf')) panel.classList.toggle('notab', tab === 'surf');
+    const dashOpen = on && panel.classList.contains('open') && tab !== 'surf';
+    // The tab stays selected after Back to screen, but rotation can resume then.
+    const inRooms = on && tab === 'hub' && panelOpen();
+    if (roomsVisible !== inRooms) {
+      roomsVisible = inRooms;
+      api.cmd({ type: 'rooms-visible', on: inRooms });
+    }
+    homeBtn.ariaLabel = dashOpen ? 'Back to screen' : 'Drift menu';
+    homeBtn.title = dashOpen ? 'Back to screen (Esc) · Hover for Drift menu' : 'Drift menu · Ctrl+K to search';
+    const immersive = document.body.classList.contains('surf-full') || document.body.classList.contains('bcfull');
+    const libraryOpen = dashOpen && tab === 'media';
+    const videos = videoButton;
+    videos.ariaExpanded = String(libraryOpen);
+    videos.title = videos.ariaLabel = libraryOpen ? 'Back to video' : 'Browse videos in Media';
+    const label = libraryOpen ? 'Back to video' : 'Videos';
+    if (videos.querySelector('span').textContent !== label) videos.querySelector('span').textContent = label;
+    document.body.classList.toggle('dashboard', on);
+    document.body.classList.toggle('dash-open', dashOpen);
+    if (!on || immersive) closeDrawer();
+    else if (drawer.open) syncDrawerCurrent();
+  }
+  new MutationObserver(() => { syncDashBody(); syncSideButtons(); if (S.windowed) syncWinBar(); }).observe(panel, { attributes: true, attributeFilter: ['class'] });       // Settings or the Hub opened or put away
   $('#wbPrev').addEventListener('click', () => ($('#wbCtl').dataset.ctl === 'surf' ? surf('back') : ctxStep(-1)));
   $('#wbNext').addEventListener('click', () => ($('#wbCtl').dataset.ctl === 'surf' ? surf('fwd') : ctxStep(1)));
   $('#wbPlay').addEventListener('click', () => ctxToggle());
@@ -1872,16 +2122,79 @@
   addEventListener('resize', () => { if (S.windowed) wbRegionsFresh(); });
   function winState(c) {
     wbRegionsFresh();       // (maximised, restored, full screen: the same)
-    winBar.classList.toggle('max', !!c.max || !!c.full);
+    winIsFull = !!c.full;
+    winIsMax = !!c.max && !c.full;
+    if (typeof c.monitor === 'number') winMonitor = c.monitor;
+    document.body.classList.toggle('win-full', winIsFull);
+    document.body.classList.toggle('win-max', winIsMax);
+    winBar.classList.toggle('max', winIsMax);
+    winBar.classList.toggle('full', winIsFull);
     winBar.classList.toggle('blur', c.focus === false);
-    $('#wbMax').title = $('#wbMax').ariaLabel = c.full ? 'Leave full screen' : c.max ? 'Restore' : 'Maximise';
+    $('#wbMax').title = $('#wbMax').ariaLabel = winIsFull ? 'Exit full screen' : winIsMax ? 'Restore' : 'Maximise';
+    setPressed($('#wbFull'), winIsFull, 'lit');
+    $('#wbFull').title = $('#wbFull').ariaLabel = winIsFull ? 'Exit full screen (F11)' : 'Full screen this window (F11)';
+    $('#wbSpan').hidden = winIsFull && liveDisplays().length <= 1;
+    if (!winIsFull && mediaFull) mediaFull = false;
+    syncMediaFullUI();
+    syncVideo();
   }
+  winBar.addEventListener('dblclick', (e) => { if (winIsFull && !e.target.closest('button')) api.cmd({ type: 'win', op: 'unfull' }); });
+  winBar.driftMenu = () => {
+    const ds = liveDisplays(), multi = (S.screens || 1) > 1;
+    return [
+      { label: 'New window', off: (S.screens || 1) >= 6, act: () => api.cmd({ type: 'win', op: 'new' }) },
+      ...(ds.length > 1 ? [{ label: 'One window per monitor', act: () => api.cmd({ type: 'win', op: 'all-monitors' }) }] : []),
+      ...(ds.length > 1 ? [{ sep: true }, ...ds.map((d) => ({
+        label: `Move to Monitor ${d.index + 1} (${d.width} × ${d.height})`,
+        off: d.index === winMonitor,
+        act: () => api.cmd({ type: 'win', op: 'move-display', monitor: d.index }),
+      }))] : []),
+      { sep: true },
+      { label: winIsFull ? 'Exit full screen' : 'Full screen this window', key: 'F11', act: () => api.cmd({ type: 'win', op: 'full' }) },
+      { label: winIsMax ? 'Restore' : 'Maximise', off: winIsFull, act: () => api.cmd({ type: 'win', op: 'max' }) },
+      { label: S.onTop ? 'Stop staying on top' : 'Stay above other windows', act: () => P({ onTop: !S.onTop }) },
+      { label: ds.length > 1 ? 'Full screen on every monitor' : 'Switch to full screen mode', act: () => P({ windowed: false }) },
+      { sep: true },
+      ...(multi ? [{ label: 'Close this window', act: () => api.cmd({ type: 'win', op: 'close', key: me.key }) }] : []),
+      { label: 'Close Drift', danger: true, act: () => askQuit() },
+    ];
+  };
+  $('#wbNew').addEventListener('click', () => api.cmd({ type: 'win', op: 'new' }));
+  $('#wbFull').addEventListener('click', () => api.cmd({ type: 'win', op: 'full' }));
   $('#wbMin').addEventListener('click', () => api.cmd({ type: 'win', op: 'min' }));
   $('#wbMax').addEventListener('click', () => api.cmd({ type: 'win', op: 'max' }));
   $('#wbClose').addEventListener('click', () => askQuit());
   $('#wbTop').addEventListener('click', () => P({ onTop: !S.onTop }));
   $('#wbSpan').addEventListener('click', () => P({ windowed: false }));
   $('#windowed').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) P({ windowed: b.dataset.v === 'win' }); });
+  $('#vFull').addEventListener('click', () => toggleMediaFull());
+  stage.addEventListener('dblclick', (e) => {
+    if (!videoOn() || webUp || bcOn || mbOn) return;
+    if (e.target.closest('#panel, #dashboard, #dashHome, #winBar, #surfBar, #mixer, #confirm, #vNotice, #chatOverlay')) return;
+    e.preventDefault();
+    toggleMediaFull();
+  });
+  $('#winAdd').addEventListener('click', () => api.cmd({ type: 'win', op: 'new' }));
+  $('#winAllMons').addEventListener('click', () => api.cmd({ type: 'win', op: 'all-monitors' }));
+  $('#winList').addEventListener('click', (e) => {
+    const close = e.target.closest('.winClose');
+    if (close) { api.cmd({ type: 'win', op: 'close', key: close.dataset.k }); return; }
+    const move = e.target.closest('.winMove');
+    if (move) {
+      const k = move.dataset.k, w = (S.winList || []).find((x) => x.key === k), ds = liveDisplays();
+      if (window.driftMenu && ds.length > 1) {
+        const r = move.getBoundingClientRect();
+        window.driftMenu.open(r.left, r.bottom + 4, ds.map((d) => ({
+          label: `Monitor ${d.index + 1} (${d.width} × ${d.height})`,
+          off: w && d.index === w.monitor,
+          act: () => api.cmd({ type: 'win', op: 'move-display', key: k, monitor: d.index }),
+        })));
+      }
+      return;
+    }
+    const go = e.target.closest('.winGo');
+    if (go) api.cmd({ type: 'win', op: 'focus', key: go.dataset.k });
+  });
 
   function showPanel(open) {
     panel.classList.add('show'); document.body.classList.remove('idle');
@@ -1890,10 +2203,12 @@
     if (panelDirty) syncPanelUI();
     wakeFrame();
     placeInk();
-    if (thumbsWanted()) makeThumbs();
+    if (S.dashboard) scheduleDashboardThumbs();
+    else if (thumbsWanted()) makeThumbs();
     armHide();
   }
   function hidePanel() {
+    if (S.dashboard && panelOpen() && tab !== 'surf') return;
     clearTimeout(hideTimer);
     panel.classList.remove('show'); mixOpen(false);
     catPerchPos.el = null; mbLyrScrollAt = performance.now();
@@ -1901,13 +2216,19 @@
   }
   function closePanel() {
     document.activeElement?.blur();
-    panel.classList.remove('open'); hidePanel(); syncUI();
+    panel.classList.remove('open'); hidePanel(); syncUI(); wakeFrame();
   }
   function armHide() {
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => { if (overPanel || kbIn(document.activeElement) || window.WallpaperStudio?.isHovering() || window.driftMenu?.isOpen() || isTextEntry(document.activeElement)) armHide(); else hidePanel(); }, 3500);       // (not while choosing from a list or typing a message)
+    if (settingsDialog.open || jumpDialog.open || drawer.open || (S.dashboard && panelOpen() && tab !== 'surf')) return;
+    hideTimer = setTimeout(() => { if (overPanel || !$('#meCrop').hidden || kbIn(document.activeElement) || window.WallpaperStudio?.isHovering() || window.driftMenu?.isOpen() || isTextEntry(document.activeElement)) armHide(); else hidePanel(); }, 3500);       // (not while choosing from a list or typing a message)
   }
-  function setTab(t, toggle) {
+  const dashboardScroll = new Map();
+  function setTab(t, toggle, broadcastPage) {
+    if (t === 'settings') return openSettings();
+    if (settingsDialog.open) settingsDialog.close();
+    const switched = S.dashboard && tab !== t;
+    if (switched && panelOpen()) dashboardScroll.set(tab, $('#content').scrollTop);
     const same = t === tab && panel.classList.contains('open'), bcWas = bcHere();
     tab = t; surfFor(t); bcFor(t); tellTab();
     if (!SIDE_TABS.includes(t)) screenTab = t;       // (Hub and Settings leave the screen as it is)
@@ -1918,9 +2239,15 @@
     }
     // Surf has no page of its own in the panel: the browser is it. Broadcast's grid is its scene, so picking it shows the grid;
     // picking it again (the grid already here) opens its page (Go live, how it's going) over it.
-    panel.classList.toggle('open', t === 'surf' ? false : t === 'broadcast' ? bcWas && !same : !(toggle && same));
-    syncUI(); if (panelDirty && panel.classList.contains('open')) syncPanelUI();
-    if (panel.classList.contains('open')) makeThumbs();
+    panel.classList.toggle('open', t === 'surf' ? false : t === 'broadcast' ? (broadcastPage ?? (bcWas && !same)) : !(toggle && same));
+    syncUI(!!S.dashboard);
+    if (panelDirty && panel.classList.contains('open')) syncPanelUI();
+    if (switched && panelOpen()) $('#content').scrollTop = dashboardScroll.get(t) || 0;
+    if (panel.classList.contains('open')) {
+      if (S.dashboard) scheduleDashboardThumbs();
+      else makeThumbs();
+    }
+    else wakeFrame();
   }
   // The Broadcast scene belongs to the Share tab: picking it shows the hub's broadcasts on this screen (moving them from
   // another monitor); picking Scenes, Media or Surf on its screen puts it away, and whatever was playing in it stops.
@@ -1962,7 +2289,7 @@
     else if (!SIDE_TABS.includes(t) && (w.also || []).includes(me.key)) surf('drop');       // added on this monitor: it comes down here alone
     else if (!SIDE_TABS.includes(t) && (mirEl || (gpuEl && !gpuEl.own))) api.patch({ surfMirror: false });       // on a monitor mirroring the page: Scenes or Media is what was asked for here
   }
-  const SIDE_TABS = ['settings', 'hub'];       // tabs that leave what's on screen where it is (the browser, the Broadcast scene)
+  const SIDE_TABS = ['hub'];       // leave the browser or broadcast on screen
   // Mirror: every monitor shows what was last picked on any of them. Scenes and Media are each window's own screen (screenTab),
   // so a pick here is passed to the others (main.js screen-pick; they take it in the 'cmd' handler). Surf has surfMirror.
   // Span is one screen across them all, so a pick there goes up on every monitor too (Media's scenes then fill the monitors around the song: mbSpan)
@@ -2101,15 +2428,16 @@
   // In Span, the monitors are one big screen: the song is on the middle monitor, and a monitor beside it to the left, to the right
   // or below it holds that scene for good (no arrows there), as though the camera had pulled back to show them all. The middle
   // monitor's arrows lead only to scenes with no monitor of their own.
-  const mbSpan = (() => {
-    const ps = init.peers || [], near = (a, c) => Math.abs(a - c) <= 2;
+  function computeMbSpan() {
+    const ps = me.peers || [], near = (a, c) => Math.abs(a - c) <= 2;
     const mid = ps.find((p) => cx >= p.x && cx < p.x + p.width && cy >= p.y && cy < p.y + p.height);
     if (!mid || ps.length < 2) return { mine: null, taken: new Set() };
     const across = (p) => p.y < mid.y + mid.height && p.y + p.height > mid.y, under = (p) => p.x < mid.x + mid.width && p.x + p.width > mid.x;
     const role = (p) => (p === mid ? 'song' : near(p.x + p.width, mid.x) && across(p) ? 'lyr' : near(p.x, mid.x + mid.width) && across(p) ? 'bio' : near(p.y, mid.y + mid.height) && under(p) ? 'nums' : null);
     const mine = ps.find((p) => p.x === me.bounds.x && p.y === me.bounds.y && p.width === me.bounds.width && p.height === me.bounds.height);
     return { mine: mine ? role(mine) : null, taken: new Set(ps.map(role).filter((r) => r && r !== 'song')) };
-  })();
+  }
+  let mbSpan = computeMbSpan();
   const mbRole = () => (S.mode === 'span' ? mbSpan.mine : null);       // this monitor's own scene in Span ('song': the middle one), or null
   const mbElsewhere = (s) => mbRole() === 'song' && mbSpan.taken.has(s);       // a scene that has a monitor of its own
   let mbRoleWas = null;
@@ -2388,12 +2716,10 @@
     const whereNow = screenTab === 'scenes' && (bjOn || gmOn || slUp) ? (bjOn ? 'blackjack' : gmOn || 'slots') : screenTab;       // (at a table: friends who click you sit down next to you)
     if (whereNow !== whereSent) { whereSent = whereNow; api.chat('where', whereNow).catch(() => {}); }       // friends' hub bars jump here when they click you (chat.js drawCall)
     const on = screenTab === 'media' && !videoOn() && !surfUp && !bcHere();
-    if (on !== mbOn) { mbOn = on; mbEl.classList.toggle('on', on); syncCanvas(); if (on) measureMbLean(); }
+    if (on !== mbOn) { mbOn = on; mbEl.classList.toggle('on', on); syncCanvas(); if (on) { requestAnimationFrame(measureMbLean); wakeFrame(); } }
     if (!on) return;
     if (mbRole() !== mbRoleWas) { mbRoleWas = mbRole(); mbPan(mbScene); }       // (into Span or out of it: this monitor's own scene, or the arrows back)
-    // a video playing on another monitor (Drift video, Surf, or external browser) shares the GPU with this screen: rest heavy animations meanwhile
-    const vidElsewhere = (S.mode === 'mix' && !!S.videoUrl && !S.video.paused && Object.entries(S.perDisplay || {}).some(([k, v]) => k !== me.key && v === 'video')) || !!S.surfVideo || !!S.extVideo;
-    mbEl.classList.toggle('rest', vidElsewhere);
+    mbEl.classList.remove('rest');       // frame() already eases to S.sceneFps (30 fps) when sharing the GPU with a video, so Media animations stay smooth instead of freezing
     // another app's song (Spotify, Apple Music, a browser...: main.js appNowWatch) when none of Drift's own is playing (a paused
     // playlist doesn't hide it) and it has played (appNowShown)
     const tm = theirMusic(), an = S.appNow, sp = !musicPlaying() && an && an.show && an.title ? an : null, music = musicOn() || !!sp;
@@ -2472,11 +2798,10 @@
   function tickMediaBack() {
     if (!mbOn) return;
     const now = performance.now(), dt = Math.min(0.1, (now - (mbT || now)) / 1000); mbT = now;
-    const resting = mbEl.classList.contains('rest');
     // the lights drift slowly about, there and back over 38 s and 46 s (here, not a CSS animation: that ran at the monitor's rate
     // whatever the frame cap), a whole pixel at a time: a few steps a second, where a fraction of one each frame had it all drawn
-    // again for nothing. Resting (a video playing on another monitor: syncMediaBack) they hold where they are.
-    if (!stillMotion.matches && !resting) {
+    // again for nothing.
+    if (!stillMotion.matches) {
       mbDrift += dt;
       const vm = Math.max(innerWidth, innerHeight) / 100, a = thereAndBack(mbDrift, 38), b = thereAndBack(mbDrift, 46);
       const ta = `${Math.round(14 * a * vm)}px ${Math.round(10 * a * vm)}px`, tb = `${Math.round(-12 * b * vm)}px ${Math.round(-8 * b * vm)}px`;
@@ -2484,39 +2809,16 @@
       if (tb !== mbAt[1]) mbOrbs[1].style.translate = mbAt[1] = tb;
     }
     if (!mbEl.classList.contains('music')) return;
-    if (resting) {
-      // While a video plays on another monitor, skip 64-bar/orb/disc/wave GPU layer churn and only tick controls & lyrics at ~4 Hz
-      if (now - mbRestAt < 250) return;
-      mbRestAt = now;
-      mbCtlTick();
-      mbLyrTick();
-      return;
-    }
     mbCtlTick();
     mbLyrTick();
-    if (mbScene !== 'song') return;       // off-screen song stage (disc, 64 bars, sleeve, waves) rests while on Lyrics / Bio / Numbers
+    // Always-visible stage backdrop (64 spectrum bars, reactive orbs, beat flash) sits outside .mbWorld so it stays live on Lyrics / Bio / Numbers too
     for (let i = 0; i < 32; i++) {
       const t = `scaleY(${(0.02 + 0.98 * Math.min(1, (specNow[i * 2] + specNow[i * 2 + 1]) / 510)).toFixed(3)})`;
       if (t !== mbBarPrev[i]) { mbBarPrev[i] = t; mbBars[31 - i].style.transform = t; mbBars[32 + i].style.transform = t; }
     }
     const playing = mbEl.classList.contains('playing');
-    // the equaliser beside "Now playing": the lows, the mids and the highs, a quarter of its height to all of it (each written only when it changes)
-    const eqOn = playing && !stillMotion.matches;
-    for (let k = 0; k < 3; k++) {
-      let t = '';
-      if (eqOn) { const [a, b] = MB_EQ[k]; let s = 0; for (let i = a; i < b; i++) s += specNow[i]; t = `scaleY(${(0.25 + 0.75 * Math.min(1, s / (b - a) / 200)).toFixed(2)})`; }
-      if (t !== mbEqAt[k]) mbEqBars[k].style.transform = mbEqAt[k] = t;
-    }
-    const ages = beats.map((b) => (b && playing ? (Date.now() - b) / 1000 : 99)), beat = Math.exp(-ages[0] * 4) * Math.min(1, S.reactivity);
+    const beat = beats[0] && playing ? Math.exp(-((Date.now() - beats[0]) / 1000) * 4) * Math.min(1, S.reactivity) : 0;
     const lo = Math.min(1.5, audio[0]), mid = Math.min(1.5, audio[1]), hi = Math.min(1.5, audio[2]);
-    // set on the elements that use them, as scale and opacity (diff-guarded so silent/paused frames don't dirty styles)
-    const glowS = (1 + Math.min(0.12, lo * 0.08) * 0.6).toFixed(3), glowO = (0.72 + 0.28 * beat).toFixed(3);
-    if (glowS !== mbPrev.glowS) mbGlow.style.scale = mbPrev.glowS = glowS;
-    if (glowO !== mbPrev.glowO) mbGlow.style.opacity = mbPrev.glowO = glowO;
-    const sleeveS = (1 + 0.018 * beat).toFixed(4);       // a small kick on each beat
-    if (sleeveS !== mbPrev.sleeveS) mbSleeve.style.scale = mbPrev.sleeveS = sleeveS;
-    const ringsO = (0.4 + 0.6 * Math.min(1, mid * 0.7)).toFixed(3);
-    if (ringsO !== mbPrev.ringsO) mbRings.style.opacity = mbPrev.ringsO = ringsO;
     const barsO = (0.42 + 0.12 * beat).toFixed(3);
     if (barsO !== mbPrev.barsO) mbBarsEl.style.opacity = mbPrev.barsO = barsO;
     const orb0T = `scale(${(1 + lo * 0.1 + beat * 0.05).toFixed(3)})`, orb0O = (0.5 + lo * 0.18).toFixed(3);
@@ -2527,6 +2829,22 @@
     if (orb1O !== mbPrev.orb1O) mbOrbs[1].style.opacity = mbPrev.orb1O = orb1O;
     const flashO = (beat * 0.18).toFixed(3);
     if (flashO !== mbPrev.flashO) mbFlash.style.opacity = mbPrev.flashO = flashO;
+    if (mbScene !== 'song') return;       // off-screen song card (disc, sleeve, glow, rings, waves, EQ) rests while on Lyrics / Bio / Numbers
+    // the equaliser beside "Now playing": the lows, the mids and the highs, a quarter of its height to all of it (each written only when it changes)
+    const eqOn = playing && !stillMotion.matches;
+    for (let k = 0; k < 3; k++) {
+      let t = '';
+      if (eqOn) { const [a, b] = MB_EQ[k]; let s = 0; for (let i = a; i < b; i++) s += specNow[i]; t = `scaleY(${(0.25 + 0.75 * Math.min(1, s / (b - a) / 200)).toFixed(2)})`; }
+      if (t !== mbEqAt[k]) mbEqBars[k].style.transform = mbEqAt[k] = t;
+    }
+    // set on the elements that use them, as scale and opacity (diff-guarded so silent/paused frames don't dirty styles)
+    const glowS = (1 + Math.min(0.12, lo * 0.08) * 0.6).toFixed(3), glowO = (0.72 + 0.28 * beat).toFixed(3);
+    if (glowS !== mbPrev.glowS) mbGlow.style.scale = mbPrev.glowS = glowS;
+    if (glowO !== mbPrev.glowO) mbGlow.style.opacity = mbPrev.glowO = glowO;
+    const sleeveS = (1 + 0.018 * beat).toFixed(4);       // a small kick on each beat
+    if (sleeveS !== mbPrev.sleeveS) mbSleeve.style.scale = mbPrev.sleeveS = sleeveS;
+    const ringsO = (0.4 + 0.6 * Math.min(1, mid * 0.7)).toFixed(3);
+    if (ringsO !== mbPrev.ringsO) mbRings.style.opacity = mbPrev.ringsO = ringsO;
     // the record and the sleeve lean a little toward the pointer (eased, so they follow rather than snap); the sleeve's sheen goes with it
     for (const { el, aim, tilt, deg } of mbLean) {
       tilt[0] += (aim[0] - tilt[0]) * Math.min(1, dt * 5); tilt[1] += (aim[1] - tilt[1]) * Math.min(1, dt * 5);
@@ -2552,7 +2870,7 @@
       if (sp !== mbPrev.spin) mbLabel.style.transform = mbPrev.spin = sp;
     }
   }
-  window.appUI = { closePanel, toTable: (g) => { g = ['roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse'].includes(g) ? g : 'blackjack'; P(S.mode === 'mix' ? { perDisplay: { [me.key]: g } } : { scene: g }); window.appUI.setTab('scenes'); }, tab: () => tab, openTab: (t) => { showPanel(true); setTab(t); }, setTab: (t) => { if (panel.classList.contains('open')) setTab(t); else { tab = t; if (!SIDE_TABS.includes(t)) screenTab = t; pickScreen(t); tellTab(); syncUI(); } }, open: () => panel.classList.contains('open'), key: me.key };       // (a closed panel stays closed)       // (broadcast.js: its tab comes and goes)
+  window.appUI = { closePanel, toTable: (g) => { g = ['roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse'].includes(g) ? g : 'blackjack'; P(S.mode === 'mix' ? { perDisplay: { [me.key]: g } } : { scene: g }); window.appUI.setTab('scenes'); }, tab: () => tab, openTab: (t, page) => { if (t === 'settings') return openSettings(); showPanel(true); setTab(t, false, page); }, setTab: (t) => { if (t === 'settings') return openSettings(); if (panel.classList.contains('open')) setTab(t); else { tab = t; if (!SIDE_TABS.includes(t)) screenTab = t; pickScreen(t); tellTab(); syncUI(); } }, open: () => panel.classList.contains('open'), key: me.key };       // (a closed panel stays closed)       // (broadcast.js: its tab comes and goes)
   panel.addEventListener('mouseenter', () => { overPanel = true; });
   panel.addEventListener('mouseleave', () => { overPanel = false; armHide(); });
   let lastMove = [0, 0];
@@ -2566,6 +2884,8 @@
   });
   // (the mixer belongs to the panel, though it is drawn apart from it)
   addEventListener('mousedown', (e) => {
+    // The artwork cropper is rendered outside #panel so it can cover the whole window.
+    if (e.target.closest('#dashboard, #dashHome, #jumpDialog, #meCrop')) return;
     if (e.target === vidEl || e.target === mirEl || (gpuEl && e.target === gpuEl) || surfBar.contains(e.target)) return;
     if ($('#bcView').contains(e.target)) { panel.classList.remove('open'); return; }       // the Broadcast scene's tiles and bar: a click is for them (it only puts the panel's page away)
     if ($('#wpStudio').contains(e.target)) { if (panel.classList.contains('open')) panel.classList.remove('open'); return; }       // Wallpaper Maker studio overlay handles its own clicks
@@ -2584,7 +2904,7 @@
   // the pill wasn't laid out, and when the pill itself changes size (Share comes or goes, a badge)
   let inkAt = null;
   function placeInk(still) {
-    if (!panel.classList.contains('show')) return;
+    if (S.dashboard || !panel.classList.contains('show')) return;
     const ink = $('.tabInk'), b = $('.tabGroup button.showing');
     if (!b || !b.offsetWidth) { ink.style.opacity = '0'; inkAt = null; return; }
     const r = document.createRange(); r.selectNodeContents(b);       // the icon and the name (not the padding): the line is as wide as them
@@ -2598,17 +2918,26 @@
     inkAt = at;
   }
   new ResizeObserver(() => placeInk(true)).observe($('.tabGroup'));
-  let panelDirty = false, panelInited = false;
-  function syncUI() {
+  let panelDirty = false, panelInited = false, themeWas = '';
+  function syncUI(navigating = false) {
+    $('#dashHome').hidden = !S.dashboard;
+    panel.classList.toggle('dashboardMode', !!S.dashboard);
+    syncDashBody();
+    if (!S.dashboard) closeDrawer();
     syncContentPal();
     setAccent();
     const cur = sceneFor(S);
     syncWallpaperImg();
+    const pack = S.iconPack || 'fluent';
+    if (document.body.dataset.iconPack !== pack) document.body.dataset.iconPack = pack;
     const sbTheme = S.surfTheme || 'glass';       // System-wide interface style (Settings → Appearance → Interface style, also drift://settings)
-    for (const c of [...$('#surfBar').classList]) if (c.startsWith('t-') && c !== 't-' + sbTheme) $('#surfBar').classList.remove(c);
-    $('#surfBar').classList.add('t-' + sbTheme);
-    for (const c of [...document.body.classList]) if (c.startsWith('theme-') && c !== 'theme-' + sbTheme) document.body.classList.remove(c);
-    document.body.classList.add('theme-' + sbTheme);
+    if (sbTheme !== themeWas) {
+      themeWas = sbTheme;
+      for (const c of [...$('#surfBar').classList]) if (c.startsWith('t-') && c !== 't-' + sbTheme) $('#surfBar').classList.remove(c);
+      $('#surfBar').classList.add('t-' + sbTheme);
+      for (const c of [...document.body.classList]) if (c.startsWith('theme-') && c !== 'theme-' + sbTheme) document.body.classList.remove(c);
+      document.body.classList.add('theme-' + sbTheme);
+    }
     if (S.hubHeld && JSON.stringify(S.hubHeld.map((d) => d.id)) !== JSON.stringify(heldList.map((d) => d.id))) drawHeld(S.hubHeld);       // (a window that opened while one waits)
     $('#scrubPreview').checked = S.video.scrubPreview !== false;
     panel.classList.toggle('hasvideo', videoOn()); panel.classList.toggle('surf', ctx() === 'surf');
@@ -2625,11 +2954,39 @@
       : c === 'surf' ? ((S.web || {}).has ? (S.web.title || S.web.url || 'New tab') : 'No page open')
       : spOn ? (sp.title || 'Spotify (paused)') : tm ? `${tmName} · from ${S.p2p.host || 'your friend'}` : filesOn() ? (S.nowPlaying.title || 'Music') : 'No music chosen';
     syncWinBar({ cur, c, nowName, playing, tm, tmName });
-    if (!panelInited || panel.classList.contains('show')) syncPanelUI();
+    if (S.dashboard) {
+      const idleMedia = c === 'video' && !videoOn() || c === 'music' && !musicOn();
+      const source = { scene: 'Scene', video: 'Video', music: 'Music', surf: 'Surf', spotify: 'Spotify' }[c];
+      const label = bcHere() ? 'Watch live' : idleMedia ? 'Media' : c === 'surf' || playing ? source : source + ' · Paused';
+      const title = bcHere() ? 'Shared screens' : nowName;
+      const now = $('#dashNow');
+      if (now.firstElementChild.textContent !== label) now.firstElementChild.textContent = label;
+      if (now.lastElementChild.textContent !== title) now.lastElementChild.textContent = now.title = title;
+    }
+    syncMediaFullUI();
+    if (!panelInited || panel.classList.contains('show')) syncPanelUI(navigating === true && panelInited && !panelDirty);
     else panelDirty = true;
   }
-  function syncPanelUI() {
+  let sceneTilesKey = '';
+  function syncSceneTiles(cur) {
+    // The picker stays mounted across tabs. Media, Surf and volume updates don't change its buttons.
+    const key = JSON.stringify([cur, S.locked, S.cycleSkip, S.autoCycle > 0]);
+    if (key === sceneTilesKey) return;
+    sceneTilesKey = key;
+    $$('#tiles .tile').forEach((x) => setPressed(x, x.dataset.id === cur));
+    { const g = groupOf(cur); $$('#scCats button').forEach((x) => { x.classList.toggle('playing', x.dataset.g === g); x.title = x.classList.contains('playing') ? 'The scene that\'s on is in here' : ''; }); }
+    const skip = S.cycleSkip || [];                  // ticks for which scenes the automatic changes may pick
+    $('#tiles').classList.toggle('rotating', S.autoCycle > 0);
+    $('#cycleShuffle').disabled = !(S.autoCycle > 0);       // (shuffle only means something while the scenes change by themselves)
+    $$('#tiles .tile[data-id]').forEach((x) => { const on = !skip.includes(x.dataset.id), lk = isLocked(x.dataset.id); x.classList.toggle('skip', !on); x.classList.toggle('locked', lk); x.title = lk ? 'Locked: unlock it with a scene token at Scene Slots' : ''; const r = x.nextElementSibling; if (r?.matches('.rot')) r.setAttribute('aria-checked', String(on)); });
+    const open = CYCLED.filter((s) => !isLocked(s.id)), ticked = open.filter((s) => !skip.includes(s.id)).length;       // (the rotation goes through the open ones only)
+    $('#rotNote').textContent = S.autoCycle > 0 ? (ticked < 2 ? 'Tick at least two scenes to rotate between.' : `Rotating through ${ticked} of ${open.length} scenes. Untick a scene to leave it out. Games and locked scenes are never picked.`) : '';
+  }
+  function syncPanelUI(navigating = false) {
     panelDirty = false; panelInited = true;
+    panel.classList.toggle('dashboardMode', !!S.dashboard);
+    $('#scCats').ariaOrientation = S.dashboard ? 'vertical' : 'horizontal';
+    $('#dashboardMode').checked = !!S.dashboard;
     const cur = sceneFor(S);
     $('#cycleSecs').value = String(S.cycleSecs); $('#cycleSecs').disabled = S.palette !== 'cycle';
     $('#overlay').value = S.overlay; $('#algoInfo').checked = !!S.algoInfo;
@@ -2637,14 +2994,15 @@
     syncSideButtons();
     $$('#content section').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
     panel.classList.toggle('notab', tab === 'surf');
-    $$('.tile').forEach((x) => setPressed(x, x.dataset.id === cur));
-    { const g = groupOf(cur); $$('#scCats button').forEach((x) => { x.classList.toggle('playing', x.dataset.g === g); x.title = x.classList.contains('playing') ? 'The scene that\'s on is in here' : ''; }); }
-    const skip = S.cycleSkip || [];                  // ticks for which scenes the automatic changes may pick
-    $('#tiles').classList.toggle('rotating', S.autoCycle > 0);
-    $('#cycleShuffle').disabled = !(S.autoCycle > 0);       // (shuffle only means something while the scenes change by themselves)
-    $$('.tile[data-id]').forEach((x) => { const on = !skip.includes(x.dataset.id), lk = isLocked(x.dataset.id); x.classList.toggle('skip', !on); x.classList.toggle('locked', lk); x.title = lk ? 'Locked: unlock it with a scene token at Scene Slots' : ''; const r = x.nextElementSibling; if (r?.matches('.rot')) r.setAttribute('aria-checked', String(on)); });
-    const open = CYCLED.filter((s) => !isLocked(s.id)), ticked = open.filter((s) => !skip.includes(s.id)).length;       // (the rotation goes through the open ones only)
-    $('#rotNote').textContent = S.autoCycle > 0 ? (ticked < 2 ? 'Tick at least two scenes to rotate between.' : `Rotating through ${ticked} of ${open.length} scenes. Untick a scene to leave it out. Games and locked scenes are never picked.`) : '';
+    if (!navigating) syncPreferences(cur);
+    const sp = S.spotify || { status: 'unsupported', title: '' }, spOn = ctx() === 'spotify';
+    const sc = SCENES.find((x) => x.id === cur);
+    if (!navigating || tab === 'media') { renderFolders(); markPlaying(); }
+    syncPlaybackControls(cur, sc, sp, spOn);
+  }
+  // Pure navigation doesn't change the scene, settings, or playback preferences.
+  function syncPreferences(cur) {
+    syncSceneTiles(cur);
     $$('.sw').forEach((x) => setPressed(x, x.dataset.id === S.palette));
     const cc = customNow();
     $('.sw.cus').style.background = `linear-gradient(90deg,${cc.join(',')})`;
@@ -2652,17 +3010,20 @@
     $('#customRow').classList.toggle('on', S.palette === 'custom');
     $$('#customRow input').forEach((el) => { if (document.activeElement !== el) el.value = cc[+el.dataset.i]; });
     $$('#mode button').forEach((x) => setPressed(x, x.dataset.v === S.mode));
-    const multi = !S.windowed && init.displays.filter((d) => !S.displaysOff.includes(d.index)).length > 1;       // (windowed: one window, so nothing is across monitors)
-    $('#modeHint').textContent = S.mode === 'span' ? 'Spanned across monitors' : S.mode === 'mirror' ? 'Mirrored on each monitor' : 'Mix: picking for this monitor';
+    const onWin = !!S.windowed;
+    const multi = onWin ? (S.screens || 1) > 1 : liveDisplays().filter((d) => !S.displaysOff.includes(d.index)).length > 1;
+    const unit = onWin ? 'window' : 'monitor', units = onWin ? 'windows' : 'monitors';
+    if ($('#modeTitle')) $('#modeTitle').textContent = onWin ? 'Across windows' : 'Across monitors';
+    $('#modeHint').textContent = S.mode === 'span' ? `Spanned across ${units}` : S.mode === 'mirror' ? `Mirrored on each ${unit}` : `Mix: picking for this ${unit}`;
     $('#modeHint').style.display = multi ? '' : 'none';
-    $('#modeNote').textContent = !multi ? 'Only one monitor is on, so this changes nothing yet.'
-      : S.mode === 'span' ? 'Scenes and videos stretch as one picture across all monitors.'
-      : S.mode === 'mirror' ? 'Each monitor shows the whole scene or video, and a page open in Surf.'
-      : 'Each monitor plays its own scene or video: open the panel on a monitor and pick one there.';
+    $('#modeNote').textContent = !multi ? `Only one ${unit} is open, so this changes nothing yet.`
+      : S.mode === 'span' ? `Scenes and videos stretch as one picture across all ${units}.`
+      : S.mode === 'mirror' ? `Each ${unit} shows the whole scene or video, and a page open in Surf.`
+      : `Each ${unit} plays its own scene or video: open the panel on any ${unit} and pick one there.`;
     const ambOn = !S.music.ambientOff && S.music.source !== 'off';       // the ambient choice (it waits while your music plays)
     $$('.preset').forEach((x) => { const on = x.dataset.id === (ambOn ? S.music.preset : 'off'); x.classList.toggle('active', on); x.setAttribute('aria-checked', String(on)); });
     $('#presets').classList.toggle('waiting', S.music.source === 'files' || !!theirMusic());
-    $$('.mon').forEach((x) => setPressed(x, !S.displaysOff.includes(+x.dataset.i), 'on'));
+    syncMonitorsUI();
     for (const k of ['speed', 'brightness', 'reactivity']) setVal($('#' + k), S[k]);
     setVal($('#volume'), S.music.volume);
     $$('[data-nature]').forEach((x) => { setVal(x, S.music.nature[x.dataset.nature]); syncNat(x); });
@@ -2675,7 +3036,9 @@
     $('#catName').textContent = S.catsUnlocked ? 'Summon the cats' : 'Summon the cat';
     for (const k of ['autoCycle', 'quality', 'fps']) $('#' + k).value = String(S[k]);
     const sbTheme = S.surfTheme || 'glass';
-    if ($('#surfTheme')) $('#surfTheme').value = sbTheme;
+    $('#surfTheme').value = sbTheme;
+    for (const b of $$('#iconPacks button')) setPressed(b, b.dataset.iconPack === document.body.dataset.iconPack, 'active');
+    for (const b of $$('#dashStyles button')) setPressed(b, b.dataset.theme === sbTheme, 'active');
     for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'autoUpdate', 'ambientYields']) $('#' + k).checked = !!S[k];
     {       // the clock's and the breathing guide's Customise options
       const c = S.clockOpts || {}, b = S.breathOpts || {}, ph = b.rhythm === 'custom' && Array.isArray(b.custom) ? b.custom : BREATH[b.rhythm] || BREATH.relax;
@@ -2692,16 +3055,15 @@
     syncUpdate();
     $('#shuffle').checked = !!S.music.shuffle;
     if (!(S.sleepAt > Date.now())) $('#sleep').value = '0';
-    const sp = S.spotify || { status: 'unsupported', title: '' }, spOn = ctx() === 'spotify';
-    $('#qvol').disabled = volIsSpotify() && !sp.volMode; $('#qvol').style.opacity = $('#qvol').disabled ? 0.35 : 1;
+    const sp = S.spotify || { status: 'unsupported', title: '' };
     const tm0 = theirMusic();
     $('#ambNote').textContent = tm0 ? `Waiting while you listen to ${(S.p2p || {}).host || 'your friend'}'s music` : S.music.source === 'files' ? 'Waiting while your music plays — it comes back when you stop it'
       : ambOn && S.music.playing && spLead() && sp.status === 'playing' ? 'Spotify is playing too. Choose Off to hear only Spotify.' : '';
     $('#stopMusic').style.display = S.music.source === 'files' ? '' : 'none';
-    const sc = SCENES.find((x) => x.id === cur);
     $('#videoFit').value = S.video.fit; $('#videoAuto').checked = S.video.autoplay !== false;
     $('#stopVideo').style.display = cur === 'video' ? '' : 'none';
     const va = S.videoAudio || {}, vi = S.videoInfo || {}, pp = S.p2p || {}, guest = pp.role === 'guest';
+    $('.vmain').classList.toggle('welcome', !S.video.folders?.length && cur !== 'video' && !filesOn() && !guest);
     syncSubUI(); syncShareUI(); syncConvertUI();
     const from = guest ? ` (shared by ${pp.host || 'a friend'})` : '';
     $('#vnote').textContent = !videoOn() ? (guest ? `${pp.host || 'Your friend'} isn't playing a video right now.`
@@ -2713,7 +3075,9 @@
       : va.ffmpeg === false && !guest ? `Now playing: ${S.videoName} — this copy of Drift is missing ffmpeg.exe, so Dolby / DTS sound and HDR video can't be converted and subtitles stored inside a video can't be read. Put ffmpeg.exe in Drift's "resources" folder and restart.`
       : va.mode === 'transcode' && va.ffmpeg !== false ? `Now playing: ${S.videoName}${from} — its ${va.codec.toUpperCase().replace('EAC3', 'Dolby Digital Plus (E-AC-3)').replace(/^AC3$/, 'Dolby Digital (AC-3)')} sound is being converted live so you can hear it.`
       : va.mode === 'none' ? `Now playing: ${S.videoName}${from} — this file has no audio track.` : `Now playing: ${S.videoName}${from}${pp.own ? ' — playing your own copy of this file.' : ''}`;
-    renderFolders(); markPlaying();
+  }
+  function syncPlaybackControls(cur, sc, sp, spOn) {
+    $('#qvol').disabled = volIsSpotify() && !sp.volMode; $('#qvol').style.opacity = $('#qvol').disabled ? 0.35 : 1;
     syncMixer();
     setVal($('#qvol'), volNow());
     $('#qvol').title = $('#qvol').ariaLabel = volIsSurf() ? 'Surf volume (every web page)' : volIsGame() ? 'Game sounds volume' : volIsVideo() ? 'Media volume (videos and your music)' : !volIsSpotify() ? 'Ambient volume (music and nature sounds)' : sp.volMode === 'app' ? 'Spotify volume' : sp.volMode === 'system' ? 'PC volume (Spotify is not playing yet)' : 'Spotify volume is not available';
@@ -2721,6 +3085,14 @@
     $('#ctxTag').textContent = { scene: 'Scene', video: 'Video', music: 'Music', surf: 'Surf', spotify: 'Spotify' }[c];
     const onScreen = S.bcView && S.bcView.key === me.key ? 'broadcast' : c === 'surf' ? 'surf' : mbOn ? 'media' : c === 'scene' && cur !== 'video' ? 'scenes' : 'media';
     for (const b of $$('.tabGroup button')) setPressed(b, b.dataset.tab === onScreen, 'showing');
+    if (S.dashboard) {
+      const title = { scenes: 'Scenes', media: 'Media', hub: 'Rooms & chat', broadcast: 'Screen sharing' }[tab] || '';
+      if ($('#dashHeader h1').textContent !== title) {
+        $('#dashHeader h1').textContent = title;
+        const glyph = $('.tabs button[data-tab="' + tab + '"] .tabIco');
+        $('#dashGlyph').replaceChildren(...(glyph ? [glyph.cloneNode(true)] : []));
+      }
+    }
     placeInk();
     $('#play').style.display = c === 'surf' ? 'none' : '';
     // Eject: put away your own video or music and go back to Media's "Nothing playing" screen (not a friend's shared video or
@@ -2729,6 +3101,13 @@
     $('#eject').style.display = ej ? '' : 'none'; $('#eject').dataset.what = ej;
     $('#eject').title = $('#eject').ariaLabel = ej === 'video' ? 'Eject: close the video' : 'Eject: stop the music';
     const prevLabel = c === 'surf' ? 'Back' : 'Previous', nextLabel = c === 'surf' ? 'Forward' : 'Next';
+    const transport = $('.quick .transport');
+    const group = c === 'surf' ? 'Page navigation' : 'Playback';
+    if (transport.ariaLabel !== group) {
+      transport.ariaLabel = group;
+      $('#prevTrack').innerHTML = window.driftIcons.svg(c === 'surf' ? 'left' : 'prev');
+      $('#nextTrack').innerHTML = window.driftIcons.svg(c === 'surf' ? 'right' : 'next');
+    }
     $('#prevTrack').title = prevLabel + keyHint('prev'); $('#prevTrack').setAttribute('aria-label', prevLabel);
     $('#nextTrack').title = nextLabel + keyHint('next'); $('#nextTrack').setAttribute('aria-label', nextLabel);       // (the keys as set in Settings → Shortcuts)
     const noStep = c === 'scene' && cur === 'video';       // on Scenes with a video on screen: no scene playing to step from
@@ -2765,7 +3144,8 @@
     let n = 0; try { n = +localStorage.getItem('drift.edgeHints') || 0; localStorage.setItem('drift.edgeHints', n + 1); } catch { /* shown anyway */ }
     if (n >= 3) return;
     const el = $('#edgeHint');
-    el.innerHTML = '<span><b>↑</b> Top edge: tabs and address</span><span><b>↓</b> Bottom edge: Drift’s controls</span>';
+    const topTools = S.dashboard ? 'Drift menu, tabs and address' : 'tabs and address';
+    el.innerHTML = '<span><b>↑</b> Top edge: ' + topTools + '</span><span><b>↓</b> Bottom edge: Drift’s controls</span>';
     el.classList.add('on'); clearTimeout(edgeTimer); edgeTimer = setTimeout(() => el.classList.remove('on'), 5000);
   };
   // A page drawn bigger than this monitor (while mirroring, other monitors' shapes stretch it a little: pageSize in main.js) is shrunk to fit, whole, with
@@ -2775,7 +3155,7 @@
   let surfWasFull = false;
   const surfTopOffset = () => {
     const w = S.web || {}, own = !w.stream && !w.hub;
-    return (S.windowed || S.surfPin) && !w.full ? WB_ROW + (own && w.bmBar ? BM_ROW : 0) : 0;
+    return (S.windowed || surfPinned()) && !w.full ? WB_ROW + (own && w.bmBar ? BM_ROW : 0) : 0;
   };
   function fitPage(el, px) {
     const top = surfTopOffset(), iw = innerWidth, ih = innerHeight - top;
@@ -2806,7 +3186,7 @@
       webEl = here ? webEls.get(w.active) || null : null;
       if (parked && was && document.activeElement === was) { was.blur(); window.focus(); }       // a hidden page keeps no keys
       for (const el of webEls.values()) { el.classList.toggle('on', el === webEl); fitPage(el, w.page); }
-      if (webEl && webEl !== was && !surfBar.contains(document.activeElement) && !panel.contains(document.activeElement)) { try { webEl.focus(); } catch { /* not ready to take the keys yet */ } }
+      if (webEl && webEl !== was && !$('#dashboard').open && !inControls(document.activeElement)) { try { webEl.focus(); } catch { /* not ready to take the keys yet */ } }
       if (first) { edgeHint(); surfPeek(); }
     }
     if ((w.sid || '') !== capSid) { capSid = w.sid || ''; dropPeers(); }       // another tab came to the front: friends ask for its picture
@@ -2833,13 +3213,17 @@
     document.body.classList.toggle('web', webUp);
     document.body.classList.toggle('surfing', surfing);       // the bar: everyone can steer a hub's Surf stream
     document.body.classList.toggle('surf-full', full);        // a page in HTML full screen hides the pinned bar and fills the screen
-    document.body.classList.toggle('surf-pinned', !S.windowed && !!S.surfPin && !full);
+    document.body.classList.toggle('surf-pinned', !S.windowed && surfPinned() && !full);
+    syncDashBody();
     document.body.classList.toggle('surf-bm', !w.stream && !w.hub && !!w.bmBar);
     syncSsLine(w, here);
-    if (!surfing) { surfBar.classList.remove('show'); setSurfStatus(''); }
+    if (!surfing) { surfBar.classList.remove('show'); setSurfStatus(''); if (surfWasFull && S.windowed && w.stream) api.cmd({ type: 'win', op: 'full', on: false, source: 'surf' }); }
     else if (full && !surfWasFull) {
       sbOver = false; surfBar.classList.remove('show'); closeSitePop(); closeDlPop(); sugHide();
       if (document.activeElement === $('#sbUrl')) $('#sbUrl').blur();
+      if (S.windowed && w.stream && here && document.hasFocus()) api.cmd({ type: 'win', op: 'full', on: true, source: 'surf' });
+    } else if (!full && surfWasFull) {
+      if (S.windowed && w.stream) api.cmd({ type: 'win', op: 'full', on: false, source: 'surf' });
     }
     surfWasFull = full;
     syncSurfBar();
@@ -3118,11 +3502,16 @@
   function syncGames() { bjSync(); gmSync(); slSync(); }
 
   // ---------- the browser's bar: tabs, back and forward, home and the address. It floats at the top and keeps out of the way ----------
+  function surfPinned() { return S.web?.hub ? !!S.web.surfPin : !!S.surfPin; }
+  function toggleSurfPin() {
+    if (S.web?.hub) surf('bar-pin', { on: !surfPinned() });
+    else api.patch({ surfPin: !surfPinned() });
+  }
   const surf = (what, more) => api.cmd({ type: 'surf', do: what, ...more });
   let sbTimer = null, sbOver = false, sbKey = '', bmKey = '';
   function surfHideSoon(ms = 900) {
     clearTimeout(sbTimer);
-    sbTimer = setTimeout(() => { if (sbOver || (S.surfPin && !S.windowed && !(S.web || {}).full) || window.driftMenu?.isOpen() || document.activeElement === $('#sbUrl') || (kbNav && surfBar.contains(document.activeElement)) || !$('#sbDlPop').hidden || !$('#sbSitePop').hidden) surfHideSoon(); else surfBar.classList.remove('show'); }, ms);
+    sbTimer = setTimeout(() => { if (sbOver || (surfPinned() && !S.windowed && !(S.web || {}).full) || window.driftMenu?.isOpen() || document.activeElement === $('#sbUrl') || (kbNav && surfBar.contains(document.activeElement)) || !$('#sbDlPop').hidden || !$('#sbSitePop').hidden) surfHideSoon(); else surfBar.classList.remove('show'); }, ms);
   }
   const surfPeek = () => { if ((S.web || {}).full) return; surfBar.classList.add('show'); surfHideSoon(3500); };       // a first look at where it is
   surfEdge.addEventListener('mouseenter', () => { surfBar.classList.add('show'); surfHideSoon(1500); });
@@ -3142,17 +3531,12 @@
   }, { passive: true });
   // A tab's icon: the site's own (web.js favicon, a small PNG), Drift's globe for the start page, or else the first letter of its
   // name on a colour picked from it (the same on every PC)
-  const SB_GLOBE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9s1.2-6.4 3.8-9z"/></svg>';
-  const SB_AUDIO = '<svg class="sbAud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-label="Playing sound"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></svg>';
-  const SB_MUTED = '<svg class="sbAud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-label="Tab muted"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>';
+  const SB_GLOBE = glyph('surf');
+  const SB_AUDIO = glyph('volume', 16, true);
+  const SB_MUTED = glyph('mute', 16, true);
   // Surf's own pages (drift://downloads…: web.js tabView's `page`), as Chrome draws its own: their page's symbol
-  const SB_PAGE = {
-    downloads: '<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>',
-    history: '<path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v4.5H8M12 7.5V12l3 2"/>',
-    bookmarks: '<path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/>',
-    settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
-  };
-  const sbPageIcon = (p) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${SB_PAGE[p] || ''}</svg>`;
+  const SB_PAGE = { downloads: 'download', history: 'history', bookmarks: 'star', settings: 'settings' };
+  const sbPageIcon = p => glyph(SB_PAGE[p]);
   function sbIcon(t) {
     if (t.home) return SB_GLOBE;
     if (t.page && SB_PAGE[t.page]) return sbPageIcon(t.page);
@@ -3168,7 +3552,7 @@
     const ids = t.here || [];
     if (!ids.length || !sbHereOn(w)) return '';
     if (w.hub) return `<span class="sbHere" data-ids="${esc(ids.join(','))}"></span>`;
-    return `<span class="sbHere" title="On monitor ${ids.join(', ')}">${ids.map((n) => `<b>${+n}</b>`).join('')}</span>`;
+    return `<span class="sbHere" title="On ${S.windowed ? 'window' : 'monitor'} ${ids.join(', ')}">${ids.map((n) => `<b>${+n}</b>`).join('')}</span>`;
   };
   function sbFaces(w) {
     const ui = window.chatUI;
@@ -3182,7 +3566,7 @@
   const tabsHtml = (w) => (w.tabs || []).map((t) => `<button class="sbTab${t.id === w.active ? ' active' : ''}${t.pinned ? ' pinned' : ''}" data-id="${t.id}" data-pin="${t.pinned ? 1 : 0}" title="${esc(t.title)}" aria-label="${esc(t.title || t.url || 'New tab')}" role="tab" aria-selected="${t.id === w.active}">`
     + `<span class="sbFav${t.loading ? ' spin' : ''}">${sbIcon(t)}</span><span class="sbTitle">${esc(t.title)}</span>${sbHere(w, t)}`
     + `${t.audible || t.muted ? `<span class="sbAudBtn${t.muted ? ' muted' : ''}" data-mute="1" title="${t.muted ? 'Unmute tab (Ctrl+M)' : 'Mute tab (Ctrl+M)'}">${t.muted ? SB_MUTED : SB_AUDIO}</span>` : ''}`
-    + `<i data-x="1" title="Close tab (Ctrl+W)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" pointer-events="none"><path d="M6 6l12 12M18 6L6 18"/></svg></i></button>`).join('');
+    + `<i data-x="1" title="Close tab (Ctrl+W)">${glyph("close")}</i></button>`).join('');
   // the address as a browser shows it until it's clicked: no https:// or www., the site bright and the rest of it dimmed
   function sbPretty(url) {
     let u; try { u = new URL(url); } catch { return ''; }
@@ -3191,10 +3575,10 @@
     return `${u.protocol === 'http:' ? '<span class="sbPath">http://</span>' : ''}<b>${esc(host)}</b><span class="sbPath">${esc(rest)}</span>`;       // (the Minimal style shows the site alone)
   }
   const SB_CHIP = {
-    search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.4-4.4"/></svg>',
-    lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="10" rx="2.2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg>',
+    search: glyph('search'),
+    lock: glyph('lock'),
     warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.4v.1"/></svg>',
-    ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
+    ext: glyph('external'),
     drift: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M3 14c3-4 6-4 9 0s6 4 9 0M3 9c3-4 6-4 9 0s6 4 9 0"/></svg>',
   };
   let sbChipKey = '';
@@ -3261,13 +3645,16 @@
     mb.hidden = !!w.stream || !((S.screens || 0) > 1);
     mb.classList.toggle('lit', !!S.surfMirror);
     mb.ariaPressed = String(!!S.surfMirror);
-    mb.title = w.gpu ? (S.surfMirror ? 'Surf is on every monitor, each on a tab of its own. Click to stop' : 'Show Surf on every monitor: they start on this tab, and each can pick its own')
-      : S.surfMirror ? 'Showing this page on your other monitors too. Click to stop' : 'Show this page on your other monitors too';
+    const unit = S.windowed ? 'window' : 'monitor', units = S.windowed ? 'windows' : 'monitors';
+    mb.title = w.gpu ? (S.surfMirror ? `Surf is on every ${unit}, each on a tab of its own. Click to stop` : `Show Surf on every ${unit}: they start on this tab, and each can pick its own`)
+      : S.surfMirror ? `Showing this page on your other ${units} too. Click to stop` : `Show this page on your other ${units} too`;
     const pb = $('#sbPin');
-    pb.hidden = !!S.windowed || !!w.stream;
-    pb.classList.toggle('lit', !!S.surfPin);
-    pb.ariaPressed = String(!!S.surfPin);
-    pb.title = S.surfPin ? 'Unpin Surf bar (auto-hide in full screen)' : 'Keep the Surf bar pinned across the top';
+    pb.hidden = !!S.windowed || (w.stream && typeof w.surfPin !== 'boolean');
+    const pinned = surfPinned();
+    pb.classList.toggle('lit', pinned);
+    pb.ariaPressed = String(pinned);
+    pb.title = w.hub ? (pinned ? 'Unpin Surf bar for everyone in the room' : 'Pin Surf bar for everyone in the room')
+      : pinned ? 'Unpin Surf bar (auto-hide in full screen)' : 'Keep the Surf bar pinned across the top';
     const u = $('#sbUrl'), url = /^drift:\/\/home\//i.test(w.url || '') ? '' : w.url || '';       // Drift's start page: an empty box to type in
     if (document.activeElement !== u && u.value !== url) u.value = url;
     const view = $('#sbUrlView'), pretty = w.out ? '' : sbPretty(url);
@@ -3347,8 +3734,8 @@
       + `<div class="spTitle"><b>${esc(host)}</b><small>${sec ? 'Connection is secure (HTTPS)' : 'Connection is not secure (HTTP)'}</small></div></div>`
       + `<div class="spRow"><span>Zoom</span><span class="spZoom"><button data-sp="z-1" aria-label="Zoom out" title="Zoom out">−</button><span data-sp="z0" title="Reset zoom">${z}%</span><button data-sp="z1" aria-label="Zoom in" title="Zoom in">+</button></span></div>`
       + `<button class="spBtn" data-sp="mute">${w.muted ? SB_MUTED : SB_AUDIO}<span>${w.muted ? 'Unmute this tab' : 'Mute this tab'}</span></button>`
-      + (adOn ? `<button class="spBtn" data-sp="pick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M4 15v4a1 1 0 0 0 1 1h4"/><path d="M12.5 12.5l2.6 7.5 1.4-3.1 3.1-1.4z"/></svg><span>Block an element on this page</span></button>` : '')
-      + `<button class="spBtn danger" data-sp="clear"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5"/></svg><span>Clear cookies &amp; site data</span></button>`
+      + (adOn ? `<button class="spBtn" data-sp="pick">${glyph("pick")}<span>Block an element on this page</span></button>` : '')
+      + `<button class="spBtn danger" data-sp="clear">${glyph("trash")}<span>Clear cookies &amp; site data</span></button>`
       + `<button class="spBtn" data-sp="settings">${sbPageIcon('settings')}<span>Surf settings</span></button>`;
     const o = $('#sbOmni');
     sitePop.style.left = Math.max(8, o.offsetLeft) + 'px';
@@ -3382,11 +3769,8 @@
   const dlPop = $('#sbDlPop');
   const fmtBytes = (n) => { n = +n || 0; if (n < 1024) return n + ' B'; const u = ['KB', 'MB', 'GB', 'TB']; let i = -1; do { n /= 1024; i++; } while (n >= 1024 && i < 3); return (n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2)) + ' ' + u[i]; };
   const fmtLeft = (s) => { s = Math.max(1, Math.round(s)); return s < 60 ? s + ' s left' : s < 3600 ? Math.round(s / 60) + ' min left' : Math.floor(s / 3600) + ' h ' + Math.round((s % 3600) / 60) + ' min left'; };
-  const DL_ICO = {
-    pause: '<path d="M9 6v12M15 6v12"/>', resume: '<path d="M8 5.5v13l10-6.5z"/>', cancel: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
-    show: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>', retry: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
-  };
-  const dlBtn = (op, title) => `<button data-dop="${op}" title="${title}" aria-label="${title}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${DL_ICO[op]}</svg></button>`;
+  const DL_ICO = { pause: 'pause', resume: 'play', cancel: 'close', show: 'folder', retry: 'reload' };
+  const dlBtn = (op, title) => `<button data-dop="${op}" title="${title}" aria-label="${title}">${glyph(DL_ICO[op])}</button>`;
   function dlStatus(d) {
     if (d.state === 'completed') return d.gone ? 'Deleted' : fmtBytes(d.total) + ' · Done';
     if (d.state === 'cancelled') return 'Cancelled';
@@ -3571,7 +3955,7 @@
       { label: 'View page source', key: 'Ctrl+U', off: !own || !w.canPage, act: () => surf('source') },
       { label: 'Developer tools', key: 'F12', off: !own, act: () => surf('devtools') },
       { sep: true },
-      !S.windowed && !w.stream ? { label: S.surfPin ? 'Auto-hide Surf bar' : 'Always show Surf bar', act: () => api.patch({ surfPin: !S.surfPin }) } : null,
+      !$('#sbPin').hidden ? { label: (surfPinned() ? 'Auto-hide Surf bar' : 'Always show Surf bar') + (w.hub ? ' for everyone' : ''), act: toggleSurfPin } : null,
       { label: 'Settings', off: !own, act: () => surf('settings') },
     ]);
   });
@@ -3678,7 +4062,7 @@
   $('#sbOut').addEventListener('click', () => { surf('outside'); surfHideSoon(300); });
   $('#sbPick').addEventListener('click', () => { surf('pick'); surfHideSoon(300); });       // (out of the way: the picker covers the page)
   $('#sbMirror').addEventListener('click', () => api.patch({ surfMirror: !S.surfMirror }));
-  $('#sbPin').addEventListener('click', () => api.patch({ surfPin: !S.surfPin }));
+  $('#sbPin').addEventListener('click', toggleSurfPin);
   // The hub chat's quick box (chat.js) over Surf: 💬 in the chat overlay's corner (pressed again, it closes), or Enter pressed in
   // the page while nothing in it was taking typing (web.js "Enter"; main.js sends 'chat-quick'). Once the box closes, the keys
   // go back to the page.
@@ -4057,8 +4441,7 @@
     if (icon) { el.classList.add('ico'); el.insertAdjacentHTML('afterbegin', icon); }       // (an icon's svg has no text: the label is still the button's textContent)
     el.addEventListener('click', (e) => { e.stopPropagation(); fn(); }); return el;
   };
-  const BC_EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
-  const BC_EYE_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.7 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-2.2 3.1M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M2 2l20 20"/></svg>';
+  const BC_EYE = glyph('eye'), BC_EYE_OFF = glyph('eyeOff');
   const bcLock = (t) => { const l = document.createElement('span'); l.className = 'lock' + (t.verdict === 'verified' ? ' ok' : ''); l.textContent = t.verdict === 'verified' ? '🔒' : ''; l.title = t.verdict === 'verified' ? `End-to-end encrypted, and checked that it's really from ${t.who}` : ''; return l; };
   let bcBarKey = '';
   function bcBarDraw() {
@@ -4089,15 +4472,14 @@
   // Every tile the same size (16:9) and as large as it can be on this screen: each way of splitting them into rows and
   // columns is tried and the biggest wins. Names and buttons sit over the bottom of each tile, so no room goes on labels.
   // The top edge is left for the hub bar and Go live; one watched full screen covers everything.
-  const BC_GAP = 10, BC_EDGE = 16, BC_TOP = 60;
   function bcLayout() {
-    const n = bcList.length, W = innerWidth - 2 * BC_EDGE, H = innerHeight - BC_TOP - BC_EDGE;
+    const areaW = bcEl.clientWidth || innerWidth, areaH = bcEl.clientHeight || innerHeight;
+    const BC_GAP = S.dashboard ? Math.round(Math.max(8, Math.min(24, areaW * .007))) : 10;
+    const BC_EDGE = S.dashboard ? Math.round(BC_GAP * 1.5) : 16;
+    const BC_TOP = 60 + (S.dashboard && S.windowed ? 44 : 0);
+    const n = bcList.length, W = areaW - 2 * BC_EDGE, H = areaH - BC_TOP - BC_EDGE;
     if (!n || W <= 0 || H <= 0) return;
-    let best = { w: 0, cols: 1, rows: 1 };
-    for (let cols = 1; cols <= n; cols++) {
-      const rows = Math.ceil(n / cols), w = Math.min((W - (cols - 1) * BC_GAP) / cols, ((H - (rows - 1) * BC_GAP) / rows) * (16 / 9));
-      if (w > best.w + 0.5) best = { w, cols, rows };
-    }
+    const best = fitPictureGrid(n, W, H, BC_GAP, 16 / 9);
     const w = Math.floor(best.w), h = Math.floor((w * 9) / 16), top = BC_TOP + Math.max(0, (H - (best.rows * h + (best.rows - 1) * BC_GAP)) / 2);
     bcList.forEach((t, i) => {
       const tl = bcTiles.get(t.bc); if (!tl) return;
@@ -4205,6 +4587,7 @@
     bcFull = id;
     bcEl.classList.toggle('full', !!id);
     document.body.classList.toggle('bcfull', !!id);
+    syncDashBody();
     for (const [k, tl] of bcTiles) tl.el.classList.toggle('full', k === id);
     bcDrawPtrs([]); bcBarKey = ''; if (selfCtx === 'bc') selfOff();
     if (id) bcBarShow();
@@ -4215,6 +4598,7 @@
     if (here !== bcOn) {
       bcOn = here;
       document.body.classList.toggle('bc', here);
+      syncDashBody();
       syncCanvas();
       syncGames();
       if (!here) { bcPreviewOff(); for (const id of [...bcRx.keys()]) bcHang(id); for (const tl of bcTiles.values()) tl.el.remove(); bcTiles.clear(); bcList = []; bcSetFull(''); bcCertP = null; bcBarDraw(); }
@@ -4357,7 +4741,7 @@
     document.body.insertBefore(c, $('#webEdge'));
     steer(c, () => [+c.dataset.fw || 0, +c.dataset.fh || 0]);
     api.cmd({ type: 'surf', do: 'view', on: true });       // main starts sending it frames
-    if (own && !surfBar.contains(document.activeElement) && !panel.contains(document.activeElement)) c.focus();
+    if (own && !$('#dashboard').open && !inControls(document.activeElement)) c.focus();
   }
   function dropGpuView() {
     const c = gpuEl; gpuEl = null;
@@ -4387,6 +4771,7 @@
     v.addEventListener('wheel', (e) => { e.preventDefault(); const u = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1; send(e, at(e), { k: 'wheel', dx: e.deltaX * u, dy: e.deltaY * u }); }, { passive: false });
     v.addEventListener('contextmenu', (e) => e.preventDefault());
     const key = (d) => (e) => {
+      if (e.key === 'F11' && S.windowed) { e.preventDefault(); e.stopPropagation(); if (d) api.cmd({ type: 'win', op: 'full' }); return; }
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (d) { if ((S.web || {}).full) surf('unfull'); else { v.blur(); tab = 'surf'; showPanel(true); syncUI(); } } return; }       // Esc leaves the page's full screen first, then asks for Drift's controls
       e.preventDefault(); e.stopPropagation();
       const sk = surfKey(e.key, mods(e)) || {};
@@ -4428,6 +4813,7 @@
     v.addEventListener('wheel', (e) => { e.preventDefault(); if (!may()) return; const u = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1; send(e, at(e), { k: 'wheel', dx: e.deltaX * u, dy: e.deltaY * u }); }, { passive: false });
     v.addEventListener('contextmenu', (e) => e.preventDefault());
     const key = (d) => (e) => {
+      if (e.key === 'F11' && S.windowed) { e.preventDefault(); e.stopPropagation(); if (d) api.cmd({ type: 'win', op: 'full' }); return; }
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (d) { if ((S.web || {}).full && may()) surf('unfull'); else { v.blur(); tab = 'surf'; showPanel(true); syncUI(); } } return; }       // Esc leaves the page's full screen first, then asks for Drift's controls
       if (!may()) return;       // Drift's own shortcuts then
       e.preventDefault(); e.stopPropagation();
@@ -4612,12 +4998,50 @@
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const sizeStr = (b) => (b > 1e9 ? (b / 1073741824).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB');
   const folderName = (p) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+  const vmain = $('.vmain'), mediaGrid = $('#vgrid');
   function libMessage(message) {
     lib = null;
     $('#vcrumb').textContent = '';
-    $('#vgrid').replaceChildren(Object.assign(document.createElement('p'), { textContent: message }));
+    vmain.classList.remove('has-groups');
+    mediaGrid.classList.remove('has-groups', 'has-video', 'has-music', 'short-mixed');
+    mediaGrid.replaceChildren(Object.assign(document.createElement('p'), { textContent: message }));
   }
   const libUnavailable = 'Can’t open this folder. Check the drive or connection, then select the folder again.';
+  $('#libAdd').onclick = () => $('#addVFolder').click();
+  $('#libOpen').onclick = () => $('#pickVideo').click();
+  $('#playbackOptions').onclick = e => {
+    const button = e.currentTarget;
+    button.ariaExpanded = String(button.ariaExpanded !== 'true');
+    if (button.ariaExpanded === 'true') $('#libPlayback').scrollIntoView({ block: 'nearest' });
+  };
+  function libraryView(kind, layout) {
+    mediaGrid.dataset.kind = kind;
+    mediaGrid.dataset.layout = layout;
+    for (const b of $$('#libTools button')) b.ariaPressed = String(b.dataset.kind === kind || b.dataset.layout === layout);
+    $('#libNoMatch').textContent = kind === 'music' ? 'No music in this selection.' : 'No videos in this selection.';
+  }
+  let priorLibraryKind, libraryLayout = 'grid';
+  try { if (localStorage.getItem('drift.libraryLayout') === 'list') libraryLayout = 'list'; } catch {}
+  libraryView('all', libraryLayout);
+  $('#libTools').onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    libraryView(b.dataset.kind || mediaGrid.dataset.kind, b.dataset.layout || mediaGrid.dataset.layout);
+    if (b.dataset.kind) priorLibraryKind = undefined;
+    if (b.dataset.layout) try { localStorage.setItem('drift.libraryLayout', b.dataset.layout); } catch {}
+    mediaGrid.scrollTop = 0;
+  };
+  function folderLabel(path) {
+    const name = folderName(path);
+    const matches = S.video.folders.filter(f => folderName(f).toLowerCase() === name.toLowerCase());
+    if (matches.length < 2) return name;
+    const parts = path.split(/[\\/]/).filter(Boolean);
+    for (let n = 2; n <= parts.length; n++) {
+      const suffix = parts.slice(-n).join('/');
+      if (matches.every(f => f === path || f.split(/[\\/]/).filter(Boolean).slice(-n).join('/') !== suffix)) return suffix;
+    }
+    return path;
+  }
   function renderFolders() {
     const fs = S.video.folders || [], key = fs.join('|');
     if (key !== folderKey && !fs.includes(libRoot)) {
@@ -4628,15 +5052,43 @@
     }
     if (key !== folderKey) {
       folderKey = key;
-      $('#vfolders').innerHTML = fs.length ? fs.map((f) => `<div class="vf" data-p="${esc(f)}" title="${esc(f)}">📁<span>${esc(folderName(f))}</span><button aria-label="Remove ${esc(folderName(f))} from this list" title="Remove from this list (files are not deleted)">✕</button></div>`).join('')
+      $('#vfolders').innerHTML = fs.length ? fs.map((f) => `<div class="vf" data-p="${esc(f)}" title="${esc(f)}"><button class="folderOpen">${glyph("folder", 17)}<span>${esc(folderLabel(f))}</span></button><button class="folderRemove" aria-label="Remove ${esc(folderName(f))} from this list" title="Remove from this list (files are not deleted)">${glyph("close", 14)}</button></div>`).join('')
         : '<p class="note">No folders yet.</p>';
     }
-    $$('#vfolders .vf').forEach((x) => x.classList.toggle('active', x.dataset.p === libRoot));       // every time: choosing a folder doesn't wait for new state
+    $$('#vfolders .vf').forEach((x) => {
+      x.classList.toggle('active', x.dataset.p === libRoot);
+      x.querySelector('.folderOpen').ariaPressed = String(x.dataset.p === libRoot);
+    });       // every time: choosing a folder doesn't wait for new state
     if (tab === 'media' && panel.classList.contains('open') && libRoot && !libDir) openDir(libRoot);
   }
   // A folder's (or a search's) files, split into videos and music. Each kind plays as its own list.
-  const fileTiles = (l, full) => l.videos.map((v, i) => `<button class="vt" data-i="${i}" title="${esc(full ? v.path : v.name)}"><div class="th">▶<i></i><b class="pg"></b></div><div class="nm">${esc(v.name.replace(/\.[^.]+$/, ''))}</div><div class="sz">${sizeStr(v.size)}</div></button>`).join('')
-    + l.tracks.map((v, i) => `<button class="vt song" data-t="${i}" title="${esc(full ? v.path : v.name)}"><div class="th">♪<i></i></div><div class="nm">${esc(v.name.replace(/\.[^.]+$/, ''))}</div><div class="sz">${sizeStr(v.size)}</div></button>`).join('');
+  function renderLibrary(full) {
+    const group = (type, title, items, tile) => items.length
+      ? `<div class="libGroup ${type}"><h3 data-count="${items.length}">${title}</h3>${items.map(tile).join('')}</div>` : '';
+    const file = (v, i) => {
+      const song = v.kind === 'audio';
+      return `<button class="vt${song ? ' song' : ''}" data-${song ? 't' : 'i'}="${i}" title="${esc(full ? v.path : v.name)}"><div class="th">${song ? '♪' : '▶'}<i></i>${song ? '' : '<b class="pg"></b>'}</div><div class="nm">${esc(v.name.replace(/\.[^.]+$/, ''))}</div><div class="sz">${sizeStr(v.size)}</div></button>`;
+    };
+    mediaGrid.innerHTML = group('folder', 'Folders', lib.dirs, (d) => `<button class="vt dir" data-dir="${esc(d.path)}" title="${esc(d.name)}"><div class="th">${glyph("folder", 23)}</div><div class="nm">${esc(d.name)}</div></button>`)
+      + group('video', 'Videos', lib.videos, file) + group('music', 'Music', lib.tracks, file)
+      || (full ? '<p>No matching videos or songs. Try a shorter file name.</p>' : '<p>No videos or music in this folder.</p>');
+    const hasDirs = lib.dirs.length > 0, hasVideos = lib.videos.length > 0, hasMusic = lib.tracks.length > 0;
+    const hasGroups = hasDirs || hasVideos || hasMusic;
+    vmain.classList.toggle('has-groups', hasGroups);
+    mediaGrid.classList.toggle('has-groups', hasGroups);
+    mediaGrid.classList.toggle('has-video', hasVideos);
+    mediaGrid.classList.toggle('has-music', hasMusic);
+    mediaGrid.classList.toggle('short-mixed', hasVideos && hasMusic && lib.dirs.length < 4 && lib.videos.length < 4 && lib.tracks.length < 4);
+    mediaGrid.scrollTop = 0;
+    // One index per folder or search. Thumbnail completion and playback ticks touch only their own tile.
+    lib.files = new Map();
+    for (const tile of mediaGrid.querySelectorAll('.vt:not(.dir)')) {
+      const v = tile.dataset.t ? lib.tracks[+tile.dataset.t] : lib.videos[+tile.dataset.i];
+      v.tile = tile;
+      lib.files.set(v.path, v);
+    }
+    markPlaying();
+  }
   const splitKinds = (files) => ({ videos: files.filter((f) => f.kind !== 'audio'), tracks: files.filter((f) => f.kind === 'audio') });
   const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   // Back and forward through the folders opened, as in a file browser: ‹ › in the bar, Alt+← →, and the mouse's side buttons.
@@ -4664,18 +5116,16 @@
     if (!data || !data.dir || data.unavailable) { libMessage(libUnavailable); return; }
     lib = { ...data, ...splitKinds(data.videos) };
     const what = [lib.videos.length || !lib.tracks.length ? counted(lib.videos.length, 'video', 'videos') : '', lib.tracks.length ? counted(lib.tracks.length, 'song', 'songs') : ''].filter(Boolean).join(' · ');
-    $('#vcrumb').innerHTML = histBtns() + (data.parent ? '<button class="icon" data-nav="up" aria-label="Up to the folder this one is in" title="Up a folder">↑</button>' : '') + `<b>${esc(data.name || '')}</b><span class="note" style="margin:0">${what}</span>`;
-    $('#vgrid').innerHTML = (data.dirs.map((d) => `<button class="vt dir" data-dir="${esc(d.path)}" title="${esc(d.name)}"><div class="th">📁</div><div class="nm">${esc(d.name)}</div></button>`).join('') + fileTiles(lib, false))
-      || '<p>No videos or music in this folder.</p>';
-    markPlaying();
+    $('#vcrumb').innerHTML = histBtns() + (data.parent ? '<button class="icon" data-nav="up" aria-label="Up to the folder this one is in" title="Up a folder">' + glyph("up", 16) + '</button>' : '') + `<b>${esc(data.name || '')}</b><span class="note" style="margin:0">${what}</span>`;
+    renderLibrary(false);
     if (tab === 'media' && panel.classList.contains('open')) $('#content').scrollTop = 0;
     makeVideoThumbs(job);
   }
   const histBtns = () => {
     const back = histStep(-1) >= 0, fwd = histStep(1) >= 0;
     if (!back && !fwd) return '';
-    return `<button class="icon" data-nav="back" aria-label="Back" title="Back (Alt+←)"${back ? '' : ' disabled'}>‹</button>`
-      + `<button class="icon" data-nav="fwd" aria-label="Forward" title="Forward (Alt+→)"${fwd ? '' : ' disabled'}>›</button>`;
+    return `<button class="icon" data-nav="back" aria-label="Back" title="Back (Alt+←)"${back ? '' : ' disabled'}>${glyph("left", 16)}</button>`
+      + `<button class="icon" data-nav="fwd" aria-label="Forward" title="Forward (Alt+→)"${fwd ? '' : ' disabled'}>${glyph("right", 16)}</button>`;
   };
   async function searchVideos(q) {
     const job = ++libJob;
@@ -4685,40 +5135,58 @@
     if (!res) { libMessage(libUnavailable); return; }
     lib = { dir: libRoot, name: `Results for "${q}"`, parent: null, dirs: [], ...splitKinds(res) }; libDir = libRoot;
     $('#vcrumb').innerHTML = `<b>${esc(lib.name)}</b><span class="note" style="margin:0">${res.length}${res.length >= 300 ? '+' : ''} found</span>`;
-    $('#vgrid').innerHTML = fileTiles(lib, true) || '<p>No matching videos or songs. Try a shorter file name.</p>';
-    markPlaying(); makeVideoThumbs(job);
+    renderLibrary(true);
+    makeVideoThumbs(job);
   }
 
   function markPlaying() {
     if (!lib) return;
     const song = filesOn() ? S.music.playlist[S.nowPlaying.index] : '';
-    $$('#vgrid .vt[data-i]').forEach((t) => t.classList.toggle('active', !song && videoOn() && lib.videos[+t.dataset.i].path === S.videoPath));      // a video or a song, never both
-    $$('#vgrid .vt[data-t]').forEach((t) => t.classList.toggle('active', !!song && lib.tracks[+t.dataset.t].path === song));
-    paintProgress();
+    const playing = videoOn() && lib.files.get(S.videoPath);
+    const active = song ? lib.files.get(song) : playing;
+    if (lib.active !== active) {
+      if (lib.active) lib.active.tile.classList.remove('active');
+      if (active) active.tile.classList.add('active');
+      lib.active = active;
+    }
+    // Saved history is bounded even for huge folders. Include entries that were evicted.
+    const saved = S.video.progress;
+    if (lib.saved !== saved) {
+      for (const path of Object.keys(lib.saved || {})) if (!saved?.[path]) paintProgress(lib.files.get(path));
+      for (const path of Object.keys(saved || {})) paintProgress(lib.files.get(path));
+      lib.saved = saved;
+    }
+    if (lib.playing !== playing) paintProgress(lib.playing);
+    lib.playing = playing;
+    paintProgress(playing);
   }
   // how far each video got (saved between sessions by main; the one playing now is live)
-  function paintProgress() {
-    if (!lib) return;
-    const saved = S.video.progress || {};
-    $$('#vgrid .vt[data-i]').forEach((t) => {
-      const v = lib.videos[+t.dataset.i], r = saved[v.path], bar = t.querySelector('.pg'); if (!v || !bar) return;
-      let k = 0;
-      if (videoOn() && v.path === S.videoPath && vDur() > 0) k = Math.min(1, vTime() / vDur());
-      else if (r) { const d = r.dur || (thumbs.get(v.path) || {}).dur || 0; k = r.done ? 1 : d ? Math.min(1, r.pos / d) : 0; }
-      bar.style.setProperty('--p', (k * 100).toFixed(1) + '%');
-      bar.classList.toggle('on', k > 0.005);
-    });
+  function paintProgress(v) {
+    if (!v || v.kind === 'audio') return;
+    const r = S.video.progress?.[v.path];
+    let k = 0;
+    if (v.path === S.videoPath && videoOn() && vDur() > 0) k = Math.min(1, vTime() / vDur());
+    else if (r) { const d = r.dur || v.thumbDur; k = r.done ? 1 : d ? Math.min(1, r.pos / d) : 0; }
+    const pct = (k * 100).toFixed(1) + '%', on = k > 0.005;
+    if (pct === v.pct && on === v.barOn) return;
+    const bar = v.tile.querySelector('.pg');
+    bar.style.setProperty('--p', pct);
+    bar.classList.toggle('on', on);
+    v.pct = pct; v.barOn = on;
   }
-  function paintThumb(sel, t) {
-    const el = $(`#vgrid .vt[${sel}] .th`); if (!el) return;
-    if (sel.startsWith('data-t')) {       // a song: its cover, whole, over a blurred copy of itself (style.css); its own title, and the artist by the size
+  function paintThumb(v, t) {
+    const el = v.tile.querySelector('.th');
+    if (v.kind === 'audio') {       // a song: its cover, whole, over a blurred copy of itself (style.css); its own title, and the artist by the size
       if (t.img) { el.style.setProperty('--art', `url("${t.img}")`); el.classList.add('art'); el.firstChild.textContent = ''; }
       const tile = el.parentElement, sz = tile.querySelector('.sz');
       if (t.title) tile.querySelector('.nm').textContent = t.title;
       if (t.artist && !sz.dataset.size) { sz.dataset.size = sz.textContent; sz.textContent = `${t.artist} · ${sz.textContent}`; }
     } else if (t.img) { el.style.backgroundImage = `url(${t.img})`; el.firstChild.textContent = ''; }
     if (t.dur) el.querySelector('i').textContent = clockStr(t.dur);
-    if (sel.startsWith('data-i')) paintProgress();
+    if (v.kind !== 'audio' && t.dur) {
+      v.thumbDur = t.dur;
+      if (S.video.progress?.[v.path]) paintProgress(v);
+    }
   }
   // one hidden player grabs a frame from each file in turn; results are cached while the app runs
   const tv = document.createElement('video'); tv.muted = true; tv.preload = 'metadata';
@@ -4732,10 +5200,19 @@
       const to = setTimeout(fin, 7000);
       cancelGrab = tv.onerror = fin;
       tv.onloadedmetadata = () => { out.dur = isFinite(tv.duration) ? tv.duration : 0; tv.currentTime = Math.min((out.dur || 10) * 0.12, 90); };
-      tv.onseeked = () => {
+      let retries = 0;
+      tv.onseeked = function capture() {
+        if (done) return;
         try {
-          const g = tcv.getContext('2d'), vw = tv.videoWidth, vh = tv.videoHeight;
-          if (vw && vh) { const k = Math.max(320 / vw, 180 / vh); g.drawImage(tv, (320 - vw * k) / 2, (180 - vh * k) / 2, vw * k, vh * k); out.img = tcv.toDataURL('image/jpeg', 0.7); }
+          const g = tcv.getContext('2d', { willReadFrequently: true }), vw = tv.videoWidth, vh = tv.videoHeight;
+          if (vw && vh) {
+            const k = Math.max(320 / vw, 180 / vh);
+            g.clearRect(0, 0, 320, 180);
+            g.drawImage(tv, (320 - vw * k) / 2, (180 - vh * k) / 2, vw * k, vh * k);
+            // Electron can report seeked before a decoded frame reaches the canvas.
+            if (g.getImageData(160, 90, 1, 1).data[3]) out.img = tcv.toDataURL('image/jpeg', 0.78);
+            else if (retries++ < 3) { setTimeout(capture, 60); return; }
+          }
         } catch { /* leave the placeholder */ }
         fin();
       };
@@ -4743,19 +5220,18 @@
     });
   }
   async function makeVideoThumbs(job) {       // a picture and the length for each video; for each song its length, and its cover, title and artist from its tags
-    const all = [...lib.videos.map((v, i) => [v, `data-i="${i}"`]), ...lib.tracks.map((v, i) => [v, `data-t="${i}"`])];
-    for (const [v, sel] of all) {
+    for (const v of lib.files.values()) {
       if (job !== libJob) return;
       let t = thumbs.get(v.path);
       if (!t) {
-        const song = sel.startsWith('data-t');
+        const song = v.kind === 'audio';
         const [g, tags] = await Promise.all([grab(v.url), song ? api.songTags(v.path).catch(() => null) : null]);
         if (job !== libJob) return;
         t = tags ? { ...g, img: tags.art || '', title: tags.title, artist: tags.artist } : g;
         thumbs.set(v.path, t);
         if (thumbs.size > 200) thumbs.delete(thumbs.keys().next().value);
       }
-      if (job === libJob) paintThumb(sel, t);
+      paintThumb(v, t);
     }
   }
 
@@ -4763,6 +5239,190 @@
   document.addEventListener('change', (e) => { if (e.target.type === 'range' && !e.target.matches(':focus-visible')) e.target.blur(); });
   const P = (p) => api.patch(p);
   $$('.tabs button').forEach((x) => x.addEventListener('click', () => setTab(x.dataset.tab, true)));
+  $('#dashboardMode').addEventListener('change', (e) => P({ dashboard: e.target.checked }));
+  // Opening the drawer leaves the current page, media and room presence untouched.
+  function closeDrawer(restoreFocus = false) {
+    clearTimeout(menuTimer);
+    hoverMenu = false;
+    if (!drawer.open) return;
+    drawer.close();
+    homeBtn.ariaExpanded = 'false';
+    armHide();
+    if (restoreFocus) homeBtn.focus({ preventScroll: true });
+  }
+  function openDrawer(hover = false) {
+    clearTimeout(menuTimer);
+    if (!S.dashboard || !homeBtn.offsetWidth) return;
+    if (drawer.open && !hoverMenu) return closeDrawer(true);
+    hoverMenu = hover;
+    syncDrawerCurrent();
+    homeBtn.ariaExpanded = 'true';
+    // Preview without taking keyboard focus from the current page.
+    if (hover) { drawer.open = true; return; }
+    mixOpen(false);
+    if (!drawer.open) drawer.show();
+    ($('[aria-current]', drawer) || $('[data-go]', drawer)).focus({ preventScroll: true });
+  }
+  homeBtn.onpointerenter = e => {
+    clearTimeout(menuTimer);
+    if (e.pointerType === 'mouse' && !e.buttons && !drawer.open)
+      menuTimer = setTimeout(() => openDrawer(true), 180);
+  };
+  // The drawer shifts the room bar. Keep it still until the click reaches its button.
+  const roomBar = $('#callBar');
+  roomBar.onpointerenter = drawer.onpointerenter = () => clearTimeout(menuTimer);
+  homeBtn.onpointerleave = drawer.onpointerleave = roomBar.onpointerleave = () => {
+    clearTimeout(menuTimer);
+    if (hoverMenu) menuTimer = setTimeout(closeDrawer, 220);
+  };
+  document.addEventListener('pointerdown', e => {
+    if (!e.target.closest('#dashboard, #dashHome, #callBar')) closeDrawer();
+  }, true);
+  roomBar.addEventListener('click', () => closeDrawer());
+  window.addEventListener('blur', () => closeDrawer());
+  drawer.onfocusout = e => {
+    if (e.relatedTarget && !drawer.contains(e.relatedTarget) && !roomBar.contains(e.relatedTarget) && e.relatedTarget !== homeBtn) closeDrawer();
+  };
+  function dashNavigate(dest) {
+    closeDrawer();
+    if (dest === 'settings') return openSettings();
+    if (panelOpen() && tab === dest && dest !== 'broadcast') return;
+    if (!panel.classList.contains('show')) showPanel();
+    if (dest === 'broadcast') {
+      if (!window.broadcastUI?.hub()) {
+        setTab('hub');
+        const pane = $('#chat').classList.contains('online') ? 'chat' : 'rooms';
+        $('#roomNav [data-pane="' + pane + '"]').click();
+      } else {
+        setTab('broadcast', false, bcHere() && !panelOpen());
+      }
+    } else setTab(dest, false);
+    if (kbNav) focusPanelTab();
+    armHide();
+  }
+  homeBtn.onclick = () => {
+    if (!panelOpen() || tab === 'surf') return openDrawer();
+    closeDrawer();
+    closePanel();
+  };
+  homeBtn.oncontextmenu = () => closeDrawer();
+  homeBtn.driftMenu = () => [
+    { label: 'Scenes', act: () => dashNavigate('scenes') },
+    { label: 'Media', act: () => dashNavigate('media') },
+    { label: 'Surf', act: () => dashNavigate('surf') },
+    { sep: true },
+    { label: 'Rooms & chat', act: () => dashNavigate('hub') },
+    ...(window.broadcastUI?.hub() ? [{ label: $('#dashShare span')?.textContent || 'Share & watch', act: () => dashNavigate('broadcast') }] : []),
+    { sep: true },
+    { label: 'Settings', act: () => dashNavigate('settings') },
+    ...(document.body.classList.contains('dash-open') ? [{ sep: true }, { label: 'Back to screen', key: 'Esc', act: () => closePanel() }] : []),
+  ];
+  $('#dashConnection').onclick = () => dashNavigate('hub');
+  function browseVideos() {
+    closeDrawer();
+    priorLibraryKind ??= mediaGrid.dataset.kind;
+    showPanel();
+    setTab('media', false);
+    libraryView('video', mediaGrid.dataset.layout);
+    $('.vmain').scrollTop = 0;
+    if (kbNav) ($('#libWelcome').offsetWidth ? $('#libOpen') : $('#pickVideo')).focus();
+  }
+  videoButton.onclick = () => {
+    if (panelOpen() && tab === 'media') {
+      closePanel();
+      showPanel();
+      armHide();
+      return;
+    }
+    browseVideos();
+  };
+  $('#dashBack').onclick = closePanel;
+  drawer.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') { e.preventDefault(); closeDrawer(true); return; }
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
+    e.preventDefault();
+    const items = $$('[data-go]', drawer).filter((x) => !x.hidden), i = items.indexOf(document.activeElement);
+    items[e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 :
+      (i + (e.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length].focus();
+  };
+  for (const b of $$('[data-go]', drawer)) {
+    const dest = b.dataset.go;
+    b.prepend($('.tabs button[data-tab="' + dest + '"] .tabIco').cloneNode(true));
+    b.onclick = () => dashNavigate(dest);
+  }
+  // One-step destinations reuse the same controls as the Drift menu.
+  function drawJumpResults() {
+    const words = jumpSearch.value.toLowerCase().trim().split(/\s+/);
+    const results = [];
+    function add(view, title, detail, select, keywords = '') {
+      const terms = [title, detail, keywords].join(' ').toLowerCase();
+      if (!words.every(w => terms.includes(w))) return;
+      const b = document.createElement('button'), text = document.createElement('span');
+      text.textContent = title;
+      const hint = document.createElement('small');
+      hint.textContent = detail;
+      b.append($('[data-go="' + view + '"] svg', drawer).cloneNode(true), text, hint);
+      b.onclick = () => {
+        jumpDialog.close();
+        dashNavigate(view);
+        select?.();
+      };
+      results.push(b);
+    }
+    for (const b of $$('[data-go]', drawer)) {
+      if (!b.hidden) add(b.dataset.go, b.dataset.go === 'hub' ? 'Rooms & chat' : b.textContent.trim(), 'View');
+    }
+    for (const b of $$('#scView button:not([data-v=pick])')) add('scenes', b.textContent, 'Scenes', () => b.click(), b.dataset.v === 'sound' ? 'audio music' : '');
+    for (const b of $$('.setNav button[data-cat]')) {
+      const extra = b.dataset.cat === 'display' ? 'appearance theme style dashboard monitor icon pack fluent default sharp apex shark solid duo outline' : '';
+      add('settings', $('span', b).textContent, 'Settings', () => b.click(), extra);
+    }
+    for (const f of S.video.folders || []) {
+      add('media', folderLabel(f), 'Folder', () => {
+        libraryView('all', mediaGrid.dataset.layout);
+        $$('#vfolders .vf').find(row => row.dataset.p === f)?.click();
+      }, f);
+    }
+    for (const b of $$('#scCats button')) add('scenes', b.textContent, 'Collection', () => { scView('pick'); b.click(); });
+    if (jumpSearch.value.trim()) {
+      const query = jumpSearch.value.trim();
+      add('settings', 'Search settings for “' + query + '”', 'Settings', () => {
+        const input = $('#setFind');
+        input.value = query;
+        input.dispatchEvent(new Event('input'));
+        input.focus();
+      });
+    }
+    jumpResults.replaceChildren(...results);
+    jumpResults.scrollTop = 0;
+  }
+  $('#dashJump').onclick = () => {
+    closeDrawer();
+    jumpSearch.value = '';
+    drawJumpResults();
+    clearTimeout(hideTimer);
+    jumpDialog.showModal();
+    jumpSearch.focus();
+  };
+  jumpDialog.onclose = armHide;
+  jumpSearch.oninput = drawJumpResults;
+  jumpDialog.onclick = e => { if (e.target === jumpDialog) jumpDialog.close(); };
+  jumpDialog.onkeydown = e => {
+    e.stopPropagation();
+    if (e.key === 'Escape') { e.preventDefault(); jumpDialog.close(); }
+    if (e.key === 'Enter' && e.target === jumpSearch) { e.preventDefault(); $('button', jumpResults)?.click(); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const choices = [jumpSearch, ...$$('button', jumpResults)];
+      choices[(choices.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length].focus();
+    }
+  };
+  document.addEventListener('keydown', e => {
+    if (!S.dashboard || !e.ctrlKey || e.key.toLowerCase() !== 'k' || isTextEntry(e.target) ||
+        document.querySelector('dialog:modal, #confirm.on')) return;
+    e.preventDefault(); e.stopPropagation(); $('#dashJump').click();
+  }, true);
   $('#tiles').addEventListener('click', (e) => {
     const r = e.target.closest('.rot');
     if (r && S.autoCycle > 0) {                       // the corner tick: in or out of the rotation, without switching to the scene
@@ -4771,7 +5431,21 @@
       P({ cycleSkip: skip.includes(id) ? skip.filter((x) => x !== id) : [...skip, id] });
       return;
     }
-    const t = e.target.closest('.tile'); if (!t) return; if (isLocked(t.dataset.id)) { lockedSay(); return; } if (t.dataset.id === 'video' && !S.video.files.length) { api.cmd({ type: 'pick-video', key: me.key }); return; } if (t.dataset.id === 'wallpaper' && sceneFor(S) === 'wallpaper') { panel.classList.remove('open'); window.WallpaperStudio?.open(); return; } P(S.mode === 'mix' ? { perDisplay: { [me.key]: t.dataset.id } } : { scene: t.dataset.id }); });
+    const t = e.target.closest('.tile'); if (!t) return;
+    if (isLocked(t.dataset.id)) { lockedSay(); return; }
+    if (t.dataset.id === 'video' && !S.video.files.length) { api.cmd({ type: 'pick-video', key: me.key }); return; }
+    if (t.dataset.id === 'wallpaper' && sceneFor(S) === 'wallpaper') { panel.classList.remove('open'); window.WallpaperStudio?.open(); return; }
+    const nextScene = t.dataset.id;
+    P(S.mode === 'mix' ? { perDisplay: { [me.key]: nextScene } } : { scene: nextScene });
+    if (S.dashboard) {
+      if (nextScene !== 'video') {
+        shown = nextScene; stillKey = ''; lastSceneStill = false; gameBgAt = 0;
+        stage.style.opacity = 1; fading = false;
+        syncCanvas(); syncGames();
+      }
+      closePanel();
+    }
+  });
   $('#palettes').addEventListener('click', (e) => {
     const t = e.target.closest('.sw'); if (!t) return;
     // the first time, Custom starts from the colours on screen right now
@@ -4791,7 +5465,7 @@
   $('#cycleSecs').addEventListener('change', (e) => P({ cycleSecs: +e.target.value }));
   $('#overlay').addEventListener('change', (e) => P({ overlay: e.target.value }));
   $('#algoInfo').addEventListener('change', (e) => P({ algoInfo: e.target.checked }));
-  $('#modeHint').addEventListener('click', () => { setCat('display'); setTab('settings'); });       // (setCat: further down, a function declaration)
+  $('#modeHint').addEventListener('click', () => { $('.setNav [data-cat="display"]').click(); openSettings(); });       // (setCat: further down, a function declaration)
   $('#mode').addEventListener('click', (e) => { const v = e.target.dataset.v; if (v) P((v === 'mirror' || v === 'span') && S.mode !== v ? { mode: v, mirrorFrom: { key: me.key, tab: screenTab } } : { mode: v }); });       // (into Mirror or Span: every monitor takes what this one shows)
   // Ambient sound, in Scenes: a preset, or Off. Music from the library takes over from it while it plays, and it comes back after.
   $('#presets').addEventListener('click', (e) => {
@@ -4802,8 +5476,14 @@
   $('#stopMusic').addEventListener('click', () => P({ music: { source: S.music.ambientOff ? 'off' : 'generative', playing: true } }));
   $('#monitors').addEventListener('click', (e) => {
     const t = e.target.closest('.mon'); if (!t) return; const i = +t.dataset.i;
+    if (S.windowed) {
+      const existing = (S.winList || []).find((w) => w.monitor === i);
+      if (existing) api.cmd({ type: 'win', op: 'focus', key: existing.key });
+      else api.cmd({ type: 'win', op: 'new', monitor: i });
+      return;
+    }
     const off = S.displaysOff.includes(i) ? S.displaysOff.filter((x) => x !== i) : [...S.displaysOff, i];
-    if (off.length >= init.displays.length) { toast('At least one monitor has to stay on'); return; }
+    if (off.length >= liveDisplays().length) { toast('At least one monitor has to stay on'); return; }
     P({ displaysOff: off });
   });
   for (const k of ['speed', 'brightness', 'reactivity']) $('#' + k).addEventListener('input', (e) => { fill(e.target); P({ [k]: +e.target.value }); });
@@ -4817,6 +5497,25 @@
     P({ music: { nature: { [k]: v > 0 ? 0 : natLast[k] || 0.5 } } });
   }));
   for (const k of ['autoCycle', 'quality', 'fps']) $('#' + k).addEventListener('change', (e) => P({ [k]: +e.target.value }));
+  for (const [pack, label] of [['fluent', 'Fluent'], ['solid', 'Solid'], ['outline', 'Outline'], ['duo', 'Duo'], ['apex', 'Apex']]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.iconPack = pack;
+    if (pack === 'fluent') b.title = 'Fluent · Default icon pack';
+    if (pack === 'apex') b.title = 'Apex · Shark fins and electric cyan';
+    b.innerHTML = '<span>' + ['scenes', 'media', 'hub'].map(name => glyph(name, 19)).join('') + '</span>' + label;
+    b.onclick = () => P({ iconPack: pack });
+    $('#iconPacks').append(b);
+  }
+  for (const option of $('#surfTheme').options) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.theme = option.value;
+    b.textContent = option.label.split(' (')[0];
+    b.title = option.label;
+    b.addEventListener('click', () => P({ surfTheme: option.value }));
+    $('#dashStyles').append(b);
+  }
   $('#surfTheme').addEventListener('change', (e) => P({ surfTheme: e.target.value }));
   for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'autoUpdate', 'ambientYields']) $('#' + k).addEventListener('change', (e) => P({ [k]: e.target.checked }));
   $('#shuffle').addEventListener('change', (e) => P({ music: { shuffle: e.target.checked } }));
@@ -4861,7 +5560,7 @@
   $('#addVFolder').addEventListener('click', () => api.cmd({ type: 'add-video-folder' }));
   $('#vfolders').addEventListener('click', (e) => {
     const f = e.target.closest('.vf'); if (!f) return;
-    if (e.target.tagName === 'BUTTON') api.cmd({ type: 'remove-video-folder', path: f.dataset.p });
+    if (e.target.closest('.folderRemove')) api.cmd({ type: 'remove-video-folder', path: f.dataset.p });
     else { libRoot = f.dataset.p; openDir(libRoot); renderFolders(); }
   });
   $('#vgrid').addEventListener('click', (e) => {
@@ -4924,20 +5623,19 @@
   // ---------- the volume mixer: the toolbar's speaker opens it, a row for each of Drift's sounds, as Windows' own mixer ----------
   // Clicking a row's icon mutes it. Drift's row scales all the others but Spotify, which is Spotify's own volume.
   const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-  const SPK = '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" stroke="none"/>';
-  const speaker = (v) => svg(SPK + (v <= 0 ? '<path d="M16 9.5l5 5M21 9.5l-5 5"/>' : (v > 0.02 ? '<path d="M15.5 9.2a4 4 0 0 1 0 5.6"/>' : '') + (v > 0.5 ? '<path d="M18.3 6.6a7.6 7.6 0 0 1 0 10.8"/>' : '')));
+  const speaker = v => glyph(v <= 0 ? 'mute' : v > .5 ? 'volume' : 'quiet');
   const MIX = [
     { id: 'master', name: 'Drift', label: 'Drift', note: 'Everything Drift plays', icon: () => speaker(mixMaster()), get: () => S.mixer.master, muted: () => S.mixer.mute,
       set: (v) => P({ mixer: { master: v, ...(v > 0 ? { mute: false } : {}) } }), mute: () => P({ mixer: { mute: !S.mixer.mute } }) },
-    { id: 'ambient', name: 'Ambient (music and nature sounds)', label: 'Ambient', icon: () => svg('<path d="M4 15.5a4 4 0 0 1 1.6-7.7 5.5 5.5 0 0 1 10.6 1.2A3.5 3.5 0 0 1 17.5 16H6"/><path d="M8 19.5l-.8 1.5M12 19.5l-.8 1.5M16 19.5l-.8 1.5"/>'),
+    { id: 'ambient', name: 'Ambient (music and nature sounds)', label: 'Ambient', icon: () => glyph('weather'),
       get: () => S.music.volume, muted: () => S.mixer.ambientMute,
       set: (v) => P({ music: { volume: v }, ...(v > 0 && S.mixer.ambientMute ? { mixer: { ambientMute: false } } : {}) }), mute: () => P({ mixer: { ambientMute: !S.mixer.ambientMute } }) },
-    { id: 'media', name: 'Media (videos and your music)', label: 'Media', icon: () => svg('<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10 9.2v5.6l4.8-2.8z" fill="currentColor"/>'),
+    { id: 'media', name: 'Media (videos and your music)', label: 'Media', icon: () => glyph('media'),
       get: () => S.video.volume, muted: () => S.mixer.mediaMute,
       set: setVideoVol, mute: () => P({ mixer: { mediaMute: !S.mixer.mediaMute } }) },
-    { id: 'surf', name: 'Surf (every web page)', label: 'Surf', icon: () => svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9s1.2-6.4 3.8-9z"/>'), get: () => S.mixer.surf, muted: () => S.mixer.surfMute,
+    { id: 'surf', name: 'Surf (every web page)', label: 'Surf', icon: () => glyph('surf'), get: () => S.mixer.surf, muted: () => S.mixer.surfMute,
       set: (v) => P({ mixer: { surf: v, ...(v > 0 ? { surfMute: false } : {}) } }), mute: () => P({ mixer: { surfMute: !S.mixer.surfMute } }) },
-    { id: 'sounds', name: 'Sounds (games and the room)', label: 'Sounds', icon: () => svg('<rect x="3" y="7.5" width="18" height="10" rx="5"/><path d="M8 10.5v4M6 12.5h4"/><circle cx="15.5" cy="11.3" r=".9" fill="currentColor"/><circle cx="17.3" cy="13.7" r=".9" fill="currentColor"/>'),
+    { id: 'sounds', name: 'Sounds (games and the room)', label: 'Sounds', icon: () => glyph('games'),
       get: sfxVol, muted: () => !!S.mixer.sfxMute,
       set: (v) => P({ sfx: { volume: v }, ...(v > 0 && S.mixer.sfxMute ? { mixer: { sfxMute: false } } : {}) }), mute: () => P({ mixer: { sfxMute: !S.mixer.sfxMute } }) },
     { id: 'spotify', name: 'Spotify', label: 'Spotify', icon: () => svg('<circle cx="12" cy="12" r="9" fill="#1ed760" stroke="none"/><path d="M7.5 9.6c3-.9 6.4-.6 9 .9M8 12.6c2.4-.7 5-.4 7.2.8M8.5 15.3c1.9-.5 3.8-.3 5.5.6" stroke="#0b0d13" stroke-width="1.5"/>'),
@@ -5058,7 +5756,22 @@
       v.onloadedmetadata = () => { scrubNext(); };
       v.onerror = () => { if (scrub.src) { scrub.bad = true; scrub.busy = false; seekTime.classList.remove('pic'); } };       // (a file this PC can't play by itself: just the time)
       v.onseeked = () => {
-        if (v.readyState < 2) { v.addEventListener('loadeddata', v.onseeked, { once: true }); return; }       // (the first seek can land before any picture is decoded)
+        if (v.readyState < 2) {
+          // loadeddata only fires once per media load; on later seeks watch canplay and poll briefly until the frame decodes.
+          let left = 20, t = 0;
+          const retry = () => {
+            clearTimeout(t);
+            v.removeEventListener('loadeddata', retry);
+            v.removeEventListener('canplay', retry);
+            if (!scrub.busy) return;
+            if (v.readyState >= 2) v.onseeked();
+            else if (left-- > 0) t = setTimeout(retry, 40);
+          };
+          v.addEventListener('loadeddata', retry, { once: true });
+          v.addEventListener('canplay', retry, { once: true });
+          t = setTimeout(retry, 40);
+          return;
+        }       // (the first seek can land before any picture is decoded)
         clearTimeout(scrub.stall);
         const vw = v.videoWidth, vh = v.videoHeight;
         if (vw && vh) {
@@ -5215,6 +5928,7 @@
   // drift://settings, in Surf (web.js openPage puts the browser up here, on that tab): Surf's own settings live there. The Surf tab
   // is picked as its button would, without surfFor (which would open a start page first when Surf has none)
   $('#surfSettings').addEventListener('click', () => {
+    settingsDialog.close();
     surf('settings');
     tab = 'surf'; screenTab = 'surf'; tellTab(); pickScreen('surf');
     panel.classList.remove('open'); syncUI();
@@ -5236,14 +5950,15 @@
     const box = $('#setFind');
     if (box.value) { box.value = ''; box.dispatchEvent(new Event('input')); }       // (picking a category ends a search)
     setCat(b.dataset.cat);
-    $('#content').scrollTop = 0;
+    settingsPage.scrollTop = 0;
   });
   // Find a setting: rows (and whole cards, by their heading) whose words have every word typed. A card's data-k and a row's
   // data-k add words people might look for that aren't on screen ("gpu", "ads"); a select's choices count too ("4K").
   {
-    const box = $('#setFind'), sec = $('section[data-tab="settings"]');
+    const box = $('#setFind'), sec = settingsPage;
     const words = (el) => [el.textContent, el.dataset.k || '', el.title || '', ...[...el.querySelectorAll('[title],[aria-label]')].map((x) => x.title || x.getAttribute('aria-label'))].join(' ').toLowerCase();
     const find = () => {
+      settingsPage.scrollTop = 0;
       const q = box.value.trim().toLowerCase().split(/\s+/).filter(Boolean)
         .map((w) => new RegExp('(^|[^a-z0-9])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));       // from the start of a word: "ads" isn't in "downloads"
       const has = (t) => q.every((w) => w.test(t));
@@ -5278,7 +5993,7 @@
       sec.classList.toggle('finding', q.length > 0);
     };
     box.addEventListener('input', find);
-    box.addEventListener('keydown', (e) => { if (e.key === 'Escape' && box.value) { box.value = ''; find(); e.stopPropagation(); } });       // (Esc clears it first; again, Drift's own Esc)
+    box.addEventListener('keydown', (e) => { if (e.key === 'Escape' && box.value) { box.value = ''; find(); e.preventDefault(); e.stopPropagation(); } });       // (Esc clears it first; again, Drift's own Esc)
   }
   // Customise: a setting's own options, folded away under its switch till asked for (the button sits in the switch's row: a
   // button inside a <label> doesn't flip its checkbox. The label needs for="…": without it, the button, coming first, is what the
@@ -5325,6 +6040,7 @@
     $('#keyGrid').replaceChildren(...grid(false)); $('#keyGridVid').replaceChildren(...grid(true));
     for (const el of $$('[data-keyof]')) { const ks = keysOf(el.dataset.keyof); el.textContent = ks.map(keyLabel).join(' / '); el.closest('em').hidden = !ks.length; }
     $('#vcc').title = `Subtitles on / off${keysOf('subs').length ? ` (${keyLabel(keysOf('subs')[0])})` : ''}`;
+    syncMediaFullUI();
     const box = $('#setFind'); if (box.value) box.dispatchEvent(new Event('input'));       // (a search running: the new rows are looked through too)
     if (focused) $(`.keyBtn[data-act="${focused}"]`)?.focus({ preventScroll: true });
   }
@@ -5373,7 +6089,8 @@
   $('#confirmYes').addEventListener('click', () => { if (asking) asking.done(true); });
   $('#confirmNo').addEventListener('click', closeAsk);
   $('#confirmAlt').addEventListener('click', () => { if (asking) asking.done('alt'); });
-  $('#confirmMon').addEventListener('click', () => { closeAsk(); api.cmd({ type: 'monitor-off', index: me.index }); });
+  $('#confirmMon').addEventListener('click', () => { closeAsk(); if (S.windowed) api.cmd({ type: 'win', op: 'close', key: me.key }); else api.cmd({ type: 'monitor-off', index: me.index }); });
+  confirmEl.addEventListener('cancel', (e) => { e.preventDefault(); closeAsk(); });
   confirmEl.addEventListener('mousedown', (e) => { if (e.target === confirmEl) closeAsk(); });      // a click outside the box means "stay"
 
   function stepScene(dir) {
@@ -5440,12 +6157,14 @@
       }
       return;
     }
-    if (e.defaultPrevented || e.isComposing) return;
+    if (e.defaultPrevented || e.isComposing || !$('#meCrop').hidden) return;
     const k = e.key;
+    if (k === 'Escape' && settingsDialog.open) { e.preventDefault(); settingsDialog.close(); return; }
+    if (k === 'Escape' && drawer.open) { e.preventDefault(); closeDrawer(!hoverMenu); return; }
     if (k === 'Tab') {
       // Once inside the controls, even reducing the panel to its bar leaves Tab to the browser.
       const opening = !panelOpen() && !inControls(e.target) && !isTextEntry(e.target);
-      kbNav = true;
+      setKbNav(true);
       if (opening) keyDo('panel', e);
       return;
     }
@@ -5462,24 +6181,30 @@
     if ((k === ' ' || k === 'Enter') && kbIn(e.target) && !(k === ' ' && e.target.closest?.('.tabs') && e.target.ariaPressed === 'true')
       && e.target.closest?.('button, input, a[href], summary, [role="button"], [role="checkbox"]')) return;
     if (e.target.matches?.('input[type=range], [role="slider"]') && /^(Arrow|Home|End|Page)/.test(k)) return;
-    if (kbIn(e.target) && e.target.matches?.('#panel [role="tab"], #panel [role="radio"], #panel .tabs button') && /^(ArrowLeft|ArrowRight|Home|End)$/.test(k)) {
+    const categoryArrow = S.dashboard && e.target.matches?.('#scCats button, .setNav button[data-cat]') && /^(ArrowUp|ArrowDown|Home|End)$/.test(k);
+    if (kbIn(e.target) && (categoryArrow || (e.target.matches?.('#panel [role="tab"], #panel [role="radio"], #panel .tabs button') && /^(ArrowLeft|ArrowRight|Home|End)$/.test(k)))) {
       const choices = $$('button:enabled', e.target.parentElement).filter((b) => !b.hidden && b.checkVisibility({ visibilityProperty: true }));
       const i = choices.indexOf(e.target), n = choices.length;
       if (i < 0) return;
       e.preventDefault();
-      const next = choices[k === 'Home' ? 0 : k === 'End' ? n - 1 : (i + (k === 'ArrowLeft' ? -1 : 1) + n) % n];
+      const next = choices[k === 'Home' ? 0 : k === 'End' ? n - 1 : (i + (k === 'ArrowLeft' || k === 'ArrowUp' ? -1 : 1) + n) % n];
       next.focus();
       if (!next.closest('.tabs')) next.click();       // (the panel's own tabs only take focus: Enter or Space picks one, as Hub and Settings open over the page)
       return;
     }
-    if (e.key.length === 1 && tab === 'settings' && panel.classList.contains('open')) {
+    if (e.key.length === 1 && settingsDialog.open) {
       // in Settings, M E O W each meow like a kitten; typing "meow" unlocks more cats (Summon the cats, and how many)
       const ch = e.key.toLowerCase();
       if (MEOWS[ch]) mew(ch);
       meow = (meow + ch).slice(-4);
       if (meow === 'meow' && !S.catsUnlocked) { P({ catsUnlocked: true }); toast('🐈 🐈 🐈  More cats', 2200); }
     }
-    if (k === 'Escape') { if (window.WallpaperStudio?.isOpen()) { window.WallpaperStudio.close(); } else if (document.body.classList.contains('surf-full') && (!(S.web || {}).stream || (S.share || {}).cursor !== false)) { surf('unfull'); } else askQuit(); }
+    if (settingsDialog.open) return;
+    if (k === 'Escape') {
+      if (window.WallpaperStudio?.isOpen()) { window.WallpaperStudio.close(); }
+      else if (document.body.classList.contains('surf-full') && (!(S.web || {}).stream || (S.share || {}).cursor !== false)) { surf('unfull'); }
+      else { e.preventDefault(); askQuit(); }
+    }
     else if (k === 'F11' && S.windowed) { e.preventDefault(); api.cmd({ type: 'win', op: 'full' }); }       // the window fills its own monitor, and back
     else if (/^[1-9]$/.test(k) && SCENES[+k - 1] && (ctx() === 'scene' || tab === 'scenes') && isLocked(SCENES[+k - 1].id)) lockedSay();
     else if (/^[1-9]$/.test(k) && SCENES[+k - 1] && (ctx() === 'scene' || tab === 'scenes')) P(S.mode === 'mix' ? { perDisplay: { [me.key]: SCENES[+k - 1].id } } : { scene: SCENES[+k - 1].id });
@@ -5492,7 +6217,8 @@
   function keyDo(id, e) {
     if (id === 'panel') {
       e.preventDefault();
-      if (panelOpen()) closePanel();
+      if (S.dashboard) openDrawer();
+      else if (panelOpen()) closePanel();
       else { showPanel(true); syncUI(); focusPanelTab(); }
     }
     else if (id === 'next') ctxStep(1);
@@ -5506,6 +6232,7 @@
     }
     else if (id === 'play') { e.preventDefault(); ctxToggle(); }
     else if (id === 'colour') { const ids = [...Object.keys(PALETTES), 'cycle', 'content', ...(Array.isArray(S.customColors) ? ['custom'] : [])]; const n = ids[(ids.indexOf(S.palette) + 1) % ids.length]; P({ palette: n }); toast(n === 'cycle' ? 'Colour cycle' : n === 'custom' ? 'Your colours' : PALETTES[n].name, 1200); }
+    else if (id === 'full') { e.preventDefault(); toggleMediaFull(); }
     else if (id === 'subs') { subAsk = true; api.cmd({ type: 'sub-toggle' }); }
     else if (id === 'subTrack') subCycle();
     else if (id === 'subEarlier') subNudge(-0.1);
@@ -5516,6 +6243,10 @@
 
   // ---------- state sync ----------
   api.on('state', (ns) => {
+    if (priorLibraryKind && (!ns.videoUrl || sceneFor(ns) !== 'video' || !ns.dashboard)) {
+      libraryView(priorLibraryKind, mediaGrid.dataset.layout);
+      priorLibraryKind = undefined;
+    }
     const prevPal = S.palette + (S.customColors || []).join('');
     if (S.videoUrl !== ns.videoUrl || S.p2p.file !== ns.p2p.file || sceneFor(S) !== sceneFor(ns) || S.p2p.ctrl !== ns.p2p.ctrl) { clearJump(); endSeek(); if (S.videoUrl !== ns.videoUrl || sceneFor(ns) !== 'video') scrubRelease(true); }
     // A different jump supersedes a pending burst. A guest can also get the previous burst's echo while typing the next.
@@ -5537,10 +6268,37 @@
   });
   api.on('now', (n) => { S.nowPlaying = n; syncUI(); });
   api.on('cmd', (c) => {
+    if (c.type === 'win-focus') { winBar.classList.toggle('blur', !c.focus); return; }
     if (c.type === 'win-state') { winState(c); return; }
+    if (c.type === 'gpu-recover') {
+      const gl = canvas.getContext('webgl');
+      if (!R && gl && !gl.isContextLost()) { R = makeRenderer(canvas); if (wpHasComposite && R) R.setWallpaper(wpComp); }
+      stillKey = ''; lastSceneStill = false;
+      resize(); syncCanvas(); wakeFrame();
+      return;
+    }
+    if (c.type === 'win-layout') {
+      if (c.bounds) me.bounds = c.bounds;
+      if (c.union) me.union = c.union;
+      if (Array.isArray(c.peers)) me.peers = c.peers;
+      if (Array.isArray(c.displays)) me.displays = c.displays;
+      refreshCenter();
+      mbSpan = computeMbSpan();
+      syncMonitorsUI();
+      resize();
+      syncVideo();
+      return;
+    }
     if (c.type === 'covered') { setCovered(c.on); return; }       // (main.js coverWatch: stops rAF + CSS animations while covered)
+    if (c.type === 'show-panel' && c.tab === 'settings') return openSettings();
     if (c.type === 'show-panel') { tab = c.tab === 'video' || c.tab === 'music' ? 'media' : c.tab; tellTab(); showPanel(true); clearTimeout(hideTimer); syncUI(); }
     else if (c.type === 'toast') { if (isCenter || panel.classList.contains('show')) toast(c.text, Math.max(3200, Math.min(9000, c.text.length * 70))); }     // one screen is enough
+    else if (c.type === 'reveal-video') {
+      if (S.dashboard && panelOpen() && (tab === 'media' || tab === 'scenes')) {
+        if (tab === 'scenes') setTab('media', false);
+        closePanel();
+      }
+    }
     else if (c.type === 'media-ask') askMedia(c);
     else if (c.type === 'media-nav') { if (tab === 'media' && panelOpen()) libGo(c.dir < 0 ? -1 : 1); }       // the mouse's side buttons (main.js app-command)
     else if (c.type === 'content-pic') {       // the Surf page's or a broadcast's picture, for the "What's playing" colours (main.js contentTick)

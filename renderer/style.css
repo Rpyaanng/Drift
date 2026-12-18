@@ -12,7 +12,7 @@
   /* Sizes. The panel's pages keep to a band, so going from tab to tab it changes a little but never swings. --page-h is the
      middle of it (inside the page's padding): the Hub's chat is that tall, and Settings at least that. A short page is filled out
      to --page-shrink below it, so it doesn't leave the panel a sliver; a long one grows to --page-grow above it, then scrolls
-     (Settings → Keys does). A menu or popup scrolls past --pop-max-h. */
+     (Settings â†’ Keys does). A menu or popup scrolls past --pop-max-h. */
   --page-h: min(46vh, 440px); --page-shrink: 60px; --page-grow: 100px; --page-pad: 24px;       /* (--page-pad: #content's padding, top and bottom) */
   --page-min-h: min(var(--page-max-h), calc(var(--page-h) - var(--page-shrink) + var(--page-pad)));
   --page-max-h: min(calc(var(--page-h) + var(--page-grow) + var(--page-pad)), calc(100vh - 150px));
@@ -25,7 +25,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: var(--ink);
   font: 13px/1.45 var(--font-ui), sans-serif; user-select: none; -webkit-font-smoothing: antialiased; }
-body.idle { cursor: none; }
+body.idle:not(:has(dialog:modal)) { cursor: none; }
 body.covered * { animation-play-state: paused !important; }
 #stage { position: fixed; inset: 0; overflow: hidden; background: #000; transition: opacity .7s ease; }
 /* Media's own screen, while it's picked here with no video up (app.js syncMediaBack): the palette's colours, two slow soft lights
@@ -377,14 +377,16 @@ body.web #ptrs { display: block; }
 /* and over a shared video while it's paused (app.js showVptrs) */
 #vptrs { position: fixed; inset: 0; pointer-events: none; z-index: 9998; overflow: hidden; }
 /* our own pointer, as the others see it, standing in for the real one over those pictures (app.js showSelf) */
-html.selfPtr, html.selfPtr * { cursor: none !important; }
+/* Modal dialogs sit above the drawn pointer. Use the system cursor until the last dialog closes. */
+html.selfPtr:not(:has(dialog:modal)) { &, & * { cursor: none !important; } }
+html.selfPtr:has(dialog:modal) #selfPtrBox { display: none; }
 #selfPtrBox { position: fixed; inset: 0; pointer-events: none; z-index: 10000; overflow: hidden; }       /* over everything, the picture viewer (.chLight) too */
 .ptr.self { transition: opacity .15s; }       /* (it follows the mouse exactly: no easing like the others') */
 body.idle:not(.web):not(.surfing) .ptr.self[data-ctx="ui"] { opacity: 0; }       /* resting over a scene it fades with the panel, as the real one did; never over Surf's bar or page */
-.ptr.self.priv { --c: #8a8f98 !important; }       /* cursor sharing off over a hub's page: a grey pointer saying "Cursor off · view only": nobody else sees it, and the page takes no input from it */
+.ptr.self.priv { --c: #8a8f98 !important; }       /* cursor sharing off over a hub's page: a grey pointer saying "Cursor off Â· view only": nobody else sees it, and the page takes no input from it */
 .ptr.self.priv svg { opacity: .8; }
 .ptr.self.priv b { font-style: italic; font-weight: 600; }
-/* the Broadcast scene (docs/plans/broadcast.md §5, §6): a black grid of the hub's broadcasts, over the scene and Surf, under the
+/* the Broadcast scene (docs/plans/broadcast.md Â§5, Â§6): a black grid of the hub's broadcasts, over the scene and Surf, under the
    chat overlay, hub bar and panel. Tiles are placed by app.js bcLayout; one watched full screen covers the rest. */
 #bcView { position: fixed; inset: 0; z-index: 20; display: none; background: #000; }
 body.bc #bcView { display: block; }
@@ -422,7 +424,7 @@ body.idle .bcTile.live:not(:hover) .bcTFoot :is(.bcTWho, .bcBtn) { backdrop-filt
 .bcTBtns .bcBtn.ghost { color: var(--ink); }
 .bcTWho b { flex: 0 1 auto; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 4em; }
 .bcTWho em { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-style: normal; color: var(--dim); font-size: 12px; white-space: nowrap; }       /* (it gives way before the name does) */
-.bcTWho em::before { content: '·'; margin-right: 6px; }
+.bcTWho em::before { content: 'Â·'; margin-right: 6px; }
 .bcTWho .spdot, #bcBar .spdot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 8px var(--danger); flex: none; }
 .bcTBtns { display: flex; gap: 6px; flex: none; }
 @container (max-width: 560px) { .bcTWho em { display: none; } }
@@ -626,7 +628,7 @@ body:not(.windowed) #surfBar:not(.show), body.windowed.surfing.surf-full #surfBa
 #surfBar.show.loading .sbProg::after { animation: sbProg 1.1s cubic-bezier(.45, 0, .55, 1) infinite; }
 @keyframes sbProg { from { transform: translateX(-100%); } to { transform: translateX(334%); } }
 @media (prefers-reduced-motion: reduce) { #surfBar.show .sbFav.spin::after, #surfBar.show.loading .sbProg::after { animation-duration: 3s; } }
-/* -- its styles (Settings → "Surf bar style", state.surfTheme; app.js puts t-<style> on the bar). Glass is the rules above. -- */
+/* -- its styles (Settings â†’ "Surf bar style", state.surfTheme; app.js puts t-<style> on the bar). Glass is the rules above. -- */
 /* Tinted: the same glass, coloured by the accent, so it follows the palette */
 #surfBar.t-tint { background: color-mix(in srgb, var(--accent) 16%, rgba(12,14,19,.88)); --sbTool: color-mix(in srgb, var(--accent) 9%, rgba(255,255,255,.06)); }
 #surfBar.t-tint .sbOmni { background: rgba(0,0,0,.32); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
@@ -700,7 +702,7 @@ body:not(.windowed) #surfBar:not(.show), body.windowed.surfing.surf-full #surfBa
 #surfBar .sgIco svg { width: 16px; height: 16px; }
 #surfBar .sgRow b { flex: 0 1 auto; max-width: 62%; font-weight: 400; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #surfBar .sgRow em { flex: 1 1 0; min-width: 0; font-style: normal; font-size: 12.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#surfBar .sgRow em::before { content: '–  '; }
+#surfBar .sgRow em::before { content: 'â€“  '; }
 #surfBar .sgRow:first-child em { color: var(--accent); }
 #surfBar .sgTag { flex: none; margin-left: auto; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
 /* -- site info popover (clicking the lock / Not secure chip in the address bar) -- */
@@ -790,9 +792,9 @@ body:has(#surfBar.t-day) #sbStatus { background: rgba(242,244,247,.96); color: #
 #panel.notab #content { display: none !important; }       /* Surf: the browser is the page, nothing to open in the panel */
 body.web #algo, body.web #breath { display: none; }
 body.web #clockFace { text-shadow: 0 2px 24px rgba(0,0,0,.75), 0 1px 6px rgba(0,0,0,.65); }
-body.surf-full #clockFace { display: none; }
+body.surf-full #clockFace, body.media-full #clockFace { display: none; }
 #panel.surf #vbar, #panel.surf.hasvideo #vbar { display: none; }       /* no video progress bar while the Surf tab is the one in use */
-/* the Surf stream (docs/plans/streams.md §9): whose it is and who's watching, along the top of the Surf tab */
+/* the Surf stream (docs/plans/streams.md Â§9): whose it is and who's watching, along the top of the Surf tab */
 #ssLine { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); z-index: 29; display: none; align-items: center; gap: 6px; padding: 4px 6px 4px 12px; border-radius: 999px;
   background: rgba(10,12,18,.55); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,.1); font-size: 12px; color: rgba(255,255,255,.85); pointer-events: none; transition: opacity .6s ease; }
 #ssLine.on { display: flex; }
@@ -836,7 +838,8 @@ body.windowed:not(.surf-full) #onlineToasts { top: 54px; }
 body.theme-day .onToast { background: rgba(248, 249, 252, .92); border-color: rgba(0,0,0,.1); box-shadow: 0 10px 28px rgba(0,0,0,.14); }
 
 /* ---------- questions: "Close Drift?" and every other "are you sure?" (ask() in app.js) ---------- */
-#confirm { position: fixed; inset: 0; z-index: 26;       /* (over the Broadcast scene, 20, and the panel, 22) */ display: none; place-items: center; background: rgba(0,0,0,.45); backdrop-filter: blur(6px); }
+#confirm::backdrop { background: transparent; }
+#confirm { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; padding: 0; color: inherit; font: inherit; position: fixed; inset: 0; z-index: 26;       /* (over the Broadcast scene, 20, and the panel, 22) */ display: none; place-items: center; background: rgba(0,0,0,.45); backdrop-filter: blur(6px); }
 #confirm.on { display: grid; }
 body:has(#confirm.on) { cursor: auto; }
 #confirm .box { width: min(480px, 92vw); padding: 24px 24px 20px; border-radius: 18px; text-align: center; background: rgba(11,13,19,.84); backdrop-filter: blur(30px) saturate(150%);
@@ -872,8 +875,8 @@ body:has(#confirm.on) { cursor: auto; }
 #content::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 4px; }
 /* the scroll bars stop short of their box's rounded corners, rather than running into them */
 /* Settings' own scroll area and the volume mixer: the slim 6px bar the chat lists have */
-#content:has(> section[data-tab="settings"].active)::-webkit-scrollbar, #mixer::-webkit-scrollbar { width: 6px; }
-#content:has(> section[data-tab="settings"].active)::-webkit-scrollbar-thumb, #mixer::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 3px; }
+#settingsDialog > section::-webkit-scrollbar, #mixer::-webkit-scrollbar { width: 6px; }
+#settingsDialog > section::-webkit-scrollbar-thumb, #mixer::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 3px; }
 #mixer::-webkit-scrollbar-track { background: transparent; margin: 12px 0; }
 #content::-webkit-scrollbar-track, #subResults::-webkit-scrollbar-track, #chSide::-webkit-scrollbar-track, #chList::-webkit-scrollbar-track,
 #shHelp::-webkit-scrollbar-track, #shOpts::-webkit-scrollbar-track { background: transparent; margin: 12px 0; }
@@ -936,9 +939,8 @@ label output, label .o { float: right; color: var(--ink); font-variant-numeric: 
 .tile.locked:hover { transform: none; border-color: var(--line); }
 .tile.locked::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: rgba(8,8,14,.62); pointer-events: none; }
 .tile.locked > canvas.thumb { filter: grayscale(1) brightness(.55); }
-.tile.locked .lock { display: block; position: absolute; left: 50%; top: 42%; width: 18px; height: 13px; margin-left: -9px; border-radius: 3px; background: rgba(255,255,255,.88); z-index: 2; }
-.tile.locked .lock::before { content: ""; position: absolute; left: 3px; top: -9px; width: 12px; height: 9px; border: 2.5px solid rgba(255,255,255,.88); border-bottom: 0; border-radius: 6px 6px 0 0; }
-.tile.locked .lock::after { content: ""; position: absolute; left: 7.5px; top: 4px; width: 3px; height: 5px; border-radius: 2px; background: rgba(8,8,14,.7); }
+.tile.locked .lock { display: block; position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); color: #fff; z-index: 2; }
+.tile.locked .lock svg { display: block; }
 .tile.locked span, .tile.locked kbd { z-index: 2; opacity: .82; }
 #tiles.rotating .tile.locked + .rot { display: none; }
 
@@ -995,6 +997,12 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 14px; height:
 #panel.hasvideo #vbar, #panel.hasmusic #vbar { display: flex; }
 #vbar input { margin: 0; flex: 1; }
 #vbar span { min-width: 38px; text-align: center; }
+#vFull { width: 28px; height: 28px; flex: none; margin-left: 2px; border-radius: 8px; }
+#vFull[hidden] { display: none; }
+#vFull svg { width: 15px; height: 15px; }
+#vFull .out, #vFull.lit .in { display: none; }
+#vFull.lit .out { display: block; }
+#vFull.lit { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
 #seekTime { position: absolute; bottom: 22px; translate: -50% 0; pointer-events: none; padding: 4px 8px; border-radius: 7px; background: rgba(10,12,18,.9); color: #fff; }
 #seekTime b { font-weight: inherit; }
 #seekTime canvas { display: none; border-radius: 4px; background: #000; }       /* the moment under the pointer (app.js scrubTo); width and height set to the video's shape */
@@ -1003,6 +1011,10 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 14px; height:
 #qvol { width: 96px; margin: 0; flex: none; }
 #mixBtn svg, .mixIco svg { width: 18px; height: 18px; display: block; }
 #mixBtn.lit { background: rgba(255,255,255,.12); }
+#roomPin { display: none; }
+body:is(.surfing, .bcfull):not(.dash-open):has(#callBar.on) #roomPin { display: grid; }
+#roomPin[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
+#roomPin:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* the volume mixer: opens above the speaker, one row per sound, as Windows' own does */
 #mixer { display: none; position: fixed; left: 0; top: 0; width: 320px; padding: 16px 16px 10px; box-sizing: border-box; z-index: 32;       /* placed over the speaker by app.js */
   background: rgba(11,13,19,.82); backdrop-filter: blur(30px) saturate(150%); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 24px 80px rgba(0,0,0,.5); }       /* the panel's glass, a little denser: it often sits over a playing video */
@@ -1028,6 +1040,75 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 14px; height:
 .mixRow.off .mixMain { opacity: .45; }
 .mixRow.off input[type=range]::-webkit-slider-runnable-track { background: rgba(255,255,255,.14); }
 #bar { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 10px 8px 8px; }
+/* The Drift menu overlays full-page views. Only pages with controls need a header. */
+#dashHeader, #panel.dashboardMode .tabs, #dashHome[hidden] { display: none; }
+.dockSource, .dockTools { display: contents; }
+#panel.dashboardMode { transition-property: opacity; }
+body.dashboard { --dash-top: 0px; --dash-rail-top: var(--dash-top); }
+body.windowed.dashboard:not(.win-full) { --dash-top: 38px; }
+body.surfing.dashboard:not(.dash-open) { --dash-rail-top: var(--wbChrome, 0px); }
+#dashHome { position: fixed; left: 18px; top: calc(var(--dash-rail-top, var(--dash-top)) + 12px); z-index: 31; display: grid; place-items: center;
+  width: 46px; height: 46px; box-sizing: border-box; padding: 0; border-radius: 16px; background: rgba(10,12,18,.72);
+  backdrop-filter: blur(16px); border: 1px solid var(--line); color: color-mix(in srgb, var(--ink) 85%, transparent); box-shadow: 0 10px 30px rgba(0,0,0,.35);
+  transition: opacity var(--t-quick), color var(--t-quick), background-color var(--t-quick), border-color var(--t-quick), box-shadow var(--t-quick); }
+#dashHome::before { content: ''; position: absolute; width: 32px; height: 32px; border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent); transition: background-color var(--t-quick); }
+#dashHome svg { position: relative; width: 16px; height: 16px; }
+body.dash-open #dashHome { top: calc(var(--dash-top) + 5px); }
+body.idle #dashHome:not(:hover,:focus-visible) { opacity: .65; }
+#dashHome:hover { color: var(--ink); }
+#dashHome:hover::before { background: color-mix(in srgb, var(--ink) 16%, transparent); }
+body.kb-nav #dashHome:focus-visible, body.kb-nav #dashboard button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+body:not(.kb-nav) #dashHome:focus, body:not(.kb-nav) #dashboard button:focus { outline: none; }
+body:has(.tabs :is(.unread,.live,.onair)) #dashHome::after,
+body:has(.tabs :is(.unread,.live)) #dashboard [data-go="hub"]::after,
+body:has(.tabs .onair) #dashShare::after, body:has(#updTabIcon.on) #dashboard [data-go="settings"]::after {
+  content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-left: auto;
+}
+#dashHome::after { position: absolute; top: 5px; right: 5px; z-index: 1; }
+body:has(.tabs .onair) :is(#dashHome,#dashShare)::after { background: var(--danger); }
+#dashboard { position: fixed; inset: var(--dash-top) auto 0 0; z-index: 31; margin: 0; padding: 0; border: 0;
+  border-right: 1px solid var(--line); height: auto; max-height: none; max-width: 92vw;
+  box-sizing: border-box; background: #11131b; color: var(--ink); box-shadow: 10px 0 50px #0004; cursor: default; }
+#dashboard nav { display: flex; flex-direction: column; gap: 5px; padding: 9px 12px 16px; min-height: 100%; box-sizing: border-box; }
+#dashboard button { display: flex; align-items: center; gap: 12px; border: 0; border-radius: 9px; background: transparent; color: var(--ink);
+  font: 500 14px var(--font-ui); text-align: left; padding: 12px; cursor: pointer; }
+#dashboard [hidden] { display: none; }
+#dashboard .tabIco { width: 18px; height: 18px; flex: none; }
+#dashboard nav button:last-child { margin-top: auto; }
+#dashboard button[aria-current], #dashboard button:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+#dashboard [aria-current] svg, #dashShare svg, #dashboard button.showing svg { color: var(--accent); }
+#dashboard button.showing:not([aria-current]) { color: var(--ink); }
+#dashStatus { margin: 3px 12px 18px; color: var(--dim); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+@media (max-height: 600px) {
+  #dashboard nav { gap: 2px; }
+  #dashboard button { padding-block: 8px; }
+  #dashStatus { margin-bottom: 8px; }
+}
+body #panel.dashboardMode.open:not(.notab) {
+  display: flex; flex-direction: column; inset: var(--dash-top) 0 0 0; transform: none; width: auto; border: 0; border-radius: 0;
+  background: radial-gradient(ellipse at 75% 0%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 65%), #14161e;
+  backdrop-filter: none; box-shadow: none; --page-max-h: none; --page-min-h: 0px;
+}
+#panel.dashboardMode.open:not(.notab) #dashHeader { display: flex; align-items: center; justify-content: space-between; flex: none;
+  padding: 0 18px 0 76px; height: 56px; border-bottom: 1px solid var(--line); }
+#dashHeader h1 { margin: 0; font: 650 18px var(--font-display); }
+#panel.dashboardMode.open #contentClip { flex: 1; min-height: 0; container-type: size; }
+#panel.dashboardMode.open #content {
+  --gutter: clamp(16px, 2cqw, 40px);
+  --space: clamp(12px, 1.1cqw, 22px);
+  --page-pad: clamp(24px, 4cqh, 48px);
+  height: 100%; max-height: none; padding: calc(var(--page-pad) / 2) var(--gutter);
+}
+#panel.dashboardMode.open #chat { height: calc(100cqh - var(--page-pad)); }
+#panel.dashboardMode.open :is(#vbar,#bar) { flex: none; }
+body.theme-day #dashboard, body.theme-day #panel.dashboardMode.open:not(.notab) {
+  background: #f1f3f8; --ink: #1a1d24; --dim: #555b66; --line: #0002; color: var(--ink); }
+body.dash-open :is(#callBar,#chatOverlay,#cbBubbles,#ssLine) { visibility: hidden; }
+body.dashboard #vTitle { padding-left: max(84px, 6vw); }
+body.surfing.dashboard:not(.windowed,.surf-pinned) #surfBar {
+  width: min(1280px, calc(100vw - 2 * max(82px, var(--cbw, 0px) + 36px)));
+}
 .tabs { display: flex; align-items: center; gap: 2px; }
 /* what can be on screen: Scenes, Media, Surf and Share; the one on screen now is lit */
 .tabs .tabGroup { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; }       /* each as wide as the widest, so they sit evenly */
@@ -1641,7 +1722,11 @@ section[data-tab="settings"] { --set-card-x: 22px; --set-row-y: 14px; --set-row-
 .lkPresets { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; padding: 4px 0 14px; }
 .lkPreset { all: unset; cursor: pointer; position: relative; display: block; aspect-ratio: 4 / 1; border-radius: 8px; overflow: hidden; box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); }
 .lkPreset img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform var(--t-quick); }
-.lkPreset:hover img { transform: scale(1.04); }
+.lkPreset:not(.busy):is(:hover, :focus-visible) img { filter: brightness(1.14); }
+.lkPreset:not(.on, .busy):hover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 70%, var(--ink)); }
+@media (prefers-reduced-motion: no-preference) {
+  .lkPreset:not(.busy):is(:hover, :focus-visible) img { transform: scale(1.06); }
+}
 .lkPreset span { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 8px 4px; font-size: 11px; font-weight: 600; color: #fff; background: linear-gradient(to top, rgba(8,10,16,.75), transparent); text-shadow: 0 1px 3px rgba(0,0,0,.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lkPreset.on { box-shadow: 0 0 0 2px #0e1016, 0 0 0 4px var(--accent); }
 .lkPreset.busy { cursor: progress; opacity: .6; }
@@ -1679,27 +1764,27 @@ section[data-tab="settings"] { --set-card-x: 22px; --set-row-y: 14px; --set-row-
 .lkStyle:focus-visible, .lkColor:focus-visible, .lkColor.any:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
 @media (max-width: 760px) { #hubLook .optRow input[type=search] { width: 100%; } #chBanner, .chBannerLike { height: 76px; } }
 /* Rooms expands the open overlay only. Keep the transport and tabs clear of the window edge. */
-#panel.open:has(section.active[data-tab="hub"]) {
+#panel:not(.dashboardMode).open:has(section.active[data-tab="hub"]) {
   width: min(1480px, 95vw);
   --page-max-h: min(900px, 84vh, calc(100vh - 158px));
   --page-min-h: 0px;
 }
 /* Rooms spans ~80% of the viewport: use a lighter blur over ambient scenes and drop full-viewport blur over video / Surf */
-#panel.show.open:has(section.active[data-tab="hub"]) {
+#panel:not(.dashboardMode).show.open:has(section.active[data-tab="hub"]) {
   background-color: rgba(11,13,19,.82);
   backdrop-filter: blur(14px) saturate(135%);
 }
-body.web #panel.show.open:has(section.active[data-tab="hub"]),
-#panel.show.open.hasvideo:has(section.active[data-tab="hub"]) {
+body.web #panel:not(.dashboardMode).show.open:has(section.active[data-tab="hub"]),
+#panel:not(.dashboardMode).show.open.hasvideo:has(section.active[data-tab="hub"]) {
   background-color: rgba(11,13,19,.94);
   backdrop-filter: none;
 }
-body.theme-day #panel.show.open:has(section.active[data-tab="hub"]) {
+body.theme-day #panel:not(.dashboardMode).show.open:has(section.active[data-tab="hub"]) {
   background-color: rgba(240,242,247,.95);
   backdrop-filter: blur(14px) saturate(120%);
 }
-body.theme-day.web #panel.show.open:has(section.active[data-tab="hub"]),
-body.theme-day #panel.show.open.hasvideo:has(section.active[data-tab="hub"]) {
+body.theme-day.web #panel:not(.dashboardMode).show.open:has(section.active[data-tab="hub"]),
+body.theme-day #panel:not(.dashboardMode).show.open.hasvideo:has(section.active[data-tab="hub"]) {
   background-color: rgba(240,242,247,.98);
   backdrop-filter: none;
 }
@@ -1724,12 +1809,13 @@ body.theme-day #panel.show.open.hasvideo:has(section.active[data-tab="hub"]) {
 #chat #chSide .chHub.roomTile em, #chat #chSide .chHub.roomTile.on em { color: rgba(255,255,255,.8); }
 #chat #chSide .chHub.roomTile.on { box-shadow: inset 0 0 0 2px var(--accent); }
 .roomEmpty { margin: clamp(12px, 10vh, 100px) auto 0; padding: 0 12px; text-align: center; color: var(--dim); }
-.roomEmpty .ico { display: grid; place-items: center; margin: 0 auto 12px; width: 52px; height: 52px; border-radius: 18px;
+.roomEmpty > .ico { display: grid; place-items: center; margin: 0 auto 12px; width: 52px; height: 52px; border-radius: 18px;
   color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.roomEmpty svg { width: 26px; height: 26px; }
+.roomEmpty > .ico svg { width: 26px; height: 26px; }
 .roomEmpty b { display: block; color: var(--ink); font-size: 21px; margin-bottom: 4px; }
 .roomEmpty span { display: block; }
-.roomEmpty .btn { margin: 14px 3px 0; }
+.roomEmpty .btn { display: inline-flex; align-items: center; gap: 7px; margin: 14px 3px 0; vertical-align: middle; }
+.roomEmpty .btn .ico { display: inline-flex; }
 #roomNav { display: none; grid-area: 2 / 1 / 3 / -1; gap: 6px; margin-bottom: 10px; }
 #roomNav [aria-pressed=true] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--ink); }
 #chSide { grid-area: 3 / 1; min-height: 0; padding-right: 12px; }
@@ -1766,7 +1852,11 @@ body.theme-day #panel.show.open.hasvideo:has(section.active[data-tab="hub"]) {
 #roomStart { display: flex; flex-wrap: wrap; gap: 6px; }
 #roomStart h3 { flex-basis: 100%; }
 #roomStart .btn { font-size: 12px; padding: 7px 9px; }
+#roomPeople .roomGroup { margin: 13px 2px 6px; font-size: 11.5px; font-weight: 600; color: var(--dim); }
 #roomPeople .chWho { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 7px 10px; border-radius: 10px; margin: 4px 0; background: color-mix(in srgb, var(--ink) 4%, transparent); }
+#roomPeople .offline .nm { color: var(--dim); }
+#roomPeople .offline .dot { background: #8791a4; }
+#roomPeople .offline .face { opacity: .72; }
 #roomPeople .chWho.hasFlair { background: color-mix(in srgb, var(--pc) 10%, transparent); }
 #roomPeople .chWho:has(button:is(:hover,:focus-visible)) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .roomPerson { display: flex; width: 100%; align-items: center; text-align: left; gap: 10px; cursor: pointer; color: inherit; background: none; border: none; font: inherit; padding: 2px 0; }
@@ -1832,7 +1922,6 @@ body.theme-day #panel.show.open.hasvideo:has(section.active[data-tab="hub"]) {
 .chMeAvatarOverlay { position: absolute; inset: 0; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   background: rgba(8,10,16,.68); color: #fff; font-size: 10.5px; font-weight: 600; letter-spacing: .02em; opacity: 0; transition: opacity var(--t-quick); backdrop-filter: blur(2px); }
 .chMeAvatarBtn:hover .chMeAvatarOverlay, .chMeAvatarBtn:focus-visible .chMeAvatarOverlay, .chMeHero.dropping .chMeAvatarOverlay { opacity: 1; }
-.chMeDot { position: absolute; right: 2px; bottom: 2px; width: 13px; height: 13px; border-radius: 50%; background: #1ed760; border: 2.5px solid #13161f; box-shadow: 0 0 8px rgba(30,215,96,.55); pointer-events: none; }
 .chMePreview { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .chMePreviewRow { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .chMePreviewRow b { font: 700 17px/1.2 var(--font-display); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1871,6 +1960,13 @@ body.theme-day #panel.show.open.hasvideo:has(section.active[data-tab="hub"]) {
 .meCropHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .meCropHead b { font: 600 15.5px/1.2 var(--font-display); color: var(--ink); }
 .meCropX { width: 28px; height: 28px; border-radius: 8px; }
+#roomCropPreview { width: 260px; height: 65px; align-self: center; border-radius: 9px; background: #0a0c12; }
+.meCropBox:has(#roomCropPreview:not([hidden])) { max-height: calc(100vh - 80px); overflow-y: auto; }
+.meCropBox:has(#roomCropPreview:not([hidden])) > * { flex-shrink: 0; }
+@media (max-height: 560px) {
+  #meCrop:has(#roomCropPreview:not([hidden])) { padding: 6px; }
+  .meCropBox:has(#roomCropPreview:not([hidden])) { padding: 8px 14px; gap: 5px; max-height: calc(100vh - 30px); }
+}
 .meCropStage { align-self: center; width: 260px; height: 260px; border-radius: 14px; overflow: hidden; background: #0a0c12; border: 1px solid rgba(255,255,255,.1); cursor: grab; touch-action: none; }
 .meCropStage.drag { cursor: grabbing; }
 #meCropCanvas { display: block; width: 260px; height: 260px; }
@@ -1899,7 +1995,7 @@ body.theme-day #panel.show.open.hasvideo:has(section.active[data-tab="hub"]) {
 .chProfile { margin: 2px 8px 8px 35px; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,.05); font-size: 11.5px; color: var(--dim); }
 .chProfile .safety { display: block; margin: 3px 0 4px; color: var(--ink); font: 600 16px/1.2 Consolas, monospace; letter-spacing: .08em; }
 .chProfile .note { margin: 4px 0 6px; }
-/* the hub rail (chat.js drawCall): down the left edge, so the top stays the page's and Surf's. The hub's monogram, who's in voice
+/* the hub rail (chat.js drawCall): down the left edge, so the top stays the page's and Surf's. The room artwork, who's in voice
    (the speaker glows), the buttons as icons, then what's being shared; hovering it opens a card beside it that says it in words */
 #callBar { position: fixed; left: 18px; top: 18px; z-index: 31; display: none; flex-direction: column; align-items: center; gap: 6px; width: 46px; box-sizing: border-box; padding: 6px 0;
   transition: opacity var(--t-quick), background-color var(--t-quick), border-color var(--t-quick);
@@ -1916,6 +2012,23 @@ body.theme-day #panel.show.open.hasvideo:has(section.active[data-tab="hub"]) {
   background: color-mix(in srgb, var(--ink) 7%, transparent); color: color-mix(in srgb, var(--ink) 85%, transparent); transition: background-color var(--t-quick), color var(--t-quick), box-shadow var(--t-quick); }
 #callBar .cbBtn .ico { opacity: 1; }
 #callBar .cbBtn .ico svg { width: 16px; height: 16px; }
+#callBar .cbSocial { display: grid; gap: 2px; padding: 2px; border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent); }
+#callBar .cbSocial .cbBtn { background: transparent; color: color-mix(in srgb, var(--accent) 50%, var(--ink)); }
+#callBar .cbSocial .cbBtn .ico svg { width: 18px; height: 18px; }
+#callBar .cbSocial .cbBtn:is(:hover, :focus-visible, [data-n]) {
+  background: var(--accent); color: var(--on-accent); }
+#callBar .cbBtn:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+#callBar .cbBtn[data-tip]:is(:hover, :focus-visible)::before {
+  content: attr(data-tip); position: absolute; left: calc(100% + 14px); top: 50%; transform: translateY(-50%);
+  width: max-content; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  pointer-events: none; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px;
+  background: #141620; color: #fff; box-shadow: 0 5px 18px #0004; font: 600 12px/1.3 "Segoe UI", system-ui;
+}
+@media (max-height: 700px) {
+  #callBar.on { gap: 3px; }
+  #callBar .cbFaces { gap: 4px; }
+}
 #callBar .cbBtn:hover { background: color-mix(in srgb, var(--ink) 16%, transparent); color: var(--ink); }
 #callBar .cbBtn.join { background: color-mix(in srgb, var(--accent) 22%, transparent); color: color-mix(in srgb, var(--accent) 45%, var(--ink)); }
 #callBar .cbBtn.join:hover, #callBar .cbBtn.vcMute.open:hover { background: color-mix(in srgb, var(--accent) 38%, transparent); }
@@ -1926,8 +2039,7 @@ body.theme-day #panel.show.open.hasvideo:has(section.active[data-tab="hub"]) {
 #callBar .cbBtn.cbRec { background: color-mix(in srgb, var(--danger) 26%, transparent); color: color-mix(in srgb, var(--danger) 60%, var(--ink)); box-shadow: 0 0 12px rgba(229,72,77,.3); animation: cbRec 2.4s ease-in-out infinite; }       /* you're sending: Stop, gently pulsing */
 @keyframes cbRec { 50% { opacity: .62; } }
 body.idle #callBar:not(.hot):not(:hover):not(:focus-within) .cbBtn.cbRec,
-body.idle #callBar:not(.hot):not(:hover):not(:focus-within) .cbFace.sharing::before,
-body.surfing:not(:has(#surfBar.show)) #callBar:not(:hover):not(:focus-within) :is(.cbBtn.cbRec, .cbFace.sharing::before) { animation-play-state: paused; }
+body.idle #callBar:not(.hot):not(:hover):not(:focus-within) .cbFace.sharing::before { animation-play-state: paused; }
 #callBar .cbBtn[data-n]::after, #callBar .cbWatchBc::after { position: absolute; right: -4px; top: -4px; box-sizing: border-box; border-radius: 8px; border: 2px solid #12141b; background: var(--danger); }
 #callBar .cbBtn[data-n]::after { content: attr(data-n); min-width: 16px; height: 16px; padding: 0 3px; color: #fff; font: 700 9px/12px "Segoe UI", system-ui; text-align: center; }
 #callBar .cbWatchBc::after { content: ''; width: 11px; height: 11px; box-shadow: 0 0 8px var(--danger); }       /* someone's live: a red dot on Watch */
@@ -1940,15 +2052,20 @@ body.surfing:not(:has(#surfBar.show)) #callBar:not(:hover):not(:focus-within) :i
 .cbName .lock { font-size: 11px; }
 .cbLine { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cbLine em { font-style: normal; opacity: .75; }
-/* the hub card's head: a glow of the accent behind it, the hub's monogram (as on the rail), its name and whose it is, a rule under */
-.cbFly::before { content: ''; position: absolute; inset: 0 0 auto; height: 56px; pointer-events: none;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 22%, transparent), transparent); }
-.cfTop { position: relative; display: flex; align-items: center; gap: 10px; padding-bottom: 10px; margin-bottom: 2px; border-bottom: 1px solid var(--line); }
-.cfMono { width: 30px; height: 30px; flex: none; border-radius: 9px; display: grid; place-items: center; font: 800 13px/1 var(--font-display); color: var(--on-accent);
-  background: linear-gradient(140deg, var(--accent), color-mix(in srgb, var(--accent) 45%, #b58cff)); }
-.cfWho { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.cfWho .cbName { font-size: 13.5px; }
-.cfSub { font-size: 10.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Room card in the call rail. The watch-only flyout keeps its compact layout. */
+.cbFly:has(.cfCover) { width: 278px; padding: 0 14px 14px; gap: 8px; border-radius: 17px; }
+.cbFly .cfCover {
+  height: 108px; margin: 0 -14px; gap: 12px; padding: 14px; border-radius: 0;
+  background-color: #151524; border-bottom: 1px solid var(--line);
+}
+.cbFly .cfCover.pic::before { background: linear-gradient(180deg, #0809170a, #08091740 30%, #080917eb); }
+.cbFly .cfCover .bnText { align-self: flex-end; padding-bottom: 3px; }
+.cbFly .cfCover .bnText b { font-size: 16px; letter-spacing: -.015em; white-space: normal; overflow-wrap: anywhere; }
+.cbFly .cfCover .bnText :is(b, span:not(:empty)) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.cbFly .cfCover .bnText span { font-size: 11.5px; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+.cfOwner { display: flex; align-items: center; gap: 7px; color: var(--ink); font-size: 12px; font-weight: 600; padding: 2px 0 9px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.cfOwner .ico { display: flex; color: var(--accent); }
+.cbFly:has(.cfCover) .cbLine { font-size: 12px; }
 .cbFly .cbLine .ico { flex: none; opacity: .7; }
 .cbFly .cbLine .ico svg { width: 13px; height: 13px; }
 .cbLine.cfNote { align-items: flex-start; white-space: normal; line-height: 1.35; padding: 6px 8px; border-radius: 8px; background: rgba(255,255,255,.04); }
@@ -1960,9 +2077,9 @@ body.surfing:not(:has(#surfBar.show)) #callBar:not(:hover):not(:focus-within) :i
 .cbPip { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--danger); box-shadow: 0 0 7px var(--danger); }
 .cbPip.green { background: #1ed760; box-shadow: 0 0 6px #1ed760; }
 /* no input for a while (the panel has hidden): the bar blends into the scene, still there to see and click; any input brings it back */
-body.idle #callBar:not(.hot):not(:hover):not(:focus-within) { transition-duration: .8s; opacity: .32; background-color: transparent; border-color: transparent; backdrop-filter: none; text-shadow: 0 1px 3px rgba(0,0,0,.7); }
+body.idle #callBar:not(.hot, .keep, .peek):not(:hover):not(:focus-within) { transition-duration: .8s; opacity: .32; background-color: transparent; border-color: transparent; backdrop-filter: none; text-shadow: 0 1px 3px rgba(0,0,0,.7); }
 body.web.idle #callBar.hot:not(:hover):not(:focus-within) { backdrop-filter: none; background: rgba(10,12,18,.86); }
-body.idle #callBar:not(.hot):not(:hover):not(:focus-within) .cbBtn { background-color: transparent; transition: background-color .8s ease; }
+body.idle #callBar:not(.hot, .keep, .peek):not(:hover):not(:focus-within) .cbBtn { background-color: transparent; transition: background-color .8s ease; }
 .cbFace { position: relative; display: inline-flex; }
 .cbFace i { position: absolute; right: -3px; top: -3px; width: 11px; height: 11px; border-radius: 50%; background: #ff6b4a; color: #fff; font: 700 8px/11px "Segoe UI", system-ui; text-align: center; font-style: normal; }
 #callBar.hot { border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
@@ -2012,8 +2129,8 @@ body.idle #callBar:not(.hot):not(:hover):not(:focus-within) .cbBtn { background-
 
 /* a person's card (chat.js drawCard): beside the hub bar, level with their face. A strip in their colour, their picture over it,
    their name and their own line, then what they're up to. Words only: it never takes the pointer */
-#cbCard { position: fixed; left: 0; top: 0; z-index: 33; width: 250px; box-sizing: border-box; border-radius: 14px; overflow: hidden; pointer-events: none;
-  background: rgba(14,16,23,.95); border: 1px solid var(--line); box-shadow: 0 16px 40px rgba(0,0,0,.5); backdrop-filter: none; color: var(--ink);
+#cbCard { position: fixed; left: 0; top: 0; z-index: 33; width: min(284px, calc(100vw - 80px)); box-sizing: border-box; border-radius: 18px; overflow: hidden; pointer-events: none;
+  background: color-mix(in srgb, var(--pc) 6%, #101119); border: 1px solid var(--line); box-shadow: 0 16px 40px rgba(0,0,0,.5); backdrop-filter: none; color: var(--ink);
   font: 12px/1.35 var(--font-ui); opacity: 0; transform: translateX(-6px); transition: opacity .12s ease, transform .12s ease; visibility: hidden; }
 #cbCard.on { opacity: 1; transform: none; visibility: visible; backdrop-filter: blur(16px); }
 #cbCard.pinned { pointer-events: auto; border-color: color-mix(in srgb, var(--pc) 50%, var(--line)); }       /* kept open by a click: it takes the pointer, for its buttons */
@@ -2022,22 +2139,89 @@ body.idle #callBar:not(.hot):not(:hover):not(:focus-within) .cbBtn { background-
   color: var(--ink); background: rgba(255,255,255,.07); transition: background-color .12s; }
 .ccBtn:hover, .ccBtn:focus-visible { background: rgba(255,255,255,.14); }
 .ccBtn:focus-visible { outline: 2px solid var(--pc); outline-offset: 1px; }
-.ccBtn.go { flex: 1; min-width: 0; background: color-mix(in srgb, var(--pc) 28%, transparent); color: color-mix(in srgb, var(--pc) 40%, #fff); }
+.ccBtn.go { justify-content: center; flex: 1; min-width: 0; background: color-mix(in srgb, var(--pc) 28%, transparent); color: color-mix(in srgb, var(--pc) 20%, #fff); }
 .ccBtn.go:hover { background: color-mix(in srgb, var(--pc) 42%, transparent); }
 .ccBtn .ico svg { width: 13px; height: 13px; }
-.ccStrip { height: 44px; background: linear-gradient(135deg, var(--pc), color-mix(in srgb, var(--pc) 35%, #0e1017)); }
-.ccTop { display: flex; align-items: flex-end; gap: 10px; padding: 0 12px; margin-top: -22px; }
-.face.ccFace { width: 48px; height: 48px; font-size: 19px; box-shadow: 0 0 0 3px rgba(14,16,23,.95); }
+/* Shared artwork for the card, profile editor and scene thumbnails. */
+.ccStrip {
+  display: block; position: relative; height: 84px; overflow: hidden; isolation: isolate;
+  --sky: color-mix(in srgb, var(--pc) 72%, #808bea);
+  --glow: color-mix(in srgb, var(--pc) 36%, white);
+  background: linear-gradient(165deg, #11152d, var(--sky) 72%, var(--glow));
+}
+.ccStrip::before, .ccStrip::after, .ccStrip i {
+  content: ""; position: absolute; inset: -10%; pointer-events: none;
+}
+:is([data-scene=alpine], [data-scene=aurora]) > .ccStrip::before {
+  background: radial-gradient(circle, #fffe 0.8px, transparent 1.2px) 0 0 / 47px 39px,
+    radial-gradient(circle, #fff9 0.6px, transparent 1px) 3px 9px / 31px 23px;
+}
+[data-scene=alpine] > .ccStrip {
+  background: radial-gradient(circle at 75% 39%, #ffffef 0 5.5%, #fff4 5.8%, transparent 18%),
+    linear-gradient(165deg, #10142c, var(--sky) 60%, var(--glow) 80%);
+}
+[data-scene=alpine] > .ccStrip i {
+  background: color-mix(in srgb, var(--sky) 54%, #18203c);
+  clip-path: polygon(0 55%,16% 34%,23% 53%,28% 46%,41% 69%,52% 45%,57% 54%,62% 48%,76% 71%,92% 33%,100% 52%,100% 100%,0 100%);
+}
+[data-scene=alpine] > .ccStrip::after {
+  background: linear-gradient(160deg, var(--sky), #101326 70%);
+  clip-path: polygon(0 65%,12% 45%,21% 66%,27% 58%,36% 75%,42% 71%,52% 84%,63% 67%,67% 71%,80% 49%,83% 54%,90% 40%,100% 60%,100% 100%,0 100%);
+}
+[data-scene=sunset] > .ccStrip {
+  background: linear-gradient(#40205f, color-mix(in srgb, var(--pc) 34%, #fa5882) 48%, #ffb768 71%, #521f53 72%, #161633);
+}
+[data-scene=sunset] > .ccStrip i {
+  inset: 12% auto auto 57%; height: 82%; aspect-ratio: 1; border-radius: 50%;
+  background: linear-gradient(#fff7ae, #ff904c); box-shadow: 0 0 24px #ffba69;
+  mask-image: linear-gradient(black 42%, transparent 42% 45%, black 45% 52%, transparent 52% 56%, black 56% 62%, transparent 62% 67%, black 67% 72%, transparent 72%);
+}
+[data-scene=sunset] > .ccStrip::after {
+  top: 71%; background: repeating-linear-gradient(0deg, transparent 0 5px, #ff998766 5px 6px),
+    repeating-conic-gradient(from 90deg at 60% -32%, #ff998788 0 1deg, transparent 1deg 13deg);
+}
+[data-scene=aurora] > .ccStrip { background: linear-gradient(160deg, #090f29, #223171 60%, #122339); }
+[data-scene=aurora] > .ccStrip i {
+  background: repeating-linear-gradient(112deg, transparent 12%, var(--sky) 26%, #75ffda 32%, transparent 40%, #ad78ff 55%, transparent 62%);
+  mask-image: radial-gradient(ellipse at 40% -5%, #0002 24%, black 54%, transparent 60%);
+  filter: blur(4px);
+}
+[data-scene=silk] > .ccStrip i {
+  background: repeating-radial-gradient(ellipse 78% 170% at 64% -86%, transparent 0 4%, #ffffff57 4.2% 4.6%, transparent 4.9% 6%);
+  transform: rotate(-12deg);
+}
+[data-scene=plain] > .ccStrip i { background: radial-gradient(ellipse at 35% 30%, var(--glow), transparent 60%); opacity: .46; }
+@media (prefers-reduced-motion: no-preference) {
+  :is(#cbCard.on, #meHero).moving > .ccStrip i { animation: cardDrift 8s ease-in-out infinite alternate; }
+  :is(#cbCard.on, #meHero).moving > .ccStrip::before { animation: cardStars 6s ease-in-out infinite alternate; }
+}
+@keyframes cardDrift { from { translate: -4% 1%; } to { translate: 5% -3%; } }
+@keyframes cardStars { to { translate: -6% 3%; opacity: .45; } }
+#meHero { position: relative; overflow: hidden; }
+.cardControls { display: grid; gap: 9px; }
+.cardTools, .cardTools label { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.cardTools strong { margin-right: auto; }
+.cardTools label { cursor: pointer; }
+.cardTools input { accent-color: var(--accent); cursor: pointer; }
+#cardTint { width: 28px; height: 23px; background: none; border: none; padding: 0; }
+#cardScenes { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 7px; }
+.cardControls button, .cardCustom { cursor: pointer; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 10px; padding: 4px 8px; font: 500 12px/1.9 var(--font-ui); }
+#cardScenes button { padding: 3px; }
+#cardScenes .ccStrip { height: 40px; border-radius: 7px; }
+.cardControls button:hover { background: var(--line); }
+.cardControls button[aria-pressed=true], #cardAuto[aria-pressed=false] + .cardCustom { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.ccBody { position: relative; }
+.ccTop { display: flex; align-items: flex-end; gap: 12px; padding: 0 15px; margin-top: -21px; }
+.face.ccFace { width: 64px; height: 64px; font-size: 23px; box-shadow: 0 0 0 3px rgba(14,16,23,.95); }
 .ccWho { min-width: 0; flex: 1; padding-bottom: 2px; display: flex; flex-direction: column; gap: 3px; }
-.ccWho b { font: 600 14px/1.2 var(--font-display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ccWho b { font: 700 16px/1.2 var(--font-display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ccTags { display: flex; gap: 4px; flex-wrap: wrap; }
 .ccTags:empty { display: none; }
 .ccTags em { font: 600 9.5px/1 "Segoe UI", system-ui; font-style: normal; text-transform: uppercase; letter-spacing: .04em; padding: 3px 5px; border-radius: 5px;
-  background: color-mix(in srgb, var(--pc) 22%, transparent); color: color-mix(in srgb, var(--pc) 55%, #fff); }
+  background: color-mix(in srgb, var(--pc) 22%, transparent); color: color-mix(in srgb, var(--pc) 28%, #fff); }
 .ccTags em.ok { background: rgba(30,215,96,.16); color: #8ff0b4; }
-.ccStatus { margin: 9px 12px 0; padding: 7px 9px; border-radius: 9px; background: color-mix(in srgb, var(--pc) 10%, transparent); font-style: italic; overflow-wrap: anywhere; }
-.ccStatus.none { font-style: normal; color: var(--dim); background: var(--line); }
-.ccRows { display: flex; flex-direction: column; gap: 5px; padding: 10px 12px 0; }
+.ccStatus { margin: 13px 15px 0; padding-left: 10px; border-left: 2px solid color-mix(in srgb, var(--pc) 75%, var(--ink)); font-size: 13px; overflow-wrap: anywhere; }
+.ccRows { display: flex; flex-direction: column; gap: 7px; padding: 14px 15px 3px; }
 .ccRow { display: flex; align-items: flex-start; gap: 8px; color: var(--ink); }
 .ccRow .ico { flex: none; margin-top: 1px; opacity: .8; }
 .ccRow .ico svg { width: 13px; height: 13px; }
@@ -2059,11 +2243,9 @@ body.theme-day #chat :is(.chText a, .chMsg.mine .chBy b, .vcNote.ok, .chReact.on
 body.theme-day #chat [data-look="minimal"]:not(.pic) .bnText :is(b, span) { color: var(--ink); text-shadow: none; }
 body.theme-day :is(#chat, #bcMine) .warn { color: var(--ink); }
 body.theme-day #bcOn :is(.bcSrc img.thumb, .bcSel, .bcNow img) { background: color-mix(in srgb, var(--ink) 7%, transparent); }
-body.theme-day #bcOn .btn.danger, body.theme-day #chSide .hostBtn.stop, body.theme-day #cbCard .ccRow.live { color: color-mix(in srgb, var(--danger) 55%, var(--ink)); }
-body.theme-day #cbCard { --ink: #1a1d24; --dim: #555b66; --line: rgba(0,0,0,.1); }
-body.theme-day #cbCard, body.theme-day #callBar .cbFly { background: rgba(246,247,250,.97); box-shadow: 0 12px 32px rgba(0,0,0,.2); }
-body.theme-day #cbCard .ccFace { box-shadow: 0 0 0 3px #f6f7fa; }
-body.theme-day #cbCard :is(.ccTags em, .ccBtn.go), body.theme-day #callBar .cfNote.ok { color: var(--ink); }
+body.theme-day #bcOn .btn.danger, body.theme-day #chSide .hostBtn.stop { color: color-mix(in srgb, var(--danger) 55%, var(--ink)); }
+body.theme-day #callBar .cbFly { background: rgba(246,247,250,.97); box-shadow: 0 12px 32px rgba(0,0,0,.2); }
+body.theme-day #callBar .cfNote.ok { color: var(--ink); }
 body.theme-day #cbCard .ccBtn:not(.go) { background: var(--line); }
 body.theme-day #cbCard .ccBtn:not(.go):hover { background: color-mix(in srgb, var(--ink) 16%, transparent); }
 
@@ -2258,7 +2440,7 @@ body.surfing.inHub #chatOverlay.typing #coBtn { bottom: calc(50% - 17px); }     
 .slideRow input[type=range] { flex: none; width: 50%; margin: 0; }
 .sfxTry { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 12px; }
 @media (max-width: 760px) { [data-tab="scenes"] .cols { grid-template-columns: 1fr; } }
-/* Scenes → Sound. The ambient music across the top as picture tiles (like the scenes'), its level and switch in a strip under
+/* Scenes â†’ Sound. The ambient music across the top as picture tiles (like the scenes'), its level and switch in a strip under
    them; then the nature sounds as a mixer of four tiles, each lit in the accent while it plays, beside the games' sounds. */
 .sndHead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .ambNote { margin: 0; font-size: 11.5px; text-align: right; color: color-mix(in srgb, var(--accent), white 35%); }
@@ -2350,7 +2532,7 @@ body.surfing.inHub #chatOverlay.typing #coBtn { bottom: calc(50% - 17px); }     
 }
 @media (max-width: 600px) { [data-tab="media"] .vlib { grid-template-columns: minmax(0, 1fr); } }
 
-/* ---- Share tab (docs/plans/broadcast.md §5) ---- */
+/* ---- Share tab (docs/plans/broadcast.md Â§5) ---- */
 .tabs button[hidden] { display: none; }
 .tabs button.onair::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 0 2px 6px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 8px var(--danger); }
 /* two columns: what (sources, or what you're sending) on the left; on the right, a column that stays in view as the left one
@@ -2409,9 +2591,14 @@ body.surfing.inHub #chatOverlay.typing #coBtn { bottom: calc(50% - 17px); }     
    narrows to leave it room on both sides (--cbw, its width: drawCall in chat.js) */
 body.surfing #callBar, body.bc #callBar { top: 14px; transition: opacity var(--t-move) ease, transform var(--t-move) ease; }
 body.surfing #callBar { top: 8px; }       /* level with Surf's bar (#surfBar, top 8px) */
-body.surfing:has(#callBar.on) #surfBar { width: min(1280px, calc(100vw - 2 * (var(--cbw, 0px) + 36px))); }       /* (36: its 18px from the edge, and as much again between them) */
-body.surfing:not(:has(#surfBar.show)) #callBar:not(:hover):not(:focus-within) { opacity: 0; transform: translateX(-16px); pointer-events: none; }       /* (the rail slides off to the left) */
-body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-within)) #callBar:not(:hover):not(:focus-within) { opacity: 0; transform: translateX(-16px); pointer-events: none; }       /* (over the grid it stays: there's room for it) */
+body.surfing:not(.dashboard):has(#callBar.on) #surfBar { width: min(1280px, calc(100vw - 2 * (var(--cbw, 0px) + 36px))); }       /* (36: its 18px from the edge, and as much again between them) */
+/* Both the bottom controls and Drift menu reveal the room bar independently of Surf's toolbar. */
+body:is(.surfing:not(:has(#surfBar.show)), .bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-within))) {
+  &:not(:has(#panel.show, #dashboard[open], #dashHome:hover, #cbCard.pinned)) #callBar:not(:hover, :focus-within, .keep, .peek, .flyPin) {
+    opacity: 0; transform: translateX(-16px); pointer-events: none;
+    & :is(.cbBtn.cbRec, .cbFace.sharing::before) { animation-play-state: paused; }
+  }
+}
 /* the Share tab: who's watching you */
 #bcMineWho { display: flex; flex-direction: column; gap: 6px; margin-top: -4px; }
 #bcMineWho .bcEmpty { margin: 0; }
@@ -2420,9 +2607,10 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 .bcViewer em { font-style: normal; color: var(--dim); }
 .bcViewer .btn { padding: 4px 10px; font-size: 12px; flex: none; }
 #bcMineStats { display: block; font-size: 12px; line-height: 1.5; color: var(--dim); margin-top: 4px; }
+
 #bcMineWarn { margin: 12px 0 0; }
 
-/* ---------- the Blackjack scene's table (renderer/blackjack.js, docs/plans/blackjack.md §2) ----------
+/* ---------- the Blackjack scene's table (renderer/blackjack.js, docs/plans/blackjack.md Â§2) ----------
    Over the room the shader draws: a lamp's pool of light in the accent, a felt from the palette's second colour, a rail lit
    by a thin line of the accent, and a small spot of each player's colour at their seat. app.js sets the colours (--bjAccent,
    --bjFelt, --bjFeltDeep, --bjHi, --bjDark, --bjLamp) from the palette, again on every change. */
@@ -2649,7 +2837,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #gmPtrs { position: fixed; inset: 0; pointer-events: none; z-index: 9998; overflow: hidden; }       /* (with the other pointer layers: see #ptrs) */
 
 /* ---------- Pachinko (renderer/pachinko.js): a tall cabinet in the middle of the same room, what it pays on its left, who's
-   at it on its right, the bar under it where the tables' is. The cabinet is 640 × 940 (the board inside it 600 × 900, a
+   at it on its right, the bar under it where the tables' is. The cabinet is 640 Ã— 940 (the board inside it 600 Ã— 900, a
    canvas), 78vh tall, so the bar (top 9vh + min(44vw, 75vh)) is clear of it on a 16:9 screen and a 4:3 one. */
 #paTable.on.live .paCab, #paTable.on .bjBar { pointer-events: auto; }
 #paTable .paCab { position: absolute; left: 50%; top: 4vh; height: 78vh; aspect-ratio: 640 / 940; transform: translateX(-50%); container-type: size;
@@ -2735,8 +2923,8 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 
 /* The crane machine (renderer/crane.js): the Pachinko machine's carnival, as a tall glass box. The cabinet in the middle (its
    marquee, the glass with the canvas in it, the base with the prize door under the chute), the prizes and the last tries on
-   its left, who's at the claw and who's in line on its right, the bar under it where the tables' is. The cabinet is 782 × 1000,
-   78vh tall (78.2cqh wide), the glass 900 × 960 inside it (crane-board.js W × H: 76cqh tall, 71.2cqh wide, so 3.5cqh in from
+   its left, who's at the claw and who's in line on its right, the bar under it where the tables' is. The cabinet is 782 Ã— 1000,
+   78vh tall (78.2cqh wide), the glass 900 Ã— 960 inside it (crane-board.js W Ã— H: 76cqh tall, 71.2cqh wide, so 3.5cqh in from
    each side). */
 #crTable.on.live .crCab, #crTable.on .bjBar { pointer-events: auto; }
 #crTable .crCab { position: absolute; left: 50%; top: 4vh; height: 78vh; aspect-ratio: 782 / 1000; transform: translateX(-50%); container-type: size;
@@ -2805,9 +2993,9 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 
 /* Scene Slots (renderer/slots.js; docs/plans/scene-slots.md): the carnival of the Pachinko machine and the crane, as a slot machine.
    The cabinet in the middle (its marquee, bulbs, the window with three reels of scene cards and the line across them, the
-   coin slot), your scenes and tokens on its left, the bar under it where the tables' is. The cabinet is 700 × 900, 74vh tall. */
+   coin slot), your scenes and tokens on its left, the bar under it where the tables' is. The cabinet is 700 Ã— 900, 74vh tall. */
 #slTable.on .slCab, #slTable.on .bjBar { pointer-events: auto; }
-/* In 3D: the room has a perspective, the camera rig (.slRig) holds the machine and moves from beat to beat (.cam-…: a CSS
+/* In 3D: the room has a perspective, the camera rig (.slRig) holds the machine and moves from beat to beat (.cam-â€¦: a CSS
    transition each, so it's the graphics card's work), a shaker inside it rumbles and jolts, and the machine is a box: the
    cabinet its front, then its sides, top and back, 10vh deep, and the lever out to its right. */
 #slTable { perspective: 100vh; perspective-origin: 50% 38%; }
@@ -3281,7 +3469,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #skTable .skOwn { padding: .15cqw .6cqw; border-radius: 999px; font-size: .9cqw; background: color-mix(in srgb, var(--bjAccent) 30%, rgba(255,255,255,.06)); }
 #skTable .skWords { font: inherit; color: #fff; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.16); border-radius: .45cqw; outline: none; }
 #skTable .skWords:focus { border-color: color-mix(in srgb, var(--bjAccent) 80%, #fff); }
-/* a number between − and +: one rounded pill, like the table's buttons, the accent round it while you type */
+/* a number between âˆ’ and +: one rounded pill, like the table's buttons, the accent round it while you type */
 #skTable .skStep { flex: none; display: flex; align-items: center; height: 2.6cqw; padding: .25cqw; border-radius: 999px; background: rgba(255,255,255,.07); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); transition: box-shadow .12s; }
 #skTable .skStep:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 80%, #fff), 0 0 1.2cqw color-mix(in srgb, var(--bjAccent) 30%, transparent); }
 #skTable .skStepB { width: 2.1cqw; height: 2.1cqw; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; cursor: pointer; color: rgba(255,255,255,.85); background: rgba(255,255,255,.06); transition: background var(--t-quick), color var(--t-quick); touch-action: none; }
@@ -3374,7 +3562,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #skTable .skInput:disabled { opacity: .5; }
 #skTable .skInput::-webkit-search-cancel-button { display: none; }
 
-/* ---- windowed (Settings → Show Drift → In a window; app.js syncWinBar, main.js buildWindows) ----
+/* ---- windowed (Settings â†’ Show Drift â†’ In a window; app.js syncWinBar, main.js buildWindows) ----
    Drift's own title bar: no strip of its own, just a soft shade over the top of the scene so the picture runs edge to edge
    under it, with the name, what's on, and the window's buttons. It comes and goes with the panel (body.idle). Hidden, it isn't a
    drag region either, so a click at the top of the window still reaches a game's table or the scene. */
@@ -3421,6 +3609,8 @@ body.windowed.idle #winBar .wbLive::before { animation-play-state: paused; }
 #winBar #wbPlay { color: var(--wbTone, var(--accent)); }
 #winBar .wbSep { width: 1px; margin: 11px 6px; background: rgba(255,255,255,.14); }
 #winBar .wbBtn { all: unset; position: relative; width: 46px; display: grid; place-items: center; color: inherit; cursor: default; transition: background-color .15s ease, color .15s ease; }
+#winBar .wbBtn.wbUtil { width: 36px; }
+#winBar .wbBtn:disabled { opacity: .3; pointer-events: none; }
 #winBar .wbBtn svg { width: 15px; height: 15px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.5)); }
 #winBar .wbBtn:hover { background: rgba(255,255,255,.1); }
 #winBar .wbBtn:active { background: rgba(255,255,255,.06); }
@@ -3429,8 +3619,13 @@ body.windowed.idle #winBar .wbLive::before { animation-play-state: paused; }
 #winBar .wbBtn.lit::after { content: ''; position: absolute; left: 50%; bottom: 6px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
 #winBar .wbClose:hover { background: #c42b1c; color: #fff; }
 #winBar .wbClose:active { background: #b22a1b; }
-#winBar #wbMax .two, #winBar.max #wbMax .one { display: none; }
-#winBar.max #wbMax .two { display: block; }
+#winBar #wbMax .two, #winBar.max #wbMax .one, #winBar.full #wbMax .one { display: none; }
+#winBar.max #wbMax .two, #winBar.full #wbMax .two { display: block; }
+#winBar #wbFull .out, #winBar.full #wbFull .in { display: none; }
+#winBar.full #wbFull .out { display: block; }
+body.windowed.win-full #winBar { -webkit-app-region: no-drag; }
+body.windowed:not(.win-full) #vTitle { padding-top: max(7vh, 54px); }
+@media (max-width: 920px) { #winBar .wbName, #winBar #wbSub { display: none; } }
 /* each view's own look (app.js wbContext). Scene: the soft shade above, in the palette's accent. */
 #winBar { transition: opacity var(--t-move) var(--ease), transform var(--t-move) var(--ease), background var(--t-move) var(--ease), box-shadow var(--t-move) var(--ease); }
 /* Video and music: a deeper, longer shade, like a film's, and the title a little bigger */
@@ -3459,7 +3654,7 @@ body.windowed:not(.surf-full) #clockFace:not(.p-bottom):not(.p-br) { top: max(7v
    the address bar and its tools). The title row's empty stretch drags the window, and a double click there maximises it. The page
    starts under both rows (--wbChrome, main.js WIN_SURF_ROW, app.js WB_ROW). All of it is CSS on Surf's own elements, so every shortcut,
    click and tab action works as it does in full screen. */
-body.windowed.surfing:not(.surf-full) { --wbRow: 40px; --wbChrome: 80px; --wbLeft: 64px; --wbRight: 252px; }
+body.windowed.surfing:not(.surf-full) { --wbRow: 40px; --wbChrome: 80px; --wbLeft: 64px; --wbRight: 304px; }
 body.windowed.surfing.surf-bm:not(.surf-full) { --wbChrome: 110px; }
 body.surf-pinned.surfing { --wbRow: 40px; --wbChrome: 80px; }
 body.surf-pinned.surfing.surf-bm { --wbChrome: 110px; }
@@ -3501,10 +3696,41 @@ body.wbRegionsOff #winBar, body.wbRegionsOff #winBar *, body.wbRegionsOff #surfB
 body.windowed.surfing:not(.surf-full) webview.web, body.windowed.surfing:not(.surf-full) video#webStream, body.windowed.surfing:not(.surf-full) video#webMirror, body.windowed.surfing:not(.surf-full) canvas#webGpu,
 body.surf-pinned.surfing webview.web, body.surf-pinned.surfing video#webStream, body.surf-pinned.surfing video#webMirror, body.surf-pinned.surfing canvas#webGpu { top: var(--wbChrome); height: calc(100% - var(--wbChrome)); }
 body.windowed.surfing:not(.surf-full) #surfEdge, body.surf-pinned.surfing #surfEdge { display: none; }
+/* Dashboard mode: room rail shares the same layer and left axis as #dashHome, always clear of #dashHome and #dashboard */
+body.dashboard #callBar, body.dashboard.surfing #callBar, body.dashboard.bc #callBar,
+body.dashboard.windowed:not(.surf-full) #callBar {
+  --room-bar-width: 46px;
+  width: var(--room-bar-width);
+  left: calc(var(--dash-button-left) + (var(--dash-button-size) - var(--room-bar-width)) / 2);
+  top: var(--dash-menu-top);
+}
+body.dashboard:has(#dashboard[open]) #callBar {
+  left: calc(var(--dash-menu-left) + var(--dash-menu-width) + 12px);
+}
+/* The launcher sits in the tabs row. Keep the room bar below the entire toolbar. */
 body.windowed.surfing:not(.surf-full) #callBar, body.surf-pinned.surfing #callBar { top: calc(var(--wbChrome) + 12px); }
 body.windowed.surfing:not(.surf-full) #clockFace:not(.p-bottom):not(.p-br), body.surf-pinned.surfing #clockFace:not(.p-bottom):not(.p-br) { top: max(7vh, calc(var(--wbChrome) + 12px)); }
-/* full screen's monitor controls: one window has none of them (Settings shows "Show Drift" alone in their place) */
-body.windowed #monitors, body.windowed .monNote, body.windowed #modeRow, body.windowed #modeHint, body.windowed #sbMirror, body.windowed #sbPin { display: none !important; }
+/* Surf's pin toggle is fullscreen-only (in a window the bar is always pinned); monitor & window layout controls stay available in both modes */
+body.windowed #sbPin { display: none !important; }
+/* Windowed mode: open windows manager inside Settings â†’ Display */
+#winMgr { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.winMgrHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.winMgrHead b { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.winMgrActs { display: flex; align-items: center; gap: 6px; }
+.winMgrActs .btn { padding: 5px 10px; font-size: 12px; }
+#winList { display: flex; flex-wrap: wrap; gap: 8px; }
+.winItem { display: flex; align-items: stretch; border-radius: 10px; border: 1px solid var(--line); background: rgba(255,255,255,.035); overflow: hidden; min-width: 185px; flex: 1 1 185px; max-width: 280px; transition: border-color var(--t-quick), background var(--t-quick); }
+.winItem.mine { border-color: color-mix(in srgb, var(--accent) 52%, transparent); background: color-mix(in srgb, var(--accent) 10%, rgba(255,255,255,.03)); }
+.winGo { all: unset; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; cursor: pointer; }
+.winGo:hover { background: rgba(255,255,255,.04); }
+.winGo b { font-size: 12.5px; font-weight: 600; color: var(--ink); display: flex; align-items: center; gap: 6px; }
+.winGo b em { font-style: normal; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; padding: 1px 5px; border-radius: 4px; color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.winGo span { font-size: 11.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.winItemBtns { display: flex; align-items: center; gap: 2px; padding: 4px 5px 4px 0; }
+.winAct { all: unset; display: grid; place-items: center; height: 26px; padding: 0 7px; border-radius: 6px; font-size: 11.5px; color: var(--dim); cursor: pointer; transition: background var(--t-quick), color var(--t-quick); }
+.winAct:hover { background: rgba(255,255,255,.1); color: var(--ink); }
+.winAct.winClose { width: 26px; padding: 0; font-size: 12px; }
+.winAct.winClose:hover { background: color-mix(in srgb, var(--danger) 24%, transparent); color: #ffb4b4; }
 /* right-click menus in Drift's own windows (menu.js): the panel's glass, small, as the OS's own menus sit. Under your own drawn pointer (#selfPtrBox) */
 #driftMenuCover { position: fixed; inset: 0; z-index: 9999; }
 #driftMenu { position: fixed; left: 0; top: 0; z-index: 9999; min-width: 200px; max-width: min(360px, 90vw); overflow: auto; box-sizing: border-box; padding: 5px;
@@ -3534,7 +3760,7 @@ body.windowed #monitors, body.windowed .monNote, body.windowed #modeRow, body.wi
 #confirm.on { animation: fadeIn var(--t-pop) ease-out; }
 #confirm .box { --pop-y: 8px; }
 
-/* ---------- System-wide interface styles (Settings → Display → Appearance, state.surfTheme; body.theme-*) ----------
+/* ---------- System-wide interface styles (Settings â†’ Display â†’ Appearance, state.surfTheme; body.theme-*) ----------
    Glass (body.theme-glass) is the default above. Each style unifies the panel, menus, mixer, title bar, overlays,
    Wallpaper Maker studio, game bars, and Surf's bar under one cohesive look. */
 
@@ -3544,7 +3770,7 @@ body.theme-tint #mixer, body.theme-tint #driftMenu, body.theme-tint #confirm .bo
   background: color-mix(in srgb, var(--accent) 15%, rgba(12,14,20,.9)); border-color: color-mix(in srgb, var(--accent) 32%, rgba(255,255,255,.1)); }
 body.theme-tint #toast, body.theme-tint #edgeHint, body.theme-tint #algo, body.theme-tint #bcBar, body.theme-tint #sbFind, body.theme-tint #sbStatus, body.theme-tint #ssLine {
   background: color-mix(in srgb, var(--accent) 16%, rgba(12,14,20,.82)); border-color: color-mix(in srgb, var(--accent) 32%, rgba(255,255,255,.1)); }
-body.theme-tint #callBar { background: color-mix(in srgb, var(--accent) 16%, rgba(12,14,20,.84)); border-color: color-mix(in srgb, var(--accent) 30%, rgba(255,255,255,.1)); }
+body.theme-tint #callBar, body.theme-tint #dashHome { background: color-mix(in srgb, var(--accent) 16%, rgba(12,14,20,.84)); border-color: color-mix(in srgb, var(--accent) 30%, rgba(255,255,255,.1)); }
 body.theme-tint #winBar[data-ctx="surf"], body.theme-tint #winBar[data-ctx="settings"], body.theme-tint #winBar[data-ctx="hub"] {
   background: color-mix(in srgb, var(--accent) 15%, rgba(12,14,20,.88)); box-shadow: 0 1px 0 color-mix(in srgb, var(--accent) 28%, rgba(255,255,255,.08)); }
 body.theme-tint #wpStudio .wpDrawer, body.theme-tint #wpStudio .wpPill, body.theme-tint #wpStudio .wpEmpty, body.theme-tint #wpStudio .wpDropBox {
@@ -3552,14 +3778,14 @@ body.theme-tint #wpStudio .wpDrawer, body.theme-tint #wpStudio .wpPill, body.the
 body.theme-tint :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable, #plTable) :is(.bjBar, .bjBoard) {
   background: color-mix(in srgb, var(--accent) 14%, rgba(8,10,16,.88)); }
 
-/* Graphite: solid flat desktop dark chrome — no backdrop blur, crisp edges */
+/* Graphite: solid flat desktop dark chrome â€” no backdrop blur, crisp edges */
 body.theme-graphite #panel { background: #202124; backdrop-filter: none !important; border-color: #3c4043; border-radius: 12px; }
 body.theme-graphite #mixer, body.theme-graphite #driftMenu, body.theme-graphite #confirm .box, body.theme-graphite #chPick {
   background: #202124; backdrop-filter: none !important; border-color: #3c4043; border-radius: 10px; }
 body.theme-graphite #panel .optCard, body.theme-graphite #panel .mixRow.master { background: #292a2d; border-color: #3c4043; }
 body.theme-graphite #panel { --tray-bg: #17181b; }
 body.theme-graphite #panel .seg { background: #17181b; }
-body.theme-graphite #toast, body.theme-graphite #edgeHint, body.theme-graphite #algo, body.theme-graphite #bcBar, body.theme-graphite #sbFind, body.theme-graphite #sbStatus, body.theme-graphite #ssLine, body.theme-graphite #callBar {
+body.theme-graphite #toast, body.theme-graphite #edgeHint, body.theme-graphite #algo, body.theme-graphite #bcBar, body.theme-graphite #sbFind, body.theme-graphite #sbStatus, body.theme-graphite #ssLine, body.theme-graphite #callBar, body.theme-graphite #dashHome {
   background: #202124; backdrop-filter: none !important; border-color: #3c4043; }
 body.theme-graphite #winBar[data-ctx="surf"], body.theme-graphite #winBar[data-ctx="settings"], body.theme-graphite #winBar[data-ctx="hub"] {
   background: #202124; backdrop-filter: none !important; box-shadow: 0 1px 0 #3c4043; }
@@ -3569,12 +3795,12 @@ body.theme-graphite :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTab
   background: #202124; box-shadow: 0 10px 34px rgba(0,0,0,.55), inset 0 0 0 1px #3c4043; }
 
 /* Daylight: crisp light chrome with dark ink across Drift's UI surfaces */
-body.theme-day :is(#panel, #mixer, #driftMenu, #confirm .box, #toast, #edgeHint, #bcBar, #sbFind, #sbStatus, #ssLine, #callBar, #chPick, #heldCard, #wpStudio .wpDrawer, #wpStudio .wpPill, #wpStudio .wpEmpty, #wpStudio .wpDropBox) {
+body.theme-day :is(#panel, #mixer, #driftMenu, #confirm .box, #toast, #edgeHint, #bcBar, #sbFind, #sbStatus, #ssLine, #callBar, #dashHome, #chPick, #heldCard, #wpStudio .wpDrawer, #wpStudio .wpPill, #wpStudio .wpEmpty, #wpStudio .wpDropBox) {
   --ink: #1a1d24; --dim: #555b66; --line: rgba(0,0,0,.1); color: #1a1d24; }
 body.theme-day #panel { background: rgba(240,242,247,.93); border-color: rgba(0,0,0,.12); box-shadow: 0 24px 70px rgba(0,0,0,.28), 0 0 0 1px rgba(255,255,255,.55) inset; }
 body.theme-day #mixer, body.theme-day #driftMenu, body.theme-day #confirm .box, body.theme-day #chPick {
   background: rgba(246,247,250,.96); border-color: rgba(0,0,0,.12); box-shadow: 0 18px 50px rgba(0,0,0,.24); }
-body.theme-day #toast, body.theme-day #edgeHint, body.theme-day #bcBar, body.theme-day #sbFind, body.theme-day #sbStatus, body.theme-day #ssLine, body.theme-day #callBar {
+body.theme-day #toast, body.theme-day #edgeHint, body.theme-day #bcBar, body.theme-day #sbFind, body.theme-day #sbStatus, body.theme-day #ssLine, body.theme-day #callBar, body.theme-day #dashHome {
   background: rgba(242,244,248,.94); border-color: rgba(0,0,0,.12); box-shadow: 0 10px 30px rgba(0,0,0,.18); }
 body.theme-day #wpStudio .wpDrawer, body.theme-day #wpStudio .wpPill, body.theme-day #wpStudio .wpEmpty, body.theme-day #wpStudio .wpDropBox {
   background: rgba(242,244,248,.93); border-color: rgba(0,0,0,.12); box-shadow: 0 20px 60px rgba(0,0,0,.25); }
@@ -3612,9 +3838,11 @@ body.theme-day #panel :is(input[type="text"], input[type="search"], input[type="
 body.theme-day #panel :is(input[type="text"], input[type="search"], input[type="number"], textarea):focus { border-color: var(--accent); }
 body.theme-day #panel .icon:hover, body.theme-day #panel .setNav button:hover { background: rgba(0,0,0,.07); }
 body.theme-day #panel .setNav button.on { background: color-mix(in srgb, var(--accent) 16%, white); }
-body.theme-day #panel .mon, body.theme-day #panel .preset { background: rgba(255,255,255,.72); border-color: rgba(0,0,0,.1); }
-body.theme-day #panel .mon:hover, body.theme-day #panel .preset:hover { background: rgba(255,255,255,.95); }
-body.theme-day #panel .mon.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, white); }
+body.theme-day #panel .mon, body.theme-day #panel .preset, body.theme-day #panel .winItem { background: rgba(255,255,255,.72); border-color: rgba(0,0,0,.1); }
+body.theme-day #panel .mon:hover, body.theme-day #panel .preset:hover, body.theme-day #panel .winGo:hover { background: rgba(255,255,255,.95); }
+body.theme-day #panel .mon.on, body.theme-day #panel .winItem.mine { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, white); }
+body.theme-day #panel .winAct:hover { background: rgba(0,0,0,.07); color: #1a1d24; }
+body.theme-day #panel .winAct.winClose:hover { background: color-mix(in srgb, var(--danger) 16%, transparent); color: #c5221f; }
 body.theme-day #panel .tile { color: #fff; }
 body.theme-day #panel #content::-webkit-scrollbar-thumb, body.theme-day #mixer::-webkit-scrollbar-thumb { background: rgba(0,0,0,.2); }
 /* Settings under Daylight: what the rules above leave pale on pale (find box, keys, code, info buttons, the reset and danger reds) */
@@ -3639,7 +3867,7 @@ body.theme-aurora #panel, body.theme-aurora #mixer, body.theme-aurora #driftMenu
   border: 1px solid transparent;
   background: linear-gradient(rgba(13,14,20,.9), rgba(13,14,20,.9)) padding-box, linear-gradient(100deg, var(--accent), var(--hi) 55%, #4fb3ff) border-box;
   box-shadow: 0 0 34px -8px color-mix(in srgb, var(--accent) 44%, transparent), 0 22px 64px rgba(0,0,0,.6); }
-body.theme-aurora #toast, body.theme-aurora #callBar, body.theme-aurora #bcBar, body.theme-aurora #sbFind {
+body.theme-aurora #toast, body.theme-aurora #callBar, body.theme-aurora #dashHome, body.theme-aurora #bcBar, body.theme-aurora #sbFind {
   border: 1px solid transparent;
   background: linear-gradient(rgba(13,14,20,.9), rgba(13,14,20,.9)) padding-box, linear-gradient(100deg, color-mix(in srgb, var(--accent) 85%, transparent), color-mix(in srgb, var(--hi) 85%, transparent)) border-box; }
 body.theme-aurora :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #slTable, #cpTable, #stTable, #scTable, #dyTable, #mnTable, #plTable) .bjBar {
@@ -3652,7 +3880,7 @@ body.theme-min #panel { --tray-bg: transparent; --tray-shadow: none; }
 body.theme-min #panel .optCard { background: rgba(255,255,255,.025); border-color: rgba(255,255,255,.06); }
 body.theme-min #mixer, body.theme-min #driftMenu, body.theme-min #confirm .box, body.theme-min #wpStudio .wpDrawer, body.theme-min #wpStudio .wpPill {
   background: rgba(10,12,18,.72); border-color: rgba(255,255,255,.07); box-shadow: 0 12px 40px rgba(0,0,0,.38); }
-body.theme-min #toast, body.theme-min #edgeHint, body.theme-min #callBar, body.theme-min #bcBar { background: rgba(10,12,18,.56); border-color: rgba(255,255,255,.06); }
+body.theme-min #toast, body.theme-min #edgeHint, body.theme-min #callBar, body.theme-min #dashHome, body.theme-min #bcBar { background: rgba(10,12,18,.56); border-color: rgba(255,255,255,.06); }
 
 /* The page remains painted during its closing animation. */
 #panel:not(.show), #panel:not(.open) #contentClip, #panel [hidden] { interactivity: inert; }
@@ -3665,3 +3893,105 @@ body.windowed.idle #winBar:focus-within { opacity: 1; transform: none; pointer-e
 }
 #driftMenu .dmItem:focus-visible, #panel :is(.chHub, .chChan, .chMenuItem, .subres, .vt, .bcSrc, .rot):focus-visible { outline-offset: -2px; }
 select:focus-visible, body.theme-day :is(#panel, #wpStudio) select:focus-visible { border-color: var(--accent); }
+
+/* Keep controls monochrome, with a second ink for navigation and illustration. */
+svg[data-icon] { vertical-align: middle; flex-shrink: 0; pointer-events: none; }
+body {
+  --ico-mint: #55dfbf;
+  --ico-iris: #b4a0ff;
+  --ico-sky: #74cbff;
+  --ico-peach: #ffad86;
+  --ico-pink: #ff95c1;
+}
+body.theme-day {
+  --ico-mint: #007965;
+  --ico-iris: #6b4ac9;
+  --ico-sky: #006ead;
+  --ico-peach: #b94a0e;
+  --ico-pink: #af2767;
+}
+:is(#iconPacks, #dashboard, #dashGlyph, #jumpResults, #scCats, .tgroup h3, .setNav, .chIntroItem, .natIcon, .vt.dir, #vfolders, .tabs) svg[data-icon] {
+  --detail: var(--ico-mint);
+  &:is([data-icon=media], [data-icon=film], [data-icon=abstract], [data-icon=retro], [data-icon=algo], [data-icon=mic], [data-icon=onscreen]) { --detail: var(--ico-iris); }
+  &:is([data-icon=surf], [data-icon=globe], [data-icon=weather], [data-icon=waves], [data-icon=screen], [data-icon=studio], [data-icon="3d"]) { --detail: var(--ico-sky); }
+  &:is([data-icon=hub], [data-icon=folder], [data-icon=land], [data-icon=fire], [data-icon=chat], [data-icon=power], [data-icon=multi]) { --detail: var(--ico-peach); }
+  &:is([data-icon=games], [data-icon=geo], [data-icon=broadcast], [data-icon=keys], [data-icon=join]) { --detail: var(--ico-pink); }
+}
+.vt.dir .th svg { color: var(--ink); }
+#panel .quick #vcc svg { width: 21px; height: 21px; }
+@media (prefers-reduced-motion: no-preference) {
+  :is(#dashboard, .setNav, #scCats) button svg[data-icon] { transition: transform .16s var(--ease); }
+  :is(#dashboard, .setNav, #scCats) button:hover svg[data-icon] { transform: translateY(-1px) rotate(-5deg); }
+  :is(#dashboard, .setNav, #scCats) button:active svg[data-icon] { transform: scale(.94); }
+}
+
+/* Inherit from the nearest pack so each preview keeps its own style. */
+[data-icon-pack] { --icon-fluent: none; --icon-other: inline; --icon-apex: none; --icon-standard: inline; --icon-cap: round; --icon-join: round; }
+[data-icon-pack="fluent"] {
+  --icon-fluent: inline; --icon-other: none; --icon-solid: none; --icon-line: inline;
+  --icon-weight: 1.95; --icon-wash: 0; --icon-detail: currentColor;
+}
+body svg[data-icon] .iconFluent { display: var(--icon-fluent, none); }
+body svg[data-icon] .iconOther { display: var(--icon-other, inline); }
+[data-icon-pack="apex"] {
+  --icon-apex: inline; --icon-standard: none; --icon-solid: inline; --icon-line: none;
+  --icon-weight: 2.25; --icon-cap: square; --icon-join: bevel; --icon-wash: .28;
+  --icon-detail: #33dff8;
+}
+.theme-day[data-icon-pack="apex"], .theme-day [data-icon-pack="apex"] { --icon-detail: #006b9a; }
+body svg[data-icon] .iconApex { display: var(--icon-apex, none); }
+body svg[data-icon] .iconStandard { display: var(--icon-standard, inline); }
+body svg[data-icon] { stroke-linecap: var(--icon-cap, round); stroke-linejoin: var(--icon-join, round); }
+[data-icon-pack="solid"] { --icon-line: none; --icon-solid: inline; --icon-weight: 2.65; --icon-detail: currentColor; --icon-wash: .22; }
+[data-icon-pack="outline"] { --icon-line: inline; --icon-solid: none; --icon-weight: 1.8; --icon-detail: currentColor; --icon-wash: 0; }
+[data-icon-pack="duo"] { --icon-line: inline; --icon-solid: none; --icon-weight: 2; --icon-detail: initial; --icon-wash: .18; }
+body svg[data-icon] .iconSolid { display: var(--icon-solid, none); }
+body svg[data-icon] .iconLine { display: var(--icon-line, inline); }
+body svg[data-icon] g[fill-opacity] { fill-opacity: var(--icon-wash, .13); }
+body svg[data-icon] .detail { color: var(--icon-detail, var(--detail, inherit)); stroke: currentColor; }
+body svg[data-icon] { stroke-width: var(--icon-weight, 1.9); }
+svg[data-icon] > g, svg[data-icon] path { stroke-width: var(--icon-weight, 1.9); }
+#panel #iconPacks, #panel .optRow:has(#iconPacks) { width: 100%; }
+#panel .optRow:has(#iconPacks) { flex-direction: column; align-items: stretch; gap: 10px; }
+#iconPacks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; container-type: inline-size; }
+#iconPacks button {
+  display: grid; place-items: center; gap: 8px; min-width: 0; padding: 12px 2px 9px;
+  border-radius: 12px; color: var(--dim); background: color-mix(in srgb, var(--ink) 4%, transparent);
+  border: 1px solid var(--line); font: 600 12px var(--font-ui); cursor: pointer;
+}
+#iconPacks button span { display: flex; gap: clamp(3px, .55vw, 9px); color: var(--ink); }
+#iconPacks button:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+#iconPacks button[aria-pressed=true] {
+  color: var(--ink); border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+@container (max-width: 420px) {
+  #iconPacks button span svg:last-child { display: none; }
+}
+@container (max-width: 325px) {
+  #iconPacks button { font-size: 11px; }
+  #iconPacks button span svg:nth-child(2) { display: none; }
+}
+body.theme-day #winBar .wbBtn svg { filter: none; }
+
+
+/* Settings stays above the current page, including when the controls are collapsed. */
+#settingsDialog {
+  width: min(928px, 92vw); height: min(660px, 84vh); max-width: none; max-height: none;
+  margin: auto; padding: 0; overflow: hidden; color: var(--ink); font: inherit;
+  background: #151820; border: 1px solid var(--line); border-radius: 20px;
+  box-shadow: 0 16px 48px rgba(0,0,0,.3); pointer-events: auto;
+}
+body.theme-day #settingsDialog { background: #f3f6fb; }
+body.dashboard #settingsDialog { background: var(--light), var(--canvas); }
+#settingsDialog[open] { display: flex; flex-direction: column; animation: popIn var(--t-pop) var(--ease); }
+#settingsDialog::backdrop { background: rgba(4,6,12,.22); }
+#settingsDialog > header { display: flex; align-items: center; gap: 10px; padding: 12px 16px 12px 22px; border-bottom: 1px solid var(--line); }
+#settingsTitle { flex: 1; margin: 0; font: inherit; font-size: 17px; font-weight: 650; }
+#settingsDialog > section { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; container-type: size; --gutter: 22px; }
+#panel:not(.dashboardMode) #settingsDialog > section { padding: 20px; }
+#panel:not(.dashboardMode) #settingsDialog .setPanes { max-width: none; }
+@media (min-width: 761px) {
+  #panel:not(.dashboardMode) #settingsDialog .setNav { max-height: 100cqh; overflow-y: auto; }
+}

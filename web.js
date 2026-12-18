@@ -241,7 +241,7 @@ module.exports = function createWeb(hooks, opts = {}) {
       if (pages && pages.PAGES.includes(u.host)) {       // Surf's own pages: never inside another page (a web page framing one couldn't read it, but it could trick a click on it)
         if (u.pathname.startsWith('/api/')) return pages.api(req, u);
         try {
-          const r = await pages.page(PAGES_FILE);
+          const r = await pages.page(PAGES_FILE, hooks.prefs?.()?.iconPack);
           r.headers.set('X-Frame-Options', 'DENY');
           return r;
         } catch { return new Response('', { status: 404 }); }
@@ -252,7 +252,7 @@ module.exports = function createWeb(hooks, opts = {}) {
         const q = address(u.searchParams.get('q')), to = q && !isInternal(q) ? q : HOME;       // (the start page's search box doesn't lead to Surf's own pages)
         return new Response(`<!DOCTYPE html><meta charset="utf-8"><script>location.replace(${JSON.stringify(to).replace(/</g, '\\u003c')})</script>`, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
       }
-      try { return await home.page(HOME_FILE); } catch { return new Response('', { status: 404 }); }
+      try { return await home.page(HOME_FILE, hooks.prefs?.()?.iconPack); } catch { return new Response('', { status: 404 }); }
     };
     browsers.set(ses, { scriptlets, gain, note: headless ? (_wc, what) => { if (hooks.note) hooks.note(what); } : null, video, menuPick,
       full: (wc, yes) => { const t = tabs.find((x) => x.wc === wc); if (t) setFull(t, yes); }, willDownload, drift });
@@ -612,6 +612,7 @@ module.exports = function createWeb(hooks, opts = {}) {
       if (k.key === 'Escape' && menus.has(page)) { e.preventDefault(); menuClose(page); return; }       // Esc closes the right-click menu first
       if (k.key === 'Escape' && t.full && !k.alt && !k.control && !k.meta && !picking(page)) { e.preventDefault(); unfullTab(t); return; }       // Esc leaves the page's full screen first (Electron doesn't bind Esc to HTML full screen)
       if (k.key === 'Escape' && !t.full && !k.alt && !k.control && !picking(page)) { e.preventDefault(); if (hooks.escape) hooks.escape(); return; }       // ...then asks for Drift's controls
+      if (k.key === 'F11' && !k.alt && !k.control && !k.meta) { e.preventDefault(); if (hooks.f11) hooks.f11(hostWc); return; }       // F11 still toggles Drift's windowed full screen while a page has focus
       const s = mine() && surfKey(k.key, MODS.filter((n) => k[n]));
       if (!s) return;
       e.preventDefault();
@@ -621,9 +622,11 @@ module.exports = function createWeb(hooks, opts = {}) {
     });
     page.on('destroyed', () => {       // its tab was closed, or the monitors changed under it
       if (!mine()) return;
+      const wasFull = t.full;
       t.wc = null; t.full = false; t.ready = false; t.loading = false;
       if (!t.pending) t.pending = t.url;       // if it is still wanted, it loads again where it turns up next
       restream(t);
+      if (wasFull && hooks.onFull) hooks.onFull(false, [], t.id);
       hooks.changed();
     });
     // a tab brought back from last time: its page mustn't start playing by itself (it was paused when Drift closed, as far as anyone knows)
@@ -863,7 +866,9 @@ module.exports = function createWeb(hooks, opts = {}) {
     endOut(true); parked = false;
     for (const t of tabs) {
       if (!t.pending) t.pending = t.url || HOME;
+      const wasFull = t.full;
       drop(t); t.full = false; t.ready = false; t.sid = ''; t.out = null; t.drawn = null; t.to = []; t.fps = 0; t.vidAt = 0;
+      if (wasFull && hooks.onFull) hooks.onFull(false, [], t.id);
       if (t.next) { t.next.release(); t.next = null; }
     }
     holder = null; outSid = ''; fresh.clear(); gpu = false;
@@ -911,10 +916,11 @@ module.exports = function createWeb(hooks, opts = {}) {
   }
   // Out of sight, its pages kept loaded (a video playing in one goes on playing, as in a background tab). Friends stop seeing it.
   function hide() {
-    if (headless) { if (!local) return; local = false; painting(); hooks.changed(); return; }       // the host looks away: the hub's members still have it
+    if (headless) { if (!local) return; local = false; if (hooks.onFull) hooks.onFull(false, [hooks.screen(key)], 0); painting(); hooks.changed(); return; }       // the host looks away: the hub's members still have it
     if (!on || parked) return;
     endOut(true); parked = true;
     for (const t of tabs) {
+      if (t.full) { unfullTab(t); t.full = false; if (hooks.onFull) hooks.onFull(false, [], t.id); }
       t.sid = ''; t.drawn = null; t.to = [];
       if (t.target) { t.target = ''; targetOut(t); }
       if (t.next) { t.next.release(); t.next = null; }
@@ -1024,7 +1030,9 @@ module.exports = function createWeb(hooks, opts = {}) {
     if (i < 0) return;
     if (tabs.length === 1) { if (!headless) { close(); return; } newTab(HOME); }       // the last tab takes the browser with it (the hub's goes back to its start page: it's everyone's)
     const t = byId(id), moved = viewsOn(t), name = label(t), at = tabs.indexOf(t);
+    const wasFull = t.full; t.full = false;
     tabs.splice(at, 1); drop(t);
+    if (wasFull && hooks.onFull) hooks.onFull(false, [], t.id);
     if (t.next) { t.next.release(); t.next = null; }
     pushClosed(t);
     const next = tabs[Math.min(at, tabs.length - 1)];
@@ -1039,7 +1047,9 @@ module.exports = function createWeb(hooks, opts = {}) {
     if (!dropList.length) return;
     for (const t of dropList) {
       const moved = viewsOn(t), name = label(t);
+      const wasFull = t.full; t.full = false;
       tabs.splice(tabs.indexOf(t), 1); drop(t);
+      if (wasFull && hooks.onFull) hooks.onFull(false, [], t.id);
       if (t.next) { t.next.release(); t.next = null; }
       pushClosed(t);
       for (const v of moved) views.set(v, keep.id);
@@ -1135,8 +1145,16 @@ module.exports = function createWeb(hooks, opts = {}) {
     const f = !!yes;
     if (!t || t.full === f) return;
     t.full = f;
-    fitTab(t);
+    fitTab(t, headless);
     hooks.changed();
+    if (hooks.onFull) {
+      const ks = headless ? (on && local && cur(dflt()) === t ? [hooks.screen(key)] : [])
+        : gpu ? shownOn(t) : (cur() === t && on && !parked ? [hooks.screen(key)] : []);
+      const pref = live(t) ? lastBy.get(t.wc) : '';
+      const targets = headless ? (pref && hooks.me && pref === hooks.me() ? ks : (!pref ? ks : []))
+        : (pref && ks.includes(pref) ? [pref] : ks);
+      hooks.onFull(f, targets, t.id);
+    }
   }
   function unfullTab(t) {
     if (!live(t) || !t.full) return false;
@@ -1537,7 +1555,7 @@ module.exports = function createWeb(hooks, opts = {}) {
 
   // (parked: the monitor whose window keeps the hidden pages)
   // `v`: the view asking (a monitor; a person in the hub's browser), whose own tab is the one in front
-  const info = (v) => (headless ? { open: on && local, has: tabs.length > 0, key: on && local ? hooks.screen(key) : '', parked: '', gen, gpu: on, page: { ...SIZE }, ext: '', hub: true,
+  const info = (v) => (headless ? { open: on && local, has: tabs.length > 0, key: on && local ? hooks.screen(key) : '', parked: '', gen, gpu: on, page: roomSize(cur(v)?.full), ext: '', hub: true,
     audible: on && tabs.some((t) => live(t) && t.wc.isCurrentlyAudible()), ...view(v) } : { open: on && !parked, has: tabs.length > 0, key: on && !parked ? hooks.screen(key) : '', parked: on && parked ? hooks.screen(key) : '', gen, gpu: on && gpu, page: on ? hooks.pageSize(hooks.screen(key), undefined, !!(cur(v) && cur(v).full && !out)) : null, ext: outside.name(), audible: on && tabs.some((t) => live(t) && t.wc.isCurrentlyAudible()), ...view(v), ...ownView(v) });
   // What only the PC's own bar shows (never sent to friends: not in view()): whether the page is bookmarked, its zoom, the
   // downloads, Ctrl+F's matches, bookmarks bar, recently closed tabs and the search engine's name (the address box's hint)
@@ -1554,11 +1572,14 @@ module.exports = function createWeb(hooks, opts = {}) {
   const tabMuted = (t) => (headless ? hubMuted(t) || !!(t && t.muted) : !!process.env.DRIFT_MUTE || !!out || !!(t && t.muted));
   function audioChanged() { if (headless) for (const t of tabs) if (live(t)) t.wc.setAudioMuted(tabMuted(t)); }
   // The page's size in its own units (CSS pixels): drawn at pageSize's pixels, at the scale of the Surf monitor
-  function dips(scale, full) { if (headless) return [Math.round(SIZE.w / scale), Math.round(SIZE.h / scale)]; const px = hooks.pageSize(key, undefined, !!full); if (px) return [Math.round(px.w / scale), Math.round(px.h / scale)]; const hw = hooks.win(key); return hw ? hw.getContentSize() : [1280, 720]; }
+  // The room captures the page alone. Everyone draws the bar above it, except on HTML fullscreen tabs.
+  function roomSize(full) { return { w: SIZE.w, h: SIZE.h - (full ? 0 : hooks.barHeight?.() || 0) }; }
+  function dips(scale, full) { if (headless) { const px = roomSize(full); return [px.w, px.h]; } const px = hooks.pageSize(key, undefined, !!full); if (px) return [Math.round(px.w / scale), Math.round(px.h / scale)]; const hw = hooks.win(key); return hw ? hw.getContentSize() : [1280, 720]; }
   function pageDips(v) { const d = (!headless && hooks.display(key)) || {}, t = cur(v); return dips(d.scaleFactor || 1, !!(t && t.full && !out)); }
   // Mirroring started or stopped, or a window changed size: an offscreen page takes its new size (painting() fits each tab shown to
   // the monitors showing it; a <webview> is sized by its window, from info().page)
   function resized() {
+    if (headless) for (const t of tabs) fitTab(t, true);
     if (headless || !on || !gpu) { hooks.changed(); return; }
     painting(); hooks.changed();
   }
@@ -1609,7 +1630,7 @@ module.exports = function createWeb(hooks, opts = {}) {
   // Each tab is sized for the monitors showing it (pageSize, stretched toward their shapes as mirroring does); one shown nowhere
   // keeps the size it had. A tab moving between monitors takes its new size without loading again.
   function tabDips(t) {
-    if (headless) return dips(1);
+    if (headless) return dips(1, t.full);
     const d = hooks.display(key) || {}, s = d.scaleFactor || 1, ks = shownOn(t), full = !!(t && t.full && !out);
     const px = ks.length ? hooks.pageSize(ks.includes(key) ? key : ks[0], ks, full) : null;
     return px ? [Math.round(px.w / s), Math.round(px.h / s)] : dips(s, full);

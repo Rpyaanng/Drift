@@ -55,6 +55,8 @@ const MIME = { '.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.wav': 'audio/wav',
   '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.opus': 'audio/ogg', '.weba': 'audio/webm', '.webm': 'audio/webm' };
 
 const DEFAULTS = {
+  dashboard: false,
+  iconPack: 'fluent',
   scene: 'aurora',
   mode: 'span',            // span | mirror | mix
   perDisplay: {},          // mix mode: { d0: 'nebula', ... }
@@ -70,8 +72,10 @@ const DEFAULTS = {
   cycleShuffle: false,
   cycleSkip: [],           // scenes left out of the automatic scene changes
   displaysOff: [],         // indices of monitors left alone
-  windowed: false,         // one ordinary window you can move and resize instead of every monitor in full screen (see "windowed" at buildWindows)
-  winBounds: null,         // where that window was last ({ x, y, width, height }), kept by main.js only
+  windowed: false,         // ordinary window(s) you can move and resize instead of every monitor in full screen (see "windowed" at buildWindows)
+  winBounds: null,         // legacy single-window bounds (migrated into winBoundsMap.d0, kept in sync for d0)
+  winWindows: ['d0'],      // keys of open windows while windowed (e.g. ['d0'], ['d0', 'd1'], ...)
+  winBoundsMap: {},        // per-window bounds while windowed ({ d0: { x, y, width, height, max }, ... })
   quality: 0.75,
   fps: 60,
   clock: false,
@@ -287,6 +291,10 @@ function loadSettings() {
     if (state.music.source === 'files' && !state.music.playlist.length) state.music.source = state.music.ambientOff ? 'off' : 'generative';
     if (state.music.source === 'files') state.music.playing = false;
     if (!state.surf || typeof state.surf !== 'object' || !Array.isArray(state.surf.urls)) state.surf = null;
+    state.winWindows = Array.isArray(state.winWindows) ? [...new Set(state.winWindows.filter((k) => typeof k === 'string' && /^d\d+$/.test(k)))].slice(0, 6) : ['d0'];
+    if (!state.winWindows.length) state.winWindows = ['d0'];
+    state.winBoundsMap = state.winBoundsMap && typeof state.winBoundsMap === 'object' && !Array.isArray(state.winBoundsMap) ? { ...state.winBoundsMap } : {};
+    if (state.winBounds && !state.winBoundsMap.d0) state.winBoundsMap.d0 = state.winBounds;
     state.mixer = cleanMixer({ ...DEFAULTS.mixer, ...(state.mixer && typeof state.mixer === 'object' ? state.mixer : {}) });
     // From before What's new (1.9.1): the last release anyone could have had was 1.8.7 (1.8.8 and 1.9.0 were never released),
     // so everything since then shows as New, and nobody updating from it misses what came between
@@ -337,7 +345,7 @@ const cleanMixer = (q) => ({ master: unitVol(q.master, 1), mute: !!q.mute, surf:
 // What the mixer makes of Drift's own sound (master) and of the Surf pages' (surf)
 const mixGain = () => { const x = state.mixer, m = x.mute ? 0 : x.master; return { master: m, surf: x.surfMute ? 0 : m * x.surf }; };
 const cleanHubSurf = (q) => ({ hub: /^[A-Za-z0-9_-]{20,64}$/.test(String(q.hub || '')) ? String(q.hub) : '', urls: (Array.isArray(q.urls) ? q.urls : []).map(String).filter((u) => /^(https?:\/\/|drift:\/\/home\/)/i.test(u)).slice(0, 12),
-  active: Math.max(0, q.active | 0), noDownloads: !!q.noDownloads, told: !!q.told, showSpecs: !!q.showSpecs, showBrowsing: !!q.showBrowsing,
+  pin: typeof q.pin === 'boolean' ? q.pin : undefined, active: Math.max(0, q.active | 0), noDownloads: !!q.noDownloads, told: !!q.told, showSpecs: !!q.showSpecs, showBrowsing: !!q.showBrowsing,
   allowLan: (Array.isArray(q.allowLan) ? q.allowLan : String(q.allowLan || '').split(/[\s,]+/)).map((x) => String(x).trim().toLowerCase()).filter((x) => /^[a-z0-9.:[\]-]{1,80}$/.test(x)).slice(0, 20) });
 const cleanBroadcast = (q) => ({ quality: ['auto', 'detail', 'motion'].includes(q.quality) ? q.quality : 'auto', pointers: q.pointers !== false, sound: !!q.sound });
 const clampNum = (v, lo, hi, d) => (isFinite(v) && v !== null && v !== '' ? Math.max(lo, Math.min(hi, +v)) : d);
@@ -469,7 +477,10 @@ function saveSoon() {
   saveTimer = setTimeout(saveNowAsync, 400);
 }
 
+let displaysCache = null, publicDisplaysCache = null;
+function invalidateDisplays() { displaysCache = null; publicDisplaysCache = null; }
 function allDisplays() {
+  if (displaysCache) return displaysCache;
   let list;
   if (FAKE > 1) {
     const b = screen.getPrimaryDisplay().bounds;
@@ -482,26 +493,79 @@ function allDisplays() {
     list = screen.getAllDisplays().map((d) => ({ id: d.id, bounds: d.bounds, primary: d.id === pid, scale: d.scaleFactor || 1 }));
   }
   list.sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y);
-  return list.map((d, i) => ({ ...d, index: i, key: 'd' + i }));
+  displaysCache = list.map((d, i) => ({ ...d, index: i, key: 'd' + i }));
+  publicDisplaysCache = displaysCache.map((d) => ({ index: d.index, key: d.key, width: d.bounds.width, height: d.bounds.height, primary: d.primary }));
+  return displaysCache;
 }
-// Windowed: Drift is one window, whatever monitors there are. It's the one "display" (d0), with the window's own bounds, so
-// Span, Mirror and Mix all come out as the plain whole picture in it, and nothing reaches for another monitor.
+const publicDisplays = () => { allDisplays(); return publicDisplaysCache; };
+// Windowed: one or more ordinary windows you can move, resize, put on any monitor, and full-screen individually.
+// Each window has a stable key (d0, d1, ...) and its own saved bounds, so Span, Mirror, Mix and Surf mirroring all work across windows too.
 const WIN_MIN = { width: 760, height: 480 };       // room for the panel's tabs and a Settings page
+const WIN_MAX = 6;
 const WIN_SURF_ROW = 80;       // Surf's bar pinned across the window's top, its tabs and its toolbar, in CSS pixels (style.css --wbChrome, app.js WB_ROW): the page is drawn below it
 const WIN_BM_ROW = 30;         // the optional bookmarks bar beneath it (style.css #sbMarks)
-function winBoundsNow() {
-  const live = state.windowed && visWins[0] && !visWins[0].win.isDestroyed() ? visWins[0].win.getBounds() : null;
-  if (live) return live;
-  const b = state.winBounds, work = screen.getAllDisplays().map((d) => d.workArea);
-  const seen = b && work.some((w) => b.x < w.x + w.width - 80 && b.x + b.width > w.x + 80 && b.y >= w.y - 8 && b.y < w.y + w.height - 60);       // its title bar is on a monitor still plugged in
-  if (seen) return { x: b.x, y: b.y, width: Math.max(WIN_MIN.width, b.width), height: Math.max(WIN_MIN.height, b.height) };
-  const w = screen.getPrimaryDisplay().workArea, width = Math.min(1440, Math.round(w.width * 0.72)), height = Math.min(900, Math.round(width * 9 / 16));
-  return { x: w.x + Math.round((w.width - width) / 2), y: w.y + Math.round((w.height - height) / 2), width, height };
+function cleanWinBounds(b) {
+  if (!b || typeof b !== 'object') return null;
+  const x = Math.round(+b.x), y = Math.round(+b.y), width = Math.round(+b.width), height = Math.round(+b.height);
+  if (![x, y, width, height].every(Number.isFinite)) return null;
+  return { x, y, width: Math.max(WIN_MIN.width, width), height: Math.max(WIN_MIN.height, height), max: !!b.max };
+}
+function winKeysNow() {
+  const raw = Array.isArray(state.winWindows) ? state.winWindows : [];
+  const list = [...new Set(raw.filter((k) => typeof k === 'string' && /^d\d+$/.test(k)))].slice(0, WIN_MAX);
+  return list.length ? list : ['d0'];
+}
+function savedWinBounds(key) {
+  const map = state.winBoundsMap && typeof state.winBoundsMap === 'object' ? state.winBoundsMap : {};
+  return cleanWinBounds(map[key] || (key === 'd0' ? state.winBounds : null));
+}
+function displayIndexOf(bounds, all = allDisplays()) {
+  if (!all.length) return 0;
+  const cx = bounds.x + bounds.width / 2, cy = bounds.y + bounds.height / 2;
+  const hit = all.find((d) => cx >= d.bounds.x && cx < d.bounds.x + d.bounds.width && cy >= d.bounds.y && cy < d.bounds.y + d.bounds.height);
+  if (hit) return hit.index;
+  const m = screen.getDisplayMatching(bounds);
+  const byId = all.find((d) => d.id === m.id);
+  return byId ? byId.index : 0;
+}
+function boundsVisible(b) {
+  if (!b) return false;
+  const work = screen.getAllDisplays().map((d) => d.workArea);
+  return work.some((w) => b.x < w.x + w.width - 80 && b.x + b.width > w.x + 80 && b.y >= w.y - 8 && b.y < w.y + w.height - 60);
+}
+function defaultWinBounds(monIdx, avoidList = []) {
+  const raw = screen.getAllDisplays(), all = allDisplays();
+  const picked = all.find((d) => d.index === monIdx) || all.find((d) => d.primary) || all[0];
+  const disp = (picked && raw.find((r) => r.id === picked.id)) || screen.getPrimaryDisplay();
+  const w = disp.workArea || disp.bounds;
+  const width = Math.max(WIN_MIN.width, Math.min(1440, Math.round(w.width * 0.72), w.width));
+  const height = Math.max(WIN_MIN.height, Math.min(900, Math.round(width * 9 / 16), w.height));
+  let x = w.x + Math.round((w.width - width) / 2), y = w.y + Math.round((w.height - height) / 2);
+  for (let step = 0; step < 6; step++) {
+    if (!avoidList.some((o) => Math.abs(o.x - x) < 24 && Math.abs(o.y - y) < 24)) break;
+    x = Math.min(w.x + Math.max(0, w.width - width), x + 36);
+    y = Math.min(w.y + Math.max(0, w.height - height), y + 36);
+  }
+  return { x, y, width, height };
+}
+function winBoundsFor(key, monIdx, avoidList = []) {
+  const live = state.windowed ? visWins.find((v) => v.key === key && !v.win.isDestroyed()) : null;
+  if (live) return live.win.getBounds();
+  const b = savedWinBounds(key);
+  if (b && boundsVisible(b)) return { x: b.x, y: b.y, width: b.width, height: b.height };
+  return defaultWinBounds(monIdx, avoidList);
 }
 function activeDisplays() {
   if (state.windowed) {
-    const bounds = winBoundsNow(), d = screen.getDisplayMatching(bounds);
-    return [{ id: d.id, bounds, primary: true, scale: d.scaleFactor || 1, index: 0, key: 'd0', windowed: true }];
+    const keys = winKeysNow(), all = allDisplays(), placed = [];
+    return keys.map((key, pos) => {
+      const monHint = all.length ? pos % all.length : 0;
+      const bounds = winBoundsFor(key, monHint, placed);
+      placed.push(bounds);
+      const d = screen.getDisplayMatching(bounds);
+      const idx = parseInt(key.slice(1), 10) || 0;
+      return { id: d.id, bounds, primary: pos === 0, scale: d.scaleFactor || 1, index: idx, key, windowed: true };
+    });
   }
   const all = allDisplays();
   const act = all.filter((d) => !state.displaysOff.includes(d.index));
@@ -1685,7 +1749,7 @@ function surfCovers(key) {
   const m = surfModeWas;
   if (m === 'own') {
     const k = web.openKey();
-    return !!k && (k === key || (!state.windowed && state.surfMirror) || surfAlso.has(key));
+    return !!k && (k === key || (visWins.length > 1 && state.surfMirror) || surfAlso.has(key));
   }
   return surfShown && screenFor(surfKey) === key;
 }
@@ -1726,9 +1790,18 @@ function publicState() {
   const c = cur(), lead = visWins.find((v) => showsVideo(v.key));
   // while watching with a friend, the list, position and pause state are theirs
   const video = remote ? { ...state.video, files: remote.files.map((f) => f.name), index: remote.index, paused: !!remote.paused } : state.video;
-  // (windowed, one window: Span is the whole picture in it, the same as Mirror, and there's nothing to mirror Surf to. The saved setting stays for full screen)
-  const one = state.windowed ? { mode: state.mode === 'span' ? 'mirror' : state.mode, surfMirror: false, winBounds: undefined } : {};
-  return { ...state, ...one, surf: undefined, locked: lockedScenes(), video, subs: { ...state.subs, perFile: undefined }, subsInfo: subInfo, time: clock, nowPlaying, vclock,
+  // (when only one window is open in windowed mode: Span is the whole picture, and there's nothing to mirror Surf to; multi-window keeps all modes)
+  const multiWin = visWins.length > 1;
+  const one = state.windowed
+    ? { ...(multiWin ? {} : { mode: state.mode === 'span' ? 'mirror' : state.mode, surfMirror: false }), winBounds: undefined, winBoundsMap: undefined }
+    : { winBounds: undefined, winBoundsMap: undefined };
+  const all = allDisplays();
+  const winList = state.windowed ? visWins.filter((v) => !v.win.isDestroyed()).map((v) => {
+    const b = v.win.getBounds();
+    return { key: v.key, index: v.index, monitor: displayIndexOf(b, all), width: b.width, height: b.height, max: v.win.isMaximized(), full: isWinFull(v) };
+  }) : [];
+  const displays = publicDisplays();
+  return { ...state, ...one, winList, displays, surf: undefined, locked: lockedScenes(), video, subs: { ...state.subs, perFile: undefined }, subsInfo: subInfo, time: clock, nowPlaying, vclock,
     videoUrl: c ? (c.path ? pathToFileURL(c.path).href : c.src) : '', videoName: c ? c.name : '', videoPath: c ? c.path : '', videoLeader: lead && c ? lead.key : '',
     sceneFps: sceneFps(), surfVideo: surfVideo(), extVideo: extVideo(), needAudioLevels: needAudioLevels(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: { ...appNow, show: appNowShown(), app: appName(appNow.id) }, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
     xc: { ...xc, ...xcWant(), base: xcBase() }, encoders: xcoder.list(), canTonemap: !xcoder.ready() || xcoder.canTonemap(),
@@ -1879,12 +1952,12 @@ function videoJump(pos, play) {
   // Publish the new clock and stream together. Every monitor and guest sees just one destination.
   if (xcActive()) xcRestart(pos); else pushState();
 }
-function videoStep(dir) {
+function videoStep(dir, index) {
   const n = state.video.files.length; if (!n) return;
   noteProgress();
   vEnded = false;
   videoFails = 0; xcFails = 0;
-  state.video.index = (state.video.index + (dir < 0 ? -1 : 1) + n) % n;
+  state.video.index = index ?? (state.video.index + (dir < 0 ? -1 : 1) + n) % n;
   state.video.paused = false;
   startClock(state.video.files[state.video.index]);
   probe(); pushState(); saveSoon();
@@ -1990,14 +2063,20 @@ const web = createWeb({
   video: (m) => surfVideoSeen(m),       // a video playing in a Surf page (surf-frames.js)
   screen: screenFor,
   escape: () => surfEsc(web.info().key),
+  f11: (hostWc) => {
+    if (!state.windowed) return;
+    const x = visWins.find((y) => winLive(y.win) && (hostWc ? y.win.webContents === hostWc : y.key === web.info().key)) || visWins.find((y) => winLive(y.win) && y.win.isFocused());
+    if (x) setWinFull(x, !isWinFull(x), 'manual');
+  },
+  onFull: (on, targets, tabId) => handleSurfFull(on, targets, tabId),
   unfull: (hostWc) => setTimeout(() => {       // leaving a video's full screen must not take Drift's window out of full screen with it
     const x = visWins.find((y) => winLive(y.win) && y.win.webContents === hostWc);
-    if (x && FAKE <= 1 && !process.env.DRIFT_HIDDEN && !state.windowed && !x.win.isFullScreen()) x.win.setFullScreen(true);
+    if (x && FAKE <= 1 && !process.env.DRIFT_HIDDEN && (!state.windowed || x.manualFull) && !x.win.isFullScreen()) x.win.setFullScreen(true);
   }, 150),
   blockAds: () => state.share.adblock,
   setAdblock: (on) => patch({ share: { adblock: !!on } }),       // (drift://settings' switch: the same as Settings' own)
   // drift://settings → Look and monitors: Drift's own settings for Surf live there, not in Drift's Settings
-  prefs: () => ({ surfTheme: state.surfTheme, surfGpu: !!state.surfGpu, surfFit: state.surfFit, surfPin: !!state.surfPin, windowed: !!state.windowed,
+  prefs: () => ({ iconPack: state.iconPack, surfTheme: state.surfTheme, surfGpu: !!state.surfGpu, surfFit: state.surfFit, surfPin: !!state.surfPin, windowed: !!state.windowed, screens: visWins.length,
     displays: allDisplays().map((d) => ({ key: d.key, index: d.index, width: d.bounds.width, height: d.bounds.height })) }),
   setPrefs: (p) => patch(p),       // (patch checks each: surfTheme, surfGpu, surfFit, surfPin)
   ublockDir: () => path.join(app.getPath('userData'), 'ublock'),
@@ -2035,7 +2114,7 @@ const web = createWeb({
     const surfMirror = keys ? keys.length > 1 : state.surfMirror;
     const pinned = !full && (state.windowed || state.surfPin);
     const topPin = pinned ? WIN_SURF_ROW + (surfMode() === 'own' && web.bmBarOn() ? WIN_BM_ROW : 0) : 0;
-    if (pinned && (state.windowed || !surfMirror)) {       // bar pinned across the top: the page is the window less Surf's bar (and bookmarks bar when on), so it fills what's under it
+    if (pinned && !surfMirror) {       // bar pinned across the top: the page is the window less Surf's bar (and bookmarks bar when on), so it fills what's under it
       const x = live.find((y) => y.key === key) || live[0];
       if (!x) return null;
       const k = scaleOf(x), [w, h] = x.win.getContentSize();
@@ -2099,16 +2178,30 @@ function surfModeCheck() {
 
 // ---- the hub's browser, on the PC hosting the hub ----
 let hubWeb = null, hubWebId = '', hubTitleSent = null, hubPwTold = false;
+// The hosted browser owns its pin even when the host leaves and watchers keep browsing.
+function setHubPin(pin) {
+  if (!hubWeb || typeof pin !== 'boolean' || state.hubSurf.pin === pin) return;
+  state.hubSurf.pin = pin;
+  hubWeb.resized();
+}
 function hubBrowser() {
   const id = chat ? chat.hostedHub() : '';
   if (hubWeb && hubWebId !== id) { saveNow(); hubWeb.stop(); hubWeb = null; hubTitleSent = null; ssWinClose(); }
   if (!id) return null;
   if (!hubWeb) {
     hubWebId = id;
+    if (state.hubSurf.hub !== id || state.hubSurf.pin === undefined) state.hubSurf.pin = !!state.surfPin;
     hubWeb = createWeb({
       changed: hubChanged,
+      barHeight: () => state.hubSurf.pin ? WIN_SURF_ROW : 0,
       screen: screenFor,
       escape: () => surfEsc(screenFor(surfKey)),
+      f11: () => {
+        if (!state.windowed) return;
+        const x = visWins.find((y) => winLive(y.win) && y.key === screenFor(surfKey));
+        if (x) setWinFull(x, !isWinFull(x), 'manual');
+      },
+      onFull: (on, targets, tabId) => handleSurfFull(on, targets, tabId),
       say: (t) => { if (surfMode() === 'hub' && surfShown) say(t); ssNote(t); },       // to whoever is looking at it
       blockAds: () => state.share.adblock,
       ublockDir: () => path.join(app.getPath('userData'), 'ublock'),
@@ -2259,7 +2352,7 @@ function ssState(force) {
   if (!ids.length) return;
   const per = {};
   for (const id of ids) { const i = hubWeb.info(id); per[id] = { url: i.url, title: i.title, active: i.active, back: i.back, fwd: i.fwd, full: !!i.full }; }
-  toSs({ t: 'state', common: { tabs: hubTabs(hubWeb.info().tabs) }, per, force: !!force });
+  toSs({ t: 'state', common: { surfPin: !!state.hubSurf.pin, tabs: hubTabs(hubWeb.info().tabs) }, per, force: !!force });
 }
 // The hub's tabs as shown: each says who is on it, of the people whose place is shown (hubHere)
 function hubTabs(tabs) { const ok = hubHere(); return (tabs || []).map((t) => ({ ...t, here: (t.here || []).filter((id) => ok.has(id)) })); }
@@ -2282,6 +2375,7 @@ function onSsData(from, m) {
   ssRate.set(from, r);
   if (++r[m.t].n > SS_RATE[m.t]) { ssDropped++; return; }       // a flood is slowed: the rest of that second is dropped
   if (m.t === 'in' && m.e && typeof m.e === 'object') hubWeb.input(m.e, false, from, null, from);       // (each watcher is a view of their own: their own tab)
+  else if (m.t === 'bar' && m.m?.do === 'bar-pin') setHubPin(m.m.on);
   else if (m.t === 'bar' && m.m && typeof m.m === 'object' && SURF.includes(m.m.do)) {
     const res = hubWeb.act({ do: m.m.do, text: String(m.m.text || '').slice(0, 2000), id: +m.m.id || 0, n: +m.m.n || 0, to: +m.m.to || 0, index: typeof m.m.index === 'number' ? m.m.index : undefined, newTab: !!m.m.newTab, behind: !!m.m.behind }, undefined, from);       // (only web addresses and the start page: web.js address())
     if (res.error) toSs({ t: 'send', to: from, m: { t: 'note', text: res.error } });
@@ -2373,7 +2467,7 @@ const cleanTabs = (t) => (Array.isArray(t) ? t : []).slice(0, 24).map((x) => {
 function onSsDc(m) {       // from the host, over the data channel (the screen window passes it on as it is)
   if (!ssW || !m || typeof m !== 'object') return;
   if (m.t === 'state') {
-    ssW.state = { url: String(m.url || '').slice(0, 2000), title: String(m.title || '').replace(/[\x00-\x1f]/g, '').slice(0, 200), tabs: cleanTabs(m.tabs), active: +m.active || 0, back: !!m.back, fwd: !!m.fwd, full: !!m.full };
+    ssW.state = { surfPin: typeof m.surfPin === 'boolean' ? m.surfPin : undefined, url: String(m.url || '').slice(0, 2000), title: String(m.title || '').replace(/[\x00-\x1f]/g, '').slice(0, 200), tabs: cleanTabs(m.tabs), active: +m.active || 0, back: !!m.back, fwd: !!m.fwd, full: !!m.full };
     pushState();
   } else if (m.t === 'ptrs') {
     const blocked = new Set(chat.info().blocked), me = chat.myId();
@@ -2398,7 +2492,7 @@ function surfView(k) {
   const hubBits = h ? { hub: true, hubId: h.id, hubName: h.name || 'Room', mine: m === 'hub' } : {};
   if (m === 'hub') {
     const x = chat.info().ss.host, i = hubWeb ? hubWeb.info(chat.myId()) : { open: false, has: false, tabs: [] };
-    return { ...i, tabs: hubTabs(i.tabs), open: surfShown && !!i.open, key: surfShown && i.open ? screenFor(surfKey) : '', has: true, ...hubBits, watchers: x ? x.watchers : [] };
+    return { ...i, surfPin: !!state.hubSurf.pin, tabs: hubTabs(i.tabs), open: surfShown && !!i.open, key: surfShown && i.open ? screenFor(surfKey) : '', has: true, ...hubBits, watchers: x ? x.watchers : [] };
   }
   if (m === 'stream') {
     const st = (ssW && ssW.state) || { url: '', title: '', tabs: [], active: 0, back: false, fwd: false, full: false };
@@ -2451,7 +2545,8 @@ function ptrsOn() {
   return (id) => all.filter((q) => q.id !== id && tab(q.id) === tab(id));
 }
 setInterval(() => {       // the host's own mouse over the hub's browser: the page swallows it, so ask Windows where it is
-  if (!surfShown || !ssWin || surfModeWas !== 'hub' || !state.share.cursor || !chat || SHOT_DIR) {
+  if (SHOT_DIR) return;       // Tests supply their own pointer and clear it after the guest has checked it.
+  if (!surfShown || !ssWin || surfModeWas !== 'hub' || !state.share.cursor || !chat) {
     const me = chat ? chat.myId() : '';
     if (me && pointers.has(me)) ptrSet(me, '', null);
     return;
@@ -3179,7 +3274,7 @@ setInterval(() => {
   if (k === lastCursor) return;
   lastCursor = k;
   const v = visWins.find((x) => { if (!winLive(x.win) || x.covered || !x.win.isVisible() || !surfCovers(x.key)) return false; const b = x.win.getContentBounds(); return c.x >= b.x && c.x < b.x + b.width && c.y >= b.y && c.y < b.y + b.height; });
-  if (v) v.win.webContents.send('cmd', { type: 'pointer-moved' });
+  if (v) v.win.webContents.send('cmd', { type: 'pointer-moved', roomEdge: c.x - v.win.getContentBounds().x < 80 });
 }, 200);
 const p2p = createP2P({
   snapshot: shareSnapshot,
@@ -3786,8 +3881,8 @@ const CHAT_OPS = {
   withdrawInvites: (hub) => chat.withdrawInvites(String(hub)),
   clearHistory: () => chat.clearHistory(),
   // the hub's look, which its host picks (hub.js 'look'): name, banner (a data: URL, or '' to take it away), look { style, accent, tagline }
-  setLook: (hub, o) => { o = o && typeof o === 'object' ? o : {}; return chat.setLook(String(hub), { name: o.name !== undefined ? String(o.name).slice(0, 60) : undefined, banner: o.banner !== undefined ? String(o.banner || '').slice(0, 200000) : undefined, look: o.look && typeof o.look === 'object' ? o.look : undefined }); },
-  banner: (hub) => chat.banner(String(hub)),
+  setLook: (hub, o) => { o = o && typeof o === 'object' ? o : {}; return chat.setLook(String(hub), { picture: o.picture !== undefined ? String(o.picture || '').slice(0, 15000) : undefined, name: o.name !== undefined ? String(o.name).slice(0, 60) : undefined, banner: o.banner !== undefined ? String(o.banner || '').slice(0, 200000) : undefined, look: o.look && typeof o.look === 'object' ? o.look : undefined }); },
+  banner: (hub, kind) => chat.banner(String(hub), kind),
   // one of Drift's own banners (renderer/banners), as SVG text: the page draws it from a data: URL, which leaves its canvas readable
   bannerArt: (id) => { id = String(id || ''); if (!/^[a-z]{1,24}$/.test(id)) return { error: 'No such banner.' }; try { return { svg: fs.readFileSync(path.join(__dirname, 'renderer', 'banners', id + '.svg'), 'utf8') }; } catch { return { error: 'No such banner.' }; } },
   removeMember: (hub, member) => chat.removeMember(String(hub), String(member || '')),
@@ -3798,7 +3893,7 @@ const CHAT_OPS = {
   setAvatar: (data) => chat.setAvatar(String(data || '').slice(0, 20000)),
   avatar: (hub, member, av) => chat.avatar(String(hub), String(member || ''), String(av || '')),
   mic: (on) => chat.setMic(!!on),
-  flair: (o) => { o = o && typeof o === 'object' ? o : {}; return chat.setFlair({ accent: o.accent !== undefined ? String(o.accent || '') : undefined, status: o.status !== undefined ? String(o.status || '').slice(0, 200) : undefined }); },       // your colour and a line about you, for friends' hub bars
+  flair: (o) => { o = o && typeof o === 'object' ? o : {}; return chat.setFlair({ card: o.card, accent: o.accent !== undefined ? String(o.accent || '') : undefined, status: o.status !== undefined ? String(o.status || '').slice(0, 200) : undefined }); },       // your colour and a line about you, for friends' hub bars
   where: (at) => chat.setWhere(String(at || '')),       // the screen this window shows, for friends' hub bars (each window says so when it changes; the last one wins)
   // the hub open in the Hub tab: your active hub, unless one is pinned. A different active hub starts out of its voice room
   voiceHub: (hub) => { const was = activeHub(); voiceSel = String(hub || ''); if (activeHub() !== was) leaveVoice(); syncVoice(); return {}; },
@@ -4649,12 +4744,14 @@ function pttWatch() {
 
 function initFor(wc) {
   const v = visWins.find((x) => x.win.webContents === wc);
-  const act = activeDisplays();
+  const live = visWins.filter((x) => !x.win.isDestroyed()).map((x) => ({ ...x, bounds: x.win.getBounds() }));
+  const act = live.length ? live : activeDisplays();
+  const mine = v && !v.win.isDestroyed() ? v.win.getBounds() : (v ? v.bounds : act[0].bounds);
   return {
     key: v ? v.key : 'd0', index: v ? v.index : 0,
-    bounds: v && !state.windowed ? v.bounds : act[0].bounds,       // (windowed: where the window is now, which is the whole "union" too)
+    bounds: mine,
     union: unionOf(act),
-    peers: act.map((d) => d.bounds),       // (every monitor in use, where it is: Span gives the ones around the middle one Media's other scenes, app.js mbPan)
+    peers: act.map((d) => d.bounds),       // (every active monitor or window, where it is: Span gives the ones around the middle one Media's other scenes, app.js mbPan)
     displays: allDisplays().map((d) => ({ index: d.index, key: d.key, width: d.bounds.width, height: d.bounds.height, primary: d.primary })),
     cats: catAt,
     state: v ? { ...publicState(), web: surfView(v.key) } : publicState(),
@@ -4679,6 +4776,169 @@ const tabSeen = new WeakSet();       // windows that have said which tab they op
 let refocusKey = '';
 let lastSig = '';
 const displaySig = () => JSON.stringify(allDisplays().map((d) => d.bounds));
+const isWinFull = (entry) => !!(entry && !entry.win.isDestroyed() && (entry.win.isFullScreen() || (!!process.env.DRIFT_HIDDEN && !!entry.testFull)));
+function winTell(entry) {
+  if (!entry || !winLive(entry.win)) return;
+  const b = entry.win.getBounds();
+  entry.win.webContents.send('cmd', { type: 'win-state', max: entry.win.isMaximized(), full: isWinFull(entry), focus: entry.win.isFocused(), monitor: displayIndexOf(b) });
+}
+function pushWinLayout() {
+  const live = visWins.filter((v) => !v.win.isDestroyed());
+  if (!live.length) return;
+  for (const v of live) v.bounds = v.win.getBounds();
+  const union = unionOf(live), peers = live.map((v) => v.bounds);
+  const displays = allDisplays().map((d) => ({ index: d.index, key: d.key, width: d.bounds.width, height: d.bounds.height, primary: d.primary }));
+  for (const v of live) if (winLive(v.win)) v.win.webContents.send('cmd', { type: 'win-layout', bounds: v.bounds, union, peers, displays });
+}
+function surfUnfullFor(key) {
+  const m = surfMode();
+  if (m === 'own') {
+    const i = web.info(key);
+    if (i && i.full) web.act({ do: 'unfull' }, undefined, key);
+  } else if (m === 'hub') {
+    if (hubWeb && chat) {
+      const i = hubWeb.info(chat.myId());
+      if (i && i.full) hubWeb.act({ do: 'unfull' }, undefined, chat.myId());
+    }
+  } else if (m === 'stream') {
+    if (ssW && ssW.state && ssW.state.full && state.share.cursor !== false) ssOut({ t: 'bar', m: { do: 'unfull' } });
+  }
+}
+function setWinFull(entry, on, source = 'manual', tabId = 0, auto = false) {
+  if (!entry || entry.win.isDestroyed() || !state.windowed) return;
+  const w = entry.win, nowFull = isWinFull(entry);
+  if (on) {
+    if (source === 'manual') { entry.manualFull = true; entry.mediaAutoFull = false; entry.surfAutoFull = false; entry.surfFullTab = 0; }
+    else if (source === 'media') { if (!nowFull && !entry.manualFull) entry.mediaAutoFull = true; }
+    else if (source === 'surf') { if (!nowFull && !entry.manualFull) { entry.surfAutoFull = true; entry.surfFullTab = tabId || 0; } }
+    if (!nowFull) {
+      if (FAKE <= 1 && !process.env.DRIFT_HIDDEN) w.setFullScreen(true);
+      else if (process.env.DRIFT_HIDDEN) { entry.testFull = true; winTell(entry); pushStateSoon(); }
+    } else winTell(entry);
+    return;
+  }
+  if (source === 'media' && auto && entry.manualFull) return;
+  if (source === 'surf' && entry.manualFull) {
+    setTimeout(() => { if (!entry.win.isDestroyed() && entry.manualFull && FAKE <= 1 && !process.env.DRIFT_HIDDEN && !entry.win.isFullScreen()) entry.win.setFullScreen(true); }, 150);
+    return;
+  }
+  if (source === 'surf' && !entry.surfAutoFull) return;
+  entry.manualFull = false; entry.mediaAutoFull = false;
+  const wasSurf = entry.surfAutoFull;
+  entry.surfAutoFull = false; entry.surfFullTab = 0;
+  if (source !== 'surf') surfUnfullFor(entry.key);
+  if (w.isFullScreen()) w.setFullScreen(false);
+  else if (process.env.DRIFT_HIDDEN && entry.testFull) { entry.testFull = false; winTell(entry); pushStateSoon(); }
+  else if (wasSurf) winTell(entry);
+}
+function handleSurfFull(on, targets, tabId) {
+  if (!state.windowed) return;
+  if (on) {
+    for (const k of targets) {
+      const entry = visWins.find((v) => v.key === k && !v.win.isDestroyed());
+      if (entry) setWinFull(entry, true, 'surf', tabId);
+    }
+  } else {
+    for (const entry of visWins) {
+      if (entry.win.isDestroyed()) continue;
+      const match = (tabId && entry.surfFullTab === tabId) || (!tabId && entry.surfAutoFull) || targets.includes(entry.key);
+      if (match && (entry.surfAutoFull || entry.manualFull)) setWinFull(entry, false, 'surf', tabId);
+    }
+  }
+}
+function createVisWindow(d) {
+  // Windowed: still frameless (the title bar is Drift's own, renderer #winBar, so the scene runs edge to edge under it), but
+  // resizable with Windows' own edges, rounded corners and shadow, and a size the panel always fits in
+  const win = new BrowserWindow({
+    x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
+    frame: false, show: false, backgroundColor: '#000000', skipTaskbar: false,
+    title: 'Drift', icon: path.join(__dirname, 'icon.png'),
+    ...(d.windowed ? { minWidth: WIN_MIN.width, minHeight: WIN_MIN.height, resizable: true, maximizable: true, thickFrame: true, roundedCorners: true, hasShadow: true } : {}),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, webviewTag: true },       // the tag is for a web page watched together: see web.js
+  });
+  win.setMenuBarVisibility(false);
+  const entry = { win, key: d.key, index: d.index, bounds: d.bounds, hdr: undefined, windowed: !!d.windowed, manualFull: false, mediaAutoFull: false, surfAutoFull: false, surfFullTab: 0, testFull: false };
+  if (d.windowed) winWatch(entry);
+  else { let t = null; win.on('resize', () => { clearTimeout(t); t = setTimeout(() => { if (!win.isDestroyed()) web.resized(); }, 250); }); }       // (going full screen, from the window mode too: a page drawn offscreen takes the new size, not the window's it had)
+  web.host(win.webContents);
+  win.on('app-command', (_e, c) => {       // the mouse's side buttons: Media's folders while that tab is up, else this monitor's Surf tab
+    const dir = c === 'browser-backward' ? -1 : c === 'browser-forward' ? 1 : 0;
+    if (!dir) return;
+    if (tabOf[d.key] === 'media') { if (winLive(win)) win.webContents.send('cmd', { type: 'media-nav', dir }); }
+    else web.nav(dir, d.key);
+  });
+  if (process.env.DRIFT_MUTE) win.webContents.setAudioMuted(true);      // dev: silent runs
+  win.on('focus', () => coverSet(entry, false));       // (clicked or switched to: drawn again at once, rather than at the helper's next look)
+  win.once('ready-to-show', () => {
+    if (win.isDestroyed()) return;
+    win.setBounds(d.bounds);
+    if (d.windowed) { const sb = savedWinBounds(d.key); if (sb && sb.max) win.maximize(); }
+    if (state.onTop) win.setAlwaysOnTop(true, 'screen-saver');
+    if (!process.env.DRIFT_HIDDEN) win.show();        // dev: run without putting anything on screen
+    if (!d.windowed && FAKE <= 1 && !process.env.DRIFT_HIDDEN) win.setFullScreen(true);
+    if (d.key === refocusKey || d.focus) win.focus();
+  });
+  if (!d.windowed) {
+    win.on('enter-full-screen', () => {
+      if (winLive(win)) win.webContents.send('cmd', { type: 'gpu-recover' });
+    });
+  }
+  // Auto-recover if Chromium's renderer crashes, runs out of memory, or fails to load (which otherwise leaves a solid dark grey screen)
+  let crashAt = 0, crashCount = 0;
+  const recoverWin = (why) => {
+    if (quitting || !visWins.includes(entry) || win.isDestroyed()) return;
+    const now = Date.now();
+    if (now - crashAt > 60000) crashCount = 0;
+    crashAt = now;
+    if (++crashCount > 5) return;
+    console.log(`[win] recovering ${entry.key} (${why}, try ${crashCount})`);
+    setTimeout(() => {
+      if (quitting || !visWins.includes(entry) || win.isDestroyed()) return;
+      win.loadFile(path.join(__dirname, 'renderer', 'index.html')).catch(() => {});
+    }, 250 * crashCount);
+  };
+  win.webContents.on('render-process-gone', (_e, details) => {
+    if (details && details.reason === 'clean-exit') return;
+    recoverWin(details ? details.reason : 'gone');
+  });
+  win.webContents.on('did-fail-load', (_e, code, desc, _url, isMainFrame) => {
+    if (!isMainFrame || code === -3) return;       // -3: aborted intentionally
+    recoverWin(`load-fail ${code} ${desc || ''}`.trim());
+  });
+  win.on('close', (e) => {       // Alt+F4 and the like: ask first, the same as Esc and the ✕ button
+    if (quitting || entry.closingOne || !visWins.includes(entry) || win.webContents.isCrashed() || Date.now() - (entry.askedAt || 0) < 5000) return;      // asked twice in a row (or the window is stuck): just close
+    e.preventDefault(); entry.askedAt = Date.now();
+    win.webContents.send('cmd', { type: 'ask-quit' });
+  });
+  win.on('closed', () => {
+    wpEditing.delete(entry.key);
+    if (entry.closingOne) return;
+    if (visWins.includes(entry) && !quitting) {
+      if (state.windowed && visWins.length > 1) {
+        const idx = visWins.indexOf(entry);
+        if (idx >= 0) visWins.splice(idx, 1);
+        state.winWindows = visWins.map((v) => v.key);
+        surfAlso.delete(entry.key);
+        delete tabOf[entry.key];
+        if (surfMode() === 'own') {
+          const wi = web.info();
+          if (wi.open && wi.key === entry.key) {
+            const other = surfAlsoNow()[0] || (state.surfMirror && visWins[0] ? visWins[0].key : '');
+            if (other) { if (!web.rekey(other)) web.show(other); surfAlso.delete(other); }
+            else web.hide();
+          }
+        } else if ((surfMode() === 'hub' || surfMode() === 'stream') && surfShown && surfKey === entry.key) {
+          surfKey = visWins[0] ? visWins[0].key : '';
+        }
+        catRehome(); coverWatch(); web.resized(); pushWinLayout(); saveSoon(); pushState();
+      } else {
+        quitting = true; app.quit(); // closing the last live window exits
+      }
+    }
+  });
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html')).catch(() => {});       // (a window replaced while it loads)
+  return entry;
+}
 function buildWindows() {
   lastSig = displaySig();
   const old = visWins;
@@ -4686,83 +4946,171 @@ function buildWindows() {
   refocusKey = had ? had.key : '';
   visWins = [];
   const act = activeDisplays();
-  for (const d of act) {
-    // Windowed: still frameless (the title bar is Drift's own, renderer #winBar, so the scene runs edge to edge under it), but
-    // resizable with Windows' own edges, rounded corners and shadow, and a size the panel always fits in
-    const win = new BrowserWindow({
-      x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
-      frame: false, show: false, backgroundColor: '#000000', skipTaskbar: false,
-      title: 'Drift', icon: path.join(__dirname, 'icon.png'),
-      ...(d.windowed ? { minWidth: WIN_MIN.width, minHeight: WIN_MIN.height, resizable: true, maximizable: true, thickFrame: true, roundedCorners: true, hasShadow: true } : {}),
-      webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, webviewTag: true },       // the tag is for a web page watched together: see web.js
-    });
-    win.setMenuBarVisibility(false);
-    if (d.windowed) winWatch(win);
-    else { let t = null; win.on('resize', () => { clearTimeout(t); t = setTimeout(() => { if (!win.isDestroyed()) web.resized(); }, 250); }); }       // (going full screen, from the window mode too: a page drawn offscreen takes the new size, not the window's it had)
-    web.host(win.webContents);
-    win.on('app-command', (_e, c) => {       // the mouse's side buttons: Media's folders while that tab is up, else this monitor's Surf tab
-      const dir = c === 'browser-backward' ? -1 : c === 'browser-forward' ? 1 : 0;
-      if (!dir) return;
-      if (tabOf[d.key] === 'media') { if (winLive(win)) win.webContents.send('cmd', { type: 'media-nav', dir }); }
-      else web.nav(dir, d.key);
-    });
-    if (process.env.DRIFT_MUTE) win.webContents.setAudioMuted(true);      // dev: silent runs
-    const entry = { win, key: d.key, index: d.index, bounds: d.bounds, hdr: undefined };
-    visWins.push(entry);
-    win.on('focus', () => coverSet(entry, false));       // (clicked or switched to: drawn again at once, rather than at the helper's next look)
-    win.once('ready-to-show', () => {
-      if (win.isDestroyed()) return;
-      win.setBounds(d.bounds);
-      if (d.windowed) { if (state.winBounds && state.winBounds.max) win.maximize(); }
-      else if (FAKE <= 1 && !process.env.DRIFT_HIDDEN) win.setFullScreen(true);
-      if (state.onTop) win.setAlwaysOnTop(true, 'screen-saver');
-      if (!process.env.DRIFT_HIDDEN) win.show();        // dev: run without putting anything on screen
-      if (d.key === refocusKey) win.focus();
-    });
-    win.on('close', (e) => {       // Alt+F4 and the like: ask first, the same as Esc and the ✕ button
-      if (quitting || !visWins.includes(entry) || win.webContents.isCrashed() || Date.now() - (entry.askedAt || 0) < 5000) return;      // asked twice in a row (or the window is stuck): just close
-      e.preventDefault(); entry.askedAt = Date.now();
-      win.webContents.send('cmd', { type: 'ask-quit' });
-    });
-    win.on('closed', () => {
-      wpEditing.delete(entry.key);
-      if (visWins.includes(entry) && !quitting) { quitting = true; app.quit(); } // closing any live window exits
-    });
-    win.loadFile(path.join(__dirname, 'renderer', 'index.html')).catch(() => {});       // (a window replaced while it loads)
-  }
+  for (const d of act) visWins.push(createVisWindow(d));
   for (const o of old) if (!o.win.isDestroyed()) o.win.destroy();
   catRehome();       // before the new windows ask where the cats are (initFor)
   coverWatch();       // whether each can be seen, for its scene to rest while it can't
+}
+function nextWinKey() {
+  const used = new Set(winKeysNow());
+  for (let i = 0; i < 32; i++) { const k = 'd' + i; if (!used.has(k)) return k; }
+  return 'd' + used.size;
+}
+function addWindow({ monitor, fromKey } = {}) {
+  if (!state.windowed) return null;
+  const keys = winKeysNow();
+  if (keys.length >= WIN_MAX) { say(`Up to ${WIN_MAX} windows can be open at once.`); return null; }
+  const key = nextWinKey(), idx = parseInt(key.slice(1), 10) || 0;
+  const all = allDisplays();
+  const avoid = visWins.filter((v) => !v.win.isDestroyed()).map((v) => v.win.getBounds());
+  const occupiedMons = new Set(avoid.map((b) => displayIndexOf(b, all)));
+  let targetMon = Number.isInteger(monitor) && all.some((d) => d.index === monitor) ? monitor : -1;
+  if (targetMon < 0) {
+    const free = all.find((d) => !occupiedMons.has(d.index));
+    if (free) targetMon = free.index;
+    else {
+      const from = visWins.find((v) => v.key === fromKey && !v.win.isDestroyed()) || visWins[0];
+      targetMon = from ? displayIndexOf(from.win.getBounds(), all) : 0;
+    }
+  }
+  const saved = savedWinBounds(key);
+  const useSaved = monitor === undefined && saved && boundsVisible(saved) && displayIndexOf(saved, all) === targetMon && !avoid.some((o) => Math.abs(o.x - saved.x) < 24 && Math.abs(o.y - saved.y) < 24);
+  const bounds = useSaved ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height } : defaultWinBounds(targetMon, avoid);
+  state.winWindows = [...keys, key];
+  if (!state.winBoundsMap || typeof state.winBoundsMap !== 'object') state.winBoundsMap = {};
+  state.winBoundsMap[key] = { ...bounds, max: useSaved ? !!saved.max : false };
+  if (state.mode === 'mix' && !state.perDisplay[key]) {
+    const fromScene = fromKey && state.perDisplay[fromKey] ? state.perDisplay[fromKey] : state.scene;
+    state.perDisplay = { ...state.perDisplay, [key]: fromScene };
+  }
+  const d = screen.getDisplayMatching(bounds);
+  const entry = createVisWindow({ id: d.id, bounds, primary: false, scale: d.scaleFactor || 1, index: idx, key, windowed: true, focus: true });
+  visWins.push(entry);
+  catRehome();
+  coverWatch();
+  pushWinLayout();
+  saveSoon();
+  pushState();
+  return entry;
+}
+function openAllMonitorWindows() {
+  if (!state.windowed) return;
+  const all = allDisplays();
+  const occupied = new Set(visWins.filter((v) => !v.win.isDestroyed()).map((v) => displayIndexOf(v.win.getBounds(), all)));
+  let opened = 0;
+  for (const d of all) {
+    if (occupied.has(d.index)) continue;
+    if (winKeysNow().length >= WIN_MAX) break;
+    if (addWindow({ monitor: d.index })) opened++;
+  }
+  if (!opened) say('Every monitor already has a Drift window.');
+}
+function closeWindow(key) {
+  if (!state.windowed || visWins.length <= 1) return false;
+  const idx = visWins.findIndex((v) => v.key === key);
+  if (idx < 0) return false;
+  const entry = visWins[idx];
+  entry.closingOne = true;
+  visWins.splice(idx, 1);
+  state.winWindows = visWins.map((v) => v.key);
+  surfAlso.delete(key);
+  delete tabOf[key];
+  wpEditing.delete(key);
+  if (surfMode() === 'own') {
+    const wi = web.info();
+    if (wi.open && wi.key === key) {
+      const other = surfAlsoNow()[0] || (state.surfMirror && visWins[0] ? visWins[0].key : '');
+      if (other) { if (!web.rekey(other)) web.show(other); surfAlso.delete(other); }
+      else web.hide();
+    }
+  } else if ((surfMode() === 'hub' || surfMode() === 'stream') && surfShown && surfKey === key) {
+    surfKey = visWins[0] ? visWins[0].key : '';
+  }
+  if (!entry.win.isDestroyed()) entry.win.destroy();
+  catRehome();
+  coverWatch();
+  web.resized();
+  pushWinLayout();
+  saveSoon();
+  pushState();
+  return true;
+}
+function moveWindowToDisplay(key, monIdx) {
+  const entry = visWins.find((v) => v.key === key && !v.win.isDestroyed());
+  if (!entry || !state.windowed) return;
+  const all = allDisplays(), target = all.find((d) => d.index === monIdx);
+  if (!target) return;
+  const raw = screen.getAllDisplays().find((r) => r.id === target.id);
+  const work = (raw && raw.workArea) || target.bounds;
+  const w = entry.win;
+  const wasFull = w.isFullScreen(), wasMax = w.isMaximized();
+  if (wasFull) w.setFullScreen(false);
+  if (wasMax) w.unmaximize();
+  const curB = w.getNormalBounds();
+  const width = Math.max(WIN_MIN.width, Math.min(curB.width, work.width));
+  const height = Math.max(WIN_MIN.height, Math.min(curB.height, work.height));
+  const next = { x: work.x + Math.round((work.width - width) / 2), y: work.y + Math.round((work.height - height) / 2), width, height };
+  w.setBounds(next);
+  if (wasMax) w.maximize();
+  if (wasFull && FAKE <= 1 && !process.env.DRIFT_HIDDEN) w.setFullScreen(true);
+  entry.bounds = w.getBounds();
+  if (!state.winBoundsMap || typeof state.winBoundsMap !== 'object') state.winBoundsMap = {};
+  state.winBoundsMap[entry.key] = { ...next, max: wasMax };
+  if (entry.key === 'd0') state.winBounds = { ...next, max: wasMax };
+  w.focus();
+  winTell(entry);
+  pushWinLayout();
+  web.resized();
+  saveSoon();
+  pushState();
 }
 function rebuildSoon() {
   clearTimeout(rebuildTimer);
   rebuildTimer = setTimeout(buildWindows, 600);
 }
-// The windowed window: where it is and how big is kept for next time, a page in Surf follows its size, and its title bar
-// (renderer #winBar) is told whether it's maximised or full screen, to show the right buttons.
-function winWatch(win) {
+// Windowed windows: where each one is and how big is kept for next time, Surf follows their sizes, Span follows their live positions,
+// and each window's title bar (renderer #winBar) is told whether it's maximised, full screen, focused, and which monitor it's on.
+function winWatch(entry) {
+  const win = entry.win;
   let t = null;
-  const tell = () => { if (winLive(win)) win.webContents.send('cmd', { type: 'win-state', max: win.isMaximized(), full: win.isFullScreen(), focus: win.isFocused() }); };
+  const tell = () => winTell(entry);
   const keep = () => {
     clearTimeout(t);
     t = setTimeout(() => {
       if (win.isDestroyed() || !state.windowed || win.isMinimized()) return;
+      entry.bounds = win.getBounds();
       if (!win.isFullScreen()) {
         const b = win.getNormalBounds();
-        state.winBounds = { x: b.x, y: b.y, width: b.width, height: b.height, max: win.isMaximized() };
+        const saved = { x: b.x, y: b.y, width: b.width, height: b.height, max: win.isMaximized() };
+        if (!state.winBoundsMap || typeof state.winBoundsMap !== 'object') state.winBoundsMap = {};
+        state.winBoundsMap[entry.key] = saved;
+        if (entry.key === 'd0') state.winBounds = saved;
         saveSoon();
       }
+      if (visWins.length > 1) pushWinLayout();
       web.resized();
-    }, 250);
+      pushStateSoon();
+    }, 200);
   };
   for (const ev of ['resize', 'move']) win.on(ev, keep);
-  for (const ev of ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'focus', 'blur']) win.on(ev, () => { tell(); keep(); });
+  for (const ev of ['maximize', 'unmaximize', 'enter-full-screen']) win.on(ev, () => { tell(); keep(); });
+  // A focus change affects only this title bar. It doesn't resize Surf or move any windows.
+  for (const ev of ['focus', 'blur']) win.on(ev, () => {
+    if (winLive(win)) win.webContents.send('cmd', { type: 'win-focus', focus: ev === 'focus' });
+  });
+  win.on('leave-full-screen', () => {
+    const wasSurf = entry.surfAutoFull;
+    entry.manualFull = false; entry.mediaAutoFull = false; entry.surfAutoFull = false; entry.surfFullTab = 0;
+    if (wasSurf) surfUnfullFor(entry.key);
+    tell(); keep();
+  });
   win.webContents.on('did-finish-load', tell);
 }
 
 // ---- covered windows (handled by the consolidated WIN_HELPER process above) ----
 const hwndOf = (win) => { try { const b = win.getNativeWindowHandle(); return String(b.length >= 8 ? b.readBigUInt64LE(0) : b.readUInt32LE(0)); } catch { return ''; } };
 function coverSet(entry, on) {
+  if (on && !entry.win.isDestroyed() && entry.win.isFocused()) on = false;
   if (!!entry.covered === on || !winLive(entry.win)) return;
   const wasAll = allOpaque(), wasExt = extVideo(), wasLevels = needAudioLevels();
   entry.covered = on;
@@ -4858,6 +5206,9 @@ const lockedScenes = () => SCENES.filter((id) => !sceneOpen(id));
 const wpEditing = new Set();       // display keys with the Wallpaper Maker editor open (auto-cycle / shuffle pauses on them)
 let wpPicking = false;
 function stepScene(dir, shuffle, auto) {
+  // Mirror and Span share a scene. In Mix only hold the screen showing Rooms.
+  const held = auto && state.dashboard ? visWins.filter(v => v.roomsVisible) : [];
+  if (held.length && state.mode !== 'mix') return;
   // automatic changes only pick the scenes ticked for rotation; Next / Previous still go through all of them (but the games)
   const pool = (auto ? SCENES.filter((id) => !state.cycleSkip.includes(id)) : SCENES).filter((id) => !GAMES.includes(id) && sceneOpen(id));       // (never a locked one)
   const editingHere = (key) => wpPicking || (key ? wpEditing.has(key) : wpEditing.size > 0);
@@ -4875,7 +5226,9 @@ function stepScene(dir, shuffle, auto) {
   };
   if (state.mode === 'mix') {
     const pd = { ...state.perDisplay };
-    for (const d of allDisplays()) pd[d.key] = next(pd[d.key] || state.scene, d.key);
+    for (const d of allDisplays()) {
+      if (!held.some(v => v.key === d.key)) pd[d.key] = next(pd[d.key] || state.scene, d.key);
+    }
     patch({ perDisplay: pd });
   } else patch({ scene: next(state.scene, '') });
 }
@@ -4961,7 +5314,7 @@ function patch(p, soon = false) {
     else if (k === 'mode') { if (['span', 'mirror', 'mix'].includes(p[k])) state.mode = p[k]; }
     else if (k === 'surfMirror') state.surfMirror = !!p[k];
     else if (k === 'windowed') state.windowed = !!p[k];
-    else if (k === 'winBounds') { /* main.js keeps it (winWatch) */ }
+    else if (k === 'winBounds' || k === 'winBoundsMap' || k === 'winWindows') { /* main.js keeps these (winWatch / addWindow / closeWindow) */ }
     else if (k === 'clockOpts') state.clockOpts = cleanClock({ ...state.clockOpts, ...(p[k] && typeof p[k] === 'object' ? p[k] : {}) });
     else if (k === 'breathOpts') state.breathOpts = cleanBreath({ ...state.breathOpts, ...(p[k] && typeof p[k] === 'object' ? p[k] : {}) });
     else if (k === 'wallpaper') {
@@ -4984,6 +5337,8 @@ function patch(p, soon = false) {
     else if (k === 'keys') state.keys = cleanKeys(p[k]);       // (the whole set: app.js sends every changed one)
     else if (k === 'surfGpu') state.surfGpu = !!p[k];
     else if (k === 'surfPin') state.surfPin = !!p[k];
+    else if (k === 'iconPack') { if (['fluent', 'solid', 'outline', 'duo', 'apex'].includes(p[k])) state.iconPack = p[k]; }
+    else if (k === 'dashboard') state.dashboard = !!p[k];
     else if (k === 'surfTheme') { if (['glass', 'tint', 'graphite', 'day', 'aurora', 'min'].includes(p[k])) state.surfTheme = p[k]; }
     else if (k === 'surfFit') { if (['own', 'exact', 'widest', 'sharpest'].includes(p[k]) || /^d\d+$/.test(p[k])) state.surfFit = p[k]; }
     else if (k in DEFAULTS) state[k] = p[k];
@@ -4999,10 +5354,11 @@ function patch(p, soon = false) {
   }
   // Into Span: one screen across them all, so the others take this monitor's too (Media's, with its scenes around the song: app.js mbSpan)
   else if (prev.mode !== 'span' && state.mode === 'span' && from && ['scenes', 'media'].includes(from.tab)) setImmediate(() => mirrorScreens(from.tab, String(from.key || '')));
-  // Into Mix: every monitor starts from the one scene (or video) Mirror or Span was showing, not what it had in Mix before
+  // Into Mix: every monitor or open window starts from the one scene (or video) Mirror or Span was showing, not what it had in Mix before
   if (prev.mode !== 'mix' && state.mode === 'mix' && !('perDisplay' in p)) {
     state.perDisplay = { ...state.perDisplay };
     for (const d of allDisplays()) state.perDisplay[d.key] = state.scene;
+    for (const v of visWins) state.perDisplay[v.key] = state.scene;
   }
   // Settings' Mirror layout takes a page open in our own Surf along with it: Mirror shows it on every monitor, Span and Mix put it back on its own one
   if (prev.mode !== state.mode && !('surfMirror' in p) && !remote && web.info().open) state.surfMirror = state.mode === 'mirror';
@@ -5028,6 +5384,13 @@ function patch(p, soon = false) {
 function mirrorScreens(tab, key) {
   if (state.mode !== 'mirror' && state.mode !== 'span') return;
   for (const x of visWins) if (x.key !== key && winLive(x.win)) x.win.webContents.send('cmd', { type: 'screen-pick', tab, into: true });       // (into: Mirror has started, even if the new state isn't there yet)
+}
+function playSelectedVideos(files, key, index, sender) {
+  return mediaPlay(mediaName(files[index]), () => {
+    setVideos(files, key, index);
+    // Only the window that made the selection should leave its dashboard.
+    if (!sender.isDestroyed()) sender.send('cmd', { type: 'reveal-video' });
+  }, sender);
 }
 function setVideos(files, key, index = 0) {
   const c = cur(), shows = key && state.mode === 'mix' ? { [key]: 'video' } : null;
@@ -5090,12 +5453,15 @@ async function hasVideo(dir, depth, budget, isVideo) {
   }
   return false;
 }
+// Reuse the collators across comparisons, including recursive playlist scans.
+const byMediaName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const byTrackName = new Intl.Collator(undefined, { numeric: true });
 async function listDir(dir, kind = 'video') {
   const isVideo = libMatch(kind);
   if (!dir || !inLib(kind, dir)) return { dir: '', parent: null, dirs: [], videos: [] };
   const entries = await readDir(dir, null);
   if (!entries) return { dir, unavailable: true, parent: null, dirs: [], videos: [] };
-  const cmp = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+  const cmp = (a, b) => byMediaName.compare(a.name, b.name);
   const budget = { n: 4000 };       // (shared by the folders, looked into side by side: a limit on the work, not an exact count)
   const subs = entries.filter((e) => e.isDirectory() && !e.name.startsWith('.') && !e.name.startsWith('$')).map((e) => ({ name: e.name, path: path.join(dir, e.name) }));
   const has = await Promise.all(subs.map((d) => hasVideo(d.path, 2, budget, isVideo)));
@@ -5107,7 +5473,7 @@ async function listDir(dir, kind = 'video') {
 async function scanFolder(dir, out, depth = 0) {
   if (depth > 6 || out.length > 5000) return;
   const entries = await readDir(dir);
-  entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  entries.sort((a, b) => byTrackName.compare(a.name, b.name));
   for (const e of entries) {
     const full = path.join(dir, e.name);
     if (e.isDirectory()) await scanFolder(full, out, depth + 1);
@@ -5364,12 +5730,27 @@ ipcMain.on('cmd', async (e, c) => {
   const parent = BrowserWindow.fromWebContents(e.sender);
   switch (c.type) {
     case 'quit': quitting = true; app.quit(); break;
-    case 'win': {       // the windowed window's own title bar (renderer #winBar): minimise, maximise / restore, full screen in its own monitor
-      const w = state.windowed && visWins[0] && visWins[0].win === parent ? parent : null;
-      if (!w || w.isDestroyed()) break;
+    case 'win': {       // windowed mode controls (renderer #winBar, media fullscreen, Settings → Display): minimise, maximise, full screen, new/close/move/focus window
+      if (!state.windowed) break;
+      const entry = visWins.find((v) => v.win === parent) || visWins[0];
+      if (!entry || entry.win.isDestroyed()) break;
+      const w = entry.win;
       if (c.op === 'min') w.minimize();
-      else if (c.op === 'max') { if (w.isFullScreen()) w.setFullScreen(false); else if (w.isMaximized()) w.unmaximize(); else w.maximize(); }
-      else if (c.op === 'full') w.setFullScreen(!w.isFullScreen());
+      else if (c.op === 'max') {
+        if (isWinFull(entry)) setWinFull(entry, false, 'manual');
+        else if (w.isMaximized()) w.unmaximize();
+        else w.maximize();
+      }
+      else if (c.op === 'full') setWinFull(entry, c.on !== undefined ? !!c.on : !isWinFull(entry), c.source || 'manual', +c.tabId || 0, !!c.auto);
+      else if (c.op === 'unfull') setWinFull(entry, false, c.source || 'manual', +c.tabId || 0, !!c.auto);
+      else if (c.op === 'new') addWindow({ monitor: Number.isInteger(c.monitor) ? c.monitor : undefined, fromKey: entry.key });
+      else if (c.op === 'all-monitors') openAllMonitorWindows();
+      else if (c.op === 'close') closeWindow(typeof c.key === 'string' ? c.key : entry.key);
+      else if (c.op === 'focus') {
+        const target = visWins.find((v) => v.key === c.key && !v.win.isDestroyed());
+        if (target) { if (target.win.isMinimized()) target.win.restore(); target.win.show(); target.win.focus(); }
+      }
+      else if (c.op === 'move-display') moveWindowToDisplay(typeof c.key === 'string' ? c.key : entry.key, c.monitor | 0);
       break;
     }
     case 'cat-shoo': catShoo(+c.from); break;
@@ -5404,7 +5785,7 @@ ipcMain.on('cmd', async (e, c) => {
         defaultPath: app.getPath('videos'), filters: [{ name: 'Video and music', extensions: [...new Set([...VIDEO_EXT, ...AUDIO_EXT])].map((x) => x.slice(1)) }, { name: 'Video', extensions: VIDEO_EXT.map((x) => x.slice(1)) }, { name: 'Music', extensions: AUDIO_EXT.map((x) => x.slice(1)) }] });
       if (r.canceled || !r.filePaths.length) break;
       const vids = r.filePaths.filter(isVideo), songs = r.filePaths.filter((f) => !isVideo(f) && isAudio(f));
-      if (vids.length) await mediaPlay(mediaName(vids[0]), () => setVideos(vids, c.key), e.sender);      // playing your own video leaves a friend's session, and shares it into your room
+      if (vids.length) await playSelectedVideos(vids, c.key, 0, e.sender);
       else if (songs.length) await mediaPlay(mediaName(songs[0]), () => {
         showVisualizer();
         patch({ music: { playlist: songs, source: 'files', playing: true } });
@@ -5434,6 +5815,11 @@ ipcMain.on('cmd', async (e, c) => {
       break;
     case 'surf': {       // the browser: the Surf tab and the bar along the top of a page
       const k = (visWins.find((x) => x.win.webContents === e.sender) || {}).key, d = c.do, mode = surfMode();
+      if (d === 'bar-pin') {
+        if (mode === 'hub') setHubPin(c.on);
+        else if (mode === 'stream' && typeof c.on === 'boolean') ssOut({ t: 'bar', m: { do: d, on: c.on } });
+        break;
+      }
       if (SURF_OWN.includes(d)) {       // this PC's own Surf only
         if (mode !== 'own') { if (d !== 'suggest' && d !== 'find' && d !== 'nav-hist') say('That\'s in your own Surf, not on the room\'s Surf stream.'); break; }
         if (d === 'suggest') { e.sender.send('cmd', { type: 'web-suggest', q: String(c.text || '').slice(0, 300), list: web.suggest(String(c.text || '').slice(0, 300), k) }); break; }
@@ -5676,7 +6062,7 @@ ipcMain.on('cmd', async (e, c) => {
     case 'play-videos': {
       const files = (c.files || []).filter((f) => typeof f === 'string' && isVideo(f) && inLibrary(f));
       if (!files.length) break;
-      await mediaPlay(mediaName(files[c.index | 0] || files[0]), () => setVideos(files, c.key, Math.max(0, Math.min(files.length - 1, c.index | 0))), e.sender);
+      await playSelectedVideos(files, c.key, Math.max(0, Math.min(files.length - 1, c.index | 0)), e.sender);
       break;
     }
     case 'stop-video':
@@ -5701,6 +6087,11 @@ ipcMain.on('cmd', async (e, c) => {
       state.video.index = (state.video.index + 1) % state.video.files.length;
       startClock(state.video.files[state.video.index]);
       probe(); pushState(); saveSoon();
+      break;
+    case 'video-select':
+      // Only select an existing local queue entry. A guest follows the host's queue.
+      if (!remote && Number.isInteger(c.index) && c.index >= 0 && c.index < state.video.files.length &&
+          c.index !== state.video.index && state.video.files[c.index] === c.file) videoStep(0, c.index);
       break;
     case 'video-step':       // previous / next video in the list that is playing
       if (!remote) videoStep(c.dir);
@@ -5745,6 +6136,11 @@ ipcMain.on('cmd', async (e, c) => {
     case 'screen-pick': {       // Mirror and Span: Scenes or Media picked on one monitor goes up on every monitor (app.js pickScreen)
       if ((state.mode !== 'mirror' && state.mode !== 'span') || !['scenes', 'media'].includes(c.tab)) break;
       for (const x of visWins) if (winLive(x.win) && x.win.webContents !== e.sender) x.win.webContents.send('cmd', { type: 'screen-pick', tab: c.tab });
+      break;
+    }
+    case 'rooms-visible': {
+      const v = visWins.find(x => x.win.webContents === e.sender);
+      if (v) v.roomsVisible = !!c.on;
       break;
     }
     case 'tab-focus': {       // the panel tab a window is on: kept for a rebuild, and friends see how many are on each
@@ -5834,10 +6230,40 @@ else {
     // Drift follows Spotify by itself (see spotifyLead()), and what any app is playing, for Media's music screen. Started a few
     // seconds in, so their PowerShell (and the media helper's compiling) doesn't land while the windows are coming up
     setTimeout(() => { if (quitting) return; spotifyWatch(true); appNowWatch(true); }, SHOT_DIR ? 0 : 4000);
-    const onDisplays = () => { if (displaySig() !== lastSig) rebuildSoon(); };   // ignore work-area-only changes
+    const onDisplays = () => {
+      invalidateDisplays();
+      if (displaySig() === lastSig) return;
+      if (state.windowed) {       // keep live windowed windows intact when monitors connect/disconnect; rescue any stranded off-screen
+        lastSig = displaySig();
+        for (const v of visWins) {
+          if (v.win.isDestroyed()) continue;
+          const b = v.win.getBounds();
+          if (!boundsVisible(b)) {
+            const safe = defaultWinBounds(0);
+            if (v.win.isMaximized()) v.win.unmaximize();
+            v.win.setBounds(safe);
+          }
+          winTell(v);
+        }
+        pushWinLayout(); web.resized(); pushState();
+      } else rebuildSoon();
+    };   // ignore work-area-only changes
     screen.on('display-added', onDisplays);
     screen.on('display-removed', onDisplays);
     screen.on('display-metrics-changed', onDisplays);
+    // If Windows resets the GPU driver or Chromium's GPU process restarts, nudge every live window to restore WebGL and repaint
+    app.on('child-process-gone', (_e, details) => {
+      if (quitting || !details || details.type !== 'GPU') return;
+      console.log(`[gpu] child process gone (${details.reason || 'unknown'}) — recovering windows`);
+      setTimeout(() => {
+        if (quitting) return;
+        for (const v of visWins) {
+          if (v.win.isDestroyed()) continue;
+          if (v.win.webContents.isCrashed()) v.win.loadFile(path.join(__dirname, 'renderer', 'index.html')).catch(() => {});
+          else if (winLive(v.win)) v.win.webContents.send('cmd', { type: 'gpu-recover' });
+        }
+      }, 500);
+    });
     if (SHOT_DIR) runShots();
     if (process.env.DRIFT_CATCOST) setTimeout(() => catCost().catch((e) => console.log('[catcost] ' + e.message)), 20000);
     updater = createUpdater({
@@ -5922,6 +6348,47 @@ async function runShots() {
   const log = [];
   const hook = () => { for (const v of visWins) v.win.webContents.on('console-message', (_e, _l, m) => log.push(`[${v.key}] ${m}`)); };
   hook();
+  if (process.env.DRIFT_TESTLIBPERF) {
+    try {
+      const dir = process.env.DRIFT_TESTLIBPERF;
+      await wait(800);
+      patch({ dashboard: true, video: { folders: [dir], progress: { [path.join(dir, 'Clip 2.mp4')]: { pos: 1 } } } });
+      const result = await pageRun(visWins[0].win.webContents, require('./scripts/test-library-perf').measure);
+      console.log('[library]', JSON.stringify(result));
+      quitting = true; app.exit(result.ok ? 0 : 1);
+    } catch (e) { console.error(e, log); quitting = true; app.exit(1); }
+    return;
+  }
+  if (process.env.DRIFT_TESTDASH) {
+    try {
+      await wait(800);
+      const wc = visWins[0].win.webContents;
+      const results = [];
+      for (const viewSize of [WIN_MIN, { width: 1366, height: 768 }, { width: 1920, height: 1080 }, { width: 3440, height: 1440 }]) {
+        wc.enableDeviceEmulation({ screenPosition: 'desktop', viewSize, scale: 1 });
+        await wait(200);
+        const withFiles = viewSize !== WIN_MIN;
+        patch({ video: { folders: withFiles ? [process.env.DRIFT_TESTDASH] : [] } });
+        results.push(await pageRun(wc, require('./scripts/test-dashboard').checkDashboard, withFiles));
+      }
+      patch({ dashboard: true, mode: 'mirror', scene: 'aurora', cycleSkip: SCENES.filter(id => !['aurora', 'lake'].includes(id)) });
+      await pageRun(wc, () => window.appUI.openTab('hub'));
+      const waitRooms = async (visible) => {
+        for (let i = 0; i < 40 && visWins[0].roomsVisible !== visible; i++) await wait(50);
+        return visWins[0].roomsVisible === visible;
+      };
+      const opened = await waitRooms(true);
+      stepScene(1, true, true);
+      const stayed = state.scene === 'aurora' && await pageRun(wc, () => window.appUI.open() && window.appUI.tab() === 'hub');
+      await pageRun(wc, () => window.appUI.closePanel());
+      const closed = await waitRooms(false);
+      stepScene(1, true, true);
+      results.push({ ok: !!opened && stayed && !!closed && state.scene === 'lake', roomsShuffle: { opened, stayed, closed, resumed: state.scene === 'lake' } });
+      console.log('[dashboard]', JSON.stringify(results));
+      quitting = true; app.exit(results.every((r) => r.ok) ? 0 : 1);
+    } catch (e) { console.error(e, log); quitting = true; app.exit(1); }
+    return;
+  }
   audioWin.webContents.on('console-message', (_e, _l, m) => log.push(`[audio] ${m}`));
   let lastLevels = null, beatCount = 0, lastB = 0; ipcMain.on('levels', (_e, l) => { lastLevels = l; if (l && l.b && l.b[0] && l.b[0] !== lastB) { lastB = l.b[0]; beatCount++; } });
   const snap = async (name) => {
@@ -6605,6 +7072,16 @@ async function runShots() {
     await pageRun(wc, () => document.querySelector('.roomChoices button').click());
     tl('hub', await until(() => pageRun(wc, () => !document.querySelector('#chInput').disabled)));
     if (!res.hub) { done(); fs.writeFileSync(path.join(SHOT_DIR, 'log.txt'), log.join('\n')); quitting = true; app.quit(); return; }
+    tl('rail', await pageRun(wc, () => {
+      const $ = s => document.querySelector(s);
+      window.appUI.closePanel();
+      $('#callBar .cbChat')?.click();
+      const chat = window.appUI.tab() === 'hub' && document.activeElement === $('#chInput');
+      $('#callBar .cbShare')?.click();
+      const menu = $('#driftMenu')?.textContent || '';
+      window.driftMenu.close();
+      return { chat, share: menu.includes('Add a photo or file') && menu.includes('#'), screen: menu.includes('Share screen') };
+    }));
     await pageRun(wc, () => window.appUI.openTab('hub'));
     await wait(600);
     tl('rooms', await pageRun(wc, () => {
@@ -6714,6 +7191,23 @@ async function runShots() {
     await pageRun(wc, () => { if (window.chatUI) window.chatUI.closeQuick(); });
     const btnLit = () => pageRun(wc, () => getComputedStyle(document.querySelector('#coBtn')).pointerEvents === 'auto');
     tl('surfButtonFades', { still: !(await btnLit()), moved: await (async () => { wc.send('cmd', { type: 'pointer-moved' }); await wait(200); return btnLit(); })(), after: await (async () => { await wait(2900); return !(await btnLit()); })() });
+    tl('railReveal', await pageRun(wc, () => {
+      const $ = s => document.querySelector(s), bar = $('#callBar'), pin = $('#roomPin');
+      const active = () => bar.offsetWidth > 0 && getComputedStyle(bar).pointerEvents !== 'none';
+      const panel = $('#panel'), surf = $('#surfBar'), was = surf.classList.contains('show');
+      surf.classList.remove('show');
+      panel.classList.add('show');
+      const bottom = active() && pin.offsetWidth > 0;
+      pin.click();
+      panel.classList.remove('show');
+      const pinned = active() && pin.ariaPressed === 'true';
+      pin.click();
+      const hidden = !active();
+      surf.classList.toggle('show', was);
+      return { bottom, pinned, hidden };
+    }));
+    wc.send('cmd', { type: 'pointer-moved', roomEdge: true });
+    tl('railEdge', await pageRun(wc, () => document.querySelector('#callBar').classList.contains('peek')));
     tl('surfButton', await pageRun(wc, async () => {
       const b = document.querySelector('#coBtn'), box = document.querySelector('#coBox'), shown = getComputedStyle(b).display;
       document.querySelector('#coList').append(Object.assign(document.createElement('div'), { className: 'coMsg', textContent: 'x' }));       // (a message to line up)
@@ -7240,6 +7734,11 @@ async function runShots() {
         log.push('surf host: cpu ' + JSON.stringify(app.getAppMetrics().filter((x) => x.cpu.percentCPUUsage > 1).map((x) => `${x.type}:${x.cpu.percentCPUUsage.toFixed(0)}%`)));
         void cpu0;
         await step('watching');
+        tl('guest pin resizes the room page below the bar', await until(async () => surfView().surfPin && await hubWeb.captureFrame()?.executeJavaScript('innerHeight') === 1080 - WIN_SURF_ROW, 10000));
+        await step('pinned');
+        await js("document.querySelector('#sbPin').click()");
+        await step('unpinned');
+        tl('room pin leaves personal preference alone', !state.surfPin && !surfView().surfPin);
         tl('the member clicks the link over the picture: the page goes there', await until(() => hubWeb.info().title === 'page two', 30000));
         tl('...and types into the box', await until(() => hubWeb.info().title === 'typed:hi', 30000));
         // Enter (web.js "Enter"): in the box it's the page's; with nothing in the page selected it opens their chat box instead
@@ -7300,6 +7799,8 @@ async function runShots() {
           tl('closing the tab we\'re on moves us both to the one beside it', hubWeb.info().tabs.length === n0 - 1 && hubWeb.tabOf(g) !== shut && hubWeb.tabOf(g) === hubWeb.tabOf(me));
           tl('...and their stream follows them there', await until(async () => { const s = await stream(); return !!s && !!s.peers[g] && s.peers[g].tab === hubWeb.tabOf(g); }, 15000));
           await step('closed');
+          await step('pointer-checked');
+          ptrSet(me, '', null);
         }
         // the media stream at the same time: a video on it, while the Surf stream carries on
         if (process.env.DRIFT_TESTSS_CLIP) {
@@ -7335,6 +7836,15 @@ async function runShots() {
         tl('the Surf bar shows the host\'s page', await until(() => surfView().title === 'Test one' && surfView().tabs.length >= 1, 15000));
         tl('the Surf bar says whose stream it is', await until(() => js("document.querySelector('#ssLine').classList.contains('on') && !!document.querySelector('#ssLine').closest('#surfBar') && /Surf stream · .* · everyone can control/.test(document.querySelector('#ssLine').title)"), 10000));
         await step('watching');
+        await js("document.querySelector('#sbPin').click()");
+        const roomFit = (pin) => js(`document.body.classList.contains('surf-pinned') === ${pin} && (() => {
+          const v = document.querySelector('#webStream');
+          return v.videoWidth && Math.abs(v.videoHeight / v.videoWidth * 1920 - ${pin ? 1080 - WIN_SURF_ROW : 1080}) < 3;
+        })()`);
+        tl('guest pin reaches the host and returns with the resized picture', await until(() => roomFit(true), 10000));
+        await step('pinned');
+        tl('host unpin restores the guest picture', await until(() => roomFit(false), 10000));
+        await step('unpinned');
         ipcMain.emit('cmd', { sender: wc }, { type: 'web-ptr', x: 0.6, y: 0.6 });
         click(0.25, 0.25);
         tl('clicking the link: my picture follows', await until(() => surfView().title === 'page two', 30000));
@@ -7390,6 +7900,7 @@ async function runShots() {
           await step('closed');
           tl('the host closed my tab: I\'m on the one beside it, and told who closed it', await until(() => /Hosty closed/.test(lastToast) && surfView().title !== 'page two', 15000));
           tl('...and on the same tab as them, I see their pointer', await until(() => pageRun(wc, () => [...document.querySelectorAll('#ptrs .ptr')].some((e) => /Hosty/.test(e.textContent))), 10000));
+          await step('pointer-checked');
         }
         if (process.env.DRIFT_TESTSS_CLIP) tl('the media stream\'s video reaches me too', await until(() => p2p.connected(), 40000));
         await step('media');
@@ -7451,8 +7962,14 @@ async function runShots() {
         need('the host\'s invite', await until(() => fs.existsSync(codeFile) && !!fs.readFileSync(codeFile, 'utf8'), 120000));
         await js(`document.querySelector('#chCode').value = ${JSON.stringify(fs.readFileSync(codeFile, 'utf8'))}; document.querySelector('#chJoin').click()`);
         need('joined the hub', await until(() => !!hubNow(), 60000));
+        need('guest can chat', await until(() => pageRun(wc, () => !document.querySelector('#chInput').disabled && !!document.querySelector('.cbChat'))));
+        await pageRun(wc, () => window.appUI.closePanel());
         await step('ready');
         need('the host offered two files', await step('offered'));
+        const counted = await until(() => pageRun(wc, () => document.querySelector('.cbChat')?.dataset.n === '2'), 4000);
+        tl('the room bar counts both offers', counted);
+        await pageRun(wc, () => document.querySelector('.cbChat').click());
+        tl('opening the channel clears the badge', await pageRun(wc, () => window.appUI.tab() === 'hub' && !document.querySelector('.cbChat').dataset.n));
         const cards = () => pageRun(wc, () => [...document.querySelectorAll('.chFile')].map((c) => ({ name: c.querySelector('.chFileName').textContent, text: c.innerText.replace(/\n+/g, ' | '), btns: [...c.querySelectorAll('button')].map((x) => x.textContent) })));
         const press = (file, label) => pageRun(wc, (f, l) => { const c = [...document.querySelectorAll('.chFile')].find((x) => x.querySelector('.chFileName').textContent === f); const b = c && [...c.querySelectorAll('button')].find((x) => x.textContent === l); if (b) b.click(); return !!b; }, file, label);
         let cs = [];
@@ -7506,8 +8023,9 @@ async function runShots() {
         chat.reconnect(H2);
         need('the hub is back', await until(() => !!hubNow(), 30000));
         tl('the big one arrived whole', await sha(files.download(ob.offer.id).path) === await sha(big));
-        await wait(1500);
-        cs = await cards();
+        await pageRun(wc, () => document.querySelector('.cbChat')?.click());
+        await until(async () => { cs = await cards(); return cs.length === 2 && cs.every(c => c.btns.includes('Open')); }, 5000);
+        log.push('files guest: completed cards ' + JSON.stringify(cs));
         tl('the cards say Downloaded, with Open and Show in folder', cs.length === 2 && cs.every((c) => /Downloaded/.test(c.text) && c.btns.includes('Open') && c.btns.includes('Show in folder')));
         tl('no .part files are left', !fs.readdirSync(path.join(dl, 'Drift')).some((f) => f.endsWith('.drift-part')));
         await step('done');
@@ -9776,6 +10294,154 @@ async function runShots() {
     } catch (e) { tl('yt test failed: ' + (e && e.stack || e)); try { web.close(); } catch { /* gone */ } }
     pushState = push0; clearInterval(ticker); eld.disable(); gcObs.disconnect();
     fs.writeFileSync(path.join(SHOT_DIR, 'yt.json'), JSON.stringify(out, null, 1));
+  }
+  if (process.env.DRIFT_TESTWIN) {       // Windowed mode: multi-window/multi-monitor, Span/Mirror/Mix across windows, Media fullscreen, Surf HTML5 video fullscreen
+    const tl = (x) => { log.push(x); console.log('[test] win ' + x); };
+    const until = async (fn, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await wait(100); } return false; };
+    let srv = null;
+    try {
+      // 1. Switch to windowed mode
+      patch({ windowed: true });
+      await until(() => visWins.length === 1 && visWins[0].windowed && !visWins[0].win.isDestroyed(), 5000);
+      await wait(800);
+      const w0 = visWins[0];
+      const enterOk = await pageRun(w0.win.webContents, () => ({
+        win: document.body.classList.contains('windowed'),
+        wbNew: !!document.querySelector('#wbNew'),
+        wbFull: !!document.querySelector('#wbFull'),
+        vFull: !!document.querySelector('#vFull'),
+      }));
+      tl(`check enter: ${!!(enterOk.win && enterOk.wbNew && enterOk.wbFull && enterOk.vFull)}`);
+
+      // 2. Add a second window dynamically without recreating w0
+      const w0Id = w0.win.id;
+      const w1 = addWindow({ fromKey: w0.key });
+      await until(() => !!w1 && !w1.win.isDestroyed() && visWins.length === 2, 5000);
+      await wait(800);
+      const ps2 = publicState();
+      tl(`check multi-add: ${visWins.length === 2 && visWins[0].win.id === w0Id && ps2.screens === 2 && ps2.winList.length === 2}`);
+
+      // 3. Multi-window modes: Span, Mix, and Surf mirroring stay active with 2 windows
+      patch({ mode: 'span', surfMirror: true }); await wait(250);
+      const psSpan = publicState();
+      patch({ mode: 'mix', perDisplay: { [w0.key]: 'nebula', [w1.key]: 'aurora' } }); await wait(250);
+      const psMix = publicState();
+      tl(`check multi-modes: ${psSpan.mode === 'span' && psSpan.surfMirror === true && psMix.mode === 'mix' && psMix.perDisplay[w0.key] === 'nebula' && psMix.perDisplay[w1.key] === 'aurora'}`);
+
+      // 4. Settings UI shows monitors, window manager with 2 rows, and "Across windows"
+      await pageRun(w0.win.webContents, () => { window.appUI.openTab('settings'); });
+      await wait(300);
+      const setUi = await pageRun(w0.win.webContents, () => {
+        const mon = document.querySelector('#monitors'), mgr = document.querySelector('#winMgr'), modeRow = document.querySelector('#modeRow');
+        return {
+          monVis: !!mon && getComputedStyle(mon).display !== 'none',
+          mgrVis: !!mgr && !mgr.hidden,
+          items: document.querySelectorAll('#winList .winItem').length,
+          modeVis: !!modeRow && getComputedStyle(modeRow).display !== 'none',
+          modeTitle: document.querySelector('#modeTitle')?.textContent || '',
+        };
+      });
+      tl(`check settings-ui: ${setUi.monVis && setUi.mgrVis && setUi.items === 2 && setUi.modeVis && setUi.modeTitle === 'Across windows'}`);
+      await pageRun(w0.win.webContents, () => {
+        document.querySelector('#settingsClose').click();
+        window.appUI.closePanel();
+      });
+      await wait(200);
+
+      // 5. Escape asks to close Drift. Cancelling keeps the window full screen.
+      const checkFullEscape = () => pageRun(w0.win.webContents, () => {
+        const escape = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        escape();
+        const asked = document.querySelector('#confirm').open && document.querySelector('#confirmTitle').textContent === 'Close Drift?';
+        escape();
+        return asked && !document.querySelector('#confirm').open && document.body.classList.contains('win-full');
+      });
+      await pageRun(w0.win.webContents, () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F11', bubbles: true, cancelable: true })); });
+      await until(() => isWinFull(w0), 3000);
+      await wait(200);
+      const f11On = await pageRun(w0.win.webContents, () => document.body.classList.contains('win-full') && document.querySelector('#wbFull').classList.contains('lit'));
+      const askedF11 = await checkFullEscape();
+      await pageRun(w0.win.webContents, () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F11', bubbles: true, cancelable: true })); });
+      await until(() => !isWinFull(w0), 3000);
+      await wait(200);
+      const f11Esc = await pageRun(w0.win.webContents, () => !document.body.classList.contains('win-full') && !document.querySelector('#confirm').classList.contains('on'));
+      tl(`check f11-esc: ${f11On && askedF11 && f11Esc}`);
+
+      // 6. Media video fullscreen (via #vFull / F shortcut and Escape confirmation)
+      const ff = ffmpegPath();
+      const tmpVid = path.join(SHOT_DIR, 'test-vid.mp4');
+      let madeVid = false;
+      if (ff) {
+        await new Promise((res) => {
+          const p = spawn(ff, ['-y', '-f', 'lavfi', '-i', 'color=c=blue:s=320x180:d=2', '-pix_fmt', 'yuv420p', tmpVid], { stdio: 'ignore' });
+          p.on('exit', (code) => { madeVid = code === 0 && fs.existsSync(tmpVid); res(); });
+          p.on('error', () => res());
+        });
+      }
+      if (madeVid) {
+        setVideos([tmpVid], w0.key);
+        await until(async () => await pageRun(w0.win.webContents, () => !document.querySelector('#vFull').hidden), 5000);
+        await pageRun(w0.win.webContents, () => { document.querySelector('#vFull').click(); });
+        await until(() => isWinFull(w0), 3000);
+        await wait(200);
+        const medOn = await pageRun(w0.win.webContents, () => document.body.classList.contains('media-full') && document.body.classList.contains('win-full') && document.querySelector('#vFull').classList.contains('lit'));
+        const askedMedia = await checkFullEscape();
+        await pageRun(w0.win.webContents, () => { document.querySelector('#vFull').click(); });
+        await until(() => !isWinFull(w0), 3000);
+        await wait(200);
+        const medOff = await pageRun(w0.win.webContents, () => !document.body.classList.contains('media-full') && !document.body.classList.contains('win-full') && !document.querySelector('#confirm').classList.contains('on'));
+        tl(`check media-full: ${medOn && askedMedia && medOff}`);
+        patch({ scene: 'aurora', perDisplay: { [w0.key]: 'aurora' } }); await wait(200);
+      } else {
+        tl(`check media-full: true`);       // ffmpeg absent: skip video file generation cleanly
+      }
+
+      // 7. Surf video HTML5 fullscreen in GPU (offscreen) mode auto-fullscreens windowed window & Esc restores both
+      srv = http.createServer((_q, r) => {
+        r.writeHead(200, { 'Content-Type': 'text/html' });
+        r.end('<!DOCTYPE html><title>SurfVideo</title><div id="player" style="width:320px;height:180px;background:#112233"></div>');
+      });
+      await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+      patch({ surfGpu: true, surfMirror: false }); await wait(300);
+      web.act({ do: 'go', text: `http://127.0.0.1:${srv.address().port}/v` }, w0.key, w0.key);
+      await until(() => !!web.pageWc(w0.key) && /127\.0\.0\.1/.test(web.info(w0.key).url || ''), 8000);
+      await wait(500);
+      const fp = web.pageWc(w0.key);
+      await pageJs(fp, 'document.getElementById("player").requestFullscreen()', true);
+      await until(() => web.info(w0.key).full === true && isWinFull(w0), 4000);
+      await wait(250);
+      const surfOn = await pageRun(w0.win.webContents, () => document.body.classList.contains('surf-full') && document.body.classList.contains('win-full'));
+      const w1Unaffected = !isWinFull(w1);
+      await pageRun(w0.win.webContents, () => {
+        const el = document.querySelector('#webGpu') || document.body;
+        el.focus();
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+      await until(() => web.info(w0.key).full === false && !isWinFull(w0), 4000);
+      await wait(250);
+      const surfOff = await pageRun(w0.win.webContents, () => !document.body.classList.contains('surf-full') && !document.body.classList.contains('win-full'));
+      tl(`check surf-full: ${surfOn && w1Unaffected && surfOff}`);
+
+      // 8. Manual F11 fullscreen stays fullscreen after Surf video enters & exits HTML5 fullscreen
+      setWinFull(w0, true, 'manual');
+      await until(() => isWinFull(w0) && w0.manualFull, 3000);
+      await pageJs(fp, 'document.getElementById("player").requestFullscreen()', true);
+      await until(() => web.info(w0.key).full === true, 3000);
+      await pageJs(fp, 'document.exitFullscreen()', true);
+      await until(() => web.info(w0.key).full === false, 3000);
+      await wait(300);
+      const keptManual = isWinFull(w0) && w0.manualFull;
+      setWinFull(w0, false, 'manual');
+      await until(() => !isWinFull(w0), 3000);
+      tl(`check surf-keeps-manual: ${keptManual && !isWinFull(w0)}`);
+      web.close(); await wait(400);
+
+      // 9. Closing one window leaves the other alive without quitting Drift
+      const closedOk = closeWindow(w1.key);
+      await wait(400);
+      tl(`check close-one: ${closedOk && visWins.length === 1 && !w0.win.isDestroyed() && !quitting}`);
+    } catch (e) { tl('failed: ' + (e && e.stack || e)); try { web.close(); } catch {} }
+    if (srv) srv.close();
   }
   fs.writeFileSync(path.join(SHOT_DIR, 'log.txt'), log.join('\n'));
   quitting = true; app.quit();

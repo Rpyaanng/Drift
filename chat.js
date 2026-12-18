@@ -358,7 +358,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
       if (myMic !== null) c.wire.send({ t: 'mic', on: myMic });
       offerHere(c);       // the files this PC offered here, and still has
       if (myWhere) c.wire.send({ t: 'where', at: myWhere });
-      if (myAccent || me.status) c.wire.send(flairMsg());
+      if (myAccent || me.status || me.card) c.wire.send(flairMsg());
       Object.assign(c.h, { joined: true, token: undefined, name: String(m.hub || c.h.name || 'Room').slice(0, 40) });
       takeLook(c, m.look);
       if (Array.isArray(m.addrs) && m.addrs.length && !c.h.mine) c.h.addrs = [...new Set([...m.addrs, ...c.h.addrs])].slice(0, 8);
@@ -401,18 +401,20 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     }
     opts.event && opts.event(c.h.id, m);
   }
-  // The hub's look (hub.js cleanLook), kept with the hub so it still shows while offline. Its banner comes apart (banner-get), once
-  // for each picture, and only a picture whose id matches is kept.
+  // Keep both images available offline. Ignore replies for an image the host has since replaced.
   function takeLook(c, l) {
-    const bid = l && /^[A-Za-z0-9_-]{12}$/.test(String(l.banner || '')) ? String(l.banner) : '';
-    c.h.look = { ...cleanLook(l), banner: bid };
-    if (!bid) { delete c.h.banner; return; }
-    if (c.h.banner && c.h.banner.id === bid) return;
-    ask(c.h.id, { t: 'banner-get' }).then((r) => {
-      const d = r && r.data ? cleanBanner(r.data) : null;
-      if (!d || avatarId(d) !== bid || !c.h.look || c.h.look.banner !== bid) return;
-      c.h.banner = { id: bid, data: d }; save(); changed();
-    });
+    c.h.look = cleanLook(l);
+    for (const kind of ['banner', 'picture']) {
+      const id = l && /^[A-Za-z0-9_-]{12}$/.test(String(l[kind] || '')) ? String(l[kind]) : '';
+      c.h.look[kind] = id;
+      if (!id) { delete c.h[kind]; continue; }
+      if (c.h[kind]?.id === id) continue;
+      ask(c.h.id, { t: kind + '-get' }).then((r) => {
+        const data = kind === 'banner' ? cleanBanner(r?.data) : cleanAvatar(r?.data);
+        if (!data || avatarId(data) !== id || c.h.look?.[kind] !== id) return;
+        c.h[kind] = { id, data }; save(); changed();
+      });
+    }
   }
   // Ask a hub something; resolves with its answer, or { error }.
   function ask(id, m, ms = 15000) {
@@ -1344,7 +1346,14 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   async function setLook(id, o = {}) {
     const m = { t: 'look' };
     if (o.name !== undefined) m.name = String(o.name || '');
-    if (o.look && typeof o.look === 'object') m.look = cleanLook({ ...((conns.get(id) || { h: {} }).h.look || {}), ...o.look });
+    if (o.look && typeof o.look === 'object') {
+      const look = cleanLook(o.look);
+      m.look = Object.fromEntries(Object.entries(look).filter(([key]) => Object.hasOwn(o.look, key)));
+    }
+    if (o.picture !== undefined) {
+      m.picture = o.picture ? cleanAvatar(o.picture) : '';
+      if (m.picture === null) return { error: 'Invalid room picture.' };
+    }
     if (o.banner !== undefined) {
       m.banner = o.banner ? cleanBanner(o.banner) : '';
       if (m.banner === null) return { error: 'That picture can\'t be used as a banner.' };
@@ -1353,7 +1362,11 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     if (!r.error && hub && id === hostedId() && hosting && hosting.name !== hub.name()) { hosting.name = hub.name(); writeJson('hosting.json', hosting); }
     return r;
   }
-  const bannerOf = (id) => { const h = saved.find((x) => x.id === id); return { data: (h && h.banner && h.banner.data) || '' }; };
+  const bannerOf = (id, kind = 'banner') => {
+    const h = saved.find((x) => x.id === id);
+    const image = kind === 'picture' ? h?.picture : h?.banner;
+    return { data: image?.data || '', id: image?.id || '' };
+  };
   // Someone's picture, by its id (members lists carry the id; the picture is fetched once and kept).
   const faces = new Map();
   async function avatar(id, member, av) {
@@ -1384,14 +1397,21 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   // Your flair, on your card in friends' hub bars: your accent (the panel says it whenever it changes; a cycling palette changes it
   // often, so it goes out at most every few seconds) and a short line about you (kept with your identity).
   let myAccent = '', flairTimer = null;
-  const flairMsg = () => ({ t: 'flair', accent: myAccent, status: me.status || '' });
+  const flairMsg = () => ({ t: 'flair', accent: myAccent, status: me.status || '', card: me.card });
   function setFlair(o = {}) {
     if (o.accent !== undefined) { myAccent = /^#[0-9a-f]{6}$/i.test(String(o.accent)) ? String(o.accent).toLowerCase() : ''; infoCache = null; }
-    if (o.status !== undefined) { me.status = String(o.status || '').replace(/[\x00-\x1f\x7f<>]/g, '').trim().slice(0, 60); writeJson('identity.json', me); changed(); }
+    if (o.card !== undefined) me.card = createHub.cleanCard(o.card);
+    if (o.status !== undefined) me.status = String(o.status || '').replace(/[\x00-\x1f\x7f<>]/g, '').trim().slice(0, 60);
+    if (o.status !== undefined || o.card !== undefined) {
+      writeJson('identity.json', me);
+      changed();
+      clearTimeout(flairTimer);
+      flairTimer = null;
+    }
     if (!flairTimer) flairTimer = setTimeout(() => {
       flairTimer = null;
       for (const c of conns.values()) if (c.status === 'connected' && c.wire) c.wire.send(flairMsg());
-    }, o.status !== undefined ? 0 : 3000);
+    }, o.status !== undefined || o.card !== undefined ? 0 : 3000);
     return { status: me.status || '' };
   }
   function block(member, on) {
@@ -1402,13 +1422,13 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   function info() {
     if (infoCache) return infoCache;
     infoCache = {
-      me: { id: myId, name: me.name, av: myAvId, mic: myMic, status: me.status || '', accent: myAccent },
+      me: { id: myId, name: me.name, av: myAvId, mic: myMic, status: me.status || '', card: me.card, accent: myAccent },
       canHost: !hub, hostName: (hosting && hosting.name) || '',       // Host starts this PC's hub (making one if there's none)
       hosting: hub ? { id: hub.pin.toString('base64url'), name: hub.name(), port: hub.port(), voicePort: hub.voicePort(), note: hostNote, internet: !!(hosting && hosting.internet) } : null,
       blocked: [...blocked],
       hubs: saved.map((h) => {
         const c = conns.get(h.id), t = trust[h.id] || {}, up = !!c && c.status === 'connected';
-        return { id: h.id, name: h.name, look: { ...cleanLook(h.look), banner: h.banner && h.look && h.look.banner === h.banner.id ? h.banner.id : '' }, mine: !!h.mine, status: h.gone ? 'gone' : c ? c.status : away.has(h.id) ? 'away' : 'offline', note: h.gone || (c && c.note) || (away.has(h.id) ? (resting.has(h.id) ? 'Offline.' : 'Disconnected.') : ''),
+        return { id: h.id, name: h.name, look: { ...cleanLook(h.look), picture: h.picture && h.look?.picture === h.picture.id ? h.picture.id : '', banner: h.banner && h.look && h.look.banner === h.banner.id ? h.banner.id : '' }, mine: !!h.mine, status: h.gone ? 'gone' : c ? c.status : away.has(h.id) ? 'away' : 'offline', note: h.gone || (c && c.note) || (away.has(h.id) ? (resting.has(h.id) ? 'Offline.' : 'Disconnected.') : ''),
           host: !!(c && c.host), members: c ? c.members.map(({ key: _k, ...m }) => ({ ...m, verified: !!(t[m.id] && t[m.id].verified) })) : [], channels: c ? c.channels : [], lives: up ? c.lives : [], apart: up ? c.apart : null, vote: (up && c.mediaVote) || null,
           voice: up ? c.voice : [], bcs: up ? c.bcs.filter((b) => !blocked.has(b.from)) : [], surf: up ? c.surf : null, room:{ in: !!(c && c.inRoom), note: (c && c.roomNote) || '' }, away: away.has(h.id), suspect: c ? [...c.suspect].map(([id, name]) => ({ id, name })) : [], lookalikes: c ? lookalikes(c) : [] };
       }),
