@@ -2586,15 +2586,14 @@ body.surfing.inHub #chatOverlay.typing #coBtn { bottom: calc(50% - 17px); }     
 @media (max-width: 760px) { .bcNow { flex-direction: column; } .bcNow img { width: 100%; } }
 .btn[disabled], .btn[disabled]:hover { opacity: .45; cursor: default; }
 .btn.primary[disabled]:hover { background: var(--accent); }
-/* over a page in Surf, or a broadcast: out of the way (it sat on sites' logos), back only with that view's own bar when the
-   mouse reaches the top edge, in its usual place at the left, level with it. Hovered or focused, it stays. Surf's bar, centred,
-   narrows to leave it room on both sides (--cbw, its width: drawCall in chat.js) */
+/* Leave room beside the classic Surf toolbar when the left edge reveals the room bar. */
 body.surfing #callBar, body.bc #callBar { top: 14px; transition: opacity var(--t-move) ease, transform var(--t-move) ease; }
 body.surfing #callBar { top: 8px; }       /* level with Surf's bar (#surfBar, top 8px) */
 body.surfing:not(.dashboard):has(#callBar.on) #surfBar { width: min(1280px, calc(100vw - 2 * (var(--cbw, 0px) + 36px))); }       /* (36: its 18px from the edge, and as much again between them) */
-/* Both the bottom controls and Drift menu reveal the room bar independently of Surf's toolbar. */
-body:is(.surfing:not(:has(#surfBar.show)), .bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-within))) {
-  &:not(:has(#panel.show, #dashboard[open], #dashHome:hover, #cbCard.pinned)) #callBar:not(:hover, :focus-within, .keep, .peek, .flyPin) {
+/* Surf controls must never make the room bar intercept clicks on the page. */
+body.surfing:not(:has(#cbCard.pinned)),
+body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-within, #panel.show, #dashboard[open], #dashHome:hover, #cbCard.pinned)) {
+  & #callBar:not(:hover, :focus-within, .keep, .peek, .flyPin) {
     opacity: 0; transform: translateX(-16px); pointer-events: none;
     & :is(.cbBtn.cbRec, .cbFace.sharing::before) { animation-play-state: paused; }
   }

@@ -698,8 +698,14 @@ function noteProgress(done) {
   const keys = Object.keys(all); for (let i = 0; i < keys.length - PROGRESS_KEEP; i++) delete all[keys[i]];
   saveSoon();
 }
-// a new video starts where it was left
-function startClock(p) { const pos = resumeAt(p); vclock = { startedAt: Date.now() - pos * 1000, pos, seq: (vclock.seq || 0) + 1 }; xc = { epoch: xc.epoch + 1, start: pos }; }
+// On local multi-screen playback the leader can correct the initial clock
+// once, so all decoders don't try to make up opening time at >60 fps.
+function startClock(p) {
+  const pos = resumeAt(p);
+  const alignStart = visWins.length > 1 && state.mode !== 'mix' && !remote && p2p.role() === 'off';
+  vclock = { startedAt: Date.now() - pos * 1000, pos, alignStart, seq: (vclock.seq || 0) + 1 };
+  xc = { epoch: xc.epoch + 1, start: pos };
+}
 // The picture size friends get: the smaller of what this PC asks for and what the sharing PC allows.
 function shareQuality() {
   const a = state.share.quality, b = remote && QUALITY[remote.cap] ? String(remote.cap) : 'original';
@@ -1779,9 +1785,9 @@ const EXT_VID_APP = /chrome|msedge|microsoftedge|firefox|308046B0AF4A39CB|brave|
 function extVideo() {
   return !!(appNow.playing && EXT_VID_APP.test(appNow.id) && (state.windowed || visWins.some((v) => v.covered)));
 }
-function sceneFps() {
+function sceneFps(videoWithScenes) {
   const sv = surfVideo();
-  const shared = (cur() && !vpaused() && visWins.some((v) => showsVideo(v.key)) && visWins.some((v) => !showsVideo(v.key))) || (!!sv && visWins.some((v) => v.key !== sv)) || extVideo();
+  const shared = videoWithScenes || (!!sv && visWins.some((v) => v.key !== sv)) || extVideo();
   if (!shared) return state.fps;
   const top = Math.min(state.fps, VIDEO_SCENE_FPS);
   return Math.max(15, Math.round(top * STRAIN[strain]));
@@ -1801,9 +1807,11 @@ function publicState() {
     return { key: v.key, index: v.index, monitor: displayIndexOf(b, all), width: b.width, height: b.height, max: v.win.isMaximized(), full: isWinFull(v) };
   }) : [];
   const displays = publicDisplays();
+  const videoWithScenes = !!(c && lead && !vpaused() && visWins.some(v => !showsVideo(v.key)));
   return { ...state, ...one, winList, displays, surf: undefined, locked: lockedScenes(), video, subs: { ...state.subs, perFile: undefined }, subsInfo: subInfo, time: clock, nowPlaying, vclock,
     videoUrl: c ? (c.path ? pathToFileURL(c.path).href : c.src) : '', videoName: c ? c.name : '', videoPath: c ? c.path : '', videoLeader: lead && c ? lead.key : '',
-    sceneFps: sceneFps(), surfVideo: surfVideo(), extVideo: extVideo(), needAudioLevels: needAudioLevels(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: { ...appNow, show: appNowShown(), app: appName(appNow.id) }, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
+    localVideoClock: !!(c && !remote && !xcActive() && p2p.role() === 'off'),
+    videoWithScenes, sceneFps: sceneFps(videoWithScenes), surfVideo: surfVideo(), extVideo: extVideo(), needAudioLevels: needAudioLevels(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: { ...appNow, show: appNowShown(), app: appName(appNow.id) }, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
     xc: { ...xc, ...xcWant(), base: xcBase() }, encoders: xcoder.list(), canTonemap: !xcoder.ready() || xcoder.canTonemap(),
     p2p: { ...p2p.info(), ctrl: !remote || !!remote.ctrl, own: !!(c && c.remote && c.path), viaHost: viaHost(), quality: shareQuality(), waitingFor: heldFor || [], defaultName: shareName(true), file: remote ? remote.file || '' : '', music: remote ? remote.music : null, chatHub: sessionHub(), lan: cachedLan() },
     mediaSolo: mediaSolo ? mediaSolo.text : '',       // why what this PC plays isn't on the hub's stream (mediaRefused)       // music: a friend's, playing here in place of ours; chatHub: the hub this session is in; lan: this PC's address on its network (Help)
@@ -3274,7 +3282,7 @@ setInterval(() => {
   if (k === lastCursor) return;
   lastCursor = k;
   const v = visWins.find((x) => { if (!winLive(x.win) || x.covered || !x.win.isVisible() || !surfCovers(x.key)) return false; const b = x.win.getContentBounds(); return c.x >= b.x && c.x < b.x + b.width && c.y >= b.y && c.y < b.y + b.height; });
-  if (v) v.win.webContents.send('cmd', { type: 'pointer-moved', roomEdge: c.x - v.win.getContentBounds().x < 80 });
+  if (v) v.win.webContents.send('cmd', { type: 'pointer-moved', clientX: c.x - v.win.getContentBounds().x });
 }, 200);
 const p2p = createP2P({
   snapshot: shareSnapshot,
@@ -5421,7 +5429,11 @@ const inLibrary = (p) => inLib('video', p);
 // Browsing, searching and adding a folder of music all walk folders. They do it without blocking (fs.promises): done
 // synchronously, a big library or one on a sleeping drive or the network froze every monitor until it was through.
 const readDir = (dir, fallback = []) => fs.promises.readdir(dir, { withFileTypes: true }).catch(() => fallback);
-const fileInfo = async (full) => { let size = 0; try { size = (await fs.promises.stat(full)).size; } catch { /* ignore */ } return { name: path.basename(full), path: full, url: pathToFileURL(full).href, size, kind: isVideo(full) ? 'video' : 'audio' }; };
+const fileInfo = async (full) => {
+  const stat = await fs.promises.stat(full).catch(() => null);
+  return { name: path.basename(full), path: full, url: pathToFileURL(full).href, size: stat?.size || 0,
+    mtimeMs: stat?.mtimeMs, kind: isVideo(full) ? 'video' : 'audio' };
+};
 const libSearches = new WeakMap();       // supersede searches on this monitor only
 async function searchLib(kind, root, query, sender) {
   const q = String(query || '').toLowerCase().trim(), found = [], match = libMatch(kind), job = Symbol();
@@ -5965,6 +5977,28 @@ ipcMain.on('cmd', async (e, c) => {
     }
     case 'share-copy': if (p2p.info().code && !p2p.info().settling) { clipboard.writeText(p2p.info().code); say('Invite code copied — send it to your friend'); } break;
     case 'share-paste': e.sender.send('cmd', { type: 'share-code', code: (await clipText()).trim().slice(0, 300) }); break;
+    case 'video-buffered': {
+      // Only the current local leader can account for time lost buffering.
+      // Ignore duplicate reports against an already adjusted clock.
+      if (remote || vpaused() || xcActive() || p2p.role() !== 'off' || c.seq !== vclock.seq ||
+          c.startedAt !== vclock.startedAt || visWins.find(v => showsVideo(v.key))?.win.webContents !== e.sender) break;
+      if (Number.isFinite(c.lag) && c.lag > 80 && c.lag < 1500 && c.lag <= Date.now() - vclock.startedAt - vclock.pos * 1000 + 5) {
+        vclock.startedAt += c.lag;
+        pushState();
+      }
+      break;
+    }
+    case 'video-started': {
+      if (!vclock.alignStart || c.seq !== vclock.seq || visWins.find(v => showsVideo(v.key))?.win.webContents !== e.sender) break;
+      vclock.alignStart = false;
+      if (remote || vpaused() || xcActive() || p2p.role() !== 'off' || state.mode === 'mix') break;
+      const elapsed = Date.now() - vclock.startedAt - vclock.pos * 1000;
+      if (elapsed >= 0 && elapsed < 1500 && Number.isFinite(c.lag) && c.lag > 15 && c.lag <= elapsed + 5) {
+        vclock.startedAt += c.lag;
+        pushState();
+      }
+      break;
+    }
     case 'xc-started': {
       if (c.epoch !== xc.epoch || !(c.ms > 0)) break;
       xcLead = Math.round(Math.max(300, Math.min(7000, Math.max(c.ms * 1.25 + 150, xcLead * 0.8))));
@@ -6348,6 +6382,22 @@ async function runShots() {
   const log = [];
   const hook = () => { for (const v of visWins) v.win.webContents.on('console-message', (_e, _l, m) => log.push(`[${v.key}] ${m}`)); };
   hook();
+  if (process.env.DRIFT_TESTSURFMIRRORPERF) {
+    try {
+      const result = await require('./scripts/test-surf-mirror-perf').measure({ app, visWins, web, pageRun, patch, screen, webContents });
+      console.log('[surf-mirror]', JSON.stringify(result));
+      quitting = true; app.exit(result.ok ? 0 : 1);
+    } catch (e) { console.error(e, log.slice(-5)); quitting = true; app.exit(1); }
+    return;
+  }
+  if (process.env.DRIFT_TESTRENDERPERF) {
+    try {
+      const result = await require('./scripts/test-render-perf').measure(app, visWins, pageRun, patch, setVideos);
+      console.log('[render-perf]', JSON.stringify(result));
+      quitting = true; app.exit(result.ok ? 0 : 1);
+    } catch (e) { console.error(e, log); quitting = true; app.exit(1); }
+    return;
+  }
   if (process.env.DRIFT_TESTLIBPERF) {
     try {
       const dir = process.env.DRIFT_TESTLIBPERF;
@@ -7197,16 +7247,16 @@ async function runShots() {
       const panel = $('#panel'), surf = $('#surfBar'), was = surf.classList.contains('show');
       surf.classList.remove('show');
       panel.classList.add('show');
-      const bottom = active() && pin.offsetWidth > 0;
+      const bottomClear = !active() && pin.offsetWidth > 0;
       pin.click();
       panel.classList.remove('show');
       const pinned = active() && pin.ariaPressed === 'true';
       pin.click();
       const hidden = !active();
       surf.classList.toggle('show', was);
-      return { bottom, pinned, hidden };
+      return { bottomClear, pinned, hidden };
     }));
-    wc.send('cmd', { type: 'pointer-moved', roomEdge: true });
+    wc.send('cmd', { type: 'pointer-moved', clientX: 3 });
     tl('railEdge', await pageRun(wc, () => document.querySelector('#callBar').classList.contains('peek')));
     tl('surfButton', await pageRun(wc, async () => {
       const b = document.querySelector('#coBtn'), box = document.querySelector('#coBox'), shown = getComputedStyle(b).display;
@@ -7654,13 +7704,55 @@ async function runShots() {
     // DRIFT_TESTSS_CLIP = a video to put on the media stream meanwhile. The host serves the test pages itself, on this PC: the
     // hub's browser may open that one local address (Settings) and no other.
     const role = process.env.DRIFT_TESTSS, codeFile = process.env.DRIFT_TESTCODE, outDir = process.env.DRIFT_TESTSS_OUT, other = role === 'host' ? 'guest' : 'host';
-    const name = role === 'host' ? 'Hosty' : 'Guesty', wc = visWins[0].win.webContents, js = (c) => pageJs(wc, c);
+    const multi = !!process.env.DRIFT_SURF_MULTI;
+    const name = multi ? role : role === 'host' ? 'Hosty' : 'Guesty', wc = visWins[0].win.webContents, js = (c) => pageJs(wc, c);
     // Failing fast: once something everything after it depends on fails (need), or either side crashes, an `abort` marker is
     // written and every wait on both sides gives up at once, instead of each running out its own timeout (minutes in all).
     const abortFile = path.join(outDir, 'abort'), aborted = () => fs.existsSync(abortFile);
     const abort = (why) => { try { fs.writeFileSync(abortFile, `${role}: ${why}`); } catch { /* fine */ } };
     const until = async (f, ms = 30000) => { for (let t = 0; t < ms && !aborted(); t += 250) { if (await f()) return true; await wait(250); } return !!(await f()); };
     const step = async (s, ms = 120000) => { fs.writeFileSync(path.join(outDir, `${role}-${s}`), ''); log.push(`surf ${role}: at ${s}`); return until(() => fs.existsSync(path.join(outDir, `${other}-${s}`)), ms); };
+    const sampleViewers = async () => {
+      const host = role === 'host', passes = ({ stress: 12, gpu: 4 })[process.env.DRIFT_SURF_PERF] || 0;
+      const barrier = async phase => {
+        fs.writeFileSync(path.join(outDir, role + '-' + phase), '');
+        need(phase, await until(() => ['host', 'guest', 'second', 'third'].every(r => fs.existsSync(path.join(outDir, r + '-' + phase))), 60000));
+      };
+      const stats = () => host ? pageRun(ssWin.webContents, () => window.surfStreamTest()) : pageRun(wc, () => window.ssTest());
+      if (!host) need('verified the host', await until(() => chat.info().ss.watching?.verdict === 'verified', 20000));
+      await barrier('connected');
+      if (host && passes) await pageRun(wc, require('./scripts/test-render-perf').startGpuLoad, passes);
+      await barrier('measuring');
+      const a = await stats(), at = Date.now();
+      app.getAppMetrics();
+      const trace = [];
+      if (host) {
+        const id = Object.keys(a.peers)[0];
+        let prev = a.peers[id];
+        for (let i = 0; i < 6; i++) {
+          await wait(5000);
+          const cur = (await stats()).peers[id];
+          trace.push({ sent: cur.framesOut - prev.framesOut, captured: cur.sourceFrames - prev.sourceFrames, limit: cur.limit, encoder: cur.encoder });
+          prev = cur;
+        }
+      } else await wait(30000);
+      const b = await stats(), ms = Date.now() - at;
+      const cpu = app.getAppMetrics().reduce((sum, m) => sum + m.cpu.percentCPUUsage, 0);
+      if (host) {
+        const draws = passes ? await pageRun(wc, () => window.stopGpuLoad()) : 0;
+        const peers = Object.entries(b.peers).map(([id, p]) => ({ size: p.size, fps: (p.framesOut - a.peers[id]?.framesOut) * 1000 / ms }));
+        tl('performance', { ms, cpu, draws, peers, trace, captures: b.captures.length });
+        tl('three live viewers, one capture', peers.length === 3 && peers.every(p => p.fps > 0) && b.captures.length === 1);
+        if (passes) tl('4K workload active', draws > 0);
+      } else {
+        tl('performance', { ms, cpu, fps: (b.framesIn - a.framesIn) * 1000 / ms, size: b.video, mbps: (b.bytesIn - a.bytesIn) * 0.008 / ms });
+        tl('guest receiving', b.framesIn > a.framesIn && b.audioIn > a.audioIn && b.state === 'connected');
+        tl('same verified connection throughout', a.generation === b.generation && chat.info().ss.watching?.verdict === 'verified');
+      }
+      await barrier('complete');
+      fs.writeFileSync(path.join(outDir, role + '.json'), JSON.stringify(res));
+      quitting = true; app.exit(0);
+    };
     const res = { role, name, me: chat.myId() }, tl = (k, v) => { res[k] = v; log.push(`surf ${role}: ${k} ${JSON.stringify(v)}`); };
     const need = (k, v) => { tl(k, v); if (!v) { abort(k); throw new Error('stopped early: ' + k); } };
     const hubNow = () => chat.info().hubs.find((h) => h.status === 'connected');
@@ -7679,7 +7771,7 @@ async function runShots() {
         let lanHits = 0;
         const srv = http.createServer((q, r) => {
           const page = (title, body) => { r.writeHead(200, { 'Content-Type': 'text/html' }); r.end(`<!DOCTYPE html><title>${title}</title><body style="margin:0;background:#123;color:#fff;font:40px sans-serif">${body}</body>`); };
-          if (q.url === '/') page('Test one', `<canvas id=c width=640 height=360 style="position:fixed;right:0;bottom:0"></canvas><a href="/page2" style="position:fixed;left:0;top:0;width:50%;height:50%;background:#0a0;display:block">go</a><script>
+          if (q.url === '/') page('Test one', `${process.env.DRIFT_SURF_PERF ? '<style>@keyframes pan {to {transform:translateX(-50%)}}#pan{position:fixed;inset:0 -100% 0 0;background:repeating-radial-gradient(circle,#003 0,#6dc 60px,#003 120px);animation:pan 6s linear infinite}</style><div id=pan></div>' : ''}<canvas id=c width=640 height=360 style="position:fixed;right:0;bottom:0"></canvas><a href="/page2" style="position:fixed;left:0;top:0;width:50%;height:50%;background:#0a0;display:block">go</a><script>
             const g = c.getContext('2d'); let n = 0; (function f() { n++; g.fillStyle = 'hsl(' + n % 360 + ' 80% 50%)'; g.fillRect(0, 0, 640, 360); requestAnimationFrame(f); })();
             const a = new AudioContext(), o = a.createOscillator(), v = a.createGain(); v.gain.value = 0.3; o.connect(v).connect(a.destination); o.start();</script>`);
           else if (q.url === '/page2') page('page two', `<input id=i autofocus style="font-size:40px" oninput="document.title = 'typed:' + this.value" onkeydown="if (event.key === 'Enter') document.body.dataset.enters = (+document.body.dataset.enters || 0) + 1"><script>i.focus()</script>`);
@@ -7708,7 +7800,7 @@ async function runShots() {
         const hubSes = session.fromPartition(`persist:hub-${hubWebId}`);
         await session.fromPartition('persist:web').cookies.set({ url: base, name: 'mine', value: 'secret' });
         tl('its own profile: none of my browser\'s cookies', !(await hubSes.cookies.get({ url: base })).some((c) => c.name === 'mine'));
-        {       // the hub bar over the page: out of sight (it sat on sites' logos), back with Surf's own bar, in its place at the left
+        {       // The room bar only returns at the left edge, independently of Surf's toolbar.
           const bar = () => pageRun(wc, () => {       // (runs in the page)
             const b = document.querySelector('#callBar'), s = document.querySelector('#surfBar');
             const r = (e) => { const x = e.getBoundingClientRect(); return { l: Math.round(x.left), t: Math.round(x.top), r: Math.round(x.right), b: Math.round(x.bottom) }; };
@@ -7719,17 +7811,35 @@ async function runShots() {
           const h0 = await bar(); log.push('surf host: hub bar hidden ' + JSON.stringify(h0));
           tl('over a Surf page the hub bar is out of sight, and says nothing of the Surf stream', h0.on && +h0.op === 0 && !/Surf|Test one/.test(h0.text));
           await js("document.querySelector('#surfEdge').dispatchEvent(new MouseEvent('mouseenter'))"); await wait(500);       // the mouse reaching the top edge
+          wc.send('cmd', { type: 'pointer-moved', clientX: 4 });
+          tl('Surf toolbar and page content leave the room bar hidden', +(await bar()).op === 0);
+          wc.send('cmd', { type: 'pointer-moved', clientX: 1 });
           const h1 = await bar(); log.push('surf host: hub bar shown ' + JSON.stringify(h1));
-          tl('...and comes back with the Surf bar, at the left, level with it and clear of it', +h1.op === 1 && h1.bar.l === 18 && h1.bar.t === h1.surf.t && h1.bar.r + 16 <= h1.surf.l);
+          tl('the left edge reveals the room bar clear of the toolbar', +h1.op === 1 && h1.bar.l === 18 && h1.bar.t === h1.surf.t && h1.bar.r + 16 <= h1.surf.l);
           await js("document.querySelector('#noAnim').remove()");
         }
         await step('ready');
-        need('a member watching: the stream window opens', await until(() => !!ssWin && ssWatchers().length === 1, 60000));
+        need('a member watching: the stream window opens', await until(() => !!ssWin && ssWatchers().length === (multi ? 3 : 1), 60000));
         need('...and connects to them', await until(() => Object.values(ssPeers).includes('connected'), 40000));
         tl('...certificate checked', await until(() => Object.values(chat.info().ss.host.viewers).some((v) => v.verdict === 'verified'), 20000));
         let st = null;
         tl('...relayed through the hub, sending picture and sound', await until(async () => { st = ssWin && await pageJs(ssWin.webContents, 'window.surfStreamTest()').catch(() => null); return !!st && Object.values(st.peers).some((p) => /relay/.test(p.path || '') && p.framesOut > 10 && p.audioOut > 0); }, 20000));
         log.push('surf host: stream ' + JSON.stringify(st));
+        if (multi) return await sampleViewers();
+        if (process.env.DRIFT_SURF_PERF) {
+          const gpuLoad = process.env.DRIFT_SURF_PERF === 'gpu';
+          if (gpuLoad) await pageRun(wc, require('./scripts/test-render-perf').startGpuLoad);
+          await step('sample');
+          const peer = async () => Object.values((await pageRun(ssWin.webContents, () => window.surfStreamTest())).peers)[0];
+          const start = await peer(), at = Date.now();
+          app.getAppMetrics();
+          await wait(8000);
+          const end = await peer(), ms = Date.now() - at;
+          const draws = gpuLoad ? await pageRun(wc, () => window.stopGpuLoad()) : undefined;
+          if (gpuLoad) tl('4K scene ran during streaming', draws > 0);
+          tl('performance', { ms, draws, size: end.size, fps: (end.framesOut - start.framesOut) * 1000 / ms,
+            cpu: app.getAppMetrics().reduce((sum, m) => sum + m.cpu.percentCPUUsage, 0) });
+        }
         const cpu0 = app.getAppMetrics(); await wait(3000);       // what it costs this PC: every process's processor use while streaming to one
         log.push('surf host: cpu ' + JSON.stringify(app.getAppMetrics().filter((x) => x.cpu.percentCPUUsage > 1).map((x) => `${x.type}:${x.cpu.percentCPUUsage.toFixed(0)}%`)));
         void cpu0;
@@ -7830,6 +7940,16 @@ async function runShots() {
         tl('the Surf tab is the hub\'s Surf stream', await until(() => surfMode() === 'stream' && surfView().stream && surfView().open, 15000));
         const t = () => js('window.ssTest()');
         need('picture and sound arrive, relayed', await until(async () => { const r = await t(); return r.framesIn > 10 && r.audioIn > 0 && /relay/.test(r.path || ''); }, 60000));
+        if (multi) return await sampleViewers();
+        if (process.env.DRIFT_SURF_PERF) {
+          await step('sample');
+          const start = await t(), at = Date.now();
+          app.getAppMetrics();
+          await wait(8000);
+          const end = await t(), ms = Date.now() - at;
+          tl('performance', { ms, size: end.video, fps: (end.framesIn - start.framesIn) * 1000 / ms,
+            mbps: (end.bytesIn - start.bytesIn) * 8 / ms / 1000, cpu: app.getAppMetrics().reduce((sum, m) => sum + m.cpu.percentCPUUsage, 0) });
+        }
         const f0 = await t(); await wait(3000); const f1 = await t();
         log.push('surf guest: ' + JSON.stringify(f1) + ` · ${((f1.framesIn - f0.framesIn) / 3).toFixed(1)} frames a second, ${(((f1.bytesIn - f0.bytesIn) * 8) / 3e6).toFixed(2)} Mb/s`);
         tl('the host\'s certificate checked', await until(() => (chat.info().ss.watching || {}).verdict === 'verified', 40000));       // (room for one reconnect: see ssCert in renderer/app.js)

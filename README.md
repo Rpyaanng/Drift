@@ -301,7 +301,8 @@ and the look stays with the room while it's offline.
 **The room bar.** While you're in voice or watching together, a slim rail sits on the left edge of every screen. It
 shows the room, everyone online with their mic state and what they're sharing, and buttons for **Mute**, **Leave voice**
 and **Hide cursor**. Click someone's face to jump to what they're looking at. When nobody touches it, it fades into the
-scene. It stays bright while your microphone is open.
+scene. It stays bright while your microphone is open. In Surf, move the pointer to the leftmost 4 pixels of the window
+to reveal the room bar. Use the pin in the bottom controls to keep it visible.
 
 **Pointing at things.** Over a paused shared video, a broadcast you're watching full screen, or the Surf stream, everyone
 sees each other's pointer in their own colour with their name. **Hide cursor** in the room bar keeps yours to yourself.

@@ -756,6 +756,21 @@
     if (xOn && xSetAt) { api.cmd({ type: 'xc-started', epoch: S.xc.epoch, ms: performance.now() - xSetAt }); xSetAt = 0; }
   });
   video.addEventListener('canplay', onVideoReady);
+  let bufferedSeq = null, bufferedAt = -Infinity;
+  video.addEventListener('waiting', () => {
+    bufferedSeq = video.currentTime > 0 && !video.seeking ? S.vclock.seq : null;
+    if (bufferedSeq != null) bufferedAt = performance.now();
+  });
+  video.addEventListener('seeking', () => { bufferedSeq = null; bufferedAt = -Infinity; });
+  video.addEventListener('playing', () => {
+    if (S.vclock.alignStart && S.videoLeader === me.key && !xOn && videoOn() && !video.seeking) {
+      api.cmd({ type: 'video-started', seq: S.vclock.seq, lag: Date.now() - S.vclock.startedAt - video.currentTime * 1000 });
+    } else if (bufferedSeq === S.vclock.seq && S.localVideoClock && S.videoLeader === me.key && !xOn && videoOn()) {
+      const lag = (vClockAt() - video.currentTime) * 1000;
+      if (lag > 80 && lag < 1500) api.cmd({ type: 'video-buffered', seq: S.vclock.seq, startedAt: S.vclock.startedAt, lag });
+    }
+    bufferedSeq = null;
+  });
   video.addEventListener('playing', onVideoReady);
   const vTime = () => (xOn ? xStart : 0) + video.currentTime;
   const vDur = () => { const d = (S.videoInfo || {}).dur || 0; return !xOn && isFinite(video.duration) && video.duration > 0 ? video.duration : d; };
@@ -803,6 +818,7 @@
     }
     const lead = S.videoLeader === me.key;
     video.loop = !xOn && S.video.files.length === 1 && S.video.autoplay !== false;
+    watchVideoFrames();
     const converted = !xOn && S.videoAudio && S.videoAudio.mode === 'transcode' && !!S.audioBase;      // a converted stream carries its own sound
     video.muted = !lead || converted;
     video.volume = mixVideo();
@@ -840,7 +856,12 @@
     } else if (isFinite(video.duration) && video.duration > 0 && (video.loop || target < video.duration)) {      // (past the end: wait for the next one)
       const d = video.duration;
       drift = video.currentTime - target;
-      if (jumped ? Math.abs(drift) > 0.01 : Math.abs(drift) > 0.3 && Math.abs(drift) < d - 0.3) {
+      // A seek during a short decoder stall discards buffered frames and can
+      // take longer than the stall itself on high-bitrate multi-screen video.
+      const recovering = S.localVideoClock && playing && !jumped && drift < -0.3 && drift > -1.5
+        && (now - loadSetAt < 6000 || now - bufferedAt < 2000);
+      if (recovering) rate = 1.06;
+      else if (jumped ? Math.abs(drift) > 0.01 : Math.abs(drift) > 0.3 && Math.abs(drift) < d - 0.3) {
         if (!jumped && far() && playing && drift > 0 && drift < 6 && !video.seeking) hold = true;       // (a skip back seeks rather than waiting for the clock)
         else if (!jumped && video.seeking && now < seekHold + 6000) { /* let an in-flight seek finish decoding instead of re-seeking in a loop */ }
         else if (!jumped && video.readyState < 2 && target < 2 && now - loadSetAt < 5000) { /* let the first frame decode before seeking */ }
@@ -992,23 +1013,38 @@
   // Is the video being kept waiting for its frames? Chromium's one GPU process draws for every window in turn, so heavy scenes on the
   // other monitors can hold the video's frames back: it shows as frames skipped (the picture jumps further than one frame) or late.
   // The window playing the video counts that, and main slows the other screens' scenes a step at a time until it stops (sceneFps).
-  let vfPrev = null, vfDur = 1, vfLate = 0, vfCleanAt = performance.now();
+  let vfPrev = null, vfDur = 1, vfLate = 0, vfCleanAt = performance.now(), vfPending = false;
+  // Only the leader can slow other scenes. Mirror and span have no scenes
+  // to slow down, so their missed frames must not penalize a later Mix.
+  const trackVideo = () => S.videoWithScenes && S.videoLeader === me.key;
+  function watchVideoFrames() {
+    // Converted seeks need an existing callback to retire the held picture
+    // as soon as the replacement reaches the compositor.
+    if (vfPending || !video.requestVideoFrameCallback || (still.hidden && !xOn && !trackVideo())) return;
+    vfPending = true;
+    video.requestVideoFrameCallback(onVideoFrame);
+  }
   const vfReset = () => { vfPrev = null; };
   for (const ev of ['pause', 'play', 'seeking', 'seeked', 'emptied', 'ratechange']) video.addEventListener(ev, vfReset);
   function onVideoFrame(now, md) {
-    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(onVideoFrame);
+    vfPending = false;
     if (!still.hidden && video.readyState >= 2) clearStill();       // the replacement has reached the compositor
-    if (!vfPrev) { vfPrev = { t: now, m: md.mediaTime }; return; }
-    const media = md.mediaTime - vfPrev.m, wall = (now - vfPrev.t) / 1000;
-    vfPrev = { t: now, m: md.mediaTime };
+    watchVideoFrames();
+    if (!trackVideo()) return;
+    // The renderer can miss a callback even when the compositor got every
+    // frame. Compare media time per submitted frame, using compositor timing.
+    const prev = vfPrev;
+    vfPrev = { t: md.presentationTime ?? now, m: md.mediaTime, frames: md.presentedFrames };
+    if (!prev) return;
+    const media = vfPrev.m - prev.m, wall = (vfPrev.t - prev.t) / 1000;
     if (!(media > 0) || media > 0.5 || wall > 1) return;         // a jump, a loop or a stall that isn't the GPU's doing
-    vfDur = Math.min(vfDur * 1.01, media);                       // about one frame of this video (follows a change of video slowly)
-    if (media > vfDur * 1.6 || wall * (video.playbackRate || 1) > media * 1.8 + 0.02) vfLate++;
+    const interval = media / Math.max(1, (vfPrev.frames - prev.frames) || 1);
+    vfDur = Math.min(vfDur * 1.01, interval);
+    if (interval > vfDur * 1.6 || wall * (video.playbackRate || 1) > media * 1.8 + 0.02) vfLate++;
   }
-  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(onVideoFrame);
   setInterval(() => {
     const late = vfLate, now = performance.now(); vfLate = 0;
-    const mine = shown === 'video' && S.videoLeader === me.key && !video.paused && !document.hidden;
+    const mine = shown === 'video' && trackVideo() && !video.paused && !document.hidden;
     if (!mine) { vfCleanAt = now; return; }
     if (late >= 3) { vfCleanAt = now; api.cmd({ type: 'video-strain', more: true }); }
     else if (late) vfCleanAt = now;
@@ -2069,7 +2105,7 @@
   function syncDrawerCurrent() {
     const page = panelOpen() && tab !== 'surf';
     const live = $('.tabGroup button.showing')?.dataset.tab;
-    const current = page ? tab : live;
+    const current = page ? (tab === 'scenes' ? 'choose' : tab === 'media' ? 'library' : tab) : live;
     for (const b of $$('[data-go]', drawer)) {
       const selected = b.dataset.go === current;
       if (selected) b.setAttribute('aria-current', 'page');
@@ -2201,6 +2237,7 @@
     if (open !== undefined) panel.classList.toggle('open', open);
     catPerchPos.el = null; mbLyrScrollAt = performance.now();
     if (panelDirty) syncPanelUI();
+    if (lib?.resumeThumbs) queueMicrotask(resumeMediaThumbs);
     wakeFrame();
     placeInk();
     if (S.dashboard) scheduleDashboardThumbs();
@@ -2224,7 +2261,7 @@
     hideTimer = setTimeout(() => { if (overPanel || !$('#meCrop').hidden || kbIn(document.activeElement) || window.WallpaperStudio?.isHovering() || window.driftMenu?.isOpen() || isTextEntry(document.activeElement)) armHide(); else hidePanel(); }, 3500);       // (not while choosing from a list or typing a message)
   }
   const dashboardScroll = new Map();
-  function setTab(t, toggle, broadcastPage) {
+  function setTab(t, toggle, openPage) {
     if (t === 'settings') return openSettings();
     if (settingsDialog.open) settingsDialog.close();
     const switched = S.dashboard && tab !== t;
@@ -2239,7 +2276,7 @@
     }
     // Surf has no page of its own in the panel: the browser is it. Broadcast's grid is its scene, so picking it shows the grid;
     // picking it again (the grid already here) opens its page (Go live, how it's going) over it.
-    panel.classList.toggle('open', t === 'surf' ? false : t === 'broadcast' ? (broadcastPage ?? (bcWas && !same)) : !(toggle && same));
+    panel.classList.toggle('open', t !== 'surf' && (openPage ?? (t === 'broadcast' ? bcWas && !same : !(toggle && same))));
     syncUI(!!S.dashboard);
     if (panelDirty && panel.classList.contains('open')) syncPanelUI();
     if (switched && panelOpen()) $('#content').scrollTop = dashboardScroll.get(t) || 0;
@@ -4209,7 +4246,7 @@
   // Surf bar go back over the connection's data channel. Set up from SDPs main.js passes on once chat.js has checked them; this
   // window's answer goes back to be signed. Relayed through the hub unless "Connect directly" is on. Once connected, the
   // certificate the host really used goes to chat.js to be checked against the one they signed. --
-  let vidEl = null, gpc = null, gdc = null, gsid = '', gLive = false, gAsked = 0, gGood = 0, gCert = null;
+  let vidEl = null, gpc = null, gdc = null, gsid = '', gLive = false, gAsked = 0, gGood = 0, gCert = null, gGeneration = 0;
   function hangUp() { if (gpc) { const pc = gpc; gpc = null; gdc = null; pc.close(); api.cmd({ type: 'ss', do: 'state', state: '' }); } if (vidEl) vidEl.srcObject = null; }
   function ask() { hangUp(); gAsked = Date.now(); api.cmd({ type: 'surf', do: 'want' }); }
   setInterval(() => {       // no picture for a while (the host's capture restarted, the route failed…): ask again
@@ -4218,14 +4255,11 @@
     if (gpc && gpc.connectionState === 'connected') gGood = now; else if (now - Math.max(gAsked, gGood) > 6000) ask();
   }, 2000);
   async function ssCert(pc, tries = 0) {
-    const st = await pc.getStats().catch(() => null);
-    for (const x of st ? st.values() : []) {
-      if (x.type !== 'transport' || !x.remoteCertificateId) continue;
-      const c = st.get(x.remoteCertificateId);
-      if (c) { api.cmd({ type: 'ss', do: 'cert', alg: c.fingerprintAlgorithm, fp: c.fingerprint }); return; }
-    }
-    // Over a relay, now and then the certificate the host used never shows in the stats. A connection that can't be checked isn't kept:
-    // after 10 s it's dropped, and this screen asks again (a fresh connection, which has shown it every time).
+    // Relay stats can omit the certificate. Use the same DTLS fallback as
+    // the sender and keep the retry deadline if neither source is available.
+    const c = await window.driftRtc.remotePrint(pc).catch(() => null);
+    if (gpc !== pc) return;
+    if (c) { api.cmd({ type: 'ss', do: 'cert', ...c }); return; }
     if (tries < 40) { if (gpc === pc) setTimeout(() => ssCert(pc, tries + 1), 250); return; }
     if (gpc === pc) { console.log('surf stream: the host\'s certificate never showed: asking again'); ask(); }
   }
@@ -4237,6 +4271,7 @@
       if (!gCert) gCert = RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' });       // fresh each time this window starts watching
       const cert = await gCert;
       const pc = gpc = new RTCPeerConnection({ iceServers: Array.isArray(d.iceServers) ? d.iceServers : [], iceTransportPolicy: d.policy === 'all' ? 'all' : 'relay', certificates: [cert] });
+      gGeneration++;
       pc.ontrack = (e) => {
         if (gpc !== pc || !vidEl) return;
         try { e.receiver.jitterBufferTarget = 0; } catch { /* older Chromium */ }       // as little delay as the network allows: clicks should feel close
@@ -4259,7 +4294,7 @@
   // To the host, over the data channel: this PC's mouse and keys over the picture, the Surf bar, where the pointer is (main.js sends them here)
   const ssSend = (m) => { if (gdc && gdc.readyState === 'open') { try { gdc.send(JSON.stringify(m)); } catch { /* closing */ } } };
   window.ssTest = async () => {       // (for main.js's checks)
-    const r = { video: vidEl ? vidEl.videoWidth + 'x' + vidEl.videoHeight : '', state: gpc ? gpc.connectionState : '', dc: gdc ? gdc.readyState : '', framesIn: 0, audioIn: 0 };
+    const r = { generation: gGeneration, video: vidEl ? vidEl.videoWidth + 'x' + vidEl.videoHeight : '', state: gpc ? gpc.connectionState : '', dc: gdc ? gdc.readyState : '', framesIn: 0, audioIn: 0 };
     const st = gpc ? await gpc.getStats() : new Map();
     for (const x of st.values()) {
       if (x.type === 'inbound-rtp' && x.kind === 'video') { r.framesIn = x.framesDecoded; r.bytesIn = x.bytesReceived; }
@@ -4994,7 +5029,7 @@
 
   // ---------- video library (folders -> videos, with thumbnails) ----------
   let libRoot = '', libDir = '', lib = null, libJob = 0, folderKey = null, vTimer;
-  const thumbs = new Map();          // path -> { img, dur }
+  const thumbs = new Map();          // path -> thumbnail and file metadata
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const sizeStr = (b) => (b > 1e9 ? (b / 1073741824).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB');
   const folderName = (p) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
@@ -5060,9 +5095,11 @@
       x.querySelector('.folderOpen').ariaPressed = String(x.dataset.p === libRoot);
     });       // every time: choosing a folder doesn't wait for new state
     if (tab === 'media' && panel.classList.contains('open') && libRoot && !libDir) openDir(libRoot);
+    resumeMediaThumbs();
   }
   // A folder's (or a search's) files, split into videos and music. Each kind plays as its own list.
-  function renderLibrary(full) {
+  function renderLibrary(full, previous) {
+    lib.search = full;
     const group = (type, title, items, tile) => items.length
       ? `<div class="libGroup ${type}"><h3 data-count="${items.length}">${title}</h3>${items.map(tile).join('')}</div>` : '';
     const file = (v, i) => {
@@ -5086,6 +5123,19 @@
       const v = tile.dataset.t ? lib.tracks[+tile.dataset.t] : lib.videos[+tile.dataset.i];
       v.tile = tile;
       lib.files.set(v.path, v);
+      // A new file should not force a seek for every older video that fell
+      // out of the cache. Carry its picture over, keeping the new progress bar.
+      const old = previous?.get(v.path);
+      if (old?.thumbDur && sameFile(v, old) && !thumbs.has(v.path)) {
+        const image = old.tile.querySelector('.th').style.backgroundImage;
+        if (image) {
+          const th = tile.querySelector('.th');
+          th.style.backgroundImage = image;
+          th.firstChild.textContent = '';
+          th.querySelector('i').textContent = clockStr(old.thumbDur);
+          v.thumbDur = old.thumbDur;
+        }
+      }
     }
     markPlaying();
   }
@@ -5102,6 +5152,12 @@
     openDir(libHist[i].dir, true); renderFolders();
     return true;
   }
+  const sameFile = (a, b) => a.mtimeMs != null && a.mtimeMs === b.mtimeMs && a.size === b.size;
+  function unchangedFolder(next) {
+    const sameList = (a, b) => a.length === b.length && a.every((v, i) => v.path === b[i].path && sameFile(v, b[i]));
+    return lib.dirs.length === next.dirs.length && lib.dirs.every((d, i) => d.path === next.dirs[i].path)
+      && sameList(lib.videos, next.videos) && sameList(lib.tracks, next.tracks);
+  }
   async function openDir(dir, fromHist) {
     if (!dir) return;
     clearTimeout(vTimer); $('#vsearch').value = '';
@@ -5110,16 +5166,24 @@
       if (!h || h.dir !== dir || h.root !== libRoot) { libHist.splice(libAt + 1, Infinity, { root: libRoot, dir }); if (libHist.length > 60) libHist.shift(); libAt = libHist.length - 1; }
     }
     libDir = dir; const job = ++libJob;
-    libMessage('Opening folder…');
+    // Keep a finished grid while refreshing the listing. It can hold more
+    // thumbnails than the cross-folder cache, without retaining a second copy.
+    const refresh = lib?.complete && !lib.search && lib.dir === dir;
+    if (refresh) $('#vcrumb').textContent = 'Opening folder…';
+    else libMessage('Opening folder…');
     const data = await api.listDir(dir, 'media').catch(() => null);
     if (job !== libJob) return;
     if (!data || !data.dir || data.unavailable) { libMessage(libUnavailable); return; }
-    lib = { ...data, ...splitKinds(data.videos) };
+    const next = { ...data, ...splitKinds(data.videos) };
+    const reuse = refresh && unchangedFolder(next);
+    const previous = refresh ? lib.files : null;
+    if (!reuse) lib = next;
     const what = [lib.videos.length || !lib.tracks.length ? counted(lib.videos.length, 'video', 'videos') : '', lib.tracks.length ? counted(lib.tracks.length, 'song', 'songs') : ''].filter(Boolean).join(' · ');
     $('#vcrumb').innerHTML = histBtns() + (data.parent ? '<button class="icon" data-nav="up" aria-label="Up to the folder this one is in" title="Up a folder">' + glyph("up", 16) + '</button>' : '') + `<b>${esc(data.name || '')}</b><span class="note" style="margin:0">${what}</span>`;
-    renderLibrary(false);
+    if (reuse) { mediaGrid.scrollTop = 0; markPlaying(); }
+    else renderLibrary(false, previous);
     if (tab === 'media' && panel.classList.contains('open')) $('#content').scrollTop = 0;
-    makeVideoThumbs(job);
+    if (!reuse) makeVideoThumbs(job);
   }
   const histBtns = () => {
     const back = histStep(-1) >= 0, fwd = histStep(1) >= 0;
@@ -5219,20 +5283,36 @@
       tv.src = url;
     });
   }
+  function resumeMediaThumbs() {
+    if (lib?.resumeThumbs && tab === 'media' && panelOpen()) {
+      lib.resumeThumbs();
+      lib.resumeThumbs = null;
+    }
+  }
   async function makeVideoThumbs(job) {       // a picture and the length for each video; for each song its length, and its cover, title and artist from its tags
+    // Paint hits before inserting misses. Otherwise a folder just over capacity
+    // evicts the next thumbnail on every insertion as we walk the list.
+    const missing = [];
     for (const v of lib.files.values()) {
+      if (v.thumbDur) continue;
+      const t = thumbs.get(v.path);
+      if (t && sameFile(v, t)) paintThumb(v, t);
+      else missing.push(v);
+    }
+    for (const v of missing) {
+      // Finish the current seek, then sleep until this grid is visible again.
+      // Replacing the grid also drops its pending continuation.
+      if (tab !== 'media' || !panelOpen()) await new Promise(resolve => { lib.resumeThumbs = resolve; });
       if (job !== libJob) return;
-      let t = thumbs.get(v.path);
-      if (!t) {
-        const song = v.kind === 'audio';
-        const [g, tags] = await Promise.all([grab(v.url), song ? api.songTags(v.path).catch(() => null) : null]);
-        if (job !== libJob) return;
-        t = tags ? { ...g, img: tags.art || '', title: tags.title, artist: tags.artist } : g;
-        thumbs.set(v.path, t);
-        if (thumbs.size > 200) thumbs.delete(thumbs.keys().next().value);
-      }
+      const song = v.kind === 'audio';
+      const [g, tags] = await Promise.all([grab(v.url), song ? api.songTags(v.path).catch(() => null) : null]);
+      if (job !== libJob) return;
+      const t = tags ? { ...g, img: tags.art || '', title: tags.title, artist: tags.artist } : g;
+      thumbs.set(v.path, { ...t, size: v.size, mtimeMs: v.mtimeMs });
+      if (thumbs.size > 200) thumbs.delete(thumbs.keys().next().value);
       paintThumb(v, t);
     }
+    lib.complete = true;
   }
 
   // wiring
@@ -5283,12 +5363,16 @@
   drawer.onfocusout = e => {
     if (e.relatedTarget && !drawer.contains(e.relatedTarget) && !roomBar.contains(e.relatedTarget) && e.relatedTarget !== homeBtn) closeDrawer();
   };
+  const pickerTabs = { choose: 'scenes', library: 'media' };
   function dashNavigate(dest) {
     closeDrawer();
     if (dest === 'settings') return openSettings();
-    if (panelOpen() && tab === dest && dest !== 'broadcast') return;
+    if (dest === 'choose') scView('pick');
+    if (panelOpen() && tab === (pickerTabs[dest] || dest) && (pickerTabs[dest] || dest === 'hub')) return;
     if (!panel.classList.contains('show')) showPanel();
-    if (dest === 'broadcast') {
+    if (dest === 'scenes' || dest === 'media') {
+      setTab(dest, false, false);
+    } else if (dest === 'broadcast') {
       if (!window.broadcastUI?.hub()) {
         setTab('hub');
         const pane = $('#chat').classList.contains('online') ? 'chat' : 'rooms';
@@ -5296,7 +5380,7 @@
       } else {
         setTab('broadcast', false, bcHere() && !panelOpen());
       }
-    } else setTab(dest, false);
+    } else setTab(pickerTabs[dest] || dest, false);
     if (kbNav) focusPanelTab();
     armHide();
   }
@@ -5310,6 +5394,9 @@
     { label: 'Scenes', act: () => dashNavigate('scenes') },
     { label: 'Media', act: () => dashNavigate('media') },
     { label: 'Surf', act: () => dashNavigate('surf') },
+    { sep: true },
+    { label: 'Choose scene', act: () => dashNavigate('choose') },
+    { label: 'Media library', act: () => dashNavigate('library') },
     { sep: true },
     { label: 'Rooms & chat', act: () => dashNavigate('hub') },
     ...(window.broadcastUI?.hub() ? [{ label: $('#dashShare span')?.textContent || 'Share & watch', act: () => dashNavigate('broadcast') }] : []),
@@ -5340,6 +5427,12 @@
   drawer.onkeydown = (e) => {
     e.stopPropagation();
     if (e.key === 'Escape') { e.preventDefault(); closeDrawer(true); return; }
+    const row = e.target.closest('.dashRow');
+    if (row && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      (e.key === 'ArrowLeft' ? row.firstElementChild : row.lastElementChild).focus();
+      return;
+    }
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
     e.preventDefault();
     const items = $$('[data-go]', drawer).filter((x) => !x.hidden), i = items.indexOf(document.activeElement);
@@ -5348,7 +5441,8 @@
   };
   for (const b of $$('[data-go]', drawer)) {
     const dest = b.dataset.go;
-    b.prepend($('.tabs button[data-tab="' + dest + '"] .tabIco').cloneNode(true));
+    if (pickerTabs[dest]) b.innerHTML = glyph(dest === 'choose' ? 'grid' : 'folder', 16);
+    else b.prepend($('.tabs button[data-tab="' + dest + '"] .tabIco').cloneNode(true));
     b.onclick = () => dashNavigate(dest);
   }
   // One-step destinations reuse the same controls as the Drift menu.
@@ -5371,20 +5465,20 @@
       results.push(b);
     }
     for (const b of $$('[data-go]', drawer)) {
-      if (!b.hidden) add(b.dataset.go, b.dataset.go === 'hub' ? 'Rooms & chat' : b.textContent.trim(), 'View');
+      if (!b.hidden) add(b.dataset.go, b.dataset.go === 'hub' ? 'Rooms & chat' : b.ariaLabel || b.textContent.trim(), 'View');
     }
-    for (const b of $$('#scView button:not([data-v=pick])')) add('scenes', b.textContent, 'Scenes', () => b.click(), b.dataset.v === 'sound' ? 'audio music' : '');
+    for (const b of $$('#scView button:not([data-v=pick])')) add('choose', b.textContent, 'Scenes', () => b.click(), b.dataset.v === 'sound' ? 'audio music' : '');
     for (const b of $$('.setNav button[data-cat]')) {
       const extra = b.dataset.cat === 'display' ? 'appearance theme style dashboard monitor icon pack fluent default sharp apex shark solid duo outline' : '';
       add('settings', $('span', b).textContent, 'Settings', () => b.click(), extra);
     }
     for (const f of S.video.folders || []) {
-      add('media', folderLabel(f), 'Folder', () => {
+      add('library', folderLabel(f), 'Folder', () => {
         libraryView('all', mediaGrid.dataset.layout);
         $$('#vfolders .vf').find(row => row.dataset.p === f)?.click();
       }, f);
     }
-    for (const b of $$('#scCats button')) add('scenes', b.textContent, 'Collection', () => { scView('pick'); b.click(); });
+    for (const b of $$('#scCats button')) add('choose', b.textContent, 'Collection', () => b.click());
     if (jumpSearch.value.trim()) {
       const query = jumpSearch.value.trim();
       add('settings', 'Search settings for “' + query + '”', 'Settings', () => {
@@ -5727,6 +5821,13 @@
   const scrubProbe = document.createElement('canvas'); scrubProbe.width = 1; scrubProbe.height = 1;
   const scrubProbeG = scrubProbe.getContext('2d', { willReadFrequently: true });
   const scrub = { v: null, src: '', url: '', want: -1, busy: false, bad: false, probed: false, frames: new Map(), stall: 0, idle: 0, loadT: 0, tries: 0 };
+  let scrubFrame = null, scrubFallback = 0;
+  function cancelScrubFrame() {
+    if (scrubFrame !== null) scrub.v.cancelVideoFrameCallback(scrubFrame);
+    scrubFrame = null;
+    clearTimeout(scrubFallback);
+    scrubFallback = 0;
+  }
   const scrubOk = () => S.video.scrubPreview !== false && /^file:/i.test(S.videoUrl || '');
   const scrubKey = (t) => Math.round(t / Math.max(1, vDur() / 400));
   function scrubClearFrames() {
@@ -5734,6 +5835,7 @@
     scrub.frames.clear();
   }
   function scrubRelease(forget) {       // let the decoder go (after a while away from the bar); forget: the frames too
+    cancelScrubFrame();
     clearTimeout(scrub.idle); clearTimeout(scrub.stall); clearTimeout(scrub.loadT); scrub.loadT = 0;
     if (scrub.v && scrub.src) { scrub.v.removeAttribute('src'); scrub.v.load(); }
     scrub.src = ''; scrub.busy = false; scrub.want = -1; scrub.probed = false;
@@ -5745,9 +5847,20 @@
   }
   function scrubNext() {
     const v = scrub.v;
+    cancelScrubFrame();
     if (scrub.want < 0 || !v || v.readyState < 1) { scrub.busy = false; return; }       // (before the metadata: loadedmetadata comes back here)
     scrub.busy = true;
-    v.currentTime = Math.min(scrub.want, Math.max(0, v.duration - 0.05)); scrub.want = -1;
+    const target = Math.min(scrub.want, Math.max(0, v.duration - 0.05));
+    // Chromium can fire seeked while drawImage still returns the preceding
+    // frame. Wait for this seek's picture before caching it under the new time.
+    if (v.requestVideoFrameCallback) {
+      scrubFrame = v.requestVideoFrameCallback((_, md) => {
+        if (Math.abs(md.mediaTime - target) > 0.1) return;
+        scrubFrame = null;
+        if (scrubFallback) { clearTimeout(scrubFallback); scrubFallback = 0; v.onseeked(); }
+      });
+    }
+    v.currentTime = target; scrub.want = -1;
     clearTimeout(scrub.stall); scrub.stall = setTimeout(() => { scrub.busy = false; scrubNext(); }, 2500);       // (a seek that never lands mustn't stop the rest)
   }
   function scrubLoad() {
@@ -5756,6 +5869,13 @@
       v.onloadedmetadata = () => { scrubNext(); };
       v.onerror = () => { if (scrub.src) { scrub.bad = true; scrub.busy = false; seekTime.classList.remove('pic'); } };       // (a file this PC can't play by itself: just the time)
       v.onseeked = () => {
+        if (!scrub.busy || v.seeking) return;
+        if (scrubFrame !== null) {
+          // A hidden window may not present a frame at all.
+          clearTimeout(scrubFallback);
+          scrubFallback = setTimeout(() => { cancelScrubFrame(); v.onseeked(); }, 80);
+          return;
+        }
         if (v.readyState < 2) {
           // loadeddata only fires once per media load; on later seeks watch canplay and poll briefly until the frame decodes.
           let left = 20, t = 0;
@@ -6251,6 +6371,9 @@
     if (S.videoUrl !== ns.videoUrl || S.p2p.file !== ns.p2p.file || sceneFor(S) !== sceneFor(ns) || S.p2p.ctrl !== ns.p2p.ctrl) { clearJump(); endSeek(); if (S.videoUrl !== ns.videoUrl || sceneFor(ns) !== 'video') scrubRelease(true); }
     // A different jump supersedes a pending burst. A guest can also get the previous burst's echo while typing the next.
     else if (S.vclock.seq !== ns.vclock.seq && !(skipTimer && Math.abs(ns.vclock.pos - skipFrom) < 0.01)) clearJump();
+    if (S.videoWithScenes !== ns.videoWithScenes || S.videoLeader !== ns.videoLeader || S.videoUrl !== ns.videoUrl) {
+      vfPrev = null; vfDur = 1; vfLate = 0; vfCleanAt = performance.now();
+    }
     S = ns; resize(); syncWeb(); syncBcView(); selfSync(); syncKeys();
     if (sceneFor(S) !== shown) setScene(sceneFor(S));
     syncVideo();

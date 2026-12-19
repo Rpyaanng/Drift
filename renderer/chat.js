@@ -2536,11 +2536,14 @@
   // same left-edge approach without putting a hit target over the page.
   const rail = $('#callBar'), railPin = $('#roomPin');
   let railTimer;
-  function wakeRoomBar() {
-    if (!rail.classList.contains('on')) return;
+  function wakeRoomBar(x) {
+    if (!rail.classList.contains('on') || !(x >= 0)) return;
+    const surfing = document.body.classList.contains('surfing');
+    if (surfing ? x >= 4 : !document.body.classList.contains('bcfull') || x >= 80) return;
     rail.classList.add('peek');
     clearTimeout(railTimer);
-    railTimer = setTimeout(() => rail.classList.remove('peek'), 3500);
+    // Allow time to cross the gap to the bar. Hover keeps it open after that.
+    railTimer = setTimeout(() => rail.classList.remove('peek'), surfing ? 1000 : 3500);
   }
   railPin.onclick = () => {
     const keep = rail.classList.toggle('keep');
@@ -2549,12 +2552,12 @@
   };
   addEventListener('mousemove', e => {
     coWake();
-    if (e.clientX < 80 && document.body.matches('.surfing, .bcfull')) wakeRoomBar();
+    wakeRoomBar(e.clientX);
   }, { passive: true });
   api.on('cmd', c => {
     if (c?.type !== 'pointer-moved') return;
     coWake();
-    if (c.roomEdge) wakeRoomBar();
+    wakeRoomBar(c.clientX);
   });
   const enterFree = () => {
     const a = document.activeElement;

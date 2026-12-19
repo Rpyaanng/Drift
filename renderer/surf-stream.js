@@ -248,7 +248,11 @@
       const r = { state: p.pc ? p.pc.connectionState : 'new', dc: p.dc ? p.dc.readyState : '', tab: [...caps.entries()].find(([, c]) => c === p.cap)?.[0] || 0 };
       const st = p.pc ? await p.pc.getStats() : new Map();
       for (const s of st.values()) {
-        if (s.type === 'outbound-rtp' && s.kind === 'video') { r.framesOut = s.framesEncoded; r.bytesOut = s.bytesSent; r.size = `${s.frameWidth}x${s.frameHeight}`; }
+        if (s.type === 'outbound-rtp' && s.kind === 'video') {
+          r.framesOut = s.framesEncoded; r.bytesOut = s.bytesSent; r.size = `${s.frameWidth}x${s.frameHeight}`;
+          r.encoder = s.encoderImplementation; r.limit = s.qualityLimitationReason;
+          r.sourceFrames = st.get(s.mediaSourceId)?.frames;
+        }
         if (s.type === 'outbound-rtp' && s.kind === 'audio') r.audioOut = s.bytesSent;
         if (s.type === 'transport') {
           const pair = st.get(s.selectedCandidatePairId);

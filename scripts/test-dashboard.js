@@ -145,7 +145,15 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
       rect('#dashHome').bottom <= rect('#surfBar .sbTop').bottom && getComputedStyle(launcher).pointerEvents === 'auto';
     $('#callBar').classList.add('on');
     checks.roomBelowPinnedSurf = $('#callBar').offsetTop >= rect('#surfBar').bottom + 8;
-    $('#callBar').classList.remove('on');
+    const rail = $('#callBar'), interactive = () => getComputedStyle(rail).pointerEvents !== 'none';
+    const move = clientX => window.dispatchEvent(new MouseEvent('mousemove', { clientX, clientY: 200 }));
+    surfBar.classList.add('show');
+    move(4);
+    checks.surfRoomClear = !interactive() && !rail.classList.contains('peek');
+    move(3);
+    checks.surfRoomEdge = interactive() && rail.classList.contains('peek');
+    surfBar.classList.remove('show');
+    rail.classList.remove('on', 'peek');
     document.body.className = bodyClasses;
     const dockFits = () => {
       const bar = rect('#bar'), source = rect('.dockSource'), controls = rect('.transport'), tools = rect('.dockTools');
@@ -185,6 +193,16 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
     key(window, 'Tab');
     key(document.activeElement, 'Home');
     checks.keyboard = drawer.open && document.activeElement.dataset.go === 'scenes';
+    for (const [view, picker] of [['scenes', 'choose'], ['media', 'library']]) {
+      const main = $(`#dashboard [data-go="${view}"]`), side = $(`#dashboard [data-go="${picker}"]`);
+      main.focus();
+      key(main, 'ArrowRight');
+      const a = main.getBoundingClientRect(), b = side.getBoundingClientRect();
+      checks[picker + 'Button'] = document.activeElement === side && b.left >= a.right && a.top === b.top &&
+        b.width >= 32 && !!side.ariaLabel && !!side.querySelector('svg');
+      key(side, 'ArrowLeft');
+      checks[picker + 'Return'] = document.activeElement === main;
+    }
     $('.tabs [data-tab="hub"]').classList.add('unread');
     checks.unread = getComputedStyle($('#dashHome'), '::after').content === '""';
     $('.tabs [data-tab="broadcast"]').classList.add('onair');
@@ -259,6 +277,10 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
     window.broadcastUI.hub = hub;
     for (const id of ['scenes', 'media', 'hub', 'surf', 'settings']) {
       await go(id);
+      if (id === 'scenes' || id === 'media') {
+        checks[id + 'Screen'] = !drawer.open && !window.appUI.open() && window.appUI.tab() === id;
+        await go(id === 'scenes' ? 'choose' : 'library');
+      }
       if (id === 'scenes') {
         const pick = (g) => $('#scCats [data-g="' + g + '"]').click();
         pick('all');
@@ -295,6 +317,8 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
         await new Promise((r) => setTimeout(r, 100));
         checks.scenePick = !drawer.open && !window.appUI.open() && getComputedStyle($('#stage')).opacity === '1' && getComputedStyle($('#c')).display === 'block';
         await go('scenes');
+        checks.repeatScenes = !window.appUI.open() && window.appUI.tab() === 'scenes';
+        await go('choose');
       }
       if (id === 'settings') {
         for (const button of document.querySelectorAll('.setNav button[data-cat]')) {
@@ -348,7 +372,8 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
         checks.coveredMenu = getComputedStyle(drawer).opacity === '1';
         document.body.classList.toggle('covered', covered);
       }
-      checks[id + 'Current'] = drawer.open && $('#dashboard [aria-current]')?.dataset.go === id;
+      const current = id === 'scenes' ? 'choose' : id === 'media' ? 'library' : id;
+      checks[id + 'Current'] = drawer.open && $('#dashboard [aria-current]')?.dataset.go === current;
       home();
       checks[id + 'Preserved'] = !drawer.open && !window.appUI.open() && visible('#dashHome') && window.appUI.tab() === id;
     }

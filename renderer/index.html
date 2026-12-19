@@ -254,8 +254,14 @@
 <dialog id="dashboard" aria-label="Navigation">
   <nav aria-label="Views">
     <button id="dashJump" aria-haspopup="dialog" aria-controls="jumpDialog" aria-keyshortcuts="Control+k"><svg data-icon="search" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg>Go to… <kbd>Ctrl K</kbd></button>
-    <button data-go="scenes">Scenes</button>
-    <button data-go="media">Media</button>
+    <div class="dashRow">
+      <button data-go="scenes">Scenes</button>
+      <button data-go="choose" aria-label="Choose scene" title="Choose scene"></button>
+    </div>
+    <div class="dashRow">
+      <button data-go="media">Media</button>
+      <button data-go="library" aria-label="Media library" title="Media library"></button>
+    </div>
     <button data-go="surf">Surf</button>
     <button data-go="hub">
       <span>Rooms &amp; chat<small id="dashPresence" role="status" aria-atomic="true"><b>Offline</b><span id="dashStatus" hidden></span></small></span>
@@ -887,7 +893,7 @@
           <div class="optCard" data-k="theme style appearance look ui surf bar glass tinted graphite daylight aurora minimal">
             <h3>Appearance</h3>
             <label class="chk optRow" data-k="dashboard navigation tabs sidebar share">
-              <span class="optText"><b>Dashboard mode</b><em>Hover over Drift or click it to switch views. Press Ctrl+K to search.</em></span>
+              <span class="optText"><b>Dashboard mode</b><em>Open Drift to switch views. Use Choose scene or Media library to browse. Press Ctrl+K to search.</em></span>
               <input type="checkbox" id="dashboardMode"><i></i>
             </label>
             <div class="optRow" data-k="surf bar style theme glass tint graphite daylight aurora minimal ui look">

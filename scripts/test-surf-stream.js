@@ -6,7 +6,7 @@
 // local address that wasn't allowed isn't reached. A video plays on the media stream meanwhile (if ffmpeg is on the PATH).
 // The host disconnecting from their own hub gets their own browser back while the stream carries on for the guest.
 // (The hub tampering with the stream's signed setup messages is checked in plain Node: scripts/test-chat.js.)
-//   node scripts/test-surf-stream.js
+//   node scripts/test-surf-stream.js [--perf [--gpu-load]] (moving page, optional concurrent 4K Nebula)
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -14,7 +14,10 @@ const { spawn, execFileSync } = require('child_process');
 const electron = require('electron');       // (in plain Node this is the path to Electron itself)
 
 const ROOT = path.resolve(__dirname, '..');
-const ROLES = ['host', 'guest'];
+// --multi runs a dedicated three-viewer relay sample, skipping the single-guest UI sequence.
+// Add --gpu-load for four 4K passes per tick or --stress for twelve.
+const multi = process.argv.includes('--multi');
+const ROLES = multi ? ['host', 'guest', 'second', 'third'] : ['host', 'guest'];
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drift-surf-test-'));
 let clip = '';
 try {
@@ -27,6 +30,11 @@ function runDrift(role) {
   const env = { ...process.env, DRIFT_USERDATA: path.join(dir, role), DRIFT_SHOTS: path.join(dir, 'shots-' + role), DRIFT_ONLY: 'aurora', DRIFT_SHOTWAIT: '300',
     DRIFT_HIDDEN: '1', DRIFT_MUTE: '1', DRIFT_SHARE_LOCAL: '1', DRIFT_TESTSS: role, DRIFT_TESTCODE: path.join(dir, 'code.txt'), DRIFT_TESTSS_OUT: path.join(dir, 'out'), DRIFT_TESTSS_CLIP: clip };
   delete env.ELECTRON_RUN_AS_NODE;
+  if (process.argv.includes('--perf')) env.DRIFT_SURF_PERF = process.argv.includes('--gpu-load') ? 'gpu' : '1';
+  if (multi) {
+    env.DRIFT_SURF_MULTI = '1';
+    env.DRIFT_SURF_PERF = process.argv.includes('--stress') ? 'stress' : process.argv.includes('--gpu-load') ? 'gpu' : '1';
+  }
   const p = spawn(electron, [ROOT], { env, stdio: 'ignore' });
   return new Promise((resolve) => {
     const t = setTimeout(() => { try { p.kill(); } catch { /* gone */ } resolve('timed out'); }, 180000);       // a pass takes about 45 s; a failure stops early (main.js `need`)
@@ -42,6 +50,8 @@ function runDrift(role) {
     let res = null;
     try { res = JSON.parse(fs.readFileSync(path.join(dir, 'out', r + '.json'), 'utf8')); } catch { /* none */ }
     if (!res) { console.log(`FAIL ${r}: wrote nothing (see ${path.join(dir, 'shots-' + r)})`); failed++; continue; }
+    if (res.performance) console.log(r, JSON.stringify(res.performance));
+    else if (multi || process.argv.includes('--perf')) { console.log('FAIL missing performance sample', r); failed++; }
     for (const [k, v] of Object.entries(res)) if (typeof v === 'boolean') { console.log(`${v ? 'ok  ' : 'FAIL'} ${r}: ${k}`); if (!v) failed++; }
   }
   try { console.log(`STOPPED EARLY (${fs.readFileSync(path.join(dir, 'out', 'abort'), 'utf8')}): the checks after it didn't run`); } catch { /* ran to the end */ }

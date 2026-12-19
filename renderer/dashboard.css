@@ -277,7 +277,16 @@ body.dashboard #dashboard {
     color: var(--ink);
     font-weight: 600;
   }
-  & nav [data-go=settings] { margin-top: 4px; border-top: 1px solid var(--line); }
+  & .dashRow { display: grid; grid-template-columns: 1fr 34px; gap: 4px; }
+  & .dashRow [data-go]:last-child {
+    margin: 0;
+    padding: 0;
+    justify-content: center;
+    background: var(--surface);
+    border: 1px solid var(--line);
+  }
+  & .dashRow [data-go]:last-child:hover { background: var(--surface-hi); color: var(--accent); }
+  & nav :is([data-go=hub], [data-go=settings]) { margin-top: 4px; border-top: 1px solid var(--line); }
   & #dashPresence { margin-top: 3px; }
 }
 @media (prefers-reduced-motion: no-preference) {
