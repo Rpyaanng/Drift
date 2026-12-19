@@ -944,10 +944,14 @@ module.exports = function createHub(opts) {
         const accent = /^#[0-9a-f]{6}$/i.test(String(m.accent || '')) ? String(m.accent).toLowerCase() : '';
         const status = String(m.status || '').replace(/[\x00-\x1f\x7f<>]/g, '').trim().slice(0, 60);
         const card = m.card ? cleanCard(m.card) : null;
-        const was = flairs.get(s.id) || { accent: '', status: '', card: null };
-        if (was.accent === accent && was.status === status && JSON.stringify(was.card) === JSON.stringify(card)) return;
+        // Self-reported for display only. Never write these values to the table wallet.
+        const { tokens, chips } = m.balances || {};
+        const balances = Number.isInteger(tokens) && tokens >= 0 && tokens <= 999 &&
+          Number.isSafeInteger(chips) && chips >= 0 ? { tokens, chips } : null;
+        const flair = accent || status || card || balances ? { accent, status, card, balances } : null;
+        if (JSON.stringify(flairs.get(s.id) || null) === JSON.stringify(flair)) return;
         if (slow(s, 'other')) return;
-        if (accent || status || card) flairs.set(s.id, { accent, status, card }); else flairs.delete(s.id);
+        if (flair) flairs.set(s.id, flair); else flairs.delete(s.id);
         membersNews();
         return;
       }

@@ -113,6 +113,16 @@ body #cbCard.pinned { border-color: transparent; max-height: calc(100vh - 16px);
 }
 #cbCard .ccFace { width: 74px; height: 74px; }
 #cbCard .ccStatus { margin: 15px 16px 0; }
+.ccBalances {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px;
+  margin: 13px 16px 0; color: var(--dim); font-size: 11px;
+}
+.ccBalances span {
+  flex: 1 1 auto; display: flex; align-items: baseline; justify-content: center; gap: 5px;
+  padding: 6px 8px; background: #ffffff08; border: 1px solid var(--line); border-radius: 8px;
+}
+.ccBalances b { color: #b8eaff; font-size: 14px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ccBalances span:last-child b { color: #ffdb8a; }
 #cbCard .ccRows { padding: 13px 16px 5px; }
 #cbCard .ccFoot { padding: 11px 14px; }
 #cbCard .ccBtn.go { color: #111226; background: linear-gradient(110deg, color-mix(in srgb, var(--pc) 45%, white), #f5f1ff); }

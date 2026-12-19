@@ -676,6 +676,7 @@
   let musicPos = { t: 0, d: 0, at: 0 };
   const musicBar = () => !videoOn() && filesOn() && !theirMusic() && musicPos.d > 0 && ctx() !== 'surf';
   const clockStr =(s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
+  const videoActive = () => !!S.videoUrl && (shown === 'video' || S.videoLeader === me.key);
   const videoOn = () => sceneFor(S) === 'video' && !!S.videoUrl;
   // The toolbar's play / previous / next / volume act on whichever tab is selected: Scenes, Media or Surf.
   let lastCtx = 'scene';
@@ -763,9 +764,9 @@
   });
   video.addEventListener('seeking', () => { bufferedSeq = null; bufferedAt = -Infinity; });
   video.addEventListener('playing', () => {
-    if (S.vclock.alignStart && S.videoLeader === me.key && !xOn && videoOn() && !video.seeking) {
+    if (S.vclock.alignStart && S.videoLeader === me.key && !xOn && videoActive() && !video.seeking) {
       api.cmd({ type: 'video-started', seq: S.vclock.seq, lag: Date.now() - S.vclock.startedAt - video.currentTime * 1000 });
-    } else if (bufferedSeq === S.vclock.seq && S.localVideoClock && S.videoLeader === me.key && !xOn && videoOn()) {
+    } else if (bufferedSeq === S.vclock.seq && S.localVideoClock && S.videoLeader === me.key && !xOn && videoActive()) {
       const lag = (vClockAt() - video.currentTime) * 1000;
       if (lag > 80 && lag < 1500) api.cmd({ type: 'video-buffered', seq: S.vclock.seq, startedAt: S.vclock.startedAt, lag });
     }
@@ -798,11 +799,13 @@
     else if (!on && vidSyncTimer) { clearInterval(vidSyncTimer); vidSyncTimer = 0; }
   }
   function syncVideo() {
-    const on = shown === 'video' && !!S.videoUrl;
-    const wantDisp = on ? 'block' : 'none';
+    const on = videoActive();
+    const visible = on && shown === 'video';
+    const wantDisp = visible ? 'block' : 'none';
     if (video.style.display !== wantDisp) {
       video.style.display = wantDisp;
-      vNotice.hidden = !on || !vNotice.querySelector('span').textContent;
+      vNotice.hidden = !visible || !vNotice.querySelector('span').textContent;
+      if (!visible) clearStill();
       if (!on && video.error) curUrl = '';       // opening the file again should retry it
     }
     syncCanvas();
@@ -810,7 +813,7 @@
     if (!on) { clearStill(); if (!video.paused) video.pause(); syncSound(false); if (vbg.style.display !== 'none') vbg.style.display = 'none'; bgOn = false; syncBgTimer(); vidStyleKey = ''; loadSetAt = 0; noPicAt = 0; loadRetries = 0; if (scrub.src || scrub.frames.size) scrubRelease(true); syncSubsTimer(); return; }
     const x = useX(), url = x ? `${S.xc.base}&t=${S.xc.start}&e=${S.xc.epoch}` : S.videoUrl;
     if (curUrl !== url) {
-      if (x && sourceVideo === S.videoUrl) keepStill(); else clearStill();
+      if (visible && x && sourceVideo === S.videoUrl) keepStill(); else clearStill();
       const sameSource = sourceVideo === S.videoUrl;
       sourceVideo = S.videoUrl; curUrl = url; xOn = x; xStart = x ? S.xc.start : 0; xBehind = 0; farAt = 0;
       loadSetAt = performance.now(); noPicAt = 0; if (!sameSource) loadRetries = 0;
@@ -828,7 +831,7 @@
     const va = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : !still.hidden ? still.width / still.height : ta;
     let fit = S.video.fit;
     if (fit === 'auto') fit = spanIt ? (va < 1 ? 'contain' : 'cover') : (Math.max(va / ta, ta / va) > 1.15 ? 'contain' : 'cover');
-    bgOn = fit === 'contain' && Math.max(va / ta, ta / va) > 1.02; bgAspect = ta;
+    bgOn = visible && fit === 'contain' && Math.max(va / ta, ta / va) > 1.02; bgAspect = ta;
     syncBgTimer();
     const b = me.bounds, U = me.union;
     const sk = `${fit}|${bgOn}|${spanIt}|${spanIt ? `${U.x - b.x},${U.y - b.y},${U.width},${U.height}` : 'full'}`;
@@ -908,7 +911,7 @@
   function reportReady() {
     const p = S.p2p || {};
     if (p.role !== 'guest' || p.status !== 'connected') { rdySent = ''; return; }
-    const on = shown === 'video' && !!S.videoUrl;
+    const on = videoActive();
     const firstKey = S.windowed ? ((S.winList && S.winList[0] && S.winList[0].key) || me.key) : '';
     if (on ? S.videoLeader !== me.key : (S.windowed ? me.key !== firstKey : me.index !== liveDisplays().filter((d) => !S.displaysOff.includes(d.index)).map((d) => d.index)[0])) return;     // one window speaks for this PC
     let ahead = 0; const t = video.currentTime, b = video.buffered;
@@ -948,7 +951,7 @@
   let silentFor = '', silentAt = 0;
   function checkSilent() {
     const va = S.videoAudio || {};
-    if (va.ffmpeg !== false || S.videoLeader !== me.key || shown !== 'video' || video.paused) { silentAt = 0; return; }
+    if (va.ffmpeg !== false || S.videoLeader !== me.key || !videoActive() || video.paused) { silentAt = 0; return; }
     if (silentFor === S.videoUrl) return;
     if (!silentAt) { silentAt = performance.now(); return; }
     if (performance.now() - silentAt < 4000 || video.currentTime < 2) return;
@@ -1058,14 +1061,14 @@
     if (S.videoLeader === me.key) api.cmd({ type: 'video-next', index: S.video.index, stream: xOn });
   });
   video.addEventListener('error', () => {
-    if (!video.getAttribute('src') || !videoOn()) return;
+    if (!video.getAttribute('src') || !videoActive()) return;
     videoNotice(xOn ? 'Couldn’t convert this video. Try another file.' : 'Couldn’t play this video. Check the file or try another.');
     if (xOn) { api.cmd({ type: 'xc-trouble', index: S.video.index, hard: true }); return; }
     const code = (video.error || {}).code;
     if (far() && (code === 2 || (S.p2p || {}).status !== 'connected')) {
       videoNotice('Reconnecting to the video…', true);
       const failed = curUrl;
-      setTimeout(() => { if (curUrl === failed && video.error && videoOn()) { curUrl = ''; syncVideo(); } }, 2000);
+      setTimeout(() => { if (curUrl === failed && video.error && videoActive()) { curUrl = ''; syncVideo(); } }, 2000);
       return;
     }
     if (S.videoLeader === me.key) api.cmd({ type: 'video-failed', index: S.video.index });       // the main process converts it if it can, or moves on
@@ -2126,7 +2129,6 @@
     }
     homeBtn.ariaLabel = dashOpen ? 'Back to screen' : 'Drift menu';
     homeBtn.title = dashOpen ? 'Back to screen (Esc) · Hover for Drift menu' : 'Drift menu · Ctrl+K to search';
-    const immersive = document.body.classList.contains('surf-full') || document.body.classList.contains('bcfull');
     const libraryOpen = dashOpen && tab === 'media';
     const videos = videoButton;
     videos.ariaExpanded = String(libraryOpen);
@@ -2135,7 +2137,7 @@
     if (videos.querySelector('span').textContent !== label) videos.querySelector('span').textContent = label;
     document.body.classList.toggle('dashboard', on);
     document.body.classList.toggle('dash-open', dashOpen);
-    if (!on || immersive) closeDrawer();
+    if (!on || document.body.classList.contains('bcfull')) closeDrawer();
     else if (drawer.open) syncDrawerCurrent();
   }
   new MutationObserver(() => { syncDashBody(); syncSideButtons(); if (S.windowed) syncWinBar(); }).observe(panel, { attributes: true, attributeFilter: ['class'] });       // Settings or the Hub opened or put away
@@ -3256,6 +3258,8 @@
     syncSsLine(w, here);
     if (!surfing) { surfBar.classList.remove('show'); setSurfStatus(''); if (surfWasFull && S.windowed && w.stream) api.cmd({ type: 'win', op: 'full', on: false, source: 'surf' }); }
     else if (full && !surfWasFull) {
+      // Close once on entry so playback updates leave the menu and its hover timer alone.
+      closeDrawer();
       sbOver = false; surfBar.classList.remove('show'); closeSitePop(); closeDlPop(); sugHide();
       if (document.activeElement === $('#sbUrl')) $('#sbUrl').blur();
       if (S.windowed && w.stream && here && document.hasFocus()) api.cmd({ type: 'win', op: 'full', on: true, source: 'surf' });

@@ -38,8 +38,11 @@ from view changes, records in `game_records`.
   balanced on top of one. Measured: over about 3,900 balls at every power, none rests anywhere longer than a moment.
 - **The window:** the reels, a roof the balls roll off, pointed a little at the top (a round arch is flat at its peak,
   and balls balanced there). Nothing gets inside it (pachinko.js pushes a ball out if a crowd ever shoves one in).
-- **Pockets:** the start pocket under the window, two tulips (open wider after a catch, shut after the next), the gate at
-  the bottom (nothing there while shut, only faint dashed doors: balls go on to the drain; open in a fever).
+- **Pockets.** Each tulip starts open and closes after paying once. The closed petals deflect balls.
+  A catch in the moving RESET bucket below the fever gate reopens both tulips for everyone and counts
+  toward the player's streak without paying chips. The start pocket still sits under the window.
+- **Side lanes.** Four star bumpers kick balls away and two paddles rotate in opposite directions.
+  The paddles and bucket use the table clock so every player sees the same obstacles.
 - **The trampoline** (`TRAMP`, `trampAt(t)`): a mat 60 wide sliding across the lower board (y 716, 110 to 490, once every
   5.6 s), in a lane kept clear of pins. A ball landing on it goes back up at least 560 fast, with some of the mat's sideways
   speed; its ends are hard like pins. It replaced the shut gate's roof, which did nothing. About 12 in 100 balls land on it.
@@ -71,7 +74,7 @@ from view changes, records in `game_records`.
 - **Fever:** 1 in 130 spins (before 1.14.0). The gate opens for 6 rounds of 15 s or 10 balls, for **everyone**: whoever gets balls in it
   is paid. Sevens or the cat is big: the next 20 spins hit 1 in 25. `onSettle` reports each person's fever winnings: the
   hub's board is **biggest fevers**.
-- **The odds were measured, then set:** 4 to 6% of balls find the start pocket at most powers (about the same wherever you
+- **Historical measurements before the reset bucket and side lanes.** 4 to 6% of balls found the start pocket at most powers (about the same wherever you
   aim, from 35 to 80), about 9% a tulip. Over 300,000 balls the machine pays back about 79–96% depending on aim (93–96% at
   powers 60 and 80; 75% at 40 before the tulip went from 100 to 110, which adds about 3.6 points everywhere). Fevers went
   from 1 in 160 to 1 in 180 with the trampoline, to 1 in 170 once the wedges were gone, and to 1 in 130 (asked for) with
@@ -115,13 +118,17 @@ full size, in a reach, in a fever and with the gate open, to look at.
 
 ## 6. Sounds (`pa`, behind "Game table sounds")
 
-Your own balls only (paBallSounds, timed to what you see): `paLaunch`, `paPin` (a few a second at most), `paBounce` (the trampoline), `paStart`,
-`paTulip`, `paCatch`. From the views (`GM_SOUNDS.pachinko`), heard by everyone at the machine: `paSpin`, `paReach`,
+The ball frames time `paLaunch`, `paPin`, `paBounce`, `paStart`, `paTulip`, `paCatch`, `paBumper`, `paPaddle`,
+`paBucket` and `paNudge` to your own shots. `paStreak` marks three hits and each multiple of five.
+When a bucket catch reopens flowers, everyone seated hears `paReset` in place of the ordinary bucket sound.
+From the views (`GM_SOUNDS.pachinko`), heard by everyone at the machine: `paSpin`, `paReach`,
 `paMiss`, `paFever`, `paGate`, and `paPay` for your winnings when a fever ends. Their levels are set beside their
 neighbours, not yet measured like the others'.
 
 ## 7. Tests
 
+- `node scripts/test-pachinko-hub.js` runs eight players and a late joiner over a local hub. It compares frames,
+  nudges, shared tulips and wallets, then checks that a disconnect frees a seat after the last ball lands.
 - `node scripts/test-pachinko-engine.js` (a few seconds): the board, the handle, every ball coming down inside the board,
   the frames, the pocket rates, the reels hidden till they stop, a fever's rounds and the hot spell, out of chips, leaving
   with balls up, and the wallet across two tables.
@@ -132,4 +139,3 @@ neighbours, not yet measured like the others'.
 ## 8. Still open
 
 - A hub's wallet starts over when the hub restarts. Keeping it in the hub's SQLite is easy if that's wanted.
-- Windmills (spinners on the board) were in the first plan and aren't built.

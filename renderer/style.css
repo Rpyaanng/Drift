@@ -2837,8 +2837,9 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 
 /* ---------- Pachinko (renderer/pachinko.js): a tall cabinet in the middle of the same room, what it pays on its left, who's
    at it on its right, the bar under it where the tables' is. The cabinet is 640 Ã— 940 (the board inside it 600 Ã— 900, a
-   canvas), 78vh tall, so the bar (top 9vh + min(44vw, 75vh)) is clear of it on a 16:9 screen and a 4:3 one. */
+   canvas), 78vh tall. Keep the controls below the travelling bucket and drain. */
 #paTable.on.live .paCab, #paTable.on .bjBar { pointer-events: auto; }
+#paTable.on .bjBar { top: min(83vh, calc(100vh - 84px)); }
 #paTable .paCab { position: absolute; left: 50%; top: 4vh; height: 78vh; aspect-ratio: 640 / 940; transform: translateX(-50%); container-type: size;
   border-radius: 48cqw 48cqw 3cqw 3cqw / 33cqh 33cqh 2cqh 2cqh;
   background: linear-gradient(170deg, color-mix(in srgb, var(--bjDark) 70%, #3a3346), color-mix(in srgb, var(--bjDark) 85%, #000));
@@ -2913,6 +2914,12 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #paTable .paGain { font-weight: 700; color: color-mix(in srgb, var(--bjAccent) 50%, #fff); font-variant-numeric: tabular-nums; }
 #paTable .paGain.dim { font-weight: 600; color: rgba(255,255,255,.6); }
 #paTable .paPlayers { padding: 10px 12px; border-radius: 14px; background: rgba(8,10,16,.8); }
+#paTable .paRoster { display: contents; }
+#paTable .paSkill { border-top: 1px solid #ffffff24; padding-top: 8px; font-size: 13px; color: #fffe; font-variant-numeric: tabular-nums; }
+#paTable.on.live .paKeys { display: flex; gap: 8px; margin: 5px 0 9px; pointer-events: auto; }
+#paTable .paKeys .paPush { flex: 1; color: white; background: color-mix(in srgb, var(--bjAccent) 36%, #171824); border: 1px solid var(--bjAccent); }
+#paTable .paKeys .paPush:hover:enabled { filter: brightness(1.35); }
+#paTable .paMeter { margin-top: 4px; height: 5px; border-radius: 4px; background: linear-gradient(90deg, #ffb748, #fff099) left / var(--time) 100% no-repeat #ffffff1c; }
 #paTable .paTag { max-width: none; }
 #paTable .paTag.playing .ex { color: var(--c); }
 #paTable .paTag.gone { opacity: .5; }

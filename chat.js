@@ -358,7 +358,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
       if (myMic !== null) c.wire.send({ t: 'mic', on: myMic });
       offerHere(c);       // the files this PC offered here, and still has
       if (myWhere) c.wire.send({ t: 'where', at: myWhere });
-      if (myAccent || me.status || me.card) c.wire.send(flairMsg());
+      if (myAccent || me.status || me.card || opts.cardBalances) c.wire.send(flairMsg());
       Object.assign(c.h, { joined: true, token: undefined, name: String(m.hub || c.h.name || 'Room').slice(0, 40) });
       takeLook(c, m.look);
       if (Array.isArray(m.addrs) && m.addrs.length && !c.h.mine) c.h.addrs = [...new Set([...m.addrs, ...c.h.addrs])].slice(0, 8);
@@ -1397,7 +1397,11 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   // Your flair, on your card in friends' hub bars: your accent (the panel says it whenever it changes; a cycling palette changes it
   // often, so it goes out at most every few seconds) and a short line about you (kept with your identity).
   let myAccent = '', flairTimer = null;
-  const flairMsg = () => ({ t: 'flair', accent: myAccent, status: me.status || '', card: me.card });
+  const flairMsg = () => ({ t: 'flair', accent: myAccent, status: me.status || '', card: me.card, balances: opts.cardBalances?.() });
+  function balancesChanged() {
+    changed();
+    setFlair(); // Share the latest counts on the same timer as accent changes.
+  }
   function setFlair(o = {}) {
     if (o.accent !== undefined) { myAccent = /^#[0-9a-f]{6}$/i.test(String(o.accent)) ? String(o.accent).toLowerCase() : ''; infoCache = null; }
     if (o.card !== undefined) me.card = createHub.cleanCard(o.card);
@@ -1422,7 +1426,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   function info() {
     if (infoCache) return infoCache;
     infoCache = {
-      me: { id: myId, name: me.name, av: myAvId, mic: myMic, status: me.status || '', card: me.card, accent: myAccent },
+      me: { id: myId, name: me.name, av: myAvId, mic: myMic, status: me.status || '', card: me.card, accent: myAccent, balances: opts.cardBalances?.() },
       canHost: !hub, hostName: (hosting && hosting.name) || '',       // Host starts this PC's hub (making one if there's none)
       hosting: hub ? { id: hub.pin.toString('base64url'), name: hub.name(), port: hub.port(), voicePort: hub.voicePort(), note: hostNote, internet: !!(hosting && hosting.internet) } : null,
       blocked: [...blocked],
@@ -1477,7 +1481,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
 
   return {
     start, stop, info, clearHistory, isBlocked: (id) => blocked.has(id), ssHostInfo: () => (ssHost ? { hub: hostedId(), on: ssHost.on, watchers: ssHost.watchers } : null),
-    join, leave, host, unhost, setName, block, announce, setAvatar, avatar, setMic, setWhere, setFlair, setLook, banner: bannerOf,
+    join, leave, host, unhost, setName, block, announce, setAvatar, avatar, setMic, setWhere, setFlair, balancesChanged, setLook, banner: bannerOf,
     setVoice, voiceSignal, voiceCert, safety, setVerified, inRoom: () => (call ? call.hub : ''), disconnect, reconnect,
     bcStart, bcUpdate, bcStop, bcHostStop, bcWatch, bcUnwatch, bcSignal, bcCert, bcThumb,
     ssSet, ssRelay, ssWatch, ssUnwatch, ssSignal, ssCert, hostedHub: hostedId,

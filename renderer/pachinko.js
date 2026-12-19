@@ -56,6 +56,37 @@
     const shared = () => !!(v && v.seats.filter(Boolean).length >= 2);
     const colorFor = (i) => (shared() && i >= 0 ? SEAT_COLORS[i % SEAT_COLORS.length] : v && i === v.you ? selfColor : colorOf((v && v.seats[i] || {}).name || ''));
 
+    const roster = el('div', 'paRoster'), skill = el('div', 'paSkill'), keys = el('div', 'paKeys');
+    const charge = el('span'), streak = el('span'), best = el('b'), meter = el('div', 'paMeter'), hint = el('div', 'paSmall');
+    const status = el('div', 'paRow'), score = el('div', 'paRow');
+    status.append(el('b', '', 'Nudge'), charge);
+    score.append(streak, best);
+    const left = btn('← A', 'paPush', () => nudge(-1)), right = btn('D →', 'paPush', () => nudge(1));
+    left.title = 'Nudge your balls left (A)'; right.title = 'Nudge your balls right (D)';
+    keys.append(left, right);
+    keys.addEventListener('mousedown', (e) => e.stopPropagation()); // Keep the room menu closed.
+    skill.append(status, keys, score, meter, hint);
+    players.append(roster, skill);
+    const remaining = (ms) => Math.max(0, ms - (Date.now() - got));
+    function nudge(dir) {
+      const m = me();
+      if (!m || m.left || !v.nudgeMs || remaining(m.nudgeLeft)) return;
+      send({ op: 'move', m: { do: 'nudge', amount: dir } });
+    }
+    const setLabel = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+    function skillDraw() {
+      const m = me();
+      skill.hidden = !m || m.left || !v.nudgeMs;
+      if (skill.hidden) return;
+      const wait = remaining(m.nudgeLeft), time = remaining(m.streakLeft);
+      if (left.disabled !== (wait > 0)) left.disabled = right.disabled = wait > 0;
+      setLabel(charge, wait ? (Math.ceil(wait / 100) / 10).toFixed(1) + ' s' : 'Ready');
+      setLabel(streak, 'Streak · ' + (time ? m.streak : 0));
+      setLabel(best, 'Best ' + m.best);
+      meter.style.setProperty('--time', (100 * time / v.streakMs) + '%');
+      setLabel(hint, `Tap A or D to steer your balls on the pins. Link trampoline saves and pocket hits within ${v.streakMs / 1000}s for a streak.`);
+    }
+
     // ---------- the handle: hold to send balls, the dial for how hard ----------
     function hold(on) {
       if (on && !canPlay()) { if (me() && me().outMs) note('Out of chips for a moment'); return; }
@@ -85,7 +116,10 @@
     const isShootKey = (k) => k === ' ' || k === 'Enter' || k === 'ArrowDown';
     addEventListener('keydown', (e) => {
       if (!holder.classList.contains('on') || !v || !me() || typing(e.target) || document.querySelector('#panel.open.show')) return;
-      if (isShootKey(e.key)) {
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && v.nudgeMs && /^[ad]$/i.test(e.key)) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (!e.repeat) nudge(e.key.toLowerCase() === 'a' ? -1 : 1);
+      } else if (isShootKey(e.key)) {
         e.preventDefault(); e.stopImmediatePropagation();
         if (!e.repeat) { keyHeld = true; hold(true); }
       } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -240,12 +274,45 @@
     // what happened since the last frame drawn: bursts and "+40"s where the pockets paid
     function happen(e) {
       const x = Number.isFinite(e[2]) ? e[2] : null, y = Number.isFinite(e[3]) ? e[3] : null, col = colorFor(e[1]);
+      if (e[0] === 'b') {
+        bumperHits.set(x, performance.now());
+        burst(x, y, 6, 150, 's');
+        return;
+      }
+      if (e[0] === 'j') {
+        if (!calm) kicks.push({ x, y, dir: e[4], col, at: performance.now() });
+        return;
+      }
+      if (e[1] === v.you && e[4] >= 2) {
+        pop(x, y - 38, `${e[4]} streak!`, '#ffd84a');
+        if (e[4] % 5 === 0) burst(x, y, 36, 320, 's');
+      }
       if (e[0] === 's') { burst(x ?? B.START.x, y ?? B.START.y, 26, 260, 'c'); pop(x ?? B.START.x, (y ?? B.START.y) - 14, `+${v.pays.start}`, col); }
       else if (e[0] === 'u') { burst(x ?? 300, y ?? 650, 16, 200, 'p'); pop(x ?? 300, (y ?? 650) - 14, `+${v.pays.tulip}`, col); }
       else if (e[0] === 'g') { burst(x ?? 300, y ?? B.GATE.y, 30, 320, 'c'); pop(x ?? 300, (y ?? B.GATE.y) - 18, `+${v.pays.gate}`, col); }
       else if (e[0] === 't' && x !== null) burst(x, y + 4, 6, 120, 's');
+      else if (e[0] === 'r') {
+        burst(x, y, 12, 180, 'p');
+        if (e[5]) {
+          pop(Math.max(90, Math.min(490, x)), y - 12, 'Tulips open!', '#72ffdf');
+          for (const t of B.TULIPS) burst(t.x, t.y, 12, 160, 'p');
+        }
+      }
     }
-    const nextMap = new Map();
+    const nextMap = new Map(), kicks = [];
+    function drawKicks(now) {
+      for (let i = kicks.length - 1; i >= 0; i--) {
+        const k = kicks[i], age = Math.max(0, now - k.at) / 320;
+        if (age >= 1) { kicks.splice(i, 1); continue; }
+        ctx.save(); ctx.translate(k.x + k.dir * age * 38, k.y - age * 10); ctx.scale(k.dir, 1);
+        ctx.globalAlpha = 1 - age;
+        ctx.beginPath();
+        for (const x of [-9, 0]) { ctx.moveTo(x, -7); ctx.lineTo(x + 7, 0); ctx.lineTo(x, 7); }
+        ctx.lineWidth = 6; ctx.strokeStyle = '#121321'; ctx.stroke();
+        ctx.lineWidth = 3; ctx.strokeStyle = k.col; ctx.stroke();
+        ctx.restore();
+      }
+    }
     let lastTouchFrame = null;
     function frame(ts) {
       raf = 0;
@@ -269,7 +336,7 @@
       ctx.drawImage(still, 0, 0);
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
       pinGlow(dt);
-      dynamic(now);
+      dynamic(now, off === null ? Date.now() : now + off - LAG);
       let balls = [];
       if (off !== null && frames.length) {
         const T = now + off - LAG;
@@ -295,6 +362,7 @@
         if (frames.length > 2 && frames[1].t < T - 1500) frames.shift();
       }
       trails(balls);
+      drawKicks(now);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       const solid = shared();
       for (const q of balls) { const s = ballSprite(colorFor(q.seat), solid); ctx.drawImage(s, q.x * scale - s.width / 2, q.y * scale - s.height / 2); }
@@ -345,11 +413,12 @@
     const tracks = new Map();       // ball id -> its last places, for a trail
     function trails(balls) {
       const seen = new Set();
+      const m = me(), gold = m && m.streak >= 3 && remaining(m.streakLeft) > 0;
       ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
       for (const q of balls) {
         seen.add(q.id);
         const tr = tracks.get(q.id) || []; tr.push([q.x, q.y]); if (tr.length > 9) tr.shift(); tracks.set(q.id, tr);
-        const col = colorFor(q.seat);
+        const col = gold && q.seat === v.you ? '#ffbd32' : colorFor(q.seat);
         for (let i = 1; i < tr.length; i++) { if (Math.abs(tr[i][0] - tr[i - 1][0]) + Math.abs(tr[i][1] - tr[i - 1][1]) > 40) continue; ctx.strokeStyle = hexA(col, (i / tr.length) * 0.5); ctx.lineWidth = B.BALL * 1.6 * (i / tr.length); ctx.beginPath(); ctx.moveTo(tr[i - 1][0], tr[i - 1][1]); ctx.lineTo(tr[i][0], tr[i][1]); ctx.stroke(); }
       }
       ctx.restore();
@@ -399,18 +468,53 @@
     const run = () => { if (!raf && !(window.driftFrame && window.driftFrame.covered())) raf = requestAnimationFrame(frame); };
     if (window.driftFrame) window.driftFrame.onUncover(() => { if (holder.classList.contains('on') && v) run(); });
     // what moves on the board itself: the tulips blooming, the gate's mouth, where your shot will drop
-    const tulipOpen = [0, 0];       // 0..1, easing to what the table says
-    function dynamic(now) {
+    const tulipOpen = [1, 1], bumperHits = new Map();
+    function obstacles(now, time) {
+      ctx.save();
+      const disc = (r, color) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); };
+      for (const p of B.BUMPERS) {
+        ctx.save(); ctx.translate(p.x, p.y);
+        const hit = Math.max(0, 1 - (now - (bumperHits.get(p.x) ?? -1000)) / 300);
+        const neon = p.y < 400 ? '#ff588a' : '#ffbc36';
+        if (hit && !calm) { ctx.globalAlpha = hit; disc(p.r + 17 * (1 - hit), neon); ctx.globalAlpha = 1; }
+        disc(p.r + 2, '#25132f'); disc(p.r, neon); disc(p.r - 3, '#722551'); disc(p.r - 6, hit ? '#fff' : neon);
+        ctx.fillStyle = hit ? '#722551' : '#fff9cf'; ctx.beginPath();
+        for (let j = 0; j < 10; j++) {
+          const a = j * Math.PI / 5, r = (p.r - 8) * (j % 2 ? 0.48 : 1);
+          ctx.lineTo(Math.sin(a) * r, -Math.cos(a) * r);
+        }
+        ctx.fill(); ctx.restore();
+      }
+      for (const p of B.ROTORS) {
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(B.rotorAngle(p, time));
+        ctx.strokeStyle = '#a0eaff55'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 6]);
+        ctx.beginPath(); ctx.arc(0, 0, p.r, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+        for (const [width, color] of [[10, '#131429'], [7, '#28acc9'], [3, '#baffff']]) {
+          ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath(); ctx.moveTo(-p.r, 0); ctx.lineTo(p.r, 0); ctx.stroke();
+        }
+        disc(9, '#16152e'); disc(7, '#ffe28b'); disc(3, '#804430'); ctx.restore();
+      }
+      const bucket = B.BUCKET, w = bucket.half, ready = v.tulips.includes(false);
+      ctx.translate(B.bucketAt(time), bucket.y);
+      ctx.fillStyle = ready ? '#67ffda' : '#588e9a'; ctx.strokeStyle = '#112138'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(-w, 0); ctx.lineTo(w, 0); ctx.lineTo(w - 10, 28); ctx.lineTo(10 - w, 28); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#101c33'; ctx.fillRect(-w + 3, 0, 2 * w - 6, 5);
+      ctx.fillStyle = ready ? '#102634' : '#fff'; ctx.font = '900 16px "Segoe UI", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('RESET', 0, 16); ctx.restore();
+    }
+    function dynamic(now, time) {
       ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      obstacles(now, time);
       (v.tulips || []).forEach((open, k) => {
         const t = B.TULIPS[k], o = tulipOpen[k] += ((open ? 1 : 0) - tulipOpen[k]) * 0.2, sway = calm ? 0 : Math.sin(now / 400 + k) * 0.06;
         for (const side of [-1, 1]) {       // two petals, swinging out as it opens (where the table's petals are)
-          ctx.save(); ctx.translate(t.x + side * t.half, t.y - 2); ctx.rotate(side * (0.15 + o * 0.75) + sway);
+          ctx.save(); ctx.translate(t.x + side * t.half, t.y - 2); ctx.rotate(side * (-0.65 + o * 1.3) + sway);
           ctx.fillStyle = petalGrad; ctx.strokeStyle = '#6a0d34'; ctx.lineWidth = 1.2;
           ctx.beginPath(); ctx.moveTo(0, 0); ctx.bezierCurveTo(side * 9, -6, side * 7, -18, 0, -21); ctx.bezierCurveTo(-side * 4, -14, -side * 3, -5, 0, 0); ctx.fill(); ctx.stroke();
           ctx.restore();
         }
-        if (o > 0.5) { ctx.fillStyle = hexA('#ffd84a', (o - 0.5) * 1.6); ctx.beginPath(); ctx.arc(t.x, t.y - 1, 3, 0, 7); ctx.fill(); }       // (the middle showing)
+        if (o > 0.5) { ctx.fillStyle = hexA('#ffd84a', (o - 0.5) * 1.6); ctx.beginPath(); ctx.arc(t.x, t.y - 1, 3, 0, 7); ctx.fill(); }
+        else { ctx.strokeStyle = '#fff1ce'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(t.x - 10, t.y - 3); ctx.lineTo(t.x + 10, t.y - 3); ctx.stroke(); }
       });
       mouth(now, !!(v.fever && v.fever.open));
       if (!frames.length) trampoline(B.trampAt(Date.now()).x, 0, now);       // (before any balls: still there)
@@ -473,7 +577,8 @@
       if (payList.dataset.k !== payKey) {
         payList.dataset.k = payKey;
         payList.replaceChildren(el('div', 'paHead', 'Pays'), row('Start pocket', `+${v.pays.start} and a spin`), row('Tulip', `+${v.pays.tulip}`), row('Gate (in a fever)', `+${v.pays.gate}`),
-          el('div', 'paSmall', 'Three of a kind is a fever for everyone at the machine. Fill a round of it before time\'s up (6 balls in the gate alone, 10 for two, 12 for three, 15 for four or more) and everyone at the machine gets a scene token. Sevens or the cat: the next spins hit more often.'));
+          el('div', 'paSmall', 'Each tulip closes after a catch. Land a ball in the moving RESET bucket to reopen both for everyone.'),
+          el('div', 'paSmall', 'Three of a kind starts a fever. Fill the gate before time runs out to earn everyone a scene token. Sevens or the cat make the next spins luckier.'));
       }
       hotEl.classList.toggle('on', v.hot > 0); hotEl.textContent = v.hot > 0 ? `Hot! ${v.hot} lucky spin${v.hot === 1 ? '' : 's'} left` : '';
       feverDraw();
@@ -519,7 +624,8 @@
         t.append(ring, el('span', 'nm', i === v.you ? 'You' : s.name), roll.num('pa:ch:' + s.id, s.chips, fmt, { cls: 'ch' }), ...(s.outMs ? [el('span', 'ex', 'Out of chips')] : s.holding ? [el('span', 'ex', '●')] : []));
         return t;
       }).filter(Boolean);
-      players.replaceChildren(el('div', 'paHead', 'At the machine'), ...tags);
+      roster.replaceChildren(el('div', 'paHead', 'At the machine'), ...tags);
+      skillDraw();
     }
     function board() {
       const list = mode === 'hub' && Array.isArray(v.records) ? v.records : null;
@@ -573,6 +679,7 @@
     }
     function tickTimers() {
       if (!v || !holder.classList.contains('on') || (window.driftFrame && window.driftFrame.covered())) return;
+      skillDraw();
       const m = me();
       if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); if (o) o.textContent = String(Math.ceil(ms / 1000)); }
     }

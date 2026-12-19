@@ -1120,7 +1120,7 @@
       const sees = inBc ? { kind: 'bc', b: inBc } : inLv ? { kind: 'live', l: inLv } : SCREEN_NAMES[m.at] ? { kind: 'tab', at: m.at } : null;
       const fl = isMe ? info.me : m.flair || {};
       return { id, member: m, isMe, who, name: isMe ? (info.me.name || m.name) : m.name, host: !!m.host, noMic: m.mic === false, verified: !!m.verified,
-        card: fl.card, accent: /^#[0-9a-f]{6}$/i.test(fl.accent || '') ? fl.accent : '', status: String(fl.status || '').slice(0, 60),
+        card: fl.card, balances: fl.balances, accent: /^#[0-9a-f]{6}$/i.test(fl.accent || '') ? fl.accent : '', status: String(fl.status || '').slice(0, 60),
         voice, muted: !!voice && !(voice.talk && voice.mic), lock: voice && !isMe ? lockOf(x, id) : null, share, sees };
     });
   }
@@ -1245,6 +1245,13 @@
     const colour = /^#[0-9a-f]{6}$/i.test(card?.tint) ? card.tint : member.accent;
     el.style.setProperty('--pc', colour || `hsl(${hueOf(member.id)} 55% 52%)`);
   }
+  function cardBalances(balances) {
+    const { tokens, chips } = balances || {};
+    if (!Number.isSafeInteger(tokens) || tokens < 0 || tokens > 999 || !Number.isSafeInteger(chips) || chips < 0) return null;
+    return h('div.ccBalances', {},
+      h('span', {}, h('b', {}, tokens), tokens === 1 ? 'Scene token' : 'Scene tokens'),
+      h('span', {}, h('b', {}, chips.toLocaleString()), chips === 1 ? 'Chip' : 'Chips'));
+  }
   function drawCard() {
     const el = cardEl(), x = info.hubs.find((y) => y.id === activeHubId() && y.status === 'connected');
     const p = cardFor && x && presence(x).find((q) => q.id === cardFor), anchor = p && document.querySelector(`#callBar .cbFace[data-member="${CSS.escape(cardFor)}"]`);
@@ -1260,6 +1267,7 @@
       h('div.ccTop', {}, h('span.ccPortrait', {}, face(x, p.id, '.ccFace'), h('span.ccCrest', {}, crestIcon(el.dataset.crest))),
         h('div.ccWho', {}, h('b', {}, p.name || p.who), h('span.ccTags', {}, p.isMe ? h('em', {}, 'you') : null, p.host ? h('em', {}, 'host') : null, p.verified ? h('em.ok', {}, '✓ verified') : null))),
       p.status ? h('p.ccStatus', {}, p.status) : null,
+      cardBalances(p.balances),
       h('div.ccRows', {},
         p.voice ? row(p.muted ? 'micOff' : 'join', p.muted ? 'In voice, muted' : 'In voice', p.muted ? '.red' : '.green') : row('join', 'Not in voice', '.dim'),
         p.share ? row(p.share.kind === 'bc' ? 'screen' : 'film', p.share.kind === 'bc' ? `Live: ${p.share.b.title || 'a broadcast'}` : `Sharing to watch together${p.share.l.title ? ': ' + p.share.l.title : ''}`, p.share.kind === 'bc' ? '.live' : '.green') : null,
@@ -1731,7 +1739,9 @@
     ['pkRaise', 'Raise'], ['pkAllIn', 'All in'], ['pkRiver', 'The river'], ['pkPot', 'Someone\'s pot'], ['pkBig', 'Big pot'],
     ['skStart', 'Game starts'], ['skRound', 'New round'], ['skTurn', 'Your turn to draw'], ['skPick', 'Word picked'], ['skRight', 'You guessed it'], ['skOther', 'Someone guessed'], ['skClose', 'So close'], ['skHint', 'Hint'],
     ['skTick', 'Clock ticks'], ['skEnd', 'Time\'s up'], ['skAll', 'Everyone got it'], ['skWin', 'You win'], ['skApplause', 'Applause'], ['skLose', 'Last place'],
-    ['paLaunch', 'Ball away'], ['paPin', 'Pins'], ['paBounce', 'Trampoline'],['paStart', 'Start pocket'], ['paTulip', 'Tulip'], ['paSpin', 'Reels spin'], ['paReach', 'Reach'], ['paMiss', 'So close'],
+    ['paLaunch', 'Ball away'], ['paPin', 'Pins'], ['paBounce', 'Trampoline'], ['paBumper', 'Star bumper'], ['paPaddle', 'Rotating paddle'],
+    ['paNudge', 'Nudge'], ['paStreak', 'Streak'], ['paBucket', 'Bucket catch'], ['paReset', 'Tulips reopen'],
+    ['paStart', 'Start pocket'], ['paTulip', 'Tulip closes'], ['paSpin', 'Reels spin'], ['paReach', 'Reach'], ['paMiss', 'So close'],
     ['paFever', 'Fever'], ['paGate', 'Gate opens'], ['paCatch', 'In the gate'], ['paPay', 'Fever pays'],
     ['crCoin', 'Crane coin'], ['crDrop', 'Claw drops'], ['crGrab', 'Claw grabs'], ['crSlip', 'Slips'], ['crWin', 'Prize'], ['crGrand', 'Grand prize'], ['crMiss', 'Nothing'],
     ['scBuy', 'New card'], ['scReveal', 'Scratch'], ['scPair', 'Two alike'], ['scWin', 'Card wins'], ['scBig', 'Big win'], ['scToken', 'Token card'], ['scLose', 'No win'], ['scOther', 'Someone wins'],
@@ -2273,6 +2283,9 @@
     if (!hubTabVisible()) { hubDirty = true; return; }
     cardStyle = info.me.card || {};
     previewStyle();
+    $('#meHero .ccBalances')?.remove();
+    const balances = cardBalances(info.me.balances);
+    if (balances) $('#meHero').append(balances);
     $('#meFace').replaceChildren(face(null, info.me.id, '.big'));
     $('#meFaceDrop').style.display = info.me.av ? '' : 'none';
     if (document.activeElement !== $('#meStatus')) $('#meStatus').value = info.me.status || '';

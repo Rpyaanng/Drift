@@ -14,9 +14,9 @@ let failed = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failed++; };
 
 const BJ_TIMES = { bet: 2000, insure: 1000, turn: 3000, dealer: 20, done: 100, out: 500 };       // the blackjack table, fast (the hub Ana hosts)
-function person(name) {
+function person(name, cardBalances) {
   const events = [];
-  const chat = createChat({ dir: path.join(root, name), addrs: () => ['127.0.0.1'], event: (hub, m) => events.push({ hub, ...m }), changed: () => {}, log: (t) => console.log(`  [${name}] ${t}`), bjTimes: BJ_TIMES });
+  const chat = createChat({ cardBalances, dir: path.join(root, name), addrs: () => ['127.0.0.1'], event: (hub, m) => events.push({ hub, ...m }), changed: () => {}, log: (t) => console.log(`  [${name}] ${t}`), bjTimes: BJ_TIMES });
   chat.setName(name);
   return { name, chat, events, seen: (pred) => events.some(pred), hub: (id) => chat.info().hubs.find((h) => h.id === id) };
 }
@@ -27,7 +27,8 @@ async function until(pred, what, ms = 8000) {
 }
 
 (async () => {
-  const ana = person('Ana'), ben = person('Ben'), cat = person('Cat'), dev = person('Dev');
+  let balances = { tokens: 2, chips: 1250 };
+  const ana = person('Ana'), ben = person('Ben', () => balances), cat = person('Cat'), dev = person('Dev');
   for (const p of [ana, ben, cat, dev]) await p.chat.start();
 
   // ---- hosting and joining ----
@@ -44,6 +45,11 @@ async function until(pred, what, ms = 8000) {
   const general = ben.hub(H).channels[0].id;
 
   const benFlair = () => cat.hub(H).members.find(m => m.id === ben.chat.info().me.id)?.flair;
+  await until(() => benFlair()?.balances?.tokens === 2 && benFlair().balances.chips === 1250, 'balances arrive on join');
+  balances = { tokens: 0, chips: 0 };
+  ben.chat.balancesChanged();
+  ok(ben.chat.info().me.balances.chips === 0, 'own balance refreshes immediately');
+  await until(() => benFlair()?.balances?.tokens === 0 && benFlair().balances.chips === 0, 'friends see zero balances');
   ben.chat.setFlair({ card: { scene: 'koi', motion: true, tint: '#ffaabb', title: 'Wave rider', finish: 'etched', frame: 'gold', crest: 'moon' } });
   await until(() => benFlair()?.card?.scene === 'koi', 'friends see the player card');
   ok(benFlair()?.card?.motion && benFlair().card.tint === '#ffaabb', 'card motion and colour sync');

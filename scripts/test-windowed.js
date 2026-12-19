@@ -12,7 +12,7 @@ const env = { ...process.env, DRIFT_USERDATA: path.join(dir, 'profile-' + Date.n
   DRIFT_HIDDEN: '1', DRIFT_MUTE: '1', DRIFT_TESTWIN: '1' };
 delete env.ELECTRON_RUN_AS_NODE;
 
-const EXPECT = 9;
+const EXPECT = 10;
 const p = spawn(electron, [path.join(__dirname, '..')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 const lines = [];
 p.stdout.on('data', (d) => { for (const l of String(d).split('\n')) if (/^\[test\] win /.test(l)) { console.log(l.trim()); lines.push(l.trim()); } });

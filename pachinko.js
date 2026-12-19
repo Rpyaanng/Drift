@@ -13,6 +13,7 @@
 const B = require('./renderer/pachinko-board.js');
 
 const RULES = {
+  nudgeMs: 3000, streakMs: 5000,
   start: 1000, back: 500, seats: 8, every: 600, inFlight: 14,       // (start: a new player's chips; back: out of chips, what you're back in with)       // ms between balls while you hold the handle; most of your balls in the air at once
   cost: 25, startPay: 100, tulipPay: 110, gatePay: 460,       // chips: a ball, and what each pocket pays (the gate 500 until 1.14.0: less now fevers come more often)
   feverOdds: 1 / 110, hotOdds: 1 / 25, hotSpins: 20, reachOdds: 1 / 9,       // a spin's chance of a fever (in a hot spell after a big one), of a reach that misses (fevers 1 in 130 until 1.14.0: docs/plans/token-grind.md §1.3; 1 in 90 was tried, a token every 4 to 5 minutes)
@@ -31,7 +32,8 @@ function createTable(opts = {}) {
   // ------------------------------------------------------------------ places (table-seats.js)
   const places = createSeats(opts, {
     count: R.seats, start: R.start, refillBelow: R.cost, back: R.back,
-    fresh: (s) => Object.assign(s, { left: false, holding: false, power: 60, nextAt: 0, fired: 0, won: 0 }),
+    fresh: (s) => Object.assign(s, { left: false, holding: false, power: 60, nextAt: 0, fired: 0, won: 0,
+      nudgeAt: 0, streak: 0, best: 0, streakUntil: 0 }),
     seated: () => { if (phase === 'idle') { phase = 'play'; simT = now(); frameAt = simT; } },
     leaving: (s, at) => {
       s.holding = false;
@@ -60,11 +62,13 @@ function createTable(opts = {}) {
     }
   });
   const PETALS = B.TULIPS.map((t) => B.petals(t));
+  const LIDS = B.TULIPS.map(B.lid);
+  const rotors = B.ROTORS.map((p) => ({ p, blade: [0, 0, 0, 0], omega: 2000 * Math.PI / p.period, time: null }));
 
   // ------------------------------------------------------------------ the machine's state
   let balls = [], nextBall = 1, simT = now(), frameAt = simT, frames = [], seq = 0, flying = new Map();       // flying: seat -> balls in the air
   let events = [];       // this frame's happenings, for the screens' sounds: [kind, seat] ('n' a launch, 'p' a pin, 's' start, 'u' tulip, 'g' gate, 'f' foul)
-  const tulips = B.TULIPS.map(() => ({ open: false }));
+  const tulips = B.TULIPS.map(() => ({ open: true }));
   let spins = [], spin = null, fever = null, hot = 0, history = [], lastPays = [], spinN = 0, filled = 0;       // (filled: fever rounds the gate's taken all its balls in, ever)
   // spins: [{ seat id }] waiting; spin: { id, name, reels, reach, fever, big, at }; fever: { id, name, big, round, open, balls, until, gains: Map }
 
@@ -83,6 +87,20 @@ function createTable(opts = {}) {
         if (s.chips < R.cost) return { error: `A ball is ${R.cost} chips` };
         if (!s.holding) { s.holding = true; s.nextAt = Math.max(s.nextAt, simT); }
       }
+    } else if (what === 'nudge') {
+      const dir = m.amount, at = seatOf(String(id));
+      if (dir !== -1 && dir !== 1) return { error: 'Choose left or right' };
+      if (simT < s.nudgeAt) return { error: 'Nudge recharging' };
+      let moved = false;
+      for (const b of balls) {
+        if (b.at !== at || b.rail || b.y >= B.BUCKET.y) continue;
+        b.vx += dir * 310;
+        b.vy -= 110;
+        events.push(['j', at, Math.round(b.x), Math.round(b.y), dir]);
+        moved = true;
+      }
+      if (!moved) return { error: 'Wait for a ball on the pins' };
+      s.nudgeAt = simT + R.nudgeMs;
     } else if (what === 'let go') s.holding = false;
     else return { error: 'Not a move' };
     changed();
@@ -98,6 +116,15 @@ function createTable(opts = {}) {
     flying.set(at, (flying.get(at) || 0) + 1);
     events.push(['n', at]);
   }
+  // A personal streak is for bragging rights only. It never multiplies a payout.
+  function linkHit(b) {
+    const s = seats[b.at];
+    s.streak = simT < s.streakUntil ? s.streak + 1 : 1;
+    s.best = Math.max(s.best, s.streak);
+    s.streakUntil = simT + R.streakMs;
+    changed();
+    return s.streak;
+  }
   function pay(at, n, kind) {
     const s = seats[at]; if (!s) return;
     s.chips += n; s.won += n;
@@ -108,8 +135,15 @@ function createTable(opts = {}) {
   function done(b, kind) {
     b.gone = true;
     const n = (flying.get(b.at) || 1) - 1;
-    if (n > 0) flying.set(b.at, n); else flying.delete(b.at);
-    events.push([kind, b.at, Math.round(b.x), Math.round(b.y)]);       // (where: the screens' bursts and "+40"s)
+    if (n > 0) flying.set(b.at, n);
+    else { flying.delete(b.at); changed(); } // A final drain has no wallet update to refresh the seat.
+    const streak = kind === 's' || kind === 'u' || kind === 'g' || kind === 'r' ? linkHit(b) : 0;
+    const event = [kind, b.at, Math.round(b.x), Math.round(b.y), streak];
+    if (kind === 'r') {
+      event.push(tulips.some((t) => !t.open));
+      for (const t of tulips) t.open = true;
+    }
+    events.push(event);
     if (kind === 's') { pay(b.at, R.startPay, 'start'); const s = seats[b.at]; if (s && spins.length < R.queue) { spins.push({ id: s.id, name: s.name }); changed(); } }
     else if (kind === 'u') { pay(b.at, R.tulipPay, 'tulip'); }
     else if (kind === 'g') { pay(b.at, R.gatePay, 'gate'); if (fever && fever.open) { fever.balls++; changed(); } }
@@ -128,15 +162,45 @@ function createTable(opts = {}) {
     }
     return false;
   }
-  function hitSeg(b, s) {
+  function hitSeg(b, s, rotor) {
     const ex = s[2] - s[0], ey = s[3] - s[1], l2 = ex * ex + ey * ey;
     let u = l2 ? ((b.x - s[0]) * ex + (b.y - s[1]) * ey) / l2 : 0; u = Math.max(0, Math.min(1, u));
     const cx = s[0] + ex * u, cy = s[1] + ey * u, dx = b.x - cx, dy = b.y - cy, d2 = dx * dx + dy * dy;
     if (d2 >= B.BALL * B.BALL || d2 === 0) return;
     const d = Math.sqrt(d2), nx = dx / d, ny = dy / d;
     b.x = cx + nx * B.BALL; b.y = cy + ny * B.BALL;
-    const vn = b.vx * nx + b.vy * ny;
-    if (vn < 0) { const tx = -ny, ty = nx, vt = (b.vx * tx + b.vy * ty) * PHYS.wallF; b.vx = tx * vt - nx * vn * PHYS.wallE; b.vy = ty * vt - ny * vn * PHYS.wallE; }
+    // Resolve the impact relative to the moving point on the blade.
+    const vx = rotor ? -(cy - rotor.p.y) * rotor.omega : 0, vy = rotor ? (cx - rotor.p.x) * rotor.omega : 0;
+    const vn = (b.vx - vx) * nx + (b.vy - vy) * ny;
+    if (vn < 0) {
+      const tx = -ny, ty = nx, vt = ((b.vx - vx) * tx + (b.vy - vy) * ty) * PHYS.wallF;
+      const speed = rotor ? Math.max(150, -vn * 0.8) : -vn * PHYS.wallE;
+      b.vx = vx + tx * vt + nx * speed; b.vy = vy + ty * vt + ny * speed;
+      if (rotor && vn < -30) events.push(['w', b.at]); // paddle strike, distinct from a pin
+    }
+  }
+  function obstacles(b) {
+    for (const p of B.BUMPERS) {
+      const dx = b.x - p.x, dy = b.y - p.y, r = p.r + B.BALL;
+      if (dx * dx + dy * dy >= r * r) continue;
+      const d = Math.hypot(dx, dy) || 1, nx = dx / d, ny = dy / d;
+      b.x = p.x + nx * r; b.y = p.y + ny * r;
+      const vn = b.vx * nx + b.vy * ny;
+      if (vn >= 0) continue;
+      const impulse = Math.max(400, -vn * 0.85) - vn;
+      b.vx += impulse * nx; b.vy += impulse * ny;
+      events.push(['b', b.at, p.x, p.y]);
+    }
+    for (const rotor of rotors) {
+      const { p, blade } = rotor;
+      if (Math.abs(b.x - p.x) > p.r + B.BALL || Math.abs(b.y - p.y) > p.r + B.BALL) continue;
+      if (rotor.time !== simT) {
+        const a = B.rotorAngle(p, simT), dx = Math.cos(a) * p.r, dy = Math.sin(a) * p.r;
+        blade[0] = p.x - dx; blade[1] = p.y - dy; blade[2] = p.x + dx; blade[3] = p.y + dy;
+        rotor.time = simT;
+      }
+      hitSeg(b, blade, rotor);
+    }
   }
   // The trampoline (renderer/pachinko-board.js TRAMP): a mat sliding side to side. Landing on it from above springs a ball back
   // up at least TR.kick fast (harder the harder it fell), with some of the mat's sideways speed, and further sideways the
@@ -153,7 +217,7 @@ function createTable(opts = {}) {
       b.y = TR.y - B.BALL;
       b.vy = -Math.max(b.vy * 0.85, TR.kick);
       b.vx = b.vx * 0.6 + tramp.v * 0.35 + (dx / TR.half) * 90;
-      events.push(['t', b.at, Math.round(b.x), Math.round(b.y)]);
+      events.push(['t', b.at, Math.round(b.x), Math.round(b.y), linkHit(b)]);
     } else if (b.vy < 0 && b.y < TR.y + B.BALL + 4 && before >= TR.y + B.BALL + 2) { b.y = TR.y + B.BALL + 4; b.vy = -b.vy * 0.3; }
   }
   const freeBalls = [];
@@ -197,10 +261,11 @@ function createTable(opts = {}) {
       const cPins = c.pins, cSegs = c.segs;
       for (let i = 0; i < cPins.length; i++) { const p = B.pins[cPins[i]]; if (hitPin(b, p[0], p[1])) b.pinged = true; }
       for (let i = 0; i < cSegs.length; i++) hitSeg(b, SEGS[cSegs[i]]);
+      if (b.y > 240 && b.y < 550 && (b.x < 160 || b.x > 430)) obstacles(b);
       if (Math.abs(b.y - TR.y) < B.BALL + 8 && Math.abs(b.x - tramp.x) < TR.half + B.BALL + 4) bounce(b);
       for (let k = 0; k < nTulips; k++) {
-        if (tulips[k].open && Math.abs(b.x - B.TULIPS[k].x) < 34 && Math.abs(b.y - B.TULIPS[k].y) < 30) {
-          const pet = PETALS[k];
+        if (Math.abs(b.x - B.TULIPS[k].x) < 34 && Math.abs(b.y - B.TULIPS[k].y) < 30) {
+          const pet = tulips[k].open ? PETALS[k] : LIDS[k];
           for (let s = 0; s < pet.length; s++) hitSeg(b, pet[s]);
         }
       }
@@ -210,10 +275,13 @@ function createTable(opts = {}) {
       let caught = false;
       for (let k = 0; k < nTulips; k++) {
         const t = B.TULIPS[k];
-        if (Math.abs(b.x - t.x) < t.half - 1 && b.y > t.y + 2 && b.y < t.y + 14) { caught = true; tulips[k].open = !tulips[k].open; changed(); break; }
+        if (tulips[k].open && Math.abs(b.x - t.x) < t.half - 1 && b.y > t.y - 4 && b.y < t.y + 14) { caught = true; tulips[k].open = false; break; }
       }
       if (caught) { done(b, 'u'); anyGone = true; continue; }
       if (gateOpen && b.x > B.GATE.x1 && b.x < B.GATE.x2 && b.y > B.GATE.y - 2 && b.y < B.GATE.y + 14) { done(b, 'g'); anyGone = true; continue; }
+      if (b.vy > 0 && b.y >= B.BUCKET.y && b.y - b.vy * dt < B.BUCKET.y && Math.abs(b.x - B.bucketAt(simT)) < B.BUCKET.half) {
+        done(b, 'r'); anyGone = true; continue;
+      }
       if (b.y > B.DRAIN.y) { done(b, 'o'); anyGone = true; continue; }
       if (b.x > B.LANE.x && b.y > 860 && b.vy >= 0 && !b.rail) { done(b, 'f'); anyGone = true; continue; }
       if (b.x > B.LANE.x && b.y > 860 && b.vy >= 0 && b.rail && simT - b.born > 120) { done(b, 'f'); anyGone = true; continue; }       // (sent too softly to clear the lane)
@@ -258,10 +326,15 @@ function createTable(opts = {}) {
     else { const a = pick(SYMBOLS.length); let b = pick(SYMBOLS.length - 1); if (b >= a) b++; reels = [a, b, pick(SYMBOLS.length)]; }
     if (hot > 0) hot--;
     const at = simT, stops = [at + T.stop[0], at + T.stop[1], at + (reach ? T.reach : T.stop[2])];
-    spin = { n: ++spinN, id: q.id, name: q.name, reels, reach, win, big: win && BIG.has(reels[0]), at, stops, end: stops[2] + T.show };
+    spin = { n: ++spinN, id: q.id, name: q.name, reels, reach, win, big: win && BIG.has(reels[0]), at, stops, stopped: 0, end: stops[2] + T.show };
     changed();
   }
   function spinsAndFever() {
+    // A quiet table still needs a new view for each reel and its sound cue.
+    while (spin && spin.stopped < spin.stops.length && simT >= spin.stops[spin.stopped]) {
+      spin.stopped++;
+      changed();
+    }
     if (spin && simT >= spin.end) {
       const s = spin; spin = null;
       history.unshift(s.reels.slice()); history = history.slice(0, 8);
@@ -324,11 +397,11 @@ function createTable(opts = {}) {
   // ------------------------------------------------------------------ what someone sees
   function view(id) {
     const t = now(), me = seatOf(String(id));
-    const reels = spin ? spin.reels.map((k, i) => (simT >= spin.stops[i] ? k : null)) : history.length ? history[0] : null;
+    const reels = spin ? spin.reels.map((k, i) => (i < spin.stopped ? k : null)) : history.length ? history[0] : null;
     return {
       phase, board: B.rev, you: me, watching: watchers.findIndex((w) => w.id === String(id)), watchers: watchers.length, start: R.start, back: R.back,
       cost: R.cost, pays: { start: R.startPay, tulip: R.tulipPay, gate: R.gatePay },
-      spins: spins.length, queue: R.queue, hot, filled,
+      spins: spins.length, queue: R.queue, hot, filled, nudgeMs: R.nudgeMs, streakMs: R.streakMs,
       spin: spin ? { n: spin.n, name: spin.name, mine: spin.id === String(id), reels, reach: !!spin.reach && simT >= spin.stops[1], spinning: reels.map((k) => k === null),
         msLeft: Math.max(0, spin.stops[2] - simT), won: spin.win && simT >= spin.stops[2] } : null,
       reels,
@@ -337,6 +410,8 @@ function createTable(opts = {}) {
       tulips: tulips.map((x) => x.open),
       paid: lastPays.map((p) => ({ seat: p.seat, n: p.n, kind: p.kind, ago: Math.max(0, Math.round(simT - p.at)) })),
       seats: seats.map((s, i) => s && {
+        nudgeLeft: Math.max(0, s.nudgeAt - simT), streakLeft: Math.max(0, s.streakUntil - simT),
+        streak: simT < s.streakUntil ? s.streak : 0, best: s.best,
         id: s.id, name: s.name, chips: s.chips, holding: s.holding, power: s.power, left: s.left, won: s.won, fired: s.fired, flying: flying.get(i) || 0,
         outMs: s.outUntil ? Math.max(0, s.outUntil - t) : 0,
       }),

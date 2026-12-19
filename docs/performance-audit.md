@@ -183,6 +183,51 @@ The test counts completed Electron shared-texture transfers over five seconds on
 
 In a separate two-second check per source, the benchmark read an embedded frame number from each output canvas every 100 ms. All 20 triplets matched for each source. This samples application output before physical display scanout. It cannot rule out compositor drops, panel timing differences, site-specific player behavior or network stalls. The measured GPU path showed no sustained slowdown from mirroring and required no playback changes.
 
+### YouTube live playback on three monitors
+
+Run `node scripts/test-surf-youtube.js --stream=Ws4IXMlcpYk` while the stream is live. Add `--no-adblock` for a fresh profile with blocking off. Without a stream ID the test selects 1080p60 on Big Buck Bunny. Each run shows muted, click-through Drift windows on three displays, first with a shared tab and then with one fresh tab per display. Each phase lasts 60 seconds after warm-up. The stream uses YouTube Auto and opens at the live edge.
+
+With ad blocking enabled, YouTube served 720p on all three monitors. The shared player advanced 26.38 seconds, ran out of buffered video and displayed “Something went wrong” at second 44. All three outputs still averaged 59.98 texture transfers/s. The page can keep painting while the video is frozen. The independent players used 7.85% summed Electron CPU versus 4.22% shared.
+
+| Player | Dropped / total source frames | Waiting events | First player error |
+| --- | ---: | ---: | ---: |
+| Shared | 8 / 1,582 | 1 | 44 s |
+| Independent d0 | 139 / 1,562 | 3 | 44 s |
+| Independent d1 | 93 / 3,264 | 2 | None in 60 s |
+| Independent d2 | 91 / 1,580 | 3 | 44 s |
+
+Source counters stop at the last one-second sample before a player error resets them. Output transfer rates include the entire minute. Neither metric measures physical scanout. A separate Big Buck Bunny run at 1080p60 also showed the player error at 39 seconds shared and 39–42 seconds independently.
+
+With ad blocking disabled in a separate temporary profile, the same live stream ran for 60 seconds mirrored at 720p with zero drops in 3,599 frames, zero waits and at least 5.96 seconds buffered. Each display received 60 transfers/s. In the independent test, d0 and d2 again ran out of video after about 30.7 seconds of playback and both showed the same error at second 44. They dropped 44/1,840 and 2/1,841 frames respectively. The primary player dropped 2/3,600 with no waits. CPU was 3.59% shared and 7.31% independent.
+
+The independent failures reproduce without the blocker. The mirrored comparison is one run per setting at different times. The broadcast had ended by the repeat, so the difference cannot establish causation. Media request logging yielded no matching requests, leaving the cause of the buffer depletion unresolved. Use `--shared-only` for isolated mirror tests. The script now reports the first empty buffer sample and buffered seconds at five-second intervals.
+
+The mirrored 1080p60 Big Buck Bunny control with blocking off failed at second 41 after zero drops across 2,400 frames. At second 40 the video still had 14.76 seconds buffered. At second 41 YouTube displayed the error and reset the player to 0×0 with an empty buffer. An empty buffer after a reset alone does not establish network starvation.
+
+### YouTube media request trace
+
+Run `node scripts/test-surf-youtube.js --shared-only --trace` and repeat with `--no-adblock`. The test listens to Chromium Network events in the Surf page and newly attached workers. It reports timings relative to the start of measurement, HTTP status, MIME type and byte counts without logging request URLs, headers or bodies. Negative timestamps are warm-up. The test now checks that uBlock Origin loaded when requested. One run with an installation error was excluded.
+
+Big Buck Bunny, 1080p60 mirrored across three displays, fresh profiles, one measured run per setting.
+
+| uBlock Origin | First 146-byte response in final sequence | Consecutive 146-byte responses | Last buffered sample | Player reset | Source drops |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 19.82 s | 10 | 16.68 s | 39 s | 0 / 2,280 |
+| Loaded | 19.12 s | 10 | 17.72 s | 38 s | 0 / 2,220 |
+
+Both runs switched from megabyte-sized transfers to small HTTP 200 responses roughly every two seconds. With the extension loaded, each of the ten responses carried 124 payload bytes and completed in 16–50 ms. The initial off run measured encoded transfer sizes only. Some warm-up GETs returned 403 with blocking off, but no 403 was observed in the verified blocker-on run. Playback failed in both. These traces identify a repeatable change in media delivery before the reset. They do not establish why YouTube returned those responses or whether the ended live stream had the same cause.
+
+### GPU Surf versus standard WebView
+
+Run `node scripts/test-surf-youtube.js --trace --shared-only --no-adblock` and repeat with `--webview`. WebView always tests one shared page. Both runs used fresh profiles with uBlock absent, three monitors and fullscreen 1080p60 Big Buck Bunny. The harness checks the actual offscreen flag.
+
+| Mode | First of ten 124-byte payloads | First error | Last buffer | Source drops | Active mirror rate |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| GPU | 19.20 s | 38 s | 17.25 s | 0 / 2,221 | 60 transfers/s per window |
+| WebView | 20.17 s | 41 s | 15.23 s | 2 / 2,401 | 29.73 and 29.75 frames/s |
+
+Each final sequence had HTTP 200 responses and neither trace showed a 403. The reset reproduces with both rendering paths. GPU rates count texture deliveries. WebView rates count total video frames at the two WebRTC receivers, including 48 and 73 dropped frames respectively, through the last good source sample. The local capture in `renderer/app.js` requests 30 fps. Neither measure establishes physical scanout. The comparison does not isolate mirroring itself or explain the small responses.
+
 ### Remaining coverage
 
 1. Profile sustained 4K playback with audio, multiple independent Surf tabs and the startup buffering interval.

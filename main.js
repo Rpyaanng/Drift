@@ -687,7 +687,7 @@ function resumeAt(p) {
 // done: the video played to its end
 function noteProgress(done) {
   const c = cur();
-  if (remote || !c || !c.path || !visWins.some((v) => showsVideo(v.key))) return;
+  if (remote || !c || !c.path || !videoLead()) return;
   const all = state.video.progress, old = all[c.path], dur = videoInfo.dur || (old && old.dur) || 0;
   const pos = done ? dur || vpos() : Math.max(0, vpos());
   if (!old && pos < 10) return;
@@ -1708,10 +1708,16 @@ function spotifyVolSet(v) {
 }
 
 const showsVideo = (key) => (state.mode === 'mix' ? (state.perDisplay[key] || state.scene) : state.scene) === 'video';
+// Keep the last audible player when Scenes replaces the final picture.
+// A saved playlist alone must never start background playback on launch.
+let videoOwner = '';
+const videoLead = () => visWins.find(v => showsVideo(v.key))
+  || (videoOwner ? visWins.find(v => v.key === videoOwner) || visWins[0] : null);
+const playsVideo = key => showsVideo(key) || videoLead()?.key === key;
 // Drift has media of its own up: a video on a screen or music from the library (or a friend's), playing or paused. Only Eject
 // (or Stop) puts it away; a pause doesn't hand the toolbar to Spotify.
 const ownMediaUp = () => !!(remote && remote.music && remote.music.on) || (state.music.source === 'files' && state.music.playlist.length > 0)
-  || !!(cur() && visWins.some((v) => showsVideo(v.key)));
+  || !!(cur() && videoLead());
 // Spotify may take the toolbar (and the visuals listen to the PC's sound) while a song is on in it and all of Drift's own media is
 // ejected. Which tab is open decides the rest (app.js ctx): on Scenes the toolbar stays the scene's.
 function spotifyLead() {
@@ -1793,7 +1799,7 @@ function sceneFps(videoWithScenes) {
   return Math.max(15, Math.round(top * STRAIN[strain]));
 }
 function publicState() {
-  const c = cur(), lead = visWins.find((v) => showsVideo(v.key));
+  const c = cur(), lead = videoLead();
   // while watching with a friend, the list, position and pause state are theirs
   const video = remote ? { ...state.video, files: remote.files.map((f) => f.name), index: remote.index, paused: !!remote.paused } : state.video;
   // (when only one window is open in windowed mode: Span is the whole picture, and there's nothing to mirror Surf to; multi-window keeps all modes)
@@ -1830,11 +1836,14 @@ function pushState() {
   const s = publicState(), own = surfModeWas === 'own' && visWins.length > 1;
   for (const v of visWins) {
     if (!winLive(v.win)) continue;
+    const playing = playsVideo(v.key);
     if (!process.env.DRIFT_HIDDEN) {
-      const throt = !!v.covered && !showsVideo(v.key);
+      const throt = !!v.covered && !playing;
       if (v.bgThrottled !== throt) { v.bgThrottled = throt; try { v.win.webContents.setBackgroundThrottling(throt); } catch {} }
     }
-    if (v.covered && !screenOpaque(v.key)) { v.stateDirty = true; continue; }
+    const sendStop = v.playingVideo && !playing;
+    v.playingVideo = playing;
+    if (v.covered && !playing && !sendStop && !screenOpaque(v.key)) { v.stateDirty = true; continue; }
     v.stateDirty = false;
     v.win.webContents.send('state', own ? { ...s, web: surfView(v.key) } : s);
   }
@@ -1945,7 +1954,7 @@ function sharedMusic(video) {
   return { on: !!m.playing && !video, src: m.source, title: m.source === 'files' ? String(nowPlaying.title || '') : '', artist: m.source === 'files' ? String(nowPlaying.artist || '') : '', preset: m.preset };
 }
 function shareSnapshot() {
-  const on = !remote && visWins.some((v) => showsVideo(v.key)), c = on ? cur() : null;
+  const on = !remote && !!videoLead(), c = on ? cur() : null;
   return { files: on ? state.video.files.map((f) => ({ name: path.basename(f), size: sizeOf(f) })) : [], index: on ? state.video.index : 0,
     file: c ? `${c.index}|${c.name}|${sizeOf(c.path)}` : '', paused: state.video.paused, pos: vclock.pos, startedAt: vclock.startedAt, seq: vclock.seq || 0,
     info: videoInfo, audio: { mode: videoAudio.mode, codec: videoAudio.codec },
@@ -2007,7 +2016,7 @@ async function findOwnCopy(c) {
 function onRemote(s, why) {
   if (!s) {
     if (remote) {
-      remote = null; ownCopy = { key: '', path: '' }; copyIndex = null;
+      videoOwner = ''; remote = null; ownCopy = { key: '', path: '' }; copyIndex = null;
       if (state.scene === 'video') state.scene = state.prevScene && state.prevScene !== 'video' ? state.prevScene : 'aurora';     // back to what was on before
       for (const k of Object.keys(state.perDisplay)) if (state.perDisplay[k] === 'video') delete state.perDisplay[k];
       vclock = { startedAt: Date.now(), pos: 0, seq: (vclock.seq || 0) + 1 }; state.video.paused = false;
@@ -2023,6 +2032,7 @@ function onRemote(s, why) {
     index: Math.max(0, s.index | 0), pos: +s.pos || 0, seq: s.seq | 0 };
   vclock = { startedAt: +s.startedAt || Date.now(), pos: remote.pos, seq: remote.seq };
   if (!was) {
+    videoOwner = visWins[0]?.key || '';
     if (state.scene !== 'video') state.prevScene = state.scene;
     state.scene = 'video';
     if (state.mode === 'mix') for (const d of allDisplays()) state.perDisplay[d.key] = 'video';
@@ -2673,6 +2683,7 @@ function walletKeep() {
 function walletChanged() {
   walletPushing = null;
   walletKeep();
+  chat?.balancesChanged();
   if (bjLocal) { bjLocalSent = -1; bjLocalPush(); }
   for (const g of Object.keys(gm)) if (gm[g].local) { gm[g].sent = -1; gmLocalPush(g); }
 }
@@ -2860,6 +2871,7 @@ function bjTokens(a, b) {
 }
 function tokenWon(g, n, hold = 0) {       // (hold: ms to keep the news back, while the table is still showing how it came out)
   state.tokens = Math.min(999, state.tokens + n);
+  chat?.balancesChanged();
   statCount('tokens', g, n);
   saveNow(); pushState();
   if (hold > 0) { setTimeout(() => tokenTell(g, n), hold); return; }
@@ -2892,6 +2904,7 @@ function slotsSpin(sender, n) {
   const pool = [...left], won = [];
   for (let i = 0; i < n; i++) won.push(pool.splice(crypto.randomInt(pool.length), 1)[0]);
   state.tokens -= n; state.unlocked = [...new Set([...state.unlocked, ...won])];
+  chat?.balancesChanged();
   saveNow(); pushState();
   reply({ won, left: pool.length });
 }
@@ -3095,7 +3108,7 @@ const GM_SOUNDS = {
     return [...new Set(out)].slice(0, 2);
   },
 };
-// Pachinko's balls' sounds: your own only (a machine of eight people's balls would be a hailstorm), each when your screen
+// Only your own balls, except for a shared tulip reset. Each sound plays when your screen
 // shows it happen. The screens draw the balls PA_LAG behind the newest frame (renderer/pachinko.js), so each sound waits the
 // same. A launch's thunk, the pins' ticks (a few a second at most), and a pocket catching.
 const PA_LAG = 160;
@@ -3105,13 +3118,26 @@ function paBallSounds(list) {
   if (you < 0 || !list.length) return;
   const newest = list[list.length - 1].t;
   for (const f of list) {
-    const mine = (f.e || []).filter((e) => e[1] === you).map((e) => e[0]);
-    if (!mine.length) continue;
+    const events = f.e || [], mine = new Set();
+    let streak = false, reset = false;
+    for (const e of events) {
+      if (e[0] === 'r' && e[5]) reset = true;
+      if (e[1] !== you) continue;
+      mine.add(e[0]);
+      if (e[4] === 3 || (e[4] > 0 && e[4] % 5 === 0)) streak = true;
+    }
+    if (!mine.size && !reset) continue;
     const names = [];
-    if (mine.includes('s')) names.push('paStart'); else if (mine.includes('u')) names.push('paTulip'); else if (mine.includes('g')) names.push('paCatch'); else if (mine.includes('t')) names.push('paBounce');
-    if (mine.includes('n')) names.push('paLaunch');
+    if (reset) names.push('paReset');
+    if (mine.has('s')) names.push('paStart'); else if (mine.has('u')) names.push('paTulip'); else if (mine.has('g')) names.push('paCatch');
+    else if (!reset && mine.has('r')) names.push('paBucket'); else if (mine.has('t')) names.push('paBounce');
+    if (streak) names.push('paStreak');
+    if (mine.has('j')) names.push('paNudge');
+    if (mine.has('b')) names.push('paBumper');
+    if (mine.has('w')) names.push('paPaddle');
+    if (mine.has('n')) names.push('paLaunch');
     const delay = Math.max(0, PA_LAG + f.t - newest);
-    if (mine.includes('p') && names.length < 2) { const at = Date.now() + delay; if (at - paPinAt > 90) { paPinAt = at; names.push('paPin'); } }
+    if (mine.has('p') && names.length < 2) { const at = Date.now() + delay; if (at - paPinAt > 90) { paPinAt = at; names.push('paPin'); } }
     if (!names.length) continue;
     setTimeout(() => { sfxPlay(names.slice(0, 2)); if (SHOT_DIR) gmHeard.push(...names.slice(0, 2)); }, delay);
   }
@@ -3286,7 +3312,7 @@ setInterval(() => {
 }, 200);
 const p2p = createP2P({
   snapshot: shareSnapshot,
-  fileAt: (i) => (!remote && Number.isInteger(i) && visWins.some((v) => showsVideo(v.key)) ? state.video.files[i] || '' : ''),
+  fileAt: (i) => (!remote && Number.isInteger(i) && videoLead() ? state.video.files[i] || '' : ''),
   cues: (i, id) => {
     const tr = !remote && i === state.video.index ? subInfo.tracks.find((t) => t.usable && t.kind !== 'shared' && subsLib.hash(t.id) === id) : null;
     return tr ? readCues(tr, subInfo.file) : Promise.reject(new Error('no such track'));
@@ -3303,7 +3329,7 @@ const p2p = createP2P({
     if (!d || typeof d !== 'object' || (id ? p2p.role() !== 'host' : !remote) || d.ch !== 'music') return;
     if (winLive(audioWin)) audioWin.webContents.send('cmd', { type: 'rtc', from: id, d });
   },
-  playing: () => !remote && !state.video.paused && !!cur() && visWins.some((v) => showsVideo(v.key)),
+  playing: () => !remote && !state.video.paused && !!cur() && !!videoLead(),
   hold: (names) => {       // pause for everyone while a friend loads; carry on when they have caught up
     if (names) { if (!heldFor) setPaused(true); if ((heldFor || []).join() !== names.join()) { heldFor = names; pushState(); } }
     else if (heldFor) { heldFor = null; setPaused(false); pushState(); }
@@ -3336,6 +3362,7 @@ function startChat() {
   files = createFiles({ dir: path.join(app.getPath('userData'), 'chat'), downloads: ftFolder, log: chatLog });
   setInterval(ftAuto, 5000);       // (and whenever the hubs change: who's online)
   chat = createChat({
+    cardBalances: () => ({ tokens: state.tokens, chips: localWallet.peek(BJ_ME).chips }),
     wallet: () => state.wallet,       // the casino's chips, sent along when sitting down at a hub's table (hub.js walletTake)
     hasOffer: (id) => files.has(id),       // files offered from this PC: still here, unchanged?
     offerGone: (id) => files.forget(id),
@@ -3403,6 +3430,7 @@ const SFX_NAMES = new Set(['join', 'leave', 'peerJoin', 'peerLeave', 'mute', 'un
   'bjShuffle', 'rlSpin', 'rlDrop', 'rlWin', 'rlBig', 'pkCheck', 'pkFold', 'pkShuffle', 'pkRaise', 'pkAllIn', 'pkRiver', 'pkPot', 'pkBig',       // (Roulette's and Hold'em's, with the Blackjack table's cards and chips: GM_SOUNDS)
   'skStart', 'skRound', 'skPick', 'skTurn', 'skRight', 'skOther', 'skClose', 'skHint', 'skTick', 'skTick1', 'skEnd', 'skAll', 'skWin', 'skApplause', 'skLose',       // (Sketch & Guess's)
   'paLaunch', 'paPin', 'paBounce', 'paStart', 'paTulip', 'paCatch', 'paSpin', 'paReach', 'paMiss', 'paFever', 'paGate', 'paPay',       // (Pachinko's: GM_SOUNDS, paBallSounds)
+  'paBumper', 'paPaddle', 'paBucket', 'paReset', 'paNudge', 'paStreak',
   'crCoin', 'crDrop', 'crGrab', 'crSlip', 'crWin', 'crGrand', 'crMiss',       // (the crane machine's: GM_SOUNDS)
   'mnStart', 'mnGem', 'mnGemHi', 'mnBoom', 'mnCash', 'mnBig', 'mnToken',       // (Mines': GM_SOUNDS; the other 1.14.0 games' with theirs)
   'scBuy', 'scReveal', 'scPair', 'scWin', 'scBig', 'scToken', 'scLose', 'scOther',       // (Scratch Cards')
@@ -3599,7 +3627,7 @@ function bcMsgTick() {       // each one stays 12 s; the overlay hides once noth
 }
 function shareTitle() {
   const c = cur();
-  return c && visWins.some((v) => showsVideo(v.key)) ? c.name : state.music.source === 'files' && state.music.playing && nowPlaying.title ? nowPlaying.title : 'nothing yet';
+  return c && videoLead() ? c.name : state.music.source === 'files' && state.music.playing && nowPlaying.title ? nowPlaying.title : 'nothing yet';
 }
 function syncLive() {
   if (!chat) return;
@@ -4780,7 +4808,6 @@ function startTab(key) {
 // Turning a monitor on or off rebuilds every window. Each screen comes back on the panel tab it was on (Surf if the browser is
 // there), and the window that had focus gets it back, with its panel open where it was.
 const tabOf = {};       // display key -> panel tab
-const tabSeen = new WeakSet();       // windows that have said which tab they opened on
 let refocusKey = '';
 let lastSig = '';
 const displaySig = () => JSON.stringify(allDisplays().map((d) => d.bounds));
@@ -5123,7 +5150,7 @@ function coverSet(entry, on) {
   const wasAll = allOpaque(), wasExt = extVideo(), wasLevels = needAudioLevels();
   entry.covered = on;
   if (!process.env.DRIFT_HIDDEN) {
-    const throt = on && !showsVideo(entry.key);
+    const throt = on && !playsVideo(entry.key);
     if (entry.bgThrottled !== throt) { entry.bgThrottled = throt; try { entry.win.webContents.setBackgroundThrottling(throt); } catch {} }
   }
   entry.win.webContents.send('cmd', { type: 'covered', on });
@@ -5368,6 +5395,9 @@ function patch(p, soon = false) {
     for (const d of allDisplays()) state.perDisplay[d.key] = state.scene;
     for (const v of visWins) state.perDisplay[v.key] = state.scene;
   }
+  if (videoOwner || p.scene === 'video' || Object.values(p.perDisplay || {}).includes('video')) {
+    videoOwner = videoLead()?.key || videoOwner;
+  }
   // Settings' Mirror layout takes a page open in our own Surf along with it: Mirror shows it on every monitor, Span and Mix put it back on its own one
   if (prev.mode !== state.mode && !('surfMirror' in p) && !remote && web.info().open) state.surfMirror = state.mode === 'mirror';
   applySideEffects(prev);
@@ -5402,7 +5432,7 @@ function playSelectedVideos(files, key, index, sender) {
 }
 function setVideos(files, key, index = 0) {
   const c = cur(), shows = key && state.mode === 'mix' ? { [key]: 'video' } : null;
-  if (!remote && c && c.path && files[index] === c.path && visWins.some((v) => showsVideo(v.key))) {      // already playing on a monitor: join it where it is
+  if (!remote && c && c.path && files[index] === c.path && videoLead()) {      // already playing on a monitor: join it where it is
     const p = { video: { files, index } };
     if (shows) p.perDisplay = shows; else p.scene = 'video';
     if (state.music.source === 'files') p.music = { source: state.music.ambientOff ? 'off' : 'generative', playing: true };
@@ -5496,12 +5526,13 @@ async function scanFolder(dir, out, depth = 0) {
 function showVisualizer() {
   if (remote) return;       // a friend's video stays
   noteProgress();
+  videoOwner = '';
   const back = state.prevScene && state.prevScene !== 'video' ? state.prevScene : 'aurora', p = {};
   if (state.scene === 'video') p.scene = back;
   const pd = Object.keys(state.perDisplay).filter((k) => state.perDisplay[k] === 'video');
   if (pd.length) p.perDisplay = Object.fromEntries(pd.map((k) => [k, back]));
   if (state.overlay === 'none') p.overlay = 'bars';
-  if (Object.keys(p).length) patch(p);
+  if (Object.keys(p).length) patch(p); else pushState();
 }
 function addTracks(paths) {
   if (!paths.length) return;
@@ -5981,7 +6012,7 @@ ipcMain.on('cmd', async (e, c) => {
       // Only the current local leader can account for time lost buffering.
       // Ignore duplicate reports against an already adjusted clock.
       if (remote || vpaused() || xcActive() || p2p.role() !== 'off' || c.seq !== vclock.seq ||
-          c.startedAt !== vclock.startedAt || visWins.find(v => showsVideo(v.key))?.win.webContents !== e.sender) break;
+          c.startedAt !== vclock.startedAt || videoLead()?.win.webContents !== e.sender) break;
       if (Number.isFinite(c.lag) && c.lag > 80 && c.lag < 1500 && c.lag <= Date.now() - vclock.startedAt - vclock.pos * 1000 + 5) {
         vclock.startedAt += c.lag;
         pushState();
@@ -5989,7 +6020,7 @@ ipcMain.on('cmd', async (e, c) => {
       break;
     }
     case 'video-started': {
-      if (!vclock.alignStart || c.seq !== vclock.seq || visWins.find(v => showsVideo(v.key))?.win.webContents !== e.sender) break;
+      if (!vclock.alignStart || c.seq !== vclock.seq || videoLead()?.win.webContents !== e.sender) break;
       vclock.alignStart = false;
       if (remote || vpaused() || xcActive() || p2p.role() !== 'off' || state.mode === 'mix') break;
       const elapsed = Date.now() - vclock.startedAt - vclock.pos * 1000;
@@ -6006,7 +6037,7 @@ ipcMain.on('cmd', async (e, c) => {
       if (remote || vpaused() || Date.now() >= vclock.startedAt + vclock.pos * 1000) break;
       xcReady.add(e.sender.id);
       const w = xcWant();
-      if (visWins.every((v) => !showsVideo(v.key) || !(w.all || (w.sdr && !v.hdr)) || xcReady.has(v.win.webContents.id))) {
+      if (visWins.every((v) => !playsVideo(v.key) || !(w.all || (w.sdr && !v.hdr)) || xcReady.has(v.win.webContents.id))) {
         vclock.startedAt = Date.now() - vclock.pos * 1000;
         pushState();
       }
@@ -6103,14 +6134,15 @@ ipcMain.on('cmd', async (e, c) => {
       mediaPrivate = '';       // (back on the hub's stream: the next thing put on there pulls this PC in)
       if (remote) { p2p.stop(); break; }       // stopping a friend's video means leaving their session
       noteProgress();
+      videoOwner = '';
       // (Eject closes it on every monitor showing it, not just the one it was pressed on)
       if (state.mode === 'mix') {
         const back = state.prevScene && state.prevScene !== 'video' ? state.prevScene : 'aurora', pd = { ...state.perDisplay };
         for (const k of Object.keys(pd)) if (pd[k] === 'video') pd[k] = back;
-        if (c.key) pd[c.key] = back;
         state.perDisplay = pd; if (state.scene === 'video') state.scene = back; pushState(); saveSoon();
       }
-      else patch({ scene: state.prevScene && state.prevScene !== 'video' ? state.prevScene : 'aurora' });
+      else if (state.scene === 'video') patch({ scene: state.prevScene && state.prevScene !== 'video' ? state.prevScene : 'aurora' });
+      else pushState();
       break;
     case 'video-next':   // sent by the leading monitor when a clip ends
       if (remote || c.index !== state.video.index) break;        // with a friend, their PC decides what comes next
@@ -6183,15 +6215,9 @@ ipcMain.on('cmd', async (e, c) => {
       if (v) tabOf[v.key] = String(c.tab || '').slice(0, 20);
       p2p.setTab(String(c.tab || ''));
       if (needAudioLevels() !== wasLevels) pushStateSoon();
-      // Mix: a window that opens on Media shows what Media is playing on the other monitors, as picking it there would have.
-      // A video: it goes up here too. Songs: Media's music screen is what's there, so a video left over from before comes down.
-      if (v && !tabSeen.has(e.sender)) {
-        tabSeen.add(e.sender);
-        const songs = !remote && state.music.source === 'files' && state.music.playlist.length > 0;
-        if (state.mode === 'mix' && tabOf[v.key] === 'media') {
-          if (songs) { if (showsVideo(v.key)) patch({ perDisplay: { [v.key]: state.prevScene && state.prevScene !== 'video' ? state.prevScene : 'aurora' } }); }
-          else if (cur() && !showsVideo(v.key) && visWins.some((w) => showsVideo(w.key))) patch({ perDisplay: { [v.key]: 'video' } });
-        }
+      // Rejoin the live timeline without reopening the file or changing pause state.
+      if (v && tabOf[v.key] === 'media' && cur() && !showsVideo(v.key) && videoLead()) {
+        patch(state.mode === 'mix' ? { perDisplay: { [v.key]: 'video' } } : { scene: 'video' });
       }
       break;
     }       // the panel tab this PC is looking at: friends see how many are on each
@@ -6923,6 +6949,24 @@ async function runShots() {
         const mode = converted ? 'converted' : 'direct';
         if (converted) { videoInfo.force = true; videoJump(2, true); }
         need(mode + ' playing', await until(async () => !probing && xcActive() === converted && (await positions(converted)).every((p) => p > (converted ? 2.1 : 1))));
+        const beforeScene = await pageRun(wc, () => {
+          const v = document.querySelector('#v');
+          window.testVideoLoads = 0;
+          v.addEventListener('loadstart', () => window.testVideoLoads++);
+          window.appUI.openTab('scenes');
+          return v.currentTime;
+        });
+        need(mode + ' background playback', await until(() => pageRun(wc, (before) => {
+          const v = document.querySelector('#v');
+          return v.style.display === 'none' && !v.paused && !v.muted && v.currentTime > before + 0.5;
+        }, beforeScene)));
+        await pageRun(wc, () => window.appUI.openTab('media'));
+        need(mode + ' return without reload', await until(() => pageRun(wc, () => {
+          const v = document.querySelector('#v');
+          return v.style.display === 'block' && !v.paused && !window.testVideoLoads;
+        })));
+        // Keep the panel open for the seek checks after switching tabs reset its hide timer.
+        wc.send('cmd', { type: 'show-panel', tab: 'media' });
         if (!converted) {       // seek bar previews: a picture of each spot pointed at, a different one for another spot, and none with the setting off
           const point = (f) => pageRun(wc, async (f) => {
             const bar = document.querySelector('#seek'), tip = document.querySelector('#seekTime'), cv = document.querySelector('#seekPic'), r = bar.getBoundingClientRect();
@@ -7005,6 +7049,16 @@ async function runShots() {
       videoJump(12, true);
       patch({ video: { paused: true } });
       res['pause during conversion'] = vclock.pos === 12 && await until(async () => (await positions(true)).every((p) => Math.abs(p - 12) < 0.1));
+      await pageRun(wc, () => window.appUI.openTab('scenes'));
+      need('paused behind scene', await until(() => pageRun(wc, () => {
+        const v = document.querySelector('#v');
+        return v.style.display === 'none' && v.paused;
+      })));
+      await pageRun(wc, () => window.appUI.openTab('media'));
+      need('still paused on return', await until(async () => state.video.paused && showsVideo(visWins[0].key)
+        && (await positions(true)).every(p => Math.abs(p - 12) < 0.1)));
+      ipcMain.emit('cmd', { sender: wc }, { type: 'stop-video', key: visWins[0].key });
+      need('eject ends playback', !videoLead());
     } catch (e) { res.error = String(e.stack || e); }
     fs.writeFileSync(path.join(SHOT_DIR, 'seek.json'), JSON.stringify(res));
     fs.writeFileSync(path.join(SHOT_DIR, 'log.txt'), log.join('\n')); quitting = true; app.quit(); return;
@@ -10522,7 +10576,7 @@ async function runShots() {
         r.end('<!DOCTYPE html><title>SurfVideo</title><div id="player" style="width:320px;height:180px;background:#112233"></div>');
       });
       await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-      patch({ surfGpu: true, surfMirror: false }); await wait(300);
+      patch({ surfGpu: true, surfMirror: false, dashboard: true }); await wait(300);
       web.act({ do: 'go', text: `http://127.0.0.1:${srv.address().port}/v` }, w0.key, w0.key);
       await until(() => !!web.pageWc(w0.key) && /127\.0\.0\.1/.test(web.info(w0.key).url || ''), 8000);
       await wait(500);
@@ -10532,6 +10586,26 @@ async function runShots() {
       await wait(250);
       const surfOn = await pageRun(w0.win.webContents, () => document.body.classList.contains('surf-full') && document.body.classList.contains('win-full'));
       const w1Unaffected = !isWinFull(w1);
+      // Playback updates must allow both the hover delay and the clicked menu to survive.
+      await pageRun(w0.win.webContents, () => {
+        document.querySelector('#surfEdge').dispatchEvent(new MouseEvent('mouseenter'));
+        document.querySelector('#dashHome').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+      });
+      pushState(); await wait(300);
+      const hovered = await pageRun(w0.win.webContents, () => {
+        const open = document.querySelector('#dashboard').open;
+        document.querySelector('#dashHome').click();
+        return open;
+      });
+      pushState(); await wait(150);
+      const held = await pageRun(w0.win.webContents, () => {
+        const drawer = document.querySelector('#dashboard'), scenes = drawer.querySelector('[data-go="scenes"]');
+        const r = scenes.getBoundingClientRect();
+        const ok = drawer.open && scenes.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        if (drawer.open) document.querySelector('#dashHome').click();
+        return ok;
+      });
+      tl(`check surf-full-menu: ${hovered && held}`);
       await pageRun(w0.win.webContents, () => {
         const el = document.querySelector('#webGpu') || document.body;
         el.focus();

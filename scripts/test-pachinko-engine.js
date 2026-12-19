@@ -44,8 +44,77 @@ ok('the board has a version', /^b[0-9a-z]+$/.test(B.rev));
   ok('only someone seated', !!t.move('zed', { do: 'hold', amount: 50 }).error);
 }
 
-{ // ---- every ball comes down: inside the board, in a pocket or the drain, within its life ----
+{ // Nudges are personal, even with two players firing together.
   const t = machine(); t.sit('a', 'Ann'); t.sit('b', 'Ben');
+  const push = (amount) => t.move('a', { do: 'nudge', amount });
+  for (const id of ['a', 'b']) t.move(id, { do: 'hold', amount: 60 });
+  t.run(50);
+  ok('rail shots cannot spend a nudge', push(1).error && !t.me().nudgeLeft);
+  t.run(2000);
+  const before = t._balls().map((b) => ({ b, vx: b.vx, eligible: !b.at && !b.rail && b.y < B.BUCKET.y }));
+  ok('invalid direction rejected', push(2).error && !t.me().nudgeLeft);
+  ok('left nudge', before.some((q) => q.eligible) && push(-1).ok);
+  ok('only my loose balls move', before.every(({ b, vx, eligible }) => eligible ? b.vx < vx : b.vx === vx));
+  ok('cooldown is personal', push(1).error && t.me().nudgeLeft === RULES.nudgeMs && !t.me('b').nudgeLeft);
+  t.run(100);
+  ok('nudge shown on the shared board', t.ink(0).some((f) => f.e.some((e) => e[0] === 'j' && e[4] === -1)));
+  t.run(RULES.nudgeMs);
+  ok('right nudge after recharge', push(1).ok);
+}
+
+{ // Place a shot just above the mat, then in the start pocket.
+  const t = machine(); t.sit('a', 'Ann');
+  t.move('a', { do: 'hold', amount: 60 }); t.run(50); t.move('a', { do: 'let go' });
+  const b = t._balls()[0];
+  Object.assign(b, { rail: false, x: B.trampAt(t.clock.t).x, y: B.TRAMP.y - B.BALL, vx: 0, vy: 100 });
+  t.run(50);
+  ok('a save starts a streak', t.me().streak === 1 && b.vy < 0);
+  Object.assign(b, { x: B.START.x, y: B.START.y + 3, vx: 0, vy: 20 });
+  t.run(50);
+  ok('a catch links without multiplying chips', t.me().streak === 2 && t.me().won === RULES.startPay);
+  t.run(RULES.streakMs);
+  ok('best survives expiry', t.me().streak === 0 && t.me().best === 2);
+}
+
+{ // Compare controlled impacts with the moving geometry the screen shows.
+  const t = machine(); t.sit('a', 'Ann'); t.move('a', { do: 'hold' }); t.run(50);
+  const b = t._balls()[0], p = B.BUMPERS[0], rotor = B.ROTORS[0];
+  Object.assign(b, { rail: false, x: p.x, y: p.y - p.r - B.BALL, vx: 0, vy: 100 });
+  t.run(50);
+  ok('star bumper kicks a slow ball back up', b.vy < -300 && t.ink(0).some((f) => f.e.some((e) => e[0] === 'b')));
+  const a = B.rotorAngle(rotor, t.clock.t), nx = -Math.sin(a), ny = Math.cos(a);
+  Object.assign(b, { x: rotor.x + nx * B.BALL, y: rotor.y + ny * B.BALL, vx: -100 * nx, vy: -100 * ny });
+  t.run(50);
+  ok('a paddle redirects the ball along its normal', b.vx * nx + b.vy * ny > 80);
+  ok('the paddle has its own sound cue', t.ink(0).some((f) => f.e.some((e) => e[0] === 'w' && e[1] === 0)));
+}
+
+{ // One catch per flower until either player hits the travelling bucket.
+  const t = machine(); t.sit('a', 'Ann'); t.sit('b', 'Ben');
+  const drop = (id, target) => {
+    t.move(id, { do: 'hold', amount: 60 }); t.run(50); t.move(id, { do: 'let go' });
+    const b = t._balls().at(-1);
+    Object.assign(b, { rail: false, x: target.x, y: target.y - 1, vx: 0, vy: 300 });
+    t.run(50);
+  };
+  ok('both tulips start open', t.view('a').tulips.every(Boolean));
+  drop('a', B.TULIPS[0]);
+  ok('a catch closes just its own flower for everyone', t.view('b').tulips.join() === 'false,true' && t.me().won === RULES.tulipPay);
+  drop('b', { x: B.TULIPS[0].x, y: B.TULIPS[0].y - 22 });
+  ok('closed petals deflect a second shot', t._balls()[0].vy < 0 && !t.me('b').won);
+  t.run(600);
+  drop('a', B.TULIPS[1]);
+  ok('both flowers can be shut', !t.view('b').tulips.some(Boolean));
+  t.run(600);
+  drop('b', { x: B.bucketAt(t.clock.t + 50), y: B.BUCKET.y });
+  ok('the other player can reopen both without a chip payout', t.view('a').tulips.every(Boolean) && !t.me('b').won);
+  ok('a shared reset is distinct from an ordinary bucket catch', t.ink(0).some((f) => f.e.some((e) => e[0] === 'r' && e[1] === 1 && e[5])));
+  drop('a', B.TULIPS[0]);
+  ok('a reset tulip pays again', t.me().won === 3 * RULES.tulipPay);
+}
+
+{ // ---- every ball comes down: inside the board, in a pocket or the drain, within its life ----
+  const t = machine({ rules: { start: 5000 } }); t.sit('a', 'Ann'); t.sit('b', 'Ben');
   t.move('a', { do: 'hold', amount: 30 }); t.move('b', { do: 'hold', amount: 70 });
   let out = 0, longest = 0, seen = new Map();
   t.run(90000, () => {
@@ -98,6 +167,24 @@ ok('the board has a version', /^b[0-9a-z]+$/.test(B.rev));
   ok('beside the window, the start pocket about one in fifteen', good.start > 0.04 && good.start < 0.12, good);
   ok('far left, much less', poor.start < good.start / 2, poor);
   ok('the tulips, a few in a hundred', good.tulip > 0.02 && good.tulip < 0.14 && poor.tulip > 0.02 && poor.tulip < 0.16);
+}
+
+{ // Only observe the views a quiet hub would actually send, with no other moves or wallet changes.
+  const t = machine({ rules: { feverOdds: 1 } });
+  t.sit('a', 'Ann'); t.sit('b', 'Ben');
+  t.move('a', { do: 'hold' }); t.run(50); t.move('a', { do: 'let go' });
+  Object.assign(t._balls()[0], { rail: false, x: B.START.x, y: B.START.y + 3, vx: 0, vy: 20 });
+  let sent = t.version;
+  const stops = [];
+  t.run(7500, () => {
+    if (sent === t.version) return;
+    sent = t.version;
+    const s = t.view('b').spin;
+    if (s) stops.push([s.spinning.filter(Boolean).length, s.reach, s.won]);
+  });
+  ok('both players see all reel stops even after firing stops', JSON.stringify(stops) === JSON.stringify([
+    [3, false, false], [2, false, false], [1, true, false], [0, true, true],
+  ]), stops);
 }
 
 { // ---- the reels: decided at the start, not shown till each stops; a fever opens the gate for everyone ----

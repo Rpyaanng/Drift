@@ -231,6 +231,12 @@
   const card = (a, d, t, level = 1) => { noise(a, d, t, { f: 2400, q: 0.8, dur: 0.06, level: 0.5 * level, atk: 0.012 }); noise(a, d, t + 0.05, { f: 900, q: 1.2, dur: 0.05, level: 0.7 * level }); };
 
   // ---- the sounds ----
+  // Hollow metal cup, with a second, softer tap as the ball settles.
+  function bucket(a, d, t) {
+    voice(a, d, t, { f: N.C4, dur: 0.21, level: 0.24, atk: 0.002, partials: [[2.31, 0.45, 0.55], [5.16, 0.23, 0.28]] });
+    noise(a, d, t, { f: 2450, q: 3, dur: 0.035, level: 0.23 });
+    mallet(a, d, t + 0.052, N.G4, 0.1, 0.09);
+  }
   const SOUNDS = {
     // the breathing guide (main.js breathSchedule): a low tone rising C to G as you breathe in, sinking back as you breathe out, and a
     // faint glass note at each hold. Slow to start and dark, so they sit under the ambient music, not over it
@@ -363,9 +369,35 @@
     paPin: (a, d, t) => { noise(a, d, t, { f: 5200 + Math.random() * 1200, q: 6, dur: 0.014, level: 0.25 }); voice(a, d, t, { f: 3000 + Math.random() * 600, dur: 0.03, level: 0.025, atk: 0.001 }); },
     // the trampoline throwing a ball back up: a springy "boing" (a rising note that wobbles as the mat settles)
     paBounce: (a, d, t) => { voice(a, d, t, { f: 180, f2: 420, glide: 0.09, dur: 0.26, level: 0.3, atk: 0.004, vib: 0.06, cut: 2600, partials: [[2, 0.12, 0.4]] }); noise(a, d, t, { f: 700, q: 1.2, dur: 0.04, level: 0.18 }); },
-    // into the start pocket (a bright chime, the reels' cue), a tulip (two notes up), the gate in a fever (a ding and a few chips)
+    // The stars kick with a bright, pitched snap. The paddles have a dry wooden knock.
+    paBumper: (a, d, t) => {
+      voice(a, d, t, { f: N.C6, f2: N.G4, glide: 0.055, dur: 0.15, level: 0.24, atk: 0.002, partials: [[2, 0.25, 0.45]] });
+      bell(a, d, t + 0.012, N.G6, 0.09, 0.16);
+    },
+    paPaddle: (a, d, t) => {
+      mallet(a, d, t, N.G4, 0.26, 0.085, 2800);
+      noise(a, d, t, { f: 1500, q: 1.6, dur: 0.045, level: 0.24 });
+    },
+    paNudge: (a, d, t) => {
+      noise(a, d, t, { f: 850, q: 0.7, dur: 0.13, level: 0.32, atk: 0.025 });
+      glide(a, d, t + 0.018, N.C4, 83, 0.29, 0.15, 1000);
+    },
+    paBucket: bucket,
+    paReset: (a, d, t) => {
+      bucket(a, d, t);
+      [N.C5, N.G5, N.C6].forEach((f, i) => bell(a, d, t + 0.08 + i * 0.065, f, 0.18, 0.42));
+    },
+    paStreak: (a, d, t) => {
+      [N.G5, N.C6, N.G6].forEach((f, i) => mallet(a, d, t + i * 0.052, f, 0.23, 0.18));
+      bell(a, d, t + 0.16, N.C7, 0.11, 0.36);
+    },
+    // The tulip pays with two notes and clicks shut.
     paStart: (a, d, t) => { bell(a, d, t, N.C6, 0.25, 0.5); bell(a, d, t + 0.06, N.G6, 0.18, 0.6); },
-    paTulip: (a, d, t) => { mallet(a, d, t, N.G5, 0.4, 0.3, 5000); mallet(a, d, t + 0.07, N.C6, 0.4, 0.4, 5000); },
+    paTulip: (a, d, t) => {
+      mallet(a, d, t, N.G5, 0.4, 0.3, 5000); mallet(a, d, t + 0.07, N.C6, 0.4, 0.4, 5000);
+      noise(a, d, t + 0.12, { f: 2200, q: 2, dur: 0.035, level: 0.26 });
+      glide(a, d, t + 0.12, N.G4, N.C4, 0.14, 0.08);
+    },
     paCatch: (a, d, t) => { bell(a, d, t, N.G5, 0.22, 0.4); chips(a, d, t + 0.04, 2, 0.8); },
     // the reels going round: a whirr of clicks, quick and slowing
     paSpin: (a, d, t) => { let x = 0; for (let i = 0; i < 16; i++) { noise(a, d, t + x, { f: 2400, q: 3, dur: 0.02, level: 0.2 - i * 0.008 }); x += 0.05 + i * 0.006; } },
@@ -476,6 +508,7 @@
     // reels and the gate like your turn, a reach, the fever and its payout with the tables' wins. (Set to sit with their
     // neighbours here; not yet measured like the others.)
     paLaunch: 0.9, paPin: 0.8, paBounce: 1.1, paStart: 1.5, paTulip: 1.1, paCatch: 1.3, paSpin: 1.6, paReach: 1.5, paMiss: 1.5, paFever: 1.4, paGate: 1.5, paPay: 1.6,
+    paBumper: 1, paPaddle: 0.9, paBucket: 1.1, paReset: 1.15, paNudge: 1.2, paStreak: 1.2,
     // the crane machine: the coin and the claw like your own actions, the slip like a near miss, a plush like a win and the
     // grand prize like the tables' big ones (set beside their neighbours, not yet measured)
     crCoin: 1.3, crDrop: 1.4, crGrab: 1.2, crSlip: 1.6, crWin: 1.4, crGrand: 1.4, crMiss: 1.9,
