@@ -7,7 +7,7 @@ const fs = require('fs');
 const MAX_TAG = 32 * 1024 * 1024;       // a tag bigger than this is broken, not a big picture
 
 async function readAt(fd, pos, len) {
-  const b = Buffer.alloc(len);
+  const b = Buffer.allocUnsafe(len);
   const { bytesRead } = await fd.read(b, 0, len, pos);
   return bytesRead < len ? b.subarray(0, bytesRead) : b;
 }

@@ -18,6 +18,7 @@
   // (heights are the clip's own, its rule under the page included; 0 while closed)
   let fits = clip.offsetHeight;       // the height when nothing is easing: what the clip was before a change
   let run = null, target = 0, wasShown = panel.classList.contains('show');
+  let borderBottom = -1;
 
   const going = () => run && run.playState === 'running';
   function stop() {
@@ -28,8 +29,9 @@
     const shown = panel.classList.contains('show'), open = panel.classList.contains('open');
     const appeared = shown && !wasShown; wasShown = shown;
     if (!shown || panel.classList.contains('dashboardMode')) { stop(); fits = target = 0; return; }
+    if (borderBottom < 0) borderBottom = parseFloat(getComputedStyle(clip).borderBottomWidth) || 0;
     // where it's going, read without stopping a running ease (the page's own height doesn't change while the clip eases)
-    const to = open ? page.offsetHeight + (parseFloat(getComputedStyle(clip).borderBottomWidth) || 0) : 0;
+    const to = open ? page.offsetHeight + borderBottom : 0;
     if (going() && Math.abs(to - target) < 2) return;       // (same place: let it carry on)
     const from = going() ? clip.getBoundingClientRect().height : fits;
     stop();
@@ -42,7 +44,12 @@
   }
 
   new MutationObserver((recs) => {
+    if (panel.classList.contains('dashboardMode')) { if (run) stop(); fits = target = 0; return; }
     if (recs.some((r) => r.target === panel || r.attributeName === 'hidden' || !SKIP.test(r.target.tagName))) ease();
   }).observe(panel, { attributes: true, attributeFilter: ['class', 'hidden'], subtree: true });
-  new ResizeObserver(() => { if (!run) fits = clip.offsetHeight; }).observe(page);
+  new ResizeObserver((entries) => {
+    if (run || panel.classList.contains('dashboardMode') || !panel.classList.contains('show')) return;
+    const h = entries[0]?.borderBoxSize?.[0]?.blockSize;
+    fits = h != null ? h + (borderBottom < 0 ? 0 : borderBottom) : clip.offsetHeight;
+  }).observe(page);
 })();

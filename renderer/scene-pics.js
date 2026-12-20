@@ -99,6 +99,12 @@ void main(){
         c.paint(id, cols); const [gx, gy] = pos(id), o = new Uint8Array(W * H * 4);
         gl.readPixels(gx * W, (ROWS - 1 - gy) * H, W, H, gl.RGBA, gl.UNSIGNED_BYTE, o); return o;
       },
+      dispose() {
+        for (const id of Object.keys(tex)) { gl.deleteTexture(tex[id]); delete tex[id]; }
+        gl.deleteProgram(p);
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        cv.width = cv.height = 0;
+      },
     };
     return c;
   }

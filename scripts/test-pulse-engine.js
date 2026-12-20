@@ -67,6 +67,23 @@ test('rigid landing preserves overhangs and silhouette fit', () => {
   assert.strictEqual(b[idx(13, 5)], 0, 'overhang gap must remain hollow');
 });
 
+test('pieces can enter above the board and only overflow when a locked cell exceeds the top', () => {
+  const board = new Uint8Array(P.COLS * P.ROWS);
+  const piece = { w: 1, h: 2, cells: [{ x: 0, y: 0, c: P.CELL_A }, { x: 0, y: 1, c: P.CELL_A }] };
+  board[P.COLS] = P.CELL_B;
+  assert(P.fitsAt(board, piece, 0, -2), 'piece fits entirely above the board');
+  assert(P.fitsAt(board, piece, 0, -1), 'piece can enter with one cell above the board');
+  const before = board.slice();
+  assert.strictEqual(P.dropOntoBoard(board, piece, 0).overflow, true);
+  assert.deepStrictEqual(board, before, 'overflow must not write outside the board');
+  const safe = P.dropOntoBoard(board, piece, 1);
+  assert.strictEqual(safe.overflow, false, 'an open column remains playable');
+  assert.strictEqual(safe.landRow, P.ROWS - 2);
+  const exact = new Uint8Array(P.COLS * P.ROWS);
+  exact[2 * P.COLS] = P.CELL_B;
+  assert.strictEqual(P.dropOntoBoard(exact, piece, 0).landRow, 0, 'filling the top row is allowed');
+});
+
 test('strict priming rejects loose 4-cell squiggles but accepts 2x2 squares and 5+ clusters', () => {
   const b = new Uint8Array(P.COLS * P.ROWS);
   const idx = (r, c) => r * P.COLS + c;

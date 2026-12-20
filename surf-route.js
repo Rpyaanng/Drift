@@ -123,17 +123,18 @@ async function deliver(wc, r, ev) {
   }
   if (!TYPES[ev.type] || r.dead || !r.frames.size) { wc.sendInputEvent(ev); return; }
   const z = wc.getZoomFactor() || 1, x = ev.x / z, y = ev.y / z;
-  if (ev.type === 'mouseWheel' || ev.type === 'mouseDown') { r.scroll = null; r.scrollAt = 0; r.boxCache.clear(); r.lastAt = null; }
+  if (ev.type === 'mouseDown') { r.scroll = null; r.scrollAt = 0; r.boxCache.clear(); r.lastAt = null; }
+  else if (ev.type === 'mouseWheel') { r.scroll = null; r.scrollAt = 0; }
   // A press and everything up to its release go where it went (a drag doesn't change frames on the way)
   let at;
   const now = Date.now();
   if (r.capture) at = { s: r.capture.s, x: x - r.capture.ox, y: y - r.capture.oy };
-  else if (ev.type === 'mouseMove' && r.lastAt && now - r.moveAt < 65 && (!r.lastAt.s || r.frames.has(r.lastAt.s))) {
-    // Throttle hover hit-tests (~15 Hz max) so moving the mouse over a video doesn't force 60 Hz Blink layout/hit-tests via CDP
+  else if ((ev.type === 'mouseMove' || ev.type === 'mouseWheel') && r.lastAt && now - r.moveAt < 65 && (!r.lastAt.s || r.frames.has(r.lastAt.s))) {
+    // Throttle hover & wheel hit-tests (~15 Hz max) so moving/scrolling over a page doesn't force 60 Hz Blink layout/hit-tests via CDP
     at = r.lastAt.s ? { s: r.lastAt.s, x: x - r.lastAt.ox, y: y - r.lastAt.oy } : { s: '', x, y };
   } else {
     at = await hit(wc, r, x, y);
-    if (ev.type === 'mouseMove') { r.moveAt = now; r.lastAt = { s: at.s, ox: x - at.x, oy: y - at.y }; }
+    if (ev.type === 'mouseMove' || ev.type === 'mouseWheel') { r.moveAt = now; r.lastAt = { s: at.s, ox: x - at.x, oy: y - at.y }; }
   }
   if (ev.type === 'mouseDown') { r.capture = { s: at.s, ox: x - at.x, oy: y - at.y }; r.focus = at.s; }
   if (ev.type === 'mouseUp') r.capture = null;

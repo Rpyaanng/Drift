@@ -1,0 +1,568 @@
+/* Drift — System Shaders: GPU filter hooks, full-screen FX overlays & Settings UI */
+
+/* ---- Active filter hooks ---- */
+/* Whole Drift (scenes, media, games, dashboard, overlays & panels) */
+html[data-sys-shader-scope="all"][data-sys-shader-filter="1"] {
+  filter: url(#driftSysShaderFilter);
+}
+
+/* Content only (scenes, media, wallpaper maker & games — menus & panels stay crisp) */
+html[data-sys-shader-scope="content"][data-sys-shader-filter="1"] :is(
+  #stage, #mediaBack, #wpStudio,
+  #bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #cpTable,
+  #stTable, #scTable, #dyTable, #mnTable, #plTable, #slTable
+) {
+  filter: url(#driftSysShaderFilter);
+}
+
+/* ---- Full-screen shader FX overlay (vignettes, scanlines, grain, sunbeams, LCD grid) ---- */
+#sysShaderFx {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9997;
+  opacity: var(--sh-amt, 1);
+  overflow: hidden;
+  contain: strict;
+}
+#sysShaderFx.sh-scope-content {
+  z-index: 19; /* above #stage, #mediaBack, games; below #clockFace (21), #panel (22), #dashboard (31) */
+}
+#sysShaderFx::before,
+#sysShaderFx::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* Warm Night: soft amber edge calm */
+#sysShaderFx.sh-night::before {
+  background: radial-gradient(125% 105% at 50% 48%, rgba(255, 166, 70, .03) 0%, rgba(18, 9, 2, .22) 100%);
+}
+
+/* OLED Deep: subtle dark corner framing */
+#sysShaderFx.sh-oled::before {
+  background: radial-gradient(120% 105% at 50% 50%, transparent 58%, rgba(0, 0, 0, .38) 100%);
+}
+
+/* E-Ink Paper: fine warm paper fibre texture */
+#sysShaderFx.sh-paper::before {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.92' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.075'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+}
+#sysShaderFx.sh-paper::after {
+  background: radial-gradient(130% 110% at 50% 50%, transparent 62%, rgba(28, 24, 18, .22) 100%);
+}
+
+/* Dreamy Bloom: soft atmospheric radial vignette */
+#sysShaderFx.sh-bloom::before {
+  background: radial-gradient(115% 105% at 50% 48%, rgba(255, 244, 255, .04) 0%, transparent 55%, rgba(12, 8, 28, .28) 100%);
+}
+
+/* Golden Hour: sunlit top-left ray wash + warm corner vignette */
+#sysShaderFx.sh-golden::before {
+  background:
+    radial-gradient(85% 75% at 14% 8%, rgba(255, 206, 120, .18) 0%, rgba(255, 168, 86, .06) 44%, transparent 72%),
+    radial-gradient(125% 105% at 50% 50%, transparent 52%, rgba(28, 12, 24, .34) 100%);
+}
+
+/* 35mm Film: subtle grain + cinema lens vignette */
+#sysShaderFx.sh-film::before {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.09'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+}
+#sysShaderFx.sh-film::after {
+  background: radial-gradient(115% 100% at 50% 50%, transparent 50%, rgba(6, 10, 14, .44) 100%);
+}
+
+/* Noir Cinema: silver halide grain + dramatic vignette */
+#sysShaderFx.sh-noir::before {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.1'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+}
+#sysShaderFx.sh-noir::after {
+  background: radial-gradient(108% 96% at 50% 50%, transparent 42%, rgba(0, 0, 0, .58) 100%);
+}
+
+/* CRT Monitor: crisp horizontal scanlines + subtle RGB phosphor aperture grille + tube vignette */
+#sysShaderFx.sh-crt::before {
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0) 0px,
+      rgba(0, 0, 0, 0) 2px,
+      rgba(0, 0, 0, .26) 2px,
+      rgba(0, 0, 0, .26) 4px
+    ),
+    repeating-linear-gradient(
+      to right,
+      rgba(255, 60, 60, .04) 0px,
+      rgba(60, 255, 110, .04) 1px,
+      rgba(60, 130, 255, .04) 2px,
+      rgba(0, 0, 0, 0) 3px
+    );
+}
+#sysShaderFx.sh-crt::after {
+  background: radial-gradient(105% 96% at 50% 50%, transparent 54%, rgba(0, 0, 0, .56) 100%);
+  box-shadow: inset 0 0 60px rgba(0, 0, 0, .5);
+}
+
+/* VHS Drift: analog scanlines + tape grain + edge vignette */
+#sysShaderFx.sh-vhs::before {
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      rgba(255, 255, 255, .025) 0px,
+      rgba(0, 0, 0, 0) 1px,
+      rgba(0, 0, 0, .18) 2px,
+      rgba(0, 0, 0, .18) 3px
+    ),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.78' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.11'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+}
+#sysShaderFx.sh-vhs::after {
+  background: radial-gradient(112% 100% at 50% 50%, transparent 48%, rgba(16, 4, 24, .44) 100%);
+}
+
+/* Cyber Prism: neon rim glow + subtle holo scan */
+#sysShaderFx.sh-cyber::before {
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      rgba(0, 240, 255, .02) 0px,
+      rgba(0, 0, 0, 0) 2px,
+      rgba(155, 44, 255, .025) 4px
+    );
+}
+#sysShaderFx.sh-cyber::after {
+  box-shadow: inset 0 0 80px rgba(0, 240, 255, .14), inset 0 0 140px rgba(155, 44, 255, .16);
+}
+
+/* Pink CRT: crisp CRT scanlines + soft blush-pink phosphor grille + gentle tube vignette */
+#sysShaderFx.sh-neonpink::before {
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      rgba(255, 165, 212, .016) 0px,
+      rgba(0, 0, 0, 0) 2px,
+      rgba(0, 0, 0, .25) 2px,
+      rgba(0, 0, 0, .25) 4px
+    ),
+    repeating-linear-gradient(
+      to right,
+      rgba(255, 145, 200, .032) 0px,
+      rgba(255, 200, 228, .022) 1px,
+      rgba(185, 155, 255, .025) 2px,
+      rgba(0, 0, 0, 0) 3px
+    );
+}
+#sysShaderFx.sh-neonpink::after {
+  background: radial-gradient(108% 98% at 50% 50%, transparent 52%, rgba(22, 8, 22, .48) 100%);
+  box-shadow: inset 0 0 58px rgba(255, 155, 205, .13), inset 0 0 115px rgba(225, 115, 175, .10);
+}
+
+/* Handheld '89: classic olive LCD dot-matrix pixel grid + recessed bezel shadow */
+#sysShaderFx.sh-gameboy::before {
+  background:
+    repeating-linear-gradient(to right, rgba(15, 56, 15, .18) 0px, rgba(15, 56, 15, .18) 1px, transparent 1px, transparent 3px),
+    repeating-linear-gradient(to bottom, rgba(15, 56, 15, .18) 0px, rgba(15, 56, 15, .18) 1px, transparent 1px, transparent 3px);
+}
+#sysShaderFx.sh-gameboy::after {
+  box-shadow: inset 0 0 42px rgba(10, 32, 10, .48);
+}
+
+/* ---- Settings → Shaders UI ---- */
+.shBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+#sysShaderOff[hidden] {
+  display: none;
+}
+.shBarInfo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.shBarDot {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, .18);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .28);
+}
+.shBarText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.shBarText b {
+  font: 600 13.5px/1.25 var(--font-ui);
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.shBarText em {
+  font: 400 12px/1.35 var(--font-ui);
+  font-style: normal;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shBadge {
+  font: 600 10px/1 var(--font-ui);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--ink);
+}
+.shFilterBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 12px;
+}
+.shFilterBar button {
+  all: unset;
+  box-sizing: border-box;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  color: var(--dim);
+  font: 600 12px/1.2 var(--font-ui);
+  cursor: pointer;
+  transition: background var(--t-quick) var(--ease), color var(--t-quick) var(--ease), border-color var(--t-quick) var(--ease);
+}
+.shFilterBar button:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+.shFilterBar button.on {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  color: var(--ink);
+}
+
+.shGroupHead {
+  margin: 14px 0 8px;
+  font: 600 11px/1.2 var(--font-ui);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.shGroupHead:first-child { margin-top: 2px; }
+
+.shGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.shGrid > .shCard:only-child {
+  grid-column: 1 / -1;
+}
+@media (max-width: 560px) {
+  .shGrid { grid-template-columns: 1fr; }
+}
+
+.shCard {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 8px 10px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 3.5%, transparent);
+  cursor: pointer;
+  text-align: left;
+  transition: transform var(--t-quick) var(--ease), border-color var(--t-quick) var(--ease), background var(--t-quick) var(--ease), box-shadow var(--t-quick) var(--ease);
+}
+.shCard:hover {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  border-color: rgba(255, 255, 255, .18);
+  transform: translateY(-1px);
+}
+.shCard:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 75%, transparent);
+  outline-offset: 1px;
+}
+.shCard[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* Stylized mini landscape swatch inside each shader card */
+.shPrev {
+  position: relative;
+  height: 54px;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, .1);
+}
+.shPrev::before {
+  content: '';
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  right: 16px;
+  top: 9px;
+  background: radial-gradient(circle, rgba(255, 255, 255, .92) 0%, rgba(255, 255, 255, .28) 46%, transparent 72%);
+  opacity: .85;
+}
+.shPrev::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(0, 0, 0, .38) 0%, transparent 55%);
+}
+/* Per-shader mini texture accents on the preview banner */
+.shCard[data-shader="crt"] .shPrev::after,
+.shCard[data-shader="vhs"] .shPrev::after,
+.shCard[data-shader="neonpink"] .shPrev::after {
+  background:
+    repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0, 0, 0, .28) 2px 4px),
+    linear-gradient(to top, rgba(0, 0, 0, .42) 0%, transparent 55%);
+}
+.shCard[data-shader="gameboy"] .shPrev::after {
+  background:
+    repeating-linear-gradient(to right, rgba(15, 56, 15, .24) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(to bottom, rgba(15, 56, 15, .24) 0 1px, transparent 1px 3px);
+}
+.shCard[data-shader="bloom"] .shPrev::before {
+  width: 44px;
+  height: 44px;
+  right: 8px;
+  top: 2px;
+  opacity: 1;
+}
+
+.shPrevTag {
+  position: absolute;
+  left: 7px;
+  bottom: 6px;
+  z-index: 1;
+  font: 600 9.5px/1 var(--font-ui);
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: rgba(8, 10, 16, .62);
+  color: rgba(255, 255, 255, .92);
+  backdrop-filter: blur(6px);
+}
+.shCard[aria-pressed="true"] .shPrevTag {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.shMeta {
+  padding: 0 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.shMeta b {
+  font: 600 13px/1.25 var(--font-ui);
+  color: var(--ink);
+}
+.shMeta em {
+  font: 400 11.5px/1.38 var(--font-ui);
+  font-style: normal;
+  color: var(--dim);
+}
+
+/* ---- Project to monitor or game (Capture-Through-Shader Overlay) ---- */
+.shProj {
+  margin: 12px 0 14px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+.shProj.live {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.shProjHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.shProjText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.shProjText b {
+  font: 600 13px/1.25 var(--font-ui);
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.shProjText em {
+  font: 400 11.5px/1.38 var(--font-ui);
+  font-style: normal;
+  color: var(--dim);
+}
+.shProjPill {
+  font: 600 10px/1 var(--font-ui);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.shProjPill.armed {
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+  color: var(--ink);
+}
+.shProjPill[hidden], #shProjStop[hidden], #shProjPicker[hidden] {
+  display: none;
+}
+.shProjBtns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.shProjFps button {
+  padding: 5px 9px;
+  font-size: 11.5px;
+}
+.shProjPicker {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.shProjPickerBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  font: 400 11.5px/1.35 var(--font-ui);
+  color: var(--dim);
+}
+.shProjGroup {
+  font: 600 10.5px/1 var(--font-ui);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--dim);
+  margin: 10px 0 6px;
+}
+.shProjGroup:first-child {
+  margin-top: 0;
+}
+.shProjGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 8px;
+}
+.shProjItem {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+  transition: border-color .14s, background .14s, transform .14s;
+}
+.shProjItem:hover {
+  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  transform: translateY(-1px);
+}
+.shProjItem[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.shProjThumb {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  object-fit: cover;
+  background: rgba(0, 0, 0, .4);
+  display: block;
+}
+.shProjLabel {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font: 500 11.5px/1.25 var(--font-ui);
+  color: var(--ink);
+}
+.shProjLabel img {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border-radius: 3px;
+}
+.shProjLabel span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shProjEmpty {
+  font: 400 12px/1.4 var(--font-ui);
+  color: var(--dim);
+  padding: 8px 0;
+}
+
+/* Daylight theme adjustments */
+body.theme-day .shBar,
+body.theme-day .shProj,
+body.theme-day .shProjItem,
+body.theme-day .shCard {
+  background: rgba(255, 255, 255, .72);
+  border-color: rgba(0, 0, 0, .1);
+}
+body.theme-day .shProjItem:hover,
+body.theme-day .shCard:hover {
+  background: rgba(255, 255, 255, .94);
+  border-color: rgba(0, 0, 0, .18);
+}
+body.theme-day .shProjItem[aria-pressed="true"],
+body.theme-day .shCard[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, white);
+}
+body.theme-day .shFilterBar button {
+  background: rgba(0, 0, 0, .04);
+  border-color: rgba(0, 0, 0, .1);
+}
+body.theme-day .shFilterBar button.on {
+  background: color-mix(in srgb, var(--accent) 16%, white);
+}

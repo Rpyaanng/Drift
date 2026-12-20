@@ -11,12 +11,14 @@ const subsLib = require('./subtitles');
 const createXcoder = require('./xcode');
 const createP2P = require('./p2p');
 const createChat = require('./chat');
-const { createTable: createBjTable } = require('./blackjack');
-const GAME_RULES = { roulette: require('./roulette').createTable, poker: require('./poker').createTable, sketch: require('./sketch').createTable, pachinko: require('./pachinko').createTable, crane: require('./crane').createTable,
-  pusher: require('./pusher').createTable, stacker: require('./stacker').createTable, scratch: require('./scratch').createTable, derby: require('./derby').createTable, mines: require('./mines').createTable, pulse: require('./pulse').createTable };       // the Games room's other tables (gmMove)
+const createBjTable = (opts) => require('./blackjack').createTable(opts);
+const GAME_RULES = Object.fromEntries(
+  ['roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse']
+    .map((g) => [g, (opts) => require('./' + g).createTable(opts)])
+);       // the Games room's other tables (gmMove); lazy-required on first play
 const GAME_SOLO = { roulette: true, poker: true, sketch: false, pachinko: true, crane: true, pusher: true, stacker: true, scratch: true, derby: true, mines: true, pulse: true };
 const { createWallet } = require('./wallet');
-const SKETCH = require('./sketch');
+const getSketch = () => require('./sketch');
 const SKETCH_SOLO = process.env.DRIFT_SKETCH_SOLO || '';       // dev: Sketch & Guess alone. =1: you always draw ("Practice" sits in); =guess: "Practice" draws and tells you the word, "Buddy" guesses too (sketchBots)       // can it be played alone (dealt here)? Sketch & Guess needs people: only at a hub
 const createFiles = require('./files');
 const createWeb = require('./web');
@@ -55,8 +57,11 @@ const MIME = { '.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.wav': 'audio/wav',
   '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.opus': 'audio/ogg', '.weba': 'audio/webm', '.webm': 'audio/webm' };
 
 const DEFAULTS = {
-  dashboard: false,
+  dashboard: true,
   iconPack: 'fluent',
+  sysShader: 'off',        // system-wide visual shader pack (Settings → Shaders, renderer/sys-shaders.js)
+  sysShaderStrength: 1,    // 0..1 intensity
+  sysShaderScope: 'all',   // 'all' (whole Drift) | 'content' (scenes, media & games only)
   scene: 'aurora',
   mode: 'span',            // span | mirror | mix
   perDisplay: {},          // mix mode: { d0: 'nebula', ... }
@@ -219,6 +224,7 @@ function loadSettings() {
   try {
     const s = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
     state = { ...DEFAULTS, ...s, music: { ...DEFAULTS.music, ...(s.music || {}), nature: { ...DEFAULTS.music.nature, ...((s.music || {}).nature || {}) } } };
+    if (typeof s.dashboard !== 'boolean') state.dashboard = false;       // existing pre-1.16 settings stay in classic mode; first run uses DEFAULTS.dashboard
     state.sleepAt = 0; state.frozen = false;
     state.video = { ...DEFAULTS.video, ...(s.video || {}) };
     state.subs = { ...DEFAULTS.subs, ...(s.subs || {}) };
@@ -279,7 +285,7 @@ function loadSettings() {
     }
     for (const g of ['blackjack', 'roulette', 'poker']) delete state[g];
     state.wallet = cleanBj(state.wallet);
-    state.sketch = SKETCH.cleanSettings(state.sketch);
+    if (s.sketch) state.sketch = getSketch().cleanSettings(state.sketch);
     if (state.palette === 'custom' && !Array.isArray(state.customColors)) state.palette = 'aurora';
     if (SHOT_DIR) {
       state.video.folders = (state.video.folders || []).filter((p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } });
@@ -604,9 +610,9 @@ function cur() {
 }
 // ffmpeg.exe normally sits in the app's resources folder. A copy run from source, or a build made without it, also
 // looks in vendor/ and then anywhere on the PATH, so sound conversion doesn't silently switch off.
-let ffFound = null;
+let ffFound = undefined;
 function ffmpegPath() {
-  if (ffFound) return ffFound;
+  if (ffFound !== undefined) return ffFound;
   if (process.env.DRIFT_NO_FFMPEG) return null;       // dev: behave like a copy that shipped without it
   const exe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
   const cands = [process.env.DRIFT_FFMPEG, path.join(process.resourcesPath || '', exe), path.join(__dirname, exe), path.join(__dirname, 'vendor', exe),
@@ -940,19 +946,21 @@ function startLocalServer() {
 // `had`: it has played since it was opened, so "paused" means a song is paused (not just an idle window).
 let spotify = { status: process.platform === 'win32' ? 'closed' : 'unsupported', title: '', volMode: '', vol: 0, had: false };
 let appNow = { id: '', title: '', artist: '', album: '', playing: false, had: false, key: 0, can: '', shuffle: false, dur: 0, pos: 0, at: 0 }, appArt = { key: 0, url: '' };
+let appArtSeq = 0, appNowPlayAt = 0;
+let surfMedia = { tab: 0, title: '', artist: '', album: '', site: '', artUrl: '', playing: false, had: false, key: 0, can: '', dur: 0, pos: 0, at: 0, playAt: 0 }, surfArt = { key: 0, url: '', src: '' }, surfSeekAt = 0;
 let appSeekAt = 0;       // when Drift last seeked (the app's own position catches up a moment later: winHelper keeps Drift's meanwhile)
 const ps = (script, opts, first = []) => spawn('powershell.exe', [...first, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true, ...opts });
 
 // Single consolidated Windows helper process (replaces 4 separate powershell.exe + Add-Type CLR processes:
-// covered-window detection, Spotify window title, Windows SMTC media/art/controls, and Spotify/master WASAPI volume).
-// Multiplexed over stdin commands (COVER, SPOTIFY, APPNOW, MEDIA, VOL) and atomic stdout prefixes (READY|, C|, SP|, S|, A|, N|, V|).
+// covered-window detection, Spotify window title, Windows SMTC media/art/controls, Spotify/master WASAPI volume, and active video game sampling).
+// Multiplexed over stdin commands (COVER, SPOTIFY, APPNOW, MEDIA, VOL, GAME) and atomic stdout prefixes (READY|, C|, SP|, S|, A|, N|, V|, G|).
 const WIN_HELPER = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $fw = [System.Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory(); $wm = "$env:SystemRoot\\System32\\WinMetadata"
 $hasSmtc = (Test-Path "$wm\\Windows.Foundation.winmd") -and (Test-Path "$wm\\Windows.Media.winmd") -and (Test-Path "$wm\\Windows.Storage.winmd")
 $smtcDef = if ($hasSmtc) { "#define HAS_SMTC\`n" } else { "" }
 $src = $smtcDef + @'
-using System; using System.Collections.Generic; using System.Diagnostics; using System.Globalization; using System.Runtime.InteropServices; using System.Text; using System.Threading;
+using System; using System.Collections.Generic; using System.Diagnostics; using System.Globalization; using System.IO; using System.Runtime.InteropServices; using System.Text; using System.Threading;
 #if HAS_SMTC
 using Windows.Foundation; using Windows.Media.Control; using Windows.Storage.Streams;
 #endif
@@ -1016,6 +1024,551 @@ public static class Helper {
   }
   static volatile string coverWant = "";
 
+  // ---- active video game detection & GPU-downscaled colour sample ----
+  [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr val);
+  [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+  [DllImport("user32.dll", SetLastError = true)] static extern bool SetThreadDesktop(IntPtr desk);
+  [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desk);
+  [DllImport("dxgi.dll")] static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr ppFactory);
+  [DllImport("d3d11.dll")] static extern int D3D11CreateDevice(
+    IntPtr pAdapter, int DriverType, IntPtr Software, uint Flags,
+    uint[] pFeatureLevels, uint FeatureLevels, uint SDKVersion,
+    out IntPtr ppDevice, out uint pFeatureLevel, out IntPtr ppImmediateContext);
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public struct DXGI_OUTPUT_DESC {
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+    public RECT DesktopCoordinates;
+    public int AttachedToDesktop;
+    public int Rotation;
+    public IntPtr Monitor;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  public struct DXGI_OUTDUPL_FRAME_INFO {
+    public long LastPresentTime;
+    public long LastMouseUpdateTime;
+    public uint AccumulatedFrames;
+    public int RectsCoalesced;
+    public int ProtectedContentMaskedOut;
+    public int PointerX;
+    public int PointerY;
+    public int PointerVisible;
+    public uint TotalMetadataBufferSize;
+    public uint PointerShapeBufferSize;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  public struct D3D11_TEXTURE2D_DESC {
+    public uint Width; public uint Height; public uint MipLevels; public uint ArraySize;
+    public uint Format; public uint SampleCount; public uint SampleQuality;
+    public uint Usage; public uint BindFlags; public uint CPUAccessFlags; public uint MiscFlags;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  public struct D3D11_BOX { public uint left, top, front, right, bottom, back; }
+  [StructLayout(LayoutKind.Sequential)]
+  public struct D3D11_MAPPED_SUBRESOURCE { public IntPtr pData; public uint RowPitch; public uint DepthPitch; }
+
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FnEnumAdapters1(IntPtr self, uint idx, out IntPtr adapter);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FnEnumOutputs(IntPtr self, uint idx, out IntPtr output);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FnOutputGetDesc(IntPtr self, out DXGI_OUTPUT_DESC desc);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FnDuplicateOutput(IntPtr self, IntPtr dev, out IntPtr dupl);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FnDuplicateOutput1(IntPtr self, IntPtr dev, uint flags, uint fmtCount, uint[] fmts, out IntPtr dupl);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FnAcquireNextFrame(IntPtr self, uint timeout, out DXGI_OUTDUPL_FRAME_INFO info, out IntPtr res);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FnReleaseFrame(IntPtr self);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void FnTexGetDesc(IntPtr self, out D3D11_TEXTURE2D_DESC desc);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FnCreateTexture2D(IntPtr self, ref D3D11_TEXTURE2D_DESC desc, IntPtr init, out IntPtr tex);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FnCreateSRV(IntPtr self, IntPtr res, IntPtr desc, out IntPtr srv);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void FnCopySubresourceRegion(IntPtr self, IntPtr dst, uint dstSub, uint dx, uint dy, uint dz, IntPtr src, uint srcSub, ref D3D11_BOX box);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void FnCopySubresourceRegionFull(IntPtr self, IntPtr dst, uint dstSub, uint dx, uint dy, uint dz, IntPtr src, uint srcSub, IntPtr box);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void FnGenerateMips(IntPtr self, IntPtr srv);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FnMap(IntPtr self, IntPtr res, uint sub, uint mapType, uint mapFlags, out D3D11_MAPPED_SUBRESOURCE mapped);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void FnUnmap(IntPtr self, IntPtr res, uint sub);
+
+  static T Vt<T>(IntPtr obj, int slot) where T : class {
+    IntPtr vtbl = Marshal.ReadIntPtr(obj);
+    return Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(vtbl, slot * IntPtr.Size), typeof(T)) as T;
+  }
+  static void SafeRel(ref IntPtr p) { if (p != IntPtr.Zero) { try { Marshal.Release(p); } catch { } p = IntPtr.Zero; } }
+
+  // DXGI Desktop Duplication + D3D11 hardware GenerateMips downscaler (zero external deps, ~0.2ms GPU, 2-4KB readback, HDR-capable)
+  static IntPtr dxDev = IntPtr.Zero, dxCtx = IntPtr.Zero, dxDupl = IntPtr.Zero;
+  static IntPtr dxMipTex = IntPtr.Zero, dxSrv = IntPtr.Zero, dxStageTex = IntPtr.Zero;
+  static IntPtr dxMon = IntPtr.Zero;
+  static RECT dxMonRect = new RECT();
+  static uint dxMipW = 0, dxMipH = 0, dxMipFmt = 0, dxStageW = 0, dxStageH = 0, dxMipIdx = 0;
+  static bool dxHasFrame = false;
+  static long dxFailUntil = 0;
+  static FnAcquireNextFrame fnAcquire = null;
+  static FnReleaseFrame fnRelease = null;
+  static FnCopySubresourceRegion fnCopySub = null;
+  static FnCopySubresourceRegionFull fnCopySubFull = null;
+  static FnGenerateMips fnGenMips = null;
+  static FnMap fnMap = null;
+  static FnUnmap fnUnmap = null;
+  static byte[] dxBgraBuf = null, dxRowBuf = null;
+
+  static void DxgiRelease() {
+    SafeRel(ref dxStageTex); SafeRel(ref dxSrv); SafeRel(ref dxMipTex);
+    SafeRel(ref dxDupl); SafeRel(ref dxCtx); SafeRel(ref dxDev);
+    fnAcquire = null; fnRelease = null; fnCopySub = null; fnCopySubFull = null; fnGenMips = null; fnMap = null; fnUnmap = null;
+    dxMon = IntPtr.Zero; dxMipW = 0; dxMipH = 0; dxMipFmt = 0; dxStageW = 0; dxStageH = 0; dxMipIdx = 0; dxHasFrame = false;
+  }
+  static void DxgiReleaseScratch() {
+    SafeRel(ref dxStageTex); SafeRel(ref dxSrv); SafeRel(ref dxMipTex);
+    dxMipW = 0; dxMipH = 0; dxMipFmt = 0; dxStageW = 0; dxStageH = 0; dxMipIdx = 0;
+  }
+  static void AttachInputDesktop() {
+    try {
+      IntPtr desk = OpenInputDesktop(0, false, 0x0001);
+      if (desk != IntPtr.Zero) { SetThreadDesktop(desk); CloseDesktop(desk); }
+    } catch { }
+  }
+  static bool DxgiEnsure(IntPtr mon, RECT monRect) {
+    if (dxDupl != IntPtr.Zero && dxMon == mon) return true;
+    DxgiRelease();
+    AttachInputDesktop();
+    Guid iidFactory1 = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
+    Guid iidOutput1 = new Guid("00cddea8-939b-4b83-a340-a685226666cc");
+    Guid iidOutput5 = new Guid("80A07424-AB52-42EB-833C-0C42FD282D98");
+    IntPtr factory = IntPtr.Zero, adapter = IntPtr.Zero, output = IntPtr.Zero;
+    try {
+      if (CreateDXGIFactory1(ref iidFactory1, out factory) != 0 || factory == IntPtr.Zero) return false;
+      var enumAdapters1 = Vt<FnEnumAdapters1>(factory, 12);
+      DXGI_OUTPUT_DESC hitDesc = new DXGI_OUTPUT_DESC();
+      bool found = false;
+      for (uint ai = 0; !found && enumAdapters1(factory, ai, out adapter) == 0; ai++) {
+        var enumOutputs = Vt<FnEnumOutputs>(adapter, 7);
+        for (uint oi = 0; enumOutputs(adapter, oi, out output) == 0; oi++) {
+          var getDesc = Vt<FnOutputGetDesc>(output, 7);
+          DXGI_OUTPUT_DESC od;
+          if (getDesc(output, out od) == 0 && od.AttachedToDesktop != 0) {
+            bool match = (mon != IntPtr.Zero && od.Monitor == mon)
+              || (od.DesktopCoordinates.L == monRect.L && od.DesktopCoordinates.T == monRect.T && od.DesktopCoordinates.R == monRect.R && od.DesktopCoordinates.B == monRect.B);
+            if (match) { hitDesc = od; found = true; break; }
+          }
+          SafeRel(ref output);
+        }
+        if (!found) SafeRel(ref adapter);
+      }
+      if (!found || adapter == IntPtr.Zero || output == IntPtr.Zero) return false;
+
+      uint fl = 0;
+      uint[] fls = new uint[] { 0xb000, 0xa100, 0xa000 };
+      if (D3D11CreateDevice(adapter, 0, IntPtr.Zero, 0, fls, (uint)fls.Length, 7, out dxDev, out fl, out dxCtx) != 0 || dxDev == IntPtr.Zero || dxCtx == IntPtr.Zero) {
+        DxgiRelease(); return false;
+      }
+      IntPtr out5 = IntPtr.Zero;
+      if (Marshal.QueryInterface(output, ref iidOutput5, out out5) == 0 && out5 != IntPtr.Zero) {
+        try {
+          var dup1 = Vt<FnDuplicateOutput1>(out5, 26);
+          uint[] fmts = new uint[] { 87, 10, 24 }; // B8G8R8A8_UNORM, R16G16B16A16_FLOAT (HDR), R10G10B10A2_UNORM
+          dup1(out5, dxDev, 0, (uint)fmts.Length, fmts, out dxDupl);
+        } finally { SafeRel(ref out5); }
+      }
+      if (dxDupl == IntPtr.Zero) {
+        IntPtr out1 = IntPtr.Zero;
+        if (Marshal.QueryInterface(output, ref iidOutput1, out out1) == 0 && out1 != IntPtr.Zero) {
+          try {
+            var dup = Vt<FnDuplicateOutput>(out1, 22);
+            dup(out1, dxDev, out dxDupl);
+          } finally { SafeRel(ref out1); }
+        }
+      }
+      if (dxDupl == IntPtr.Zero) { DxgiRelease(); return false; }
+      fnAcquire = Vt<FnAcquireNextFrame>(dxDupl, 8);
+      fnRelease = Vt<FnReleaseFrame>(dxDupl, 14);
+      fnCopySub = Vt<FnCopySubresourceRegion>(dxCtx, 46);
+      fnCopySubFull = Vt<FnCopySubresourceRegionFull>(dxCtx, 46);
+      fnGenMips = Vt<FnGenerateMips>(dxCtx, 54);
+      fnMap = Vt<FnMap>(dxCtx, 14);
+      fnUnmap = Vt<FnUnmap>(dxCtx, 15);
+      dxMon = mon;
+      dxMonRect = hitDesc.DesktopCoordinates;
+      dxHasFrame = false;
+      return true;
+    } catch {
+      DxgiRelease();
+      return false;
+    } finally {
+      SafeRel(ref output); SafeRel(ref adapter); SafeRel(ref factory);
+    }
+  }
+  static float HalfToFloat(ushort h) {
+    int s = (h >> 15) & 1, e = (h >> 10) & 31, m = h & 1023;
+    if (e == 0) return (s == 1 ? -1f : 1f) * (float)(m * Math.Pow(2, -24));
+    if (e == 31) return 0f;
+    return (s == 1 ? -1f : 1f) * (float)((1.0 + m / 1024.0) * Math.Pow(2, e - 15));
+  }
+  static byte HdrToneByte(float v) {
+    if (!(v > 0f)) return 0;
+    float t = v * 0.45f;
+    t = t / (1.0f + t);
+    int b = (int)(Math.Pow(t, 1.0 / 2.2) * 255.0 + 0.5);
+    return (byte)(b < 0 ? 0 : b > 255 ? 255 : b);
+  }
+  // Returns: 1 = new frame in buf (outW x outH BGRA), 2 = unchanged (WAIT_TIMEOUT with prior frame), 0 = failed (fall back to GDI)
+  static int DxgiCapture(IntPtr mon, RECT monRect, int cl, int ct, int cr, int cb, out int outW, out int outH, out byte[] outBuf) {
+    outW = 0; outH = 0; outBuf = null;
+    long now = Stopwatch.GetTimestamp();
+    if (dxFailUntil != 0 && now < dxFailUntil) return 0;
+    if (!DxgiEnsure(mon, monRect)) { dxFailUntil = now + Stopwatch.Frequency * 8L; return 0; }
+
+    Guid iidTex2D = new Guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
+    uint timeout = dxHasFrame ? 40u : 120u;
+    DXGI_OUTDUPL_FRAME_INFO fi;
+    IntPtr res = IntPtr.Zero;
+    int hr = fnAcquire(dxDupl, timeout, out fi, out res);
+    if (hr == unchecked((int)0x887A0027)) { // DXGI_ERROR_WAIT_TIMEOUT
+      return dxHasFrame ? 2 : 0;
+    }
+    if (hr != 0 || res == IntPtr.Zero) {
+      DxgiRelease();
+      return 0;
+    }
+    try {
+      IntPtr tex = IntPtr.Zero;
+      if (Marshal.QueryInterface(res, ref iidTex2D, out tex) != 0 || tex == IntPtr.Zero) return 0;
+      try {
+        var texDescFn = Vt<FnTexGetDesc>(tex, 10);
+        D3D11_TEXTURE2D_DESC td;
+        texDescFn(tex, out td);
+        if (td.Format != 87 && td.Format != 28 && td.Format != 24 && td.Format != 10) return 0;
+
+        int rx = Math.Max(0, cl - dxMonRect.L);
+        int ry = Math.Max(0, ct - dxMonRect.T);
+        int rr = Math.Min((int)td.Width, cr - dxMonRect.L);
+        int rb = Math.Min((int)td.Height, cb - dxMonRect.T);
+        if (rr - rx < 32 || rb - ry < 32) { rx = 0; ry = 0; rr = (int)td.Width; rb = (int)td.Height; }
+        uint rw = (uint)(rr - rx), rh = (uint)(rb - ry);
+
+        if (dxMipTex == IntPtr.Zero || dxMipW != rw || dxMipH != rh || dxMipFmt != td.Format) {
+          DxgiReleaseScratch();
+          uint mip = 0, mw = rw, mh = rh;
+          while (Math.Max(mw, mh) > 48 && mw > 2 && mh > 2) { mip++; mw = Math.Max(1u, mw >> 1); mh = Math.Max(1u, mh >> 1); }
+          var createTex = Vt<FnCreateTexture2D>(dxDev, 5);
+          var createSrv = Vt<FnCreateSRV>(dxDev, 7);
+
+          D3D11_TEXTURE2D_DESC md = new D3D11_TEXTURE2D_DESC();
+          md.Width = rw; md.Height = rh; md.MipLevels = 0; md.ArraySize = 1;
+          md.Format = td.Format; md.SampleCount = 1; md.Usage = 0;
+          md.BindFlags = 0x8 | 0x20; // SRV | RENDER_TARGET
+          md.MiscFlags = 0x1; // GENERATE_MIPS
+          if (createTex(dxDev, ref md, IntPtr.Zero, out dxMipTex) != 0 || dxMipTex == IntPtr.Zero) { DxgiReleaseScratch(); return 0; }
+          if (createSrv(dxDev, dxMipTex, IntPtr.Zero, out dxSrv) != 0 || dxSrv == IntPtr.Zero) { DxgiReleaseScratch(); return 0; }
+
+          D3D11_TEXTURE2D_DESC sd = new D3D11_TEXTURE2D_DESC();
+          sd.Width = mw; sd.Height = mh; sd.MipLevels = 1; sd.ArraySize = 1;
+          sd.Format = td.Format; sd.SampleCount = 1; sd.Usage = 3; // STAGING
+          sd.CPUAccessFlags = 0x20000; // READ
+          if (createTex(dxDev, ref sd, IntPtr.Zero, out dxStageTex) != 0 || dxStageTex == IntPtr.Zero) { DxgiReleaseScratch(); return 0; }
+          dxMipW = rw; dxMipH = rh; dxMipFmt = td.Format; dxStageW = mw; dxStageH = mh; dxMipIdx = mip;
+        }
+
+        D3D11_BOX box = new D3D11_BOX();
+        box.left = (uint)rx; box.top = (uint)ry; box.front = 0;
+        box.right = (uint)rr; box.bottom = (uint)rb; box.back = 1;
+        fnCopySub(dxCtx, dxMipTex, 0, 0, 0, 0, tex, 0, ref box);
+        fnGenMips(dxCtx, dxSrv);
+        fnCopySubFull(dxCtx, dxStageTex, 0, 0, 0, 0, dxMipTex, dxMipIdx, IntPtr.Zero);
+
+        D3D11_MAPPED_SUBRESOURCE mapped;
+        if (fnMap(dxCtx, dxStageTex, 0, 1, 0, out mapped) != 0 || mapped.pData == IntPtr.Zero) return 0;
+        try {
+          int w = (int)dxStageW, h = (int)dxStageH, pitch = (int)mapped.RowPitch;
+          int bgraLen = w * h * 4;
+          if (dxBgraBuf == null || dxBgraBuf.Length != bgraLen) dxBgraBuf = new byte[bgraLen];
+          byte[] bgra = dxBgraBuf;
+          int bpp = td.Format == 10 ? 8 : 4;
+          int rowLen = w * bpp;
+          if (dxRowBuf == null || dxRowBuf.Length != rowLen) dxRowBuf = new byte[rowLen];
+          byte[] row = dxRowBuf;
+          for (int y = 0; y < h; y++) {
+            Marshal.Copy(IntPtr.Add(mapped.pData, y * pitch), row, 0, row.Length);
+            int dstOff = y * w * 4;
+            if (td.Format == 87) { // B8G8R8A8_UNORM
+              System.Buffer.BlockCopy(row, 0, bgra, dstOff, w * 4);
+              for (int x = 0; x < w; x++) bgra[dstOff + x * 4 + 3] = 255;
+            } else if (td.Format == 28) { // R8G8B8A8_UNORM
+              for (int x = 0; x < w; x++) {
+                int s = x * 4, d = dstOff + s;
+                bgra[d] = row[s + 2]; bgra[d + 1] = row[s + 1]; bgra[d + 2] = row[s]; bgra[d + 3] = 255;
+              }
+            } else if (td.Format == 24) { // R10G10B10A2_UNORM
+              for (int x = 0; x < w; x++) {
+                uint v = BitConverter.ToUInt32(row, x * 4);
+                int d = dstOff + x * 4;
+                bgra[d] = (byte)((v >> 22) & 0xFF);
+                bgra[d + 1] = (byte)((v >> 12) & 0xFF);
+                bgra[d + 2] = (byte)((v >> 2) & 0xFF);
+                bgra[d + 3] = 255;
+              }
+            } else if (td.Format == 10) { // R16G16B16A16_FLOAT (HDR scRGB linear)
+              for (int x = 0; x < w; x++) {
+                int s = x * 8, d = dstOff + x * 4;
+                float r = HalfToFloat(BitConverter.ToUInt16(row, s));
+                float g = HalfToFloat(BitConverter.ToUInt16(row, s + 2));
+                float b = HalfToFloat(BitConverter.ToUInt16(row, s + 4));
+                bgra[d] = HdrToneByte(b); bgra[d + 1] = HdrToneByte(g); bgra[d + 2] = HdrToneByte(r); bgra[d + 3] = 255;
+              }
+            }
+          }
+          dxHasFrame = true;
+          outW = w; outH = h; outBuf = bgra;
+          return 1;
+        } finally { fnUnmap(dxCtx, dxStageTex, 0); }
+      } finally { SafeRel(ref tex); }
+    } catch {
+      DxgiRelease();
+      return 0;
+    } finally {
+      SafeRel(ref res);
+      try { if (fnRelease != null && dxDupl != IntPtr.Zero) fnRelease(dxDupl); } catch { }
+    }
+  }
+  [DllImport("user32.dll")] static extern IntPtr GetTopWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder sb, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder sb, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string cls, string title);
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+  [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
+  [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr mon, ref MONITORINFO mi);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageNameW(IntPtr h, uint flags, StringBuilder sb, ref int len);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
+  [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+  [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+  [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+  [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+  [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
+  [DllImport("gdi32.dll")] static extern int SetStretchBltMode(IntPtr dc, int mode);
+  [DllImport("gdi32.dll")] static extern bool StretchBlt(IntPtr dst, int dx, int dy, int dw, int dh, IntPtr src, int sx, int sy, int sw, int sh, uint rop);
+  [StructLayout(LayoutKind.Sequential)] public struct BITMAPINFOHEADER {
+    public uint biSize; public int biWidth; public int biHeight; public ushort biPlanes; public ushort biBitCount;
+    public uint biCompression; public uint biSizeImage; public int biXPelsPerMeter; public int biYPelsPerMeter;
+    public uint biClrUsed; public uint biClrImportant;
+  }
+  [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr dc, ref BITMAPINFOHEADER bmi, uint usage, out IntPtr bits, IntPtr section, uint offset);
+
+  const uint GW_HWNDNEXT = 2;
+  const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+  static readonly HashSet<string> NON_GAME = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+    "drift", "electron", "explorer", "shellexperiencehost", "searchhost", "startmenuexperiencehost", "textinputhost",
+    "lockapp", "taskmgr", "systemsettings", "snippingtool", "screenclippinghost", "applicationframehost", "dwm",
+    "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "waterfox", "zen", "floorp", "librewolf",
+    "discord", "discordptb", "discordcanary", "slack", "teams", "ms-teams", "telegram", "whatsapp", "signal", "zoom",
+    "obs64", "obs32", "streamlabs obs", "twitchstudio", "nvidia overlay", "nvidia share", "nvcontainer", "geforceexperience",
+    "radeonsoftware", "overwolf", "rtss", "msiafterburner",
+    "spotify", "vlc", "mpv", "mpc-hc64", "mpc-be64", "potplayermini64", "wmplayer", "foobar2000", "itunes", "applemusic", "tidal",
+    "code", "cursor", "windsurf", "devenv", "rider64", "idea64", "webstorm64", "pycharm64", "clion64", "goland64",
+    "windowsterminal", "wt", "powershell", "pwsh", "cmd", "conhost", "notepad", "notepad++", "sublime_text",
+    "winword", "excel", "powerpnt", "onenote", "outlook", "acrobat", "acrord32",
+    "photoshop", "illustrator", "premiere", "afterfx", "blender", "gimp-2.10", "gimp-3", "figma", "notion", "obsidian",
+    "steam", "steamwebhelper", "epicgameslauncher", "epicwebhelper", "battle.net", "battlenet", "agent",
+    "riotclientux", "riotclientservices", "eadesktop", "eabackgroundservice", "origin", "upc", "ubisoftconnect",
+    "galaxyclient", "xboxpcapp", "playnite.desktopapp", "playnite.fullscreenapp", "curseforge", "modrinth app", "prismlauncher", "t3 code"
+  };
+  static readonly string[] GAME_CLASS_PREFIXES = new[] {
+    "UnrealWindow", "UnityWndClass", "SDL_app", "GLFW30", "Valve001", "CryENGINE", "LaunchUnrealUWindowsClient",
+    "grcWindow", "RiotWindowClass", "TankWindowClass", "GxWindowClass", "Frostbite", "REDEngine", "Godot_Engine",
+    "LWJGL", "Direct3DWindowClass", "RGSS Player", "D3 Main Window Class", "Fallout4", "Skyrim", "Starfield",
+    "GameWindow", "TGameWindow", "OgreD3D9Wnd", "Source2"
+  };
+  static readonly string[] GAME_PATH_PARTS = new[] {
+    @"\\steamapps\\common\\", @"\\epic games\\", @"\\riot games\\", @"\\xboxgames\\", @"\\gog galaxy\\games\\",
+    @"\\gog games\\", @"\\ubisoft game launcher\\games\\", @"\\ea games\\", @"\\origin games\\", @"\\rockstar games\\",
+    @"\\blizzard\\", @"\\itch\\", @"\\minecraft\\", @"\\games\\"
+  };
+  static readonly string[] GAME_DLLS = new[] {
+    "UnityPlayer.dll", "GameAssembly.dll", "steam_api64.dll", "steam_api.dll", "EOSSDK-Win64-Shipping.dll",
+    "EOSSDK-Win32-Shipping.dll", "nvngx_dlss.dll", "amd_fidelityfx_dx12.dll", "libxess.dll",
+    "fmod.dll", "fmodstudio.dll", "bink2w64.dll", "binkw64.dll", "Galaxy64.dll", "XAudio2_9Redist.dll"
+  };
+  static readonly HashSet<string> KNOWN_GAMES = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+    "valorant-win64-shipping", "league of legends", "fortniteclient-win64-shipping", "r5apex", "r5apex_dx12",
+    "cs2", "dota2", "overwatch", "wow", "wowclassic", "ffxiv_dx11", "genshinimpact", "starrail", "zenlesszonezero",
+    "robloxplayerbeta", "minecraft.windows", "escapefromtarkov", "helldivers2", "eldenring", "cyberpunk2077",
+    "bg3", "bg3_dx11", "destiny2", "warframe.x64", "pathofexile", "pathofexile_x64", "pathofexilesteam",
+    "pathofexile_x64steam", "diablo iv", "cod", "modernwarfare", "bf2042", "starfield", "gta", "gta5", "gta5_enhanced", "gtav", "gta6", "rdr2", "tslgame",
+    "deadlock", "terraria", "stardew valley", "factorio", "rimworldwin64", "balatro", "hades", "hades2",
+    "hollow_knight", "celeste", "slaythespire", "isaac-ng", "among us", "lethal company", "phasmophobia",
+    "valheim", "rustclient", "dayz_x64", "arkascended", "shootergame", "rainbowsix", "rainbowsix_vulkan",
+    "rocketleague", "osu!", "geometrydash",
+    "retroarch", "dolphin", "pcsx2", "pcsx2-qt", "rpcs3", "ryujinx", "yuzu", "suyu", "cemu", "ppssppwindows64",
+    "ppssppwindows", "duckstation-qt-x64-releaseltcg", "duckstation", "melonds", "mgba", "citra-qt",
+    "xemu", "xenia", "xenia_canary", "azahar", "shadps4", "flycast", "mesen", "snes9x-x64", "project64", "vita3k"
+  };
+  static readonly Dictionary<string, bool> dirGameCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+  static string ProcPath(uint pid) {
+    IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+    if (h == IntPtr.Zero) return "";
+    try {
+      var sb = new StringBuilder(1024); int len = sb.Capacity;
+      return QueryFullProcessImageNameW(h, 0, sb, ref len) && len > 0 ? sb.ToString(0, len) : "";
+    } finally { CloseHandle(h); }
+  }
+  static bool DirHasGameDll(string dir) {
+    if (string.IsNullOrEmpty(dir)) return false;
+    bool cached; if (dirGameCache.TryGetValue(dir, out cached)) return cached;
+    bool hit = false;
+    try {
+      foreach (var dll in GAME_DLLS) if (File.Exists(Path.Combine(dir, dll))) { hit = true; break; }
+      if (!hit) {
+        string low = dir.ToLowerInvariant();
+        if (low.EndsWith(@"\\win64") || low.EndsWith(@"\\x64") || low.EndsWith(@"\\win32")) {
+          string up = Path.GetDirectoryName(dir);
+          if (!string.IsNullOrEmpty(up)) foreach (var dll in GAME_DLLS) if (File.Exists(Path.Combine(up, dll))) { hit = true; break; }
+        }
+      }
+    } catch { }
+    if (dirGameCache.Count > 256) dirGameCache.Clear();
+    dirGameCache[dir] = hit;
+    return hit;
+  }
+  static string GameB64(string s) { return Convert.ToBase64String(Encoding.UTF8.GetBytes(s ?? "")); }
+  static string PollGame(string self, bool capture) {
+    string selfName = Path.GetFileNameWithoutExtension(self ?? "").ToLowerInvariant();
+    uint myPid = (uint)Process.GetCurrentProcess().Id;
+    IntPtr fg = GetForegroundWindow();
+    int quns = 0; try { SHQueryUserNotificationState(out quns); } catch { }
+    bool d3dFull = (quns == 3);
+
+    IntPtr bestW = IntPtr.Zero, bestMonH = IntPtr.Zero; int bestRank = -1; RECT bestR = new RECT(); RECT bestMon = new RECT();
+    bool bestFull = false, bestHasCap = false; string bestTitle = "", bestProc = "";
+    var clsSb = new StringBuilder(128); var titleSb = new StringBuilder(256);
+    int seen = 0, zIdx = 0;
+
+    for (IntPtr w = GetTopWindow(IntPtr.Zero); w != IntPtr.Zero && seen < 500; w = GetWindow(w, GW_HWNDNEXT), seen++) {
+      if (!IsWindowVisible(w) || IsIconic(w)) continue;
+      int cloaked; if (DwmGetWindowAttribute(w, 14, out cloaked, 4) == 0 && cloaked != 0) continue;
+      long ex = GetWindowLongPtr(w, -20).ToInt64();
+      if ((ex & SEE_THROUGH) != 0 || (ex & 0x80L) != 0) continue; // skip click-through & WS_EX_TOOLWINDOW
+      RECT r; if (!Bounds(w, out r)) continue;
+      int rw = r.R - r.L, rh = r.B - r.T;
+      if (rw < 480 || rh < 300) continue;
+
+      uint pid; GetWindowThreadProcessId(w, out pid);
+      if (pid == 0 || pid == myPid) continue;
+
+      string exePath = ProcPath(pid);
+      string pname = exePath.Length > 0 ? Path.GetFileNameWithoutExtension(exePath).ToLowerInvariant() : "";
+      if (pname.Length == 0) { try { using (var pr = Process.GetProcessById((int)pid)) pname = pr.ProcessName.ToLowerInvariant(); } catch { } }
+      if (pname == "applicationframehost") {
+        IntPtr core = FindWindowExW(w, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null);
+        if (core != IntPtr.Zero) {
+          uint cpid; GetWindowThreadProcessId(core, out cpid);
+          if (cpid != 0 && cpid != pid) {
+            string cp = ProcPath(cpid);
+            if (cp.Length > 0) { exePath = cp; pname = Path.GetFileNameWithoutExtension(cp).ToLowerInvariant(); }
+          }
+        }
+      }
+      if (pname.Length > 0 && (pname == selfName || NON_GAME.Contains(pname))) continue;
+
+      clsSb.Length = 0; GetClassNameW(w, clsSb, clsSb.Capacity); string cls = clsSb.ToString();
+      titleSb.Length = 0; GetWindowTextW(w, titleSb, titleSb.Capacity); string title = titleSb.ToString().Trim();
+
+      MONITORINFO mi = new MONITORINFO(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+      IntPtr mon = MonitorFromWindow(w, 2);
+      RECT mr = r;
+      if (mon != IntPtr.Zero && GetMonitorInfo(mon, ref mi)) mr = mi.rcMonitor;
+      bool isFull = (r.L <= mr.L + 8 && r.T <= mr.T + 8 && r.R >= mr.R - 8 && r.B >= mr.B - 8);
+      long style = GetWindowLongPtr(w, -16).ToInt64();
+      bool hasCap = (style & 0x00C00000L) != 0;
+
+      int score = 0;
+      foreach (var pfx in GAME_CLASS_PREFIXES) {
+        if (cls.StartsWith(pfx, StringComparison.OrdinalIgnoreCase)) { score = Math.Max(score, 5); break; }
+      }
+      if (score < 5 && pname.Length > 0) {
+        if (KNOWN_GAMES.Contains(pname) || pname.EndsWith("-win64-shipping") || pname.EndsWith("-win32-shipping") || pname.EndsWith("-wingdk-shipping")) score = Math.Max(score, 5);
+        else if ((pname == "javaw" || pname == "java") && (title.IndexOf("Minecraft", StringComparison.OrdinalIgnoreCase) >= 0 || title.IndexOf("Badlion", StringComparison.OrdinalIgnoreCase) >= 0 || title.IndexOf("Lunar Client", StringComparison.OrdinalIgnoreCase) >= 0)) score = Math.Max(score, 5);
+      }
+      if (score < 4 && exePath.Length > 0) {
+        string lowPath = exePath.ToLowerInvariant();
+        foreach (var part in GAME_PATH_PARTS) if (lowPath.IndexOf(part, StringComparison.Ordinal) >= 0) { score = Math.Max(score, 4); break; }
+        if (score < 4) {
+          string dir = Path.GetDirectoryName(exePath);
+          if (DirHasGameDll(dir)) score = Math.Max(score, 4);
+        }
+      }
+      bool webClass = cls.StartsWith("Chrome_WidgetWin", StringComparison.OrdinalIgnoreCase) || cls.Equals("MozillaWindowClass", StringComparison.OrdinalIgnoreCase) || cls.Equals("ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase);
+      if (score < 3 && isFull && !webClass) {
+        if (d3dFull && w == fg) score = 4;
+        else if (!hasCap && pname != "javaw" && pname != "java") score = 3;
+      }
+      if (score < 3) continue;
+      if (CoverState(w) != 0) continue; // completely covered by another window (e.g. a browser over the game)
+
+      int rank = (w == fg ? 1000 : 0) + (isFull ? 100 : 0) + score * 10 - Math.Min(zIdx, 50);
+      zIdx++;
+      if (rank > bestRank) {
+        bestRank = rank; bestW = w; bestMonH = mon; bestR = r; bestMon = mr; bestFull = isFull; bestHasCap = hasCap;
+        bestTitle = title.Length > 0 ? title : pname; bestProc = pname;
+      }
+    }
+    if (bestW == IntPtr.Zero) { DxgiRelease(); return "G|N|"; }
+    if (!capture) { DxgiRelease(); return "G|D|" + bestW.ToInt64() + "|" + GameB64(bestTitle) + "|" + GameB64(bestProc); }
+
+    int cl = Math.Max(bestR.L, bestMon.L), ct = Math.Max(bestR.T, bestMon.T);
+    int cr = Math.Min(bestR.R, bestMon.R), cb = Math.Min(bestR.B, bestMon.B);
+    if (bestHasCap && cb - ct > 80) ct += 32; // skip window titlebar
+    int cw = cr - cl, ch = cb - ct;
+    if (cw < 64 || ch < 64) return "G|D|" + bestW.ToInt64() + "|" + GameB64(bestTitle) + "|" + GameB64(bestProc);
+    int cx = (bestMon.L + bestMon.R) / 2, cy = (bestMon.T + bestMon.B) / 2;
+    string bPrefix = "G|B|" + bestW.ToInt64() + "|" + (bestFull ? "1" : "0") + "|" + cx + "," + cy + "|" + GameB64(bestTitle) + "|" + GameB64(bestProc);
+
+    // Primary path: DXGI Desktop Duplication + D3D11 hardware GenerateMips (area-averaged, HDR-safe, works on fullscreen DX11/12/Vulkan)
+    int dxW, dxH; byte[] dxBuf;
+    int dxRes = DxgiCapture(bestMonH, bestMon, cl, ct, cr, cb, out dxW, out dxH, out dxBuf);
+    if (dxRes == 2) return "G|U|" + bestW.ToInt64() + "|" + GameB64(bestTitle) + "|" + GameB64(bestProc);
+    if (dxRes == 1 && dxBuf != null) {
+      int maxC = 0;
+      for (int i = 0; i < dxBuf.Length; i += 4) {
+        if (dxBuf[i] > maxC) maxC = dxBuf[i];
+        if (dxBuf[i + 1] > maxC) maxC = dxBuf[i + 1];
+        if (dxBuf[i + 2] > maxC) maxC = dxBuf[i + 2];
+      }
+      if (maxC < 8) return bPrefix;
+      return "G|F|" + bestW.ToInt64() + "|" + dxW + "|" + dxH + "|" + GameB64(bestTitle) + "|" + GameB64(bestProc) + "|" + Convert.ToBase64String(dxBuf);
+    }
+
+    // Fallback path: GDI StretchBlt (for RDP / virtual displays where DXGI duplication isn't available)
+    int padX = cw / 20, padY = ch / 20;
+    cl += padX; ct += padY; cw -= padX * 2; ch -= padY * 2;
+    IntPtr screenDc = IntPtr.Zero, memDc = IntPtr.Zero, hbm = IntPtr.Zero, old = IntPtr.Zero;
+    try {
+      screenDc = GetDC(IntPtr.Zero);
+      if (screenDc == IntPtr.Zero) return bPrefix;
+      memDc = CreateCompatibleDC(screenDc);
+      BITMAPINFOHEADER bmi = new BITMAPINFOHEADER();
+      bmi.biSize = 40; bmi.biWidth = 32; bmi.biHeight = -32; bmi.biPlanes = 1; bmi.biBitCount = 32; bmi.biCompression = 0;
+      IntPtr bits;
+      hbm = CreateDIBSection(memDc, ref bmi, 0, out bits, IntPtr.Zero, 0);
+      if (hbm == IntPtr.Zero || bits == IntPtr.Zero) return bPrefix;
+      old = SelectObject(memDc, hbm);
+      SetStretchBltMode(memDc, 3);
+      bool ok = StretchBlt(memDc, 0, 0, 32, 32, screenDc, cl, ct, cw, ch, 0x00CC0020);
+      if (!ok) return bPrefix;
+      byte[] buf = new byte[4096];
+      Marshal.Copy(bits, buf, 0, 4096);
+      int maxC = 0;
+      for (int i = 0; i < 4096; i += 4) {
+        if (buf[i] > maxC) maxC = buf[i];
+        if (buf[i + 1] > maxC) maxC = buf[i + 1];
+        if (buf[i + 2] > maxC) maxC = buf[i + 2];
+        buf[i + 3] = 255;
+      }
+      if (maxC < 8) return bPrefix;
+      return "G|F|" + bestW.ToInt64() + "|32|32|" + GameB64(bestTitle) + "|" + GameB64(bestProc) + "|" + Convert.ToBase64String(buf);
+    } finally {
+      if (old != IntPtr.Zero && memDc != IntPtr.Zero) SelectObject(memDc, old);
+      if (hbm != IntPtr.Zero) DeleteObject(hbm);
+      if (memDc != IntPtr.Zero) DeleteDC(memDc);
+      if (screenDc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, screenDc);
+    }
+  }
+
   // ---- Spotify window title ----
   static volatile bool spotOn = false;
   static string PollSpotify() {
@@ -1077,14 +1630,22 @@ public static class Helper {
     foreach (var x in (self ?? "").Split(',')) if (x.Length > 0 && s.SourceAppUserModelId.IndexOf(x, StringComparison.OrdinalIgnoreCase) >= 0) return true;
     return false;
   }
+  static bool IsBrowser(GlobalSystemMediaTransportControlsSession s) {
+    var id = s.SourceAppUserModelId ?? "";
+    foreach (var b in new[] { "chrome", "msedge", "microsoftedge", "firefox", "308046B0AF4A39CB", "brave", "opera", "vivaldi" })
+      if (id.IndexOf(b, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+    return false;
+  }
   static string PollNow(string self) {
     if (mgr == null) mgr = Wait(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
     GlobalSystemMediaTransportControlsSession cur = null, pick = null;
     try { cur = mgr.GetCurrentSession(); } catch { }
     if (cur != null && Mine(cur, self)) cur = null;
+    int pickRank = -1;
     foreach (var s in mgr.GetSessions()) {
       if (Mine(s, self) || s.GetPlaybackInfo().PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing) continue;
-      if (pick == null || (cur != null && s.SourceAppUserModelId == cur.SourceAppUserModelId)) pick = s;
+      int rank = IsBrowser(s) ? 1 : 2;
+      if (rank > pickRank || (rank == pickRank && cur != null && s.SourceAppUserModelId == cur.SourceAppUserModelId)) { pick = s; pickRank = rank; }
     }
     if (pick == null) pick = cur;
     shown = pick;
@@ -1119,6 +1680,7 @@ public static class Helper {
 #endif
 
   public static void Run(string self) {
+    try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
     var tCover = new Thread(() => {
       string said = null;
       while (true) {
@@ -1176,6 +1738,8 @@ public static class Helper {
         try { MediaDo(l.Substring(6).Trim()); } catch { }
         nowPoke.Set();
 #endif
+      } else if (l == "GAME" || l == "GAME 1" || l == "GAME 0") {
+        try { Emit(PollGame(self, l != "GAME 0")); } catch { Emit("G|N|"); }
       } else if (l.StartsWith("VOL ")) {
         var arg = l.Substring(4).Trim();
         try {
@@ -1189,16 +1753,25 @@ public static class Helper {
 }
 }
 '@
-$cp = New-Object System.CodeDom.Compiler.CompilerParameters
-$cp.GenerateInMemory = $true
-$refs = [System.Collections.Generic.List[string]]::new()
-$refs.Add('System.dll')
-$refs.Add((Join-Path $fw 'System.Runtime.dll'))
-if ($hasSmtc) { $refs.Add("$wm\\Windows.Foundation.winmd"); $refs.Add("$wm\\Windows.Media.winmd"); $refs.Add("$wm\\Windows.Storage.winmd") }
-$cp.ReferencedAssemblies.AddRange($refs.ToArray())
-$res = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromSource($cp, $src)
-if ($res.Errors.HasErrors) { [Console]::Out.WriteLine('E|' + ($res.Errors | Select-Object -First 1)); exit }
-[void]$res.CompiledAssembly.GetType('DriftWin.Helper').GetMethod('Run').Invoke($null, @([string]$env:DRIFT_SELF))`;
+$dll = $env:DRIFT_HELPER_DLL
+$asm = $null
+if ($dll -and (Test-Path $dll)) {
+  try { $asm = [System.Reflection.Assembly]::LoadFrom($dll) } catch { $asm = $null }
+}
+if (-not $asm) {
+  $cp = New-Object System.CodeDom.Compiler.CompilerParameters
+  if ($dll) { $cp.OutputAssembly = $dll; $cp.GenerateInMemory = $false } else { $cp.GenerateInMemory = $true }
+  $refs = [System.Collections.Generic.List[string]]::new()
+  $refs.Add('System.dll')
+  $refs.Add('System.Core.dll')
+  $refs.Add((Join-Path $fw 'System.Runtime.dll'))
+  if ($hasSmtc) { $refs.Add("$wm\\Windows.Foundation.winmd"); $refs.Add("$wm\\Windows.Media.winmd"); $refs.Add("$wm\\Windows.Storage.winmd") }
+  $cp.ReferencedAssemblies.AddRange($refs.ToArray())
+  $res = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromSource($cp, $src)
+  if ($res.Errors.HasErrors) { [Console]::Out.WriteLine('E|' + ($res.Errors | Select-Object -First 1)); exit }
+  $asm = $res.CompiledAssembly
+}
+[void]$asm.GetType('DriftWin.Helper').GetMethod('Run').Invoke($null, @([string]$env:DRIFT_SELF))`;
 
 let winHelperProc = null, winSpotOn = false, winNowOn = false, winCoverWant = '';
 let volOn = false, volPoll = null, volSetAt = 0;
@@ -1210,31 +1783,44 @@ function winHelperStop() {
   clearInterval(volPoll); volPoll = null; volOn = false; winSpotOn = false; winNowOn = false; winCoverWant = '';
   if (winHelperProc) { try { winHelperProc.stdin.end(); winHelperProc.kill(); } catch { /* gone */ } winHelperProc = null; }
 }
+let winHelperHash = '';
 function winHelperEnsure() {
   if (process.platform !== 'win32' || quitting) return null;
   if (winHelperProc) return winHelperProc;
   let buf = '';
-  const scriptPath = path.join(app.getPath('userData'), 'win-helper.ps1');
-  try { fs.mkdirSync(path.dirname(scriptPath), { recursive: true }); fs.writeFileSync(scriptPath, '\ufeff' + WIN_HELPER, 'utf8'); } catch { return null; }
+  if (!winHelperHash) winHelperHash = crypto.createHash('sha256').update(WIN_HELPER).digest('hex').slice(0, 12);
+  const ud = app.getPath('userData');
+  const scriptPath = path.join(ud, 'win-helper.ps1');
+  const dllPath = path.join(ud, `win-helper-${winHelperHash}.dll`);
+  try {
+    fs.mkdirSync(ud, { recursive: true });
+    if (!fs.existsSync(dllPath) || !fs.existsSync(scriptPath)) fs.writeFileSync(scriptPath, '\ufeff' + WIN_HELPER, 'utf8');
+  } catch { return null; }
   const p = winHelperProc = spawn('powershell.exe', ['-MTA', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
-    { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, DRIFT_SELF: path.basename(process.execPath) } });
+    { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, DRIFT_SELF: path.basename(process.execPath), DRIFT_HELPER_DLL: dllPath } });
   const gone = () => {
     if (winHelperProc !== p) return;
     winHelperProc = null; clearInterval(volPoll); volPoll = null;
+    gameCapBusy = false; clearTimeout(gameCapTimer); gameCapTimer = null; contentPics.game = null; gameColorSmooth = null;
+    let dirty = false;
+    if (gameNow.name) { gameNow = { name: '', proc: '', hwnd: '', at: 0 }; dirty = true; }
     for (const v of visWins) coverSet(v, false);
-    if (spotify.volMode) { spotify = { ...spotify, volMode: '' }; pushState(); }
+    if (spotify.volMode || spotify.status === 'playing') { spotify = { ...spotify, volMode: '', ...(spotify.status === 'playing' ? { status: 'closed', title: '' } : {}) }; dirty = true; }
+    if (appNow.playing) { appNow = { ...appNow, playing: false }; dirty = true; }
+    if (dirty) pushState();
   };
   p.on('error', gone); p.on('close', gone); p.stdin.on('error', () => {});
   p.stdout.setEncoding('utf8');
   const txt = (b) => { try { return Buffer.from(b || '', 'base64').toString('utf8').trim(); } catch { return ''; } };
   p.stdout.on('data', (d) => {
     buf += d; const lines = buf.split(/\r?\n/); buf = lines.pop();
-    const wasShown = appNowShown(), wasExt = extVideo();
+    const wasShown = appNowShown(), wasExt = extVideo(), wasExtMedia = extMedia();
     let appChanged = false, coverLine = '';
     for (const line of lines) {
       if (!line) continue;
       if (line.startsWith('READY|')) { if (volOn) winHelperSend('VOL ?'); continue; }
       if (line.startsWith('C|')) { coverLine = line; continue; }
+      if (line.startsWith('G|')) { onGamePic(line); continue; }
       if (line.startsWith('SP|')) {
         const kind = line[3], t = line.slice(5).trim();
         const next = kind === 'N' ? { status: 'closed', title: '' } : kind === 'R' ? { status: 'running', title: '' }
@@ -1258,13 +1844,14 @@ function winHelperEnsure() {
       }
       const f = line.split('|');
       if (f[0] === 'A' && (f[1] === 'none' || (/^image\/(png|jpeg|jpg|gif|webp|bmp)$/i.test(f[1]) && f[2]))) {
-        appArt = { key: appArt.key + 1, url: f[1] === 'none' ? '' : `data:${f[1].toLowerCase()};base64,${f[2]}` };
+        appArt = { key: ++appArtSeq, url: f[1] === 'none' ? '' : `data:${f[1].toLowerCase()};base64,${f[2]}` };
         appNow = { ...appNow, key: appArt.key }; appChanged = true;
       } else if (f[0] === 'S' || f[0] === 'N') {
         const next = f[0] === 'S' ? { id: txt(f[1]), title: txt(f[2]), artist: txt(f[3]), album: txt(f[4]), playing: f[5] === 'Playing',
           can: (f[6] || '').replace(/[^pbnsr]/g, ''), shuffle: f[7] === '1', dur: Math.max(0, +f[8] || 0), pos: Math.max(0, +f[9] || 0), at: +f[10] || 0 }
           : { id: '', title: '', artist: '', album: '', playing: false, can: '', shuffle: false, dur: 0, pos: 0, at: 0 };
         next.had = next.playing || (appNow.had && !!next.id && next.id === appNow.id);       // it has played since Drift saw it (the same app)
+        if (next.playing && (!appNow.playing || next.title !== appNow.title)) appNowPlayAt = Date.now();
         if (!(next.at > 1e12 && next.at < Date.now() + 5000)) next.at = Date.now();
         const same = next.title === appNow.title && Math.abs(next.dur - appNow.dur) < 3000 && next.playing === appNow.playing;
         const off = next.playing ? (next.pos - next.at) - (appNow.pos - appNow.at) : next.pos - appNow.pos;
@@ -1276,7 +1863,7 @@ function winHelperEnsure() {
       const said = new Map(coverLine.slice(2).split(';').filter(Boolean).map((x) => x.split('=')));
       for (const v of visWins) { const s = said.get(v.hwnd); if (s !== undefined) coverSet(v, s === '1' || s === '2'); }
     }
-    if (appChanged && (appNowShown() || wasShown || extVideo() !== wasExt)) pushState();
+    if (appChanged && (appNowShown() || wasShown || extVideo() !== wasExt || extMedia() !== wasExtMedia)) pushState();
   });
   return p;
 }
@@ -1292,7 +1879,7 @@ function spotifyDo(action) {
   const key = { toggle: 179, next: 176, prev: 177 }[action];
   if (!key) return;
   if (spotify.status === 'closed') { shell.openExternal('spotify:').catch(() => {}); return; }
-  if (/spotify/i.test(appNow.id) && appNowDo(action)) return;       // straight to Spotify, through Windows' media controls (a key goes to whichever app Windows picks)
+  if (/spotify/i.test(appNow.id) && smtcDo(action)) return;       // straight to Spotify, through Windows' media controls (a key goes to whichever app Windows picks)
   const p = ps(`(New-Object -ComObject WScript.Shell).SendKeys([char]${key})`, { stdio: 'ignore' });
   p.on('error', () => {});
 }
@@ -1304,7 +1891,7 @@ function appNowWatch(on) {
 }
 // Media's music screen's buttons for the other app's song (and the toolbar's, for Spotify: spotifyDo). The screen shows the
 // outcome at once, Drift's guess, until the helper looks again a moment later and says how it really went.
-function appNowDo(action, value) {
+function smtcDo(action, value) {
   if (!winHelperProc || !winHelperProc.stdin.writable || !appNow.id) return false;
   const now = Date.now(), at = (a) => (a.playing ? Math.min(a.dur || Infinity, a.pos + Math.max(0, now - a.at)) : a.pos);
   let line = '';
@@ -1319,12 +1906,142 @@ function appNowDo(action, value) {
   pushState();
   return true;
 }
+function surfMediaDo(action, value) {
+  if (!surfMedia.title) return false;
+  const now = Date.now(), at = (a) => (a.playing ? Math.min(a.dur || Infinity, a.pos + Math.max(0, now - a.at)) : a.pos);
+  if (action === 'toggle') {
+    if (!web.mediaDo('toggle')) return false;
+    surfMedia = { ...surfMedia, pos: at(surfMedia), at: now, playing: !surfMedia.playing, had: true };
+    if (surfMedia.playing) surfMedia.playAt = now;
+    pushState();
+    return true;
+  }
+  if (action === 'next' || action === 'prev') return web.mediaDo(action);
+  if (action === 'seek' && surfMedia.can.includes('s')) {
+    const ms = Math.round(Math.max(0, Math.min(surfMedia.dur || 0, +value || 0)));
+    if (!web.mediaDo('seek', ms)) return false;
+    surfSeekAt = now; surfMedia = { ...surfMedia, pos: ms, at: now };
+    pushState();
+    return true;
+  }
+  return false;
+}
+function appNowDo(action, value) {
+  return activeMediaSource() === 'surf' ? surfMediaDo(action, value) : smtcDo(action, value);
+}
+let surfArtFetchSeq = 0;
+function fetchSurfArt(urls) {
+  const list = Array.isArray(urls) ? urls.filter(Boolean) : [];
+  const srcKey = list.join('\n');
+  const seq = ++surfArtFetchSeq;
+  if (!list.length) {
+    if (surfArt.url || surfArt.src) {
+      surfArt = { key: ++appArtSeq, url: '', src: '' };
+      surfMedia = { ...surfMedia, key: surfArt.key };
+      pushState();
+    }
+    return;
+  }
+  surfArt = { ...surfArt, src: srcKey };
+  (async () => {
+    for (const src of list) {
+      if (seq !== surfArtFetchSeq) return;
+      if (src.startsWith('data:image/')) {
+        surfArt = { key: ++appArtSeq, url: src, src: srcKey };
+        surfMedia = { ...surfMedia, key: surfArt.key };
+        pushState();
+        return;
+      }
+      try {
+        const r = await net.fetch(src, { signal: AbortSignal.timeout(8000), headers: { 'User-Agent': 'Mozilla/5.0' } });
+        if (seq !== surfArtFetchSeq) return;
+        if (!r.ok) continue;
+        const type = (r.headers.get('content-type') || 'image/jpeg').split(';')[0].trim().toLowerCase();
+        if (!/^image\/(png|jpeg|jpg|gif|webp|bmp)$/.test(type)) continue;
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (seq !== surfArtFetchSeq) return;
+        if (!buf.length || buf.length > 8000000) continue;
+        surfArt = { key: ++appArtSeq, url: `data:${type};base64,${buf.toString('base64')}`, src: srcKey };
+        surfMedia = { ...surfMedia, key: surfArt.key };
+        pushState();
+        return;
+      } catch { /* try next candidate */ }
+    }
+    if (seq === surfArtFetchSeq && surfArt.url) {
+      surfArt = { key: ++appArtSeq, url: '', src: srcKey };
+      surfMedia = { ...surfMedia, key: surfArt.key };
+      pushState();
+    }
+  })();
+}
+function surfMediaSeen(m) {
+  const wasShown = appNowShown();
+  if (!m || !m.title) {
+    if (!surfMedia.title && !surfMedia.playing && !surfMedia.had) return;
+    surfMedia = { tab: 0, title: '', artist: '', album: '', site: '', artUrl: '', playing: false, had: false, key: 0, can: '', dur: 0, pos: 0, at: 0, playAt: 0 };
+    surfArtFetchSeq++;
+    surfArt = { key: ++appArtSeq, url: '', src: '' };
+    if (wasShown) pushState();
+    return;
+  }
+  const now = Date.now();
+  const arts = Array.isArray(m.arts) ? m.arts.map((u) => String(u || '')).filter(Boolean) : (m.art ? [String(m.art)] : []);
+  const artKey = arts.join('\n');
+  const next = {
+    tab: m.tab || 0, title: String(m.title || ''), artist: String(m.artist || ''), album: String(m.album || ''),
+    site: String(m.site || ''), artUrl: artKey, playing: !!m.playing,
+    had: !!m.playing || (surfMedia.had && surfMedia.tab === (m.tab || 0)),
+    can: String(m.can || '').replace(/[^pbns]/g, ''),
+    dur: Math.max(0, +m.dur || 0), pos: Math.max(0, +m.pos || 0), at: +m.at || now, playAt: +m.playAt || now,
+  };
+  const same = next.tab === surfMedia.tab && next.title === surfMedia.title && Math.abs(next.dur - surfMedia.dur) < 3000 && next.playing === surfMedia.playing;
+  const off = next.playing ? (next.pos - next.at) - (surfMedia.pos - surfMedia.at) : next.pos - surfMedia.pos;
+  if (same && (Math.abs(off) < 1200 || now - surfSeekAt < 1500)) { next.pos = surfMedia.pos; next.at = surfMedia.at; next.dur = surfMedia.dur; }
+  const artChanged = artKey !== surfArt.src;
+  const changed = ['tab', 'title', 'artist', 'album', 'site', 'artUrl', 'playing', 'had', 'can', 'dur', 'pos', 'at'].some((k) => next[k] !== surfMedia[k]);
+  if (changed) surfMedia = { ...surfMedia, ...next };
+  if (artChanged) fetchSurfArt(arts);
+  if (changed && (appNowShown() || wasShown)) pushState();
+}
 // Whether Media's music screen may show it: as for Spotify's controls (spotifyLead), something that has played, while none of
-// Drift's own music or a video plays. Only with an artist: Windows doesn't say music from video (a browser calls all of it
-// music), but a video in a page or a player comes without one, where music apps, YouTube Music, SoundCloud and podcasts give one.
-function appNowShown() {
+// Drift's own music or a video plays. Only with an artist for Windows SMTC: Windows doesn't say music from video (a browser calls
+// all of it music), but a video in a page or a player comes without one, where music apps, YouTube Music, SoundCloud and podcasts
+// give one. Surf videos report directly from surf-frames.js and don't require an artist.
+const BROWSER_APP = /chrome|msedge|microsoftedge|firefox|308046B0AF4A39CB|brave|opera|vivaldi/i;
+const isMusicApp = (id) => !!id && !BROWSER_APP.test(id);
+function smtcShown() {
   if (!appNow.title || !appNow.artist || !(appNow.playing || appNow.had)) return false;
   return !ownMediaUp();
+}
+function surfMediaShown() {
+  if (!surfMedia.title || !(surfMedia.playing || surfMedia.had)) return false;
+  return !ownMediaUp();
+}
+function activeMediaSource() {
+  const sm = smtcShown(), sf = surfMediaShown();
+  if (!sm && !sf) return '';
+  if (sf && !sm) return 'surf';
+  if (sm && !sf) return 'smtc';
+  const musicApp = isMusicApp(appNow.id);
+  if (musicApp && appNow.playing) return 'smtc';       // dedicated music apps always beat Surf videos while playing
+  if (surfMedia.playing && !appNow.playing) return 'surf';
+  if (appNow.playing && !surfMedia.playing) return 'smtc';
+  if (musicApp) return 'smtc';       // both paused: keep the music app on top
+  return surfMedia.playAt >= appNowPlayAt ? 'surf' : 'smtc';
+}
+function appNowShown() {
+  return !!activeMediaSource();
+}
+function publicAppNow() {
+  if (activeMediaSource() === 'surf') {
+    return {
+      id: 'drift-surf', surf: true, app: surfMedia.site ? `Surf · ${surfMedia.site}` : 'Surf',
+      title: surfMedia.title, artist: surfMedia.artist, album: surfMedia.album || surfMedia.site || 'Surf',
+      playing: surfMedia.playing, had: surfMedia.had, key: surfMedia.key, can: surfMedia.can, shuffle: false,
+      dur: surfMedia.dur, pos: surfMedia.pos, at: surfMedia.at, show: true,
+    };
+  }
+  return { ...appNow, show: smtcShown(), app: appName(appNow.id) };
 }
 // The app's name, from the id Windows knows it by ('Spotify.exe', 'AppleInc.AppleMusicWin_nzyj5cx40ttqa!App', 'Helium.6PROS...')
 const APP_NAMES = [[/spotify/i, 'Spotify'], [/applemusic/i, 'Apple Music'], [/amazon.*music/i, 'Amazon Music'], [/tidal/i, 'TIDAL'], [/deezer/i, 'Deezer'],
@@ -1337,7 +2054,7 @@ function appName(id) {
   const parts = id.replace(/!.*$/, '').replace(/\.exe$/i, '').replace(/_[a-z0-9]{13}$/i, '').split('.').filter((x) => /[a-z]/.test(x));
   return parts.length ? parts[parts.length - 1] : id;
 }
-ipcMain.handle('app-art', () => appArt);       // its cover (a data: URL, '' for none), asked for when appNow.key changes
+ipcMain.handle('app-art', () => (activeMediaSource() === 'surf' ? surfArt : appArt));       // its cover (a data: URL, '' for none), asked for when appNow.key changes
 
 // Who sings it, from Wikipedia, for the Media screen's second scene (renderer/app.js mbBio): the first artist named ("Kendrick
 // Lamar, Sampha" → Kendrick Lamar), found by a search whose hit is described as a musician or a band. A band's lead singer comes
@@ -1659,32 +2376,534 @@ ipcMain.handle('artist-bio', (_e, artist) => {
   return bios.get(k);
 });
 
-// The "What's playing" colours (renderer/app.js syncContentPal) come from a page open in Surf, or else a friend's broadcast being
-// watched, before the song's cover. Every few seconds, while that palette is on: a 32 × 32 picture of the Surf page (taken here),
-// or of the broadcast (the window watching it sends one: 'content-pic-in'), handed to every window, which each read the same
-// colours from it. A picture not renewed for 9 s has gone (the page put away, the broadcast closed).
-const contentPics = { surf: null, broadcast: null };       // { url: a data: URL, at }
+// The "What's playing" colours (renderer/app.js syncContentPal) focus on any active video game first, then a page open in Surf,
+// or else a friend's broadcast being watched, before the song's cover. Every few seconds, while that palette is on: a 32 × 32
+// picture of the game (from WIN_HELPER, with a desktopCapturer fallback for exclusive fullscreen), the Surf page (taken here),
+// or the broadcast (the window watching it sends one: 'content-pic-in'), handed to every window, which each read the same
+// colours from it. A picture not renewed for 9 s (12 s for a game) has gone (the game closed/minimized, the page put away).
+const contentPics = { game: null, video: null, broadcast: null, surf: null };       // { url, pal?, luma?, at, name?, hwnd? }
+let gameNow = { name: '', proc: '', hwnd: '', at: 0 };
 let lastContentKey = '', contentBusy = false, contentCapAt = 0;
-function contentTick() {
-  if (state.palette !== 'content' || allSurf()) return;
-  const now = Date.now(), sv = !!surfVideo();
-  const ttl = sv ? 18000 : 9000;
-  const send = () => {
-    const fresh = (k) => (contentPics[k] && Date.now() - contentPics[k].at < (k === 'surf' ? ttl : 9000) ? contentPics[k] : null);
-    const from = fresh('surf') ? 'surf' : fresh('broadcast') ? 'broadcast' : '', url = from ? contentPics[from].url : '';
-    const key = from + '|' + url;
-    if (key === lastContentKey) return;
-    lastContentKey = key;
-    for (const v of visWins) if (winLive(v.win) && !v.covered && !surfCovers(v.key)) v.win.webContents.send('cmd', { type: 'content-pic', from, url });
-  };
-  const m = surfModeWas, w = m === 'own' ? (web.isOpen() ? web : null) : m === 'hub' && surfShown ? hubWeb : null, wc = w && w.pageWc();
-  if (!wc || wc.isDestroyed()) { send(); return; }
-  // Full-surface capturePage() forces a GPU->CPU readback; skip while strained and back off to 8s during Surf video
-  if (contentBusy || strain > 0 || (sv && now - contentCapAt < 8000)) { send(); return; }
-  contentBusy = true; contentCapAt = now;
-  wc.capturePage().then((img) => { if (!img.isEmpty()) contentPics.surf = { url: img.resize({ width: 32, height: 32, quality: 'good' }).toDataURL(), at: Date.now() }; send(); }).catch(send).finally(() => { contentBusy = false; });
+let gameCapBusy = false, gameCapTimer = null, gameBlackStreak = 0, gameFallbackBusy = false, gameFallbackAt = 0;
+let gameColorSmooth = null, gameDetectAt = 0; // { hwnd, h1, s1, l1, h2, s2, flatStreak }
+function setGameNow(name, proc, hwnd) {
+  const p = String(proc || '').trim(), raw = String(name || '').trim();
+  const mapped = GAME_PROC_NAMES[p.toLowerCase()] || (/^americas\s*\|/i.test(raw) ? 'Grand Theft Auto 6' : '');
+  const n = mapped || raw;
+  const changed = n !== gameNow.name || p !== gameNow.proc;
+  gameNow = n ? { name: n, proc: p, hwnd: hwnd || '', at: Date.now() } : { name: '', proc: '', hwnd: '', at: 0 };
+  if (changed) pushState();
 }
-setInterval(contentTick, 4000);
+// Background art, cover art, and a short summary for the active video game on the Media tab (renderer/app.js mbGame).
+// Tries Steam's public Store Search + AppDetails + CDN hero/screenshot/poster first, then falls back to Wikipedia for non-Steam games.
+const gameInfoCache = new Map();
+const GAME_PROC_NAMES = {
+  r5apex: 'Apex Legends', r5apex_dx12: 'Apex Legends', cs2: 'Counter-Strike 2', dota2: 'Dota 2',
+  wow: 'World of Warcraft', wowclassic: 'World of Warcraft', ffxiv_dx11: 'Final Fantasy XIV',
+  genshinimpact: 'Genshin Impact', starrail: 'Honkai: Star Rail', zenlesszonezero: 'Zenless Zone Zero',
+  bg3: "Baldur's Gate 3", bg3_dx11: "Baldur's Gate 3", gta: 'Grand Theft Auto 6', gta5: 'Grand Theft Auto 6', gta5_enhanced: 'Grand Theft Auto 6', gtav: 'Grand Theft Auto 6', playgtav: 'Grand Theft Auto 6', gta6: 'Grand Theft Auto 6', rdr2: 'Red Dead Redemption 2',
+  tslgame: 'PUBG: Battlegrounds', 'valorant-win64-shipping': 'Valorant', 'fortniteclient-win64-shipping': 'Fortnite',
+  'league of legends': 'League of Legends', robloxplayerbeta: 'Roblox', eldenring: 'Elden Ring',
+  cyberpunk2077: 'Cyberpunk 2077', helldivers2: 'Helldivers 2', rustclient: 'Rust', shootergame: 'ARK: Survival Evolved',
+  'isaac-ng': 'The Binding of Isaac', slaythespire: 'Slay the Spire', hollow_knight: 'Hollow Knight',
+  hades2: 'Hades II', overwatch: 'Overwatch 2', rocketleague: 'Rocket League',
+  rainbowsix: "Tom Clancy's Rainbow Six Siege", rainbowsix_vulkan: "Tom Clancy's Rainbow Six Siege",
+  escapefromtarkov: 'Escape from Tarkov', pathofexile: 'Path of Exile', pathofexile_x64: 'Path of Exile',
+  pathofexilesteam: 'Path of Exile', pathofexile_x64steam: 'Path of Exile', 'minecraft.windows': 'Minecraft',
+};
+function cleanGameName(name, proc) {
+  const pl = String(proc || '').trim().toLowerCase();
+  if (GAME_PROC_NAMES[pl]) return GAME_PROC_NAMES[pl];
+  let s = String(name || '').replace(/[™®©]/g, '').trim();
+  if (/^americas\s*\|/i.test(s)) return 'Grand Theft Auto 6';
+  if (/^minecraft\b/i.test(s)) return 'Minecraft';
+  s = s.replace(/\s*[\[(][^\]()]*\b(?:dx11|dx12|directx|vulkan|opengl|64-?bit|32-?bit|x64|win64|beta|alpha|early access|demo|build\s*\d+|shipping)[^\]()]*[\])]/gi, '');
+  s = s.replace(/\s*[-–—|]\s*(?:dx11|dx12|directx\s*\d*|vulkan|opengl|64-?bit|x64|unreal engine.*|multiplayer.*|singleplayer.*)$/i, '');
+  s = s.replace(/\s+v?\d+\.\d+(?:\.\d+)*(?:\s*[-–—].*)?$/i, '').trim();
+  if (!s && pl) s = pl.replace(/-(?:win64|win32|wingdk)-shipping$/i, '').replace(/[_-]+/g, ' ').trim();
+  return s;
+}
+async function fetchImgDataUrl(url, maxBytes = 6_000_000, maxW = 0, minW = 0, landscape = false) {
+  if (!/^https:\/\//.test(url || '')) return '';
+  try {
+    const r = await net.fetch(url, { signal: AbortSignal.timeout(10000), headers: { 'User-Agent': 'Drift/1.0 (desktop media companion)' } });
+    if (!r.ok) return '';
+    const type = (r.headers.get('content-type') || 'image/jpeg').split(';')[0].trim().toLowerCase();
+    if (!type.startsWith('image/')) return '';
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (!buf.length || buf.length > maxBytes) return '';
+    if (maxW > 0 || minW > 0 || landscape) {
+      const ni = nativeImage.createFromBuffer(buf);
+      if (ni.isEmpty()) return '';
+      const sz = ni.getSize();
+      if (minW > 0 && sz.width < minW) return '';
+      if (landscape && sz.width <= sz.height) return '';
+      if (maxW > 0 && (sz.width > maxW || buf.length > 1_500_000)) {
+        const out = sz.width > maxW ? ni.resize({ width: maxW, quality: 'good' }) : ni;
+        return `data:image/jpeg;base64,${out.toJPEG(88).toString('base64')}`;
+      }
+    }
+    return `data:${type};base64,${buf.toString('base64')}`;
+  } catch { return ''; }
+}
+async function firstImgDataUrl(urls, maxBytes = 6_000_000, maxW = 0) {
+  for (const u of urls) {
+    if (!u) continue;
+    const data = await fetchImgDataUrl(u, maxBytes, maxW);
+    if (data) return data;
+  }
+  return '';
+}
+async function officialSiteBg(qid) {
+  if (!/^Q\d+$/.test(qid || '')) return '';
+  try {
+    const dr = await net.fetch(`https://www.wikidata.org/wiki/Special:EntityData/${qid}.json`, {
+      signal: AbortSignal.timeout(6000), headers: { 'User-Agent': 'Drift/1.0 (desktop media companion)' },
+    });
+    if (!dr.ok) return '';
+    const dj = await dr.json();
+    const site = dj && dj.entities && dj.entities[qid] && dj.entities[qid].claims && dj.entities[qid].claims.P856 && dj.entities[qid].claims.P856[0] && dj.entities[qid].claims.P856[0].mainsnak && dj.entities[qid].claims.P856[0].mainsnak.datavalue && dj.entities[qid].claims.P856[0].mainsnak.datavalue.value;
+    if (!/^https?:\/\//.test(site || '')) return '';
+    const sr = await net.fetch(site, {
+      signal: AbortSignal.timeout(7000), headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36' },
+    });
+    if (!sr.ok) return '';
+    const html = (await sr.text()).slice(0, 120000);
+    const m = html.match(/<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]+content=["']([^"']+)["']/i)
+      || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image)["']/i);
+    if (!m || !m[1]) return '';
+    const imgUrl = new URL(m[1].replace(/&amp;/g, '&'), site).href;
+    return await fetchImgDataUrl(imgUrl, 12_000_000, 1920, 1000, true);
+  } catch { return ''; }
+}
+async function wallhavenBg(q) {
+  if (!q) return '';
+  try {
+    const r = await net.fetch(`https://wallhaven.cc/api/v1/search?q=${encodeURIComponent(q)}&purity=100&atleast=1920x1080&ratios=16x9,16x10,21x9&sorting=relevance`, {
+      signal: AbortSignal.timeout(8000), headers: { 'User-Agent': 'Drift/1.0 (desktop media companion)' },
+    });
+    if (!r.ok) return '';
+    const j = await r.json();
+    const list = (Array.isArray(j && j.data) ? j.data : []).filter((x) => x && x.purity === 'sfw' && /^https:\/\//.test(x.path || '')).slice(0, 6);
+    if (!list.length) return '';
+    // Prefer JPEGs / moderate sizes among the top relevance hits so downloads are fast
+    const ordered = [...list.filter((x) => x.file_type === 'image/jpeg' && (+x.file_size || 0) <= 10_000_000), ...list.filter((x) => x.file_type !== 'image/jpeg')];
+    return await firstImgDataUrl(ordered.map((x) => x.path), 14_000_000, 1920);
+  } catch { return ''; }
+}
+async function steamGameInfo(q) {
+  const r = await net.fetch(`https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(q)}&l=english&cc=US`, { signal: AbortSignal.timeout(8000) });
+  if (!r.ok) return null;
+  const j = await r.json();
+  const items = Array.isArray(j && j.items) ? j.items : [];
+  if (!items.length) return null;
+  const norm = (s) => String(s || '').toLowerCase().replace(/[™®©]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const nq = norm(q), qToks = nq.split(' ').filter((w) => w.length > 1);
+  const pick = items.find((x) => norm(x.name) === nq)
+    || items.find((x) => { const nx = norm(x.name); return nx.length >= 4 && nq.startsWith(nx); })
+    || items.find((x) => { const nx = norm(x.name); return qToks.length >= 2 && nx.startsWith(nq) && nx.length - nq.length <= 16; });
+  if (!pick || !pick.id) return null;
+  const id = pick.id;
+  let d = null;
+  try {
+    const dr = await net.fetch(`https://store.steampowered.com/api/appdetails?appids=${id}&l=english`, { signal: AbortSignal.timeout(8000) });
+    if (dr.ok) {
+      const dj = await dr.json();
+      if (dj && dj[String(id)] && dj[String(id)].success) d = dj[String(id)].data;
+    }
+  } catch { /* fall back to CDN URLs */ }
+  const cdn = `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${id}`;
+  const ss = d && Array.isArray(d.screenshots) && d.screenshots[0] ? d.screenshots[0].path_full : '';
+  const title = (d && d.name) || pick.name || q;
+  let [bg, cover] = await Promise.all([
+    firstImgDataUrl([`${cdn}/library_hero.jpg`, ss, d && d.background_raw, d && d.background], 8_000_000, 1920),
+    firstImgDataUrl([`${cdn}/library_600x900_2x.jpg`, `${cdn}/library_600x900.jpg`, d && d.header_image, `${cdn}/capsule_616x353.jpg`, `${cdn}/header.jpg`]),
+  ]);
+  if (!bg) bg = await wallhavenBg(title) || await firstImgDataUrl([d && d.header_image, `${cdn}/header.jpg`]);
+  const dev = d && Array.isArray(d.developers) ? d.developers[0] || '' : '';
+  const genres = d && Array.isArray(d.genres) ? d.genres.map((g) => g && g.description).filter(Boolean).slice(0, 2) : [];
+  return {
+    title,
+    sub: [dev, ...genres].filter(Boolean).join(' · '),
+    about: d && d.short_description ? sentences(d.short_description, 260) : '',
+    bg: bg || cover,
+    cover: cover || bg,
+    url: `https://store.steampowered.com/app/${id}`,
+    source: 'Steam',
+  };
+}
+async function wikiGameInfo(q) {
+  const GAME_RE = /\b(video game|computer game|action|role-playing|rpg|mmorpg|shooter|moba|battle royale|sandbox|platformer|survival|strategy|racing|fighting|puzzle|simulation|adventure|roguelike|esports)\b/i;
+  const tries = [`${q} (video game)`, q];
+  const j = (await wikiJson(WP + 'action=query&redirects=1&prop=description|extracts|pageimages|pageprops|info&inprop=url&exintro=1&explaintext=1&pilicense=any&piprop=original|thumbnail&pithumbsize=1280&titles=' + encodeURIComponent(tries.join('|')))).query || {};
+  const via = new Map([...(j.normalized || []), ...(j.redirects || [])].map((r) => [r.from, r.to]));
+  const pages = (j.pages || []).filter((p) => !p.missing);
+  const isGame = (p) => GAME_RE.test(`${p.description || ''} ${(p.extract || '').slice(0, 320)}`);
+  let hit = null;
+  for (let t of tries) {
+    for (let i = 0; i < 3 && via.has(t); i++) t = via.get(t);
+    const p = pages.find((pg) => pg.title === t && isGame(pg));
+    if (p) { hit = p; break; }
+  }
+  if (!hit) {
+    const s = ((await wikiJson(WP + 'action=query&generator=search&gsrlimit=6&prop=description|extracts|pageimages|pageprops|info&inprop=url&exintro=1&explaintext=1&pilicense=any&piprop=original|thumbnail&pithumbsize=1280&gsrsearch=' + encodeURIComponent(`"${q}" video game`))).query || {}).pages || [];
+    hit = s.sort((a, b) => a.index - b.index).find(isGame) || null;
+  }
+  if (!hit) return null;
+  const cleanTitle = hit.title.replace(/\s*\(video game\)$/i, '');
+  const qid = (hit.pageprops && hit.pageprops.wikibase_item) || '';
+  const imgUrl = (hit.original && hit.original.source) || (hit.thumbnail && hit.thumbnail.source) || '';
+  const [img, siteBg] = await Promise.all([fetchImgDataUrl(imgUrl), officialSiteBg(qid)]);
+  const hdBg = siteBg || await wallhavenBg(cleanTitle);
+  return {
+    title: cleanTitle,
+    sub: hit.description || '',
+    about: sentences(hit.extract, 260),
+    bg: hdBg || img,
+    cover: img || hdBg,
+    url: hit.fullurl || 'https://en.wikipedia.org/wiki/' + encodeURIComponent(hit.title.replace(/ /g, '_')),
+    source: 'Wikipedia',
+  };
+}
+async function gameInfo(name, proc) {
+  const q = cleanGameName(name, proc);
+  if (!q) return null;
+  const steam = await steamGameInfo(q).catch(() => null);
+  if (steam && (steam.bg || steam.cover)) return steam;
+  const wiki = await wikiGameInfo(q).catch(() => null);
+  if (wiki && (wiki.bg || wiki.cover)) return wiki;
+  return steam || wiki || { title: q, sub: '', about: '', bg: '', cover: '', url: '', source: '' };
+}
+ipcMain.handle('game-info', (_e, name, proc) => {
+  const q = cleanGameName(name, proc), k = q.toLowerCase();
+  if (!k) return null;
+  if (!gameInfoCache.has(k)) {
+    const p = gameInfo(name, proc).catch(() => null);
+    gameInfoCache.set(k, p);
+    p.then((x) => { if (!x || (!x.bg && !x.cover)) setTimeout(() => { if (gameInfoCache.get(k) === p) gameInfoCache.delete(k); }, 5 * 60000); });
+    if (gameInfoCache.size > 30) gameInfoCache.delete(gameInfoCache.keys().next().value);
+  }
+  return gameInfoCache.get(k);
+});
+// Game-aware tonal palette extraction directly from a GPU-downscaled BGRA frame (no PNG encode/decode or per-monitor canvas readback):
+// - Separates the frame into tonal bands (deep shadows/darkness, low-midtones, dominant midtones, and highlights) instead of globally averaging
+// - Preserves actual scene darkness & highlight intensity (dark caves stay dark, bright skies/torches/neon pop in the highlight slot)
+// - HUD-aware spatial weighting (downweights outer edges, corners, and bottom action-bar strip)
+// - 36-bin circular hue clustering per tonal band (fixes pure red 0°/360° bin splitting)
+// - Temporal EMA smoothing, perceptual deadband, and brief black/white transition hold
+// Pre-allocated scratch buffers for extractGamePalette (zero per-tick heap churn or O(N log N) sorting)
+let palCap = 0, palY, palH, palS, palL, palC, palSpW, palSin, palCos;
+const palHist = new Float32Array(64);
+const palBinW = new Float32Array(36), palBinSin = new Float32Array(36), palBinCos = new Float32Array(36);
+const palBinS = new Float32Array(36), palBinL = new Float32Array(36);
+function extractGamePalette(buf, w, h, hwnd) {
+  if (!buf || w < 4 || h < 4 || buf.length < w * h * 4) return null;
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const hslHex = (hu, s, l) => {
+    hu = ((hu % 1) + 1) % 1;
+    s = clamp(s, 0, 1); l = clamp(l, 0, 1);
+    const f = (n) => {
+      const k = (n + hu * 12) % 12, a = s * Math.min(l, 1 - l);
+      return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0');
+    };
+    return '#' + f(0) + f(8) + f(4);
+  };
+  const N = 36, TAU = Math.PI * 2, count = w * h;
+  if (count > palCap) {
+    palCap = count;
+    palY = new Float32Array(count); palH = new Float32Array(count);
+    palS = new Float32Array(count); palL = new Float32Array(count);
+    palC = new Float32Array(count); palSpW = new Float32Array(count);
+    palSin = new Float32Array(count); palCos = new Float32Array(count);
+  }
+  palHist.fill(0);
+  let centerY = 0, centerN = 0, totalSw = 0, pi = 0;
+  for (let y = 0; y < h; y++) {
+    const v = (y + 0.5) / h, dy = Math.abs(v - 0.5) * 2;
+    const wy = dy <= 0.65 ? 1 : Math.max(0.18, 1 - ((dy - 0.65) / 0.35) * 0.82);
+    const botMul = v > 0.82 ? 0.45 : 1; // downweight bottom HUD / action bars / subtitles
+    const rowOff = y * w;
+    for (let x = 0; x < w; x++) {
+      const u = (x + 0.5) / w, dx = Math.abs(u - 0.5) * 2;
+      const wx = dx <= 0.65 ? 1 : Math.max(0.18, 1 - ((dx - 0.65) / 0.35) * 0.82);
+      const cornerMul = dx > 0.7 && dy > 0.7 ? 0.25 : 1; // heavily downweight minimap / health-bar corners
+      const spW = wx * wy * botMul * cornerMul;
+
+      const idx = (rowOff + x) * 4;
+      const b = buf[idx] / 255, g = buf[idx + 1] / 255, r = buf[idx + 2] / 255;
+      const Y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+      const s = d > 0 ? d / (1 - Math.abs(2 * l - 1)) : 0;
+      const hu = d > 0 ? (mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) / 6 : 0;
+      const ang = hu * TAU;
+      if (dx <= 0.7 && dy <= 0.7) { centerY += Y; centerN++; }
+      totalSw += spW;
+      const hb = Math.min(63, (Y * 64) | 0);
+      palHist[hb] += spW;
+      palY[pi] = Y; palH[pi] = hu; palS[pi] = s; palL[pi] = l; palC[pi] = d; palSpW[pi] = spW;
+      palSin[pi] = Math.sin(ang); palCos[pi] = Math.cos(ang);
+      pi++;
+    }
+  }
+  const avgY = centerN > 0 ? centerY / centerN : 0.35;
+  const prev = gameColorSmooth && gameColorSmooth.hwnd === hwnd ? gameColorSmooth : null;
+  if (avgY < 0.015 || avgY > 0.96) {
+    // Brief fade-to-black / flashbang: hold previous smoothed palette for up to 2 ticks
+    if (prev && prev.flatStreak < 2) { prev.flatStreak++; return { pal: prev.pal, luma: prev.outLuma }; }
+  }
+
+  // O(64) weighted luminance percentiles via histogram (captures darkness p15, scene body p50, highlights p94)
+  const pct = (q) => {
+    const target = totalSw * q;
+    let acc = 0;
+    for (let i = 0; i < 64; i++) {
+      acc += palHist[i];
+      if (acc >= target) return (i + 0.5) / 64;
+    }
+    return 1;
+  };
+  const darkY = pct(0.15), midY = pct(0.50), hiCut = pct(0.86), brightY = pct(0.94);
+  const darkCut = Math.max(pct(0.32), darkY + 0.06);
+  const contrast = Math.max(0, brightY - darkY);
+
+  // Extract the strongest hue cluster inside a tonal band using reusable typed arrays.
+  // chromaExp controls how strongly vivid colours beat large dull areas (dirt/wood/stone/brown).
+  const bandPeak = (weightFn, minSat = 0.08, chromaExp = 1.6) => {
+    palBinW.fill(0); palBinSin.fill(0); palBinCos.fill(0); palBinS.fill(0); palBinL.fill(0);
+    let totW = 0, totL = 0, totS = 0;
+    for (let i = 0; i < count; i++) {
+      const bw = weightFn(palY[i], palS[i], palL[i], palSpW[i]);
+      if (bw <= 0) continue;
+      const s = palS[i];
+      totW += bw; totL += palL[i] * bw; totS += s * bw;
+      if (s < minSat) continue;
+      const cw = bw * Math.pow(s, chromaExp) * (0.15 + palC[i]);
+      const bi = Math.floor(palH[i] * N) % N;
+      palBinW[bi] += cw; palBinSin[bi] += palSin[i] * cw; palBinCos[bi] += palCos[i] * cw;
+      palBinS[bi] += s * cw; palBinL[bi] += palL[i] * cw;
+    }
+    if (totW <= 0) return null;
+    let pBest = 0, bestScore = 0;
+    for (let i = 0; i < N; i++) {
+      const sc = 0.25 * palBinW[(i + N - 1) % N] + 0.5 * palBinW[i] + 0.25 * palBinW[(i + 1) % N];
+      if (sc > bestScore) { bestScore = sc; pBest = i; }
+    }
+    let wt = 0, sn = 0, cs = 0, sw = 0, lw = 0;
+    for (let o = -1; o <= 1; o++) {
+      const idx = (pBest + o + N) % N;
+      wt += palBinW[idx]; sn += palBinSin[idx]; cs += palBinCos[idx]; sw += palBinS[idx]; lw += palBinL[idx];
+    }
+    if (wt <= 0 || bestScore < totW * 0.004) {
+      return { achromatic: true, h: 0, s: clamp(totS / totW, 0, 0.12), l: totL / totW, w: totW };
+    }
+    return { achromatic: false, h: ((Math.atan2(sn, cs) / TAU) + 1) % 1, s: sw / wt, l: lw / wt, w: wt };
+  };
+
+  // 1. Deep shadow / darkness band (darkest ~32% of the frame)
+  const darkDenom = Math.max(0.08, darkCut + 0.04);
+  const shadow = bandPeak((Y, _s, _l, spW) => (Y <= darkCut ? spW * (1 - Y / darkDenom) : 0), 0.06, 1.4);
+  // 2. Low-midtone band (between shadows and highlights)
+  const lowMidMin = darkY * 0.7, lowMidMax = Math.max(hiCut, 0.45);
+  const lowMid = bandPeak((Y, _s, _l, spW) => (Y >= lowMidMin && Y <= lowMidMax ? spW : 0), 0.10, 1.8);
+  // 3. Dominant vivid accent band (strongly favors true chroma over large dull brown/beige/grey surfaces)
+  const body = bandPeak((_Y, _s, l, spW) => (l >= 0.08 && l <= 0.92 ? spW * clamp(1 - Math.abs(l - 0.52) * 1.1, 0.25, 1) : 0), 0.14, 2.3);
+  // 4. Highlights band (brightest ~14% of pixels + vivid bright emissives like fire/neon/sky, weighted strongly toward peak luminance)
+  const hiThresh = Math.max(hiCut, midY + 0.06), hiDenom = Math.max(0.06, brightY - midY + 0.03);
+  const hi = bandPeak((Y, s, _l, spW) => {
+    if (Y < hiThresh && !(Y > midY + 0.15 && s > 0.6)) return 0;
+    const norm = clamp((Y - midY) / hiDenom, 0.1, 1.4);
+    return spW * norm * norm;
+  }, 0.08, 1.9);
+
+  const fallbackH = (body && !body.achromatic) ? body.h : (hi && !hi.achromatic) ? hi.h : (lowMid && !lowMid.achromatic) ? lowMid.h : 0.6;
+  // Warm orange-yellow hues (20°-55°) look muddy brown when dark; keep them luminous in c2 and restrained in dark shadow stops
+  const isWarmEarth = (h) => h >= 0.045 && h <= 0.155;
+
+  // Map extracted tonal bands into Drift's 4 palette stops [darkness, low-mid, primary, highlight]
+  // Scene darkness is carried by c0, c1, and picture-driven effectiveBright, while c2/c3 preserve vivid accents & highlights
+  const c0H = shadow && !shadow.achromatic ? shadow.h : (lowMid && !lowMid.achromatic ? lowMid.h : fallbackH);
+  const c0 = {
+    h: c0H,
+    s: shadow && !shadow.achromatic ? clamp(shadow.s * (isWarmEarth(c0H) ? 0.50 : 0.80), 0.06, isWarmEarth(c0H) ? 0.32 : 0.52) : 0.06,
+    l: clamp(darkY * 0.38, 0.01, 0.11),
+  };
+  const c1H = lowMid && !lowMid.achromatic ? lowMid.h : c0.h;
+  const c1 = {
+    h: c1H,
+    s: lowMid && !lowMid.achromatic ? clamp(lowMid.s * (isWarmEarth(c1H) ? 0.65 : 0.88), 0.08, isWarmEarth(c1H) ? 0.42 : 0.65) : 0.08,
+    l: clamp(0.06 + midY * 0.32, 0.06, 0.28),
+  };
+  const c2H = body && !body.achromatic ? body.h : c1.h;
+  const c2MinL = isWarmEarth(c2H) ? 0.46 : 0.24; // prevent orange/gold accents from collapsing into muddy brown
+  const c2 = {
+    h: c2H,
+    s: body && !body.achromatic ? clamp(body.s, 0.24, 0.94) : 0.10,
+    l: clamp(0.24 + midY * 0.44 + contrast * 0.16, c2MinL, 0.68),
+  };
+  const c3 = {
+    h: hi && !hi.achromatic ? hi.h : (c2.h + 0.06) % 1,
+    s: hi ? (hi.achromatic ? clamp(hi.s, 0.02, 0.14) : clamp(hi.s, 0.24, 0.94)) : clamp(c2.s * 0.75, 0.10, 0.80),
+    l: clamp(0.40 + brightY * 0.50, 0.36, 0.92),
+  };
+
+  const sceneLuma = clamp(0.65 * midY + 0.35 * brightY, 0, 1);
+  let cols = [c0, c1, c2, c3], luma = sceneLuma;
+  if (prev && prev.cols) {
+    const lerpHue = (a, b, t) => {
+      let diff = ((b - a + 1.5) % 1) - 0.5;
+      return ((a + diff * t) % 1 + 1) % 1;
+    };
+    const hueJump = Math.abs(((c2.h - prev.cols[2].h + 1.5) % 1) - 0.5);
+    const alpha = hueJump > 0.25 ? 0.32 : 0.52;
+    cols = cols.map((c, i) => ({
+      h: lerpHue(prev.cols[i].h, c.h, alpha),
+      s: prev.cols[i].s + (c.s - prev.cols[i].s) * alpha,
+      l: prev.cols[i].l + (c.l - prev.cols[i].l) * alpha,
+    }));
+    luma = typeof prev.luma === 'number' ? prev.luma + (sceneLuma - prev.luma) * alpha : sceneLuma;
+  }
+  const pal = cols.map((c) => hslHex(c.h, c.s, c.l));
+  let outPal = pal, outLuma = Math.round(luma * 100) / 100;
+  if (prev && prev.pal) {
+    const hexDiff = (a, b) => {
+      const dr = Math.abs(parseInt(a.slice(1, 3), 16) - parseInt(b.slice(1, 3), 16));
+      const dg = Math.abs(parseInt(a.slice(3, 5), 16) - parseInt(b.slice(3, 5), 16));
+      const db = Math.abs(parseInt(a.slice(5, 7), 16) - parseInt(b.slice(5, 7), 16));
+      return Math.max(dr, dg, db);
+    };
+    const lumaDiff = typeof prev.outLuma === 'number' ? Math.abs(outLuma - prev.outLuma) : 1;
+    if (pal.every((c, i) => hexDiff(c, prev.pal[i]) <= 6) && lumaDiff <= 0.03) { outPal = prev.pal; outLuma = prev.outLuma; }
+  }
+  gameColorSmooth = { hwnd, cols, luma, outLuma, flatStreak: 0, pal: outPal };
+  return { pal: outPal, luma: outLuma };
+}
+function contentSend() {
+  if (state.palette !== 'content' || allSurf()) return;
+  const surfTtl = surfVideo() ? 18000 : 9000;
+  const fresh = (k) => (contentPics[k] && Date.now() - contentPics[k].at < (k === 'game' ? 12000 : k === 'surf' ? surfTtl : 9000) ? contentPics[k] : null);
+  // Priority: games first, then Media (video / broadcast; music cover is also prioritized over Surf in renderer), then Surf media
+  const from = fresh('game') ? 'game' : fresh('video') ? 'video' : fresh('broadcast') ? 'broadcast' : fresh('surf') ? 'surf' : '';
+  const pic = from ? contentPics[from] : null;
+  const url = pic && pic.url ? pic.url : '';
+  const pal = pic && Array.isArray(pic.pal) ? pic.pal : null;
+  const luma = pic && typeof pic.luma === 'number' ? pic.luma : null;
+  const name = (from === 'game' || from === 'video') ? (pic.name || '') : '';
+  const key = from + '|' + name + '|' + (pal ? pal.join(',') + '|' + luma : url);
+  if (key === lastContentKey) return;
+  lastContentKey = key;
+  for (const v of visWins) if (winLive(v.win) && !v.covered && !surfCovers(v.key)) v.win.webContents.send('cmd', { type: 'content-pic', from, url, pal, luma, name });
+}
+function gameCapFallback(hwnd, isFull, cx, cy, name) {
+  if (gameFallbackBusy || Date.now() - gameFallbackAt < 8000 || state.palette !== 'content' || allSurf()) return;
+  gameFallbackBusy = true; gameFallbackAt = Date.now();
+  const types = isFull ? ['screen'] : ['window'];
+  desktopCapturer.getSources({ types, thumbnailSize: { width: 32, height: 32 } }).then((srcs) => {
+    if (!srcs || !srcs.length) return;
+    let pick = null;
+    if (isFull) {
+      let dispId = '';
+      try {
+        const pt = screen.screenToDipPoint ? screen.screenToDipPoint({ x: cx, y: cy }) : { x: cx, y: cy };
+        dispId = String(screen.getDisplayNearestPoint(pt).id);
+      } catch { /* fallback below */ }
+      pick = (dispId && srcs.find((s) => String(s.display_id) === dispId)) || srcs[0];
+    } else {
+      pick = srcs.find((s) => s.id === `window:${hwnd}:0` || s.id.startsWith(`window:${hwnd}:`));
+    }
+    if (!pick || !pick.thumbnail || pick.thumbnail.isEmpty()) return;
+    const sz = pick.thumbnail.getSize();
+    const bmp = pick.thumbnail.toBitmap();
+    let maxC = 0;
+    for (let i = 0; i < bmp.length; i += 4) {
+      if (bmp[i] > maxC) maxC = bmp[i];
+      if (bmp[i + 1] > maxC) maxC = bmp[i + 1];
+      if (bmp[i + 2] > maxC) maxC = bmp[i + 2];
+    }
+    if (maxC < 8) return;
+    const res = extractGamePalette(bmp, sz.width || 32, sz.height || 32, hwnd);
+    contentPics.game = res ? { url: '', pal: res.pal, luma: res.luma, name, hwnd, at: Date.now() } : { url: pick.thumbnail.toDataURL(), name, hwnd, at: Date.now() };
+    contentSend();
+  }).catch(() => {}).finally(() => { gameFallbackBusy = false; });
+}
+function onGamePic(line) {
+  gameCapBusy = false; clearTimeout(gameCapTimer); gameCapTimer = null;
+  const f = line.split('|');
+  const kind = f[1];
+  if (kind === 'N') {
+    gameBlackStreak = 0; gameColorSmooth = null;
+    setGameNow('', '', '');
+    if (contentPics.game) { contentPics.game = null; contentSend(); }
+    return;
+  }
+  const b64Txt = (s) => { try { return Buffer.from(s || '', 'base64').toString('utf8').trim(); } catch { return ''; } };
+  if (kind === 'D') {
+    setGameNow(b64Txt(f[3]), b64Txt(f[4]), f[2] || '');
+    return;
+  }
+  if (kind === 'U') {
+    // DXGI reported no new desktop frame since the previous sample: keep existing colours alive with zero work
+    const hwnd = f[2] || '', name = b64Txt(f[3]), proc = b64Txt(f[4]);
+    setGameNow(name, proc, hwnd);
+    if (contentPics.game && contentPics.game.hwnd === hwnd) { contentPics.game.at = Date.now(); contentSend(); }
+    return;
+  }
+  if ((kind === 'F' && f[7]) || (kind === 'I' && f[5])) {
+    gameBlackStreak = 0;
+    const isF = kind === 'F';
+    const hwnd = f[2] || '';
+    const w = isF ? (+f[3] || 0) : 32, h = isF ? (+f[4] || 0) : 32;
+    const name = b64Txt(isF ? f[5] : f[3]), proc = b64Txt(isF ? f[6] : f[4]);
+    setGameNow(name, proc, hwnd);
+    try {
+      const buf = Buffer.from(isF ? f[7] : f[5], 'base64');
+      if (w >= 4 && h >= 4 && buf.length === w * h * 4) {
+        const res = extractGamePalette(buf, w, h, hwnd);
+        if (res) {
+          contentPics.game = { url: '', pal: res.pal, luma: res.luma, name: gameNow.name || name, hwnd, at: Date.now() };
+          contentSend();
+        }
+      }
+    } catch { /* ignore bad frame */ }
+    return;
+  }
+  if (kind === 'B') {
+    // All-black capture: either a brief black loading screen or a fallback case.
+    // Keep any recent colours for this game on the first black frame; fall back to desktopCapturer if it persists.
+    const hwnd = f[2] || '', isFull = f[3] === '1', pts = (f[4] || '').split(','), cx = +pts[0] || 0, cy = +pts[1] || 0;
+    const name = b64Txt(f[5]), proc = b64Txt(f[6]);
+    setGameNow(name, proc, hwnd);
+    gameBlackStreak++;
+    const hasRecent = contentPics.game && contentPics.game.hwnd === hwnd && Date.now() - contentPics.game.at < 12000;
+    if (hasRecent) contentPics.game.at = Date.now();
+    if (!hasRecent || gameBlackStreak >= 2) gameCapFallback(hwnd, isFull, cx, cy, gameNow.name || name);
+  }
+}
+function contentTick() {
+  const wantContent = state.palette === 'content' && !allSurf();
+  const wantGame = wantContent || anyMediaBack();
+  if (!wantGame) return;
+  const now = Date.now(), sv = !!surfVideo();
+  // DXGI GPU downsample is ~0.2ms so poll games every 2s for responsive ambient lighting; keep detection-only at 4s
+  if (process.platform === 'win32' && !process.env.DRIFT_HIDDEN && !gameCapBusy && strain === 0 && (wantContent || now - gameDetectAt >= 4000)) {
+    gameDetectAt = now;
+    winHelperEnsure();
+    if (winHelperSend(wantContent ? 'GAME 1' : 'GAME 0')) {
+      gameCapBusy = true;
+      clearTimeout(gameCapTimer);
+      gameCapTimer = setTimeout(() => { gameCapBusy = false; }, 5000);
+    }
+  }
+  if (!wantContent) return;
+  // If an active game or Media tab video is supplying the colours, skip Surf's GPU readback
+  if ((contentPics.game && now - contentPics.game.at < 12000) || (contentPics.video && now - contentPics.video.at < 9000)) { contentSend(); return; }
+  const m = surfModeWas, w = m === 'own' ? (web.isOpen() ? web : null) : m === 'hub' && surfShown ? hubWeb : null, wc = w && w.pageWc();
+  if (!wc || wc.isDestroyed()) { contentSend(); return; }
+  // Full-surface capturePage() forces a GPU->CPU readback; skip while strained and keep 4s (8s during Surf video) cadence
+  if (contentBusy || strain > 0 || now - contentCapAt < (sv ? 8000 : 4000)) { contentSend(); return; }
+  contentBusy = true; contentCapAt = now;
+  wc.capturePage().then((img) => { if (!img.isEmpty()) contentPics.surf = { url: img.resize({ width: 32, height: 32, quality: 'good' }).toDataURL(), at: Date.now() }; contentSend(); }).catch(contentSend).finally(() => { contentBusy = false; });
+}
+setInterval(contentTick, 2000);
 
 // Volume while Spotify has the toolbar (handled by the consolidated WIN_HELPER process above).
 function spotifyVolSend(line) { winHelperSend('VOL ' + line); }
@@ -1781,9 +3000,13 @@ function audioStateOf(s) {
   return {
     music: s.music, mixer: s.mixer, ambientYields: s.ambientYields, needAudioLevels: s.needAudioLevels, reactivity: s.reactivity,
     video: { volume: s.video.volume, paused: s.video.paused }, videoLeader: s.videoLeader,
-    spotify: { lead: !!(s.spotify && s.spotify.lead) }, web: { audible: !!(s.web && s.web.audible) },
+    spotify: { lead: !!(s.spotify && s.spotify.lead) }, extMedia: !!s.extMedia, web: { audible: !!(s.web && s.web.audible) },
     p2p: { role: s.p2p.role, status: s.p2p.status, music: s.p2p.music }, share: { internet: !!(s.share && s.share.internet) },
   };
+}
+// External music/media app actively playing (Spotify window title or any non-Drift Windows SMTC session).
+function extMedia() {
+  return spotify.status === 'playing' || !!appNow.playing;
 }
 // External browser / video player actively playing while a monitor is covered by it (or Drift is windowed):
 // ease Drift's scenes to 30 fps so Drift's WebGL doesn't compete with the browser's hardware video decoding/compositing.
@@ -1817,13 +3040,13 @@ function publicState() {
   return { ...state, ...one, winList, displays, surf: undefined, locked: lockedScenes(), video, subs: { ...state.subs, perFile: undefined }, subsInfo: subInfo, time: clock, nowPlaying, vclock,
     videoUrl: c ? (c.path ? pathToFileURL(c.path).href : c.src) : '', videoName: c ? c.name : '', videoPath: c ? c.path : '', videoLeader: lead && c ? lead.key : '',
     localVideoClock: !!(c && !remote && !xcActive() && p2p.role() === 'off'),
-    videoWithScenes, sceneFps: sceneFps(videoWithScenes), surfVideo: surfVideo(), extVideo: extVideo(), needAudioLevels: needAudioLevels(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: { ...appNow, show: appNowShown(), app: appName(appNow.id) }, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
+    videoWithScenes, sceneFps: sceneFps(videoWithScenes), surfVideo: surfVideo(), extVideo: extVideo(), extMedia: extMedia(), needAudioLevels: needAudioLevels(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: publicAppNow(), gameNow: gameNow.name ? { name: gameNow.name, proc: gameNow.proc } : null, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
     xc: { ...xc, ...xcWant(), base: xcBase() }, encoders: xcoder.list(), canTonemap: !xcoder.ready() || xcoder.canTonemap(),
     p2p: { ...p2p.info(), ctrl: !remote || !!remote.ctrl, own: !!(c && c.remote && c.path), viaHost: viaHost(), quality: shareQuality(), waitingFor: heldFor || [], defaultName: shareName(true), file: remote ? remote.file || '' : '', music: remote ? remote.music : null, chatHub: sessionHub(), lan: cachedLan() },
     mediaSolo: mediaSolo ? mediaSolo.text : '',       // why what this PC plays isn't on the hub's stream (mediaRefused)       // music: a friend's, playing here in place of ours; chatHub: the hub this session is in; lan: this PC's address on its network (Help)
     update: updater ? updater.info() : null,
     // this PC's own browser, or a hub's Surf stream (here on the hub's host; a picture from the host's PC elsewhere)
-    web: surfView(), bcView: bcViewInfo(), bcOnAir: !!bcLiveInfo(), hosting: !!(chat && chat.hostedHub()), hubHeld: heldView(), hubSurf: { noDownloads: state.hubSurf.noDownloads, allowLan: state.hubSurf.allowLan.join(', '), showSpecs: state.hubSurf.showSpecs, showBrowsing: state.hubSurf.showBrowsing } };
+    web: surfView(), bcView: bcViewInfo(), bcOnAir: !!bcLiveInfo(), shaderOverlay: shOvInfo(), hosting: !!(chat && chat.hostedHub()), hubHeld: heldView(), hubSurf: { noDownloads: state.hubSurf.noDownloads, allowLan: state.hubSurf.allowLan.join(', '), showSpecs: state.hubSurf.showSpecs, showBrowsing: state.hubSurf.showBrowsing } };
 }
 function broadcast(channel, payload, includeAudio = true) {
   for (const v of visWins) if (winLive(v.win)) v.win.webContents.send(channel, payload);
@@ -1833,6 +3056,7 @@ function broadcast(channel, payload, includeAudio = true) {
 function pushState() {
   if (quitting) return;
   surfAlsoTidy();
+  syncSurfBackdrop();
   const s = publicState(), own = surfModeWas === 'own' && visWins.length > 1;
   for (const v of visWins) {
     if (!winLive(v.win)) continue;
@@ -1938,7 +3162,14 @@ const say = (text) => { if (text) { lastToast = String(text); broadcast('cmd', {
 // One PC shares the video it is playing; friends who join with its invite code see the same video in step.
 // p2p.js does the talking between PCs; this is what Drift tells friends, and what it does with what they say.
 const sizes = new Map();
-const sizeOf = (f) => { if (!sizes.has(f)) { let n = 0; try { n = fs.statSync(f).size; } catch { /* gone */ } sizes.set(f, n); } return sizes.get(f); };
+const sizeOf = (f) => {
+  if (!sizes.has(f)) {
+    let n = 0; try { n = fs.statSync(f).size; } catch { /* gone */ }
+    sizes.set(f, n);
+    if (sizes.size > 2000) sizes.delete(sizes.keys().next().value);
+  }
+  return sizes.get(f);
+};
 const shareName = (fallbackOnly) => (!fallbackOnly && state.share.name) || (() => { try { return os.userInfo().username; } catch { return ''; } })() || 'Friend';
 let heldFor = null;       // names of friends the video is paused for while they load
 function setPaused(v) {
@@ -2076,9 +3307,18 @@ let appAccent = { a: '#22c08a', b: '#b58cff' };       // Drift's accent and its 
 const screenFor = (key) => (visWins.some((x) => x.key === key) ? key : (visWins.find((x) => (allDisplays().find((d) => d.key === x.key) || {}).primary) || visWins[0] || { key: 'd0' }).key);
 const scaleOf = (x) => screen.getDisplayMatching(x.win.getBounds()).scaleFactor || 1;       // a Drift window's monitor's scale
 const SURF_FIT_MIN = 0.85;      // while mirroring, the least the Surf monitor shrinks the page to make room for other monitors' shapes (pageSize)
+function syncSurfBackdrop() {
+  if (!web || typeof web.setMediaBackdrop !== 'function') return;
+  web.setMediaBackdrop(activeMediaSource() === 'surf' && !!surfMedia.playing && anyMediaBack());
+}
 const web = createWeb({
   changed: pushStateSoon,       // (a page loading changes in flurries: started, titled, its icon, its sound, stopped)
   video: (m) => surfVideoSeen(m),       // a video playing in a Surf page (surf-frames.js)
+  media: (m) => surfMediaSeen(m),       // a Surf video's title, art, timeline & controls for the Media tab
+  mediaFrame: (buf) => {
+    if (activeMediaSource() !== 'surf' || !surfMedia.playing) return;
+    for (const v of visWins) if (winLive(v.win) && !v.covered && !screenOpaque(v.key) && tabOf[v.key] === 'media') v.win.webContents.send('cmd', { type: 'media-back-frame', buf });
+  },
   screen: screenFor,
   escape: () => surfEsc(web.info().key),
   f11: (hostWc) => {
@@ -3156,17 +4396,24 @@ function gmSync(g) {
   else if (want === 'local') gmLocalStart(g);
   else if (want) chat.game(want, { t: 'game-sit', g }).then((r) => { if (r && r.error && x.at === want) gmNote(g, r.error); });
 }
-setInterval(() => { for (const g of Object.keys(gm)) if (gm[g].screens.size || gm[g].at) gmSync(g); }, 1000);       // (the hub came or went)
-// Sketch & Guess's clock, ticking through the last ten seconds of a drawing (the views don't come every second: worked
-// out from the last one and when it came)
-let sketchTickAt = 0;
-setInterval(() => {
-  const x = gm.sketch, l = x.last;
-  if (!l || !l.v || l.v.phase !== 'drawing' || !x.screens.size) { sketchTickAt = 0; return; }
-  const s = Math.ceil((l.v.msLeft - (Date.now() - l.at)) / 1000);
-  if (s > 10 || s < 1) { if (s > 10) sketchTickAt = 0; return; }
-  if (s !== sketchTickAt) { sketchTickAt = s; const n = s === 1 ? 'skTick1' : 'skTick'; sfxPlay([n]); if (SHOT_DIR) gmHeard.push(n); }
-}, 100);
+// Sketch & Guess's clock, ticking through the last ten seconds of a drawing (only runs while Sketch is open)
+let sketchTickAt = 0, sketchTickTimer = 0;
+function syncSketchTick() {
+  const on = gm.sketch.screens.size > 0;
+  if (on && !sketchTickTimer) {
+    sketchTickTimer = setInterval(() => {
+      const x = gm.sketch, l = x.last;
+      if (!x.screens.size) { clearInterval(sketchTickTimer); sketchTickTimer = 0; sketchTickAt = 0; return; }
+      if (!l || !l.v || l.v.phase !== 'drawing') { sketchTickAt = 0; return; }
+      const s = Math.ceil((l.v.msLeft - (Date.now() - l.at)) / 1000);
+      if (s > 10 || s < 1) { if (s > 10) sketchTickAt = 0; return; }
+      if (s !== sketchTickAt) { sketchTickAt = s; const n = s === 1 ? 'skTick1' : 'skTick'; sfxPlay([n]); if (SHOT_DIR) gmHeard.push(n); }
+    }, 100);
+  } else if (!on && sketchTickTimer) {
+    clearInterval(sketchTickTimer); sketchTickTimer = 0; sketchTickAt = 0;
+  }
+}
+setInterval(() => { for (const g of Object.keys(gm)) if (gm[g].screens.size || gm[g].at) gmSync(g); syncSketchTick(); }, 1000);       // (the hub came or went)
 function gmLocalStart(g) {
   const x = gm[g];
   const solo = g === 'sketch' && SKETCH_SOLO, guess = solo && SKETCH_SOLO === 'guess';
@@ -3213,7 +4460,7 @@ function sketchSettingsView() {
     : mine ? 'Used at the table of the room you host, from the next game.'
       : gmOnHub(gm.sketch) ? 'This room plays with its host\'s settings. Yours are used in a room you host.'
         : 'Used in a room you host.';
-  return { draw: state.sketch.draw, rounds: state.sketch.rounds, hints: state.sketch.hints, words: state.sketch.words, defaults: SKETCH.WORD_LIST, where };
+  return { draw: state.sketch.draw, rounds: state.sketch.rounds, hints: state.sketch.hints, words: state.sketch.words, defaults: getSketch().WORD_LIST, where };
 }
 function gmLocalInk(g) {       // dealt here (Sketch & Guess's solo practice, Pachinko): the drawing, or the balls, go to the screens as they come
   const x = gm[g], t = x.local; if (!t || typeof t.ink !== 'function') return;
@@ -3252,7 +4499,7 @@ function gmMove(c) {
     return;
   }
   if (op === 'settings' && g === 'sketch') {       // Sketch & Guess's settings, saved from its screen
-    state.sketch = SKETCH.cleanSettings(c.s); sketchRev++; saveSoon();
+    state.sketch = getSketch().cleanSettings(c.s); sketchRev++; saveSoon();
     gmSend(g, { settings: sketchSettingsView() });
     gmNote(g, state.sketch.words || !Array.isArray((c.s || {}).words) ? 'Settings saved' : 'Settings saved, with Drift\'s words: a list needs three or more');
     return;
@@ -3307,8 +4554,13 @@ setInterval(() => {
   const c = screen.getCursorScreenPoint(), k = c.x + ',' + c.y;
   if (k === lastCursor) return;
   lastCursor = k;
-  const v = visWins.find((x) => { if (!winLive(x.win) || x.covered || !x.win.isVisible() || !surfCovers(x.key)) return false; const b = x.win.getContentBounds(); return c.x >= b.x && c.x < b.x + b.width && c.y >= b.y && c.y < b.y + b.height; });
-  if (v) v.win.webContents.send('cmd', { type: 'pointer-moved', clientX: c.x - v.win.getContentBounds().x });
+  let hitWin = null, hitX = 0;
+  for (const x of visWins) {
+    if (!winLive(x.win) || x.covered || !x.win.isVisible() || !surfCovers(x.key)) continue;
+    const b = x.win.getContentBounds();
+    if (c.x >= b.x && c.x < b.x + b.width && c.y >= b.y && c.y < b.y + b.height) { hitWin = x; hitX = b.x; break; }
+  }
+  if (hitWin) hitWin.win.webContents.send('cmd', { type: 'pointer-moved', clientX: c.x - hitX });
 }, 200);
 const p2p = createP2P({
   snapshot: shareSnapshot,
@@ -3476,6 +4728,7 @@ function onlineTick() {
     onlineWas.set(h.id, { status: h.status, members: onMembers });
   }
   for (const id of [...onlineWas.keys()]) if (!seenHubs.has(id)) onlineWas.delete(id);
+  for (const [k, t] of onlineLeftAt) if (now - t > 60000) onlineLeftAt.delete(k);
 }
 let sfxWas = null, sfxJoinedAt = 0;
 function sfxPlay(names, preview = false) {
@@ -3920,7 +5173,15 @@ const CHAT_OPS = {
   setLook: (hub, o) => { o = o && typeof o === 'object' ? o : {}; return chat.setLook(String(hub), { picture: o.picture !== undefined ? String(o.picture || '').slice(0, 15000) : undefined, name: o.name !== undefined ? String(o.name).slice(0, 60) : undefined, banner: o.banner !== undefined ? String(o.banner || '').slice(0, 200000) : undefined, look: o.look && typeof o.look === 'object' ? o.look : undefined }); },
   banner: (hub, kind) => chat.banner(String(hub), kind),
   // one of Drift's own banners (renderer/banners), as SVG text: the page draws it from a data: URL, which leaves its canvas readable
-  bannerArt: (id) => { id = String(id || ''); if (!/^[a-z]{1,24}$/.test(id)) return { error: 'No such banner.' }; try { return { svg: fs.readFileSync(path.join(__dirname, 'renderer', 'banners', id + '.svg'), 'utf8') }; } catch { return { error: 'No such banner.' }; } },
+  bannerArt: (() => {
+    const cache = new Map();
+    return (id) => {
+      id = String(id || ''); if (!/^[a-z]{1,24}$/.test(id)) return { error: 'No such banner.' };
+      if (cache.has(id)) return cache.get(id);
+      try { const r = { svg: fs.readFileSync(path.join(__dirname, 'renderer', 'banners', id + '.svg'), 'utf8') }; cache.set(id, r); return r; }
+      catch { return { error: 'No such banner.' }; }
+    };
+  })(),
   removeMember: (hub, member) => chat.removeMember(String(hub), String(member || '')),
   mediaVote: (hub, id, yes) => chat.mediaVote(String(hub || ''), String(id || ''), !!yes),       // a vote to change what's on
   mediaCancel: (hub, id) => chat.mediaCancel(String(hub || ''), String(id || '')),
@@ -4183,13 +5444,17 @@ function bcFollow() {
 function bcTarget() {       // where what's shown is on this PC's screen, in DIPs
   if (!bcSource) return null;
   if (bcSource.kind === 'window') return bcRect;
-  const d = screen.getAllDisplays().find((x) => String(x.id) === bcSource.display);
+  const d = allDisplays().find((x) => String(x.id) === bcSource.display);
   return d ? d.bounds : null;
 }
 function bcOvSync(ping) {
-  const mine = chat && chat.info().bc.mine, blocked = new Set(chat ? chat.info().blocked : []);
-  const list = !mine || !bcWin || !state.broadcast.pointers ? [] : bcPtrs.filter((p) => !bcHidden.has(p.id) && !blocked.has(p.id)).map((p) => ({ ...p, name: memberName(mine.hub, p.id) }));
-  const r = bcTarget(), pin = ping && mine && state.broadcast.pointers && !bcHidden.has(ping.id) && !blocked.has(ping.id) ? { ...ping, name: memberName(mine.hub, ping.id) } : null;
+  const I = chat ? chat.info() : null;
+  const mine = I && I.bc.mine, blocked = new Set(I ? I.blocked : []);
+  const hubObj = mine && I ? (I.hubs || []).find((x) => x.id === mine.hub) : null;
+  const mNames = hubObj ? new Map((hubObj.members || []).map((m) => [m.id, m.name])) : null;
+  const nameOf = (id) => (mNames && mNames.get(id)) || '';
+  const list = !mine || !bcWin || !state.broadcast.pointers ? [] : bcPtrs.filter((p) => !bcHidden.has(p.id) && !blocked.has(p.id)).map((p) => ({ ...p, name: nameOf(p.id) }));
+  const r = bcTarget(), pin = ping && mine && state.broadcast.pointers && !bcHidden.has(ping.id) && !blocked.has(ping.id) ? { ...ping, name: nameOf(ping.id) } : null;
   if (!mine || !bcWin) bcMsgs = [];
   const msgs = bcMsgs.map((x) => ({ ...x, old: Date.now() - x.at > 12000 }));
   for (const id of [...bcPics.keys()]) if (!bcMsgs.some((x) => x.pic && x.pic.id === id)) { bcPics.delete(id); bcPicsSent.delete(id); }       // its message has gone from the overlay
@@ -4217,6 +5482,180 @@ function bcOvSync(ping) {
   }
   if (!bcOv.isVisible() && !process.env.DRIFT_HIDDEN) bcOv.showInactive();
 }
+
+// ---- shader overlay: Capture-Through-Shader projection onto a picked monitor or game window ------------------
+// Creates a transparent, click-through, always-on-top, content-protected (WDA_EXCLUDEFROMCAPTURE) overlay window
+// over a chosen monitor or borderless/windowed game. Because the overlay itself is excluded from capture, it can
+// capture the monitor/window underneath via getDisplayMedia and render it full-bleed with Drift's active system
+// shader (SVG GPU filter + CSS FX) with no feedback loop.
+let shOv = null, shOvUp = false, shOvSource = null, shOvRect = null, shOvFollowProc = null;
+let shOvListed = new Map(), shOvFps = 60, shOvState = 'idle', shOvError = '', shOvCapturing = false;
+function shOvInfo() {
+  const armed = !!shOvSource;
+  const shaderOn = !!(state.sysShader && state.sysShader !== 'off' && (state.sysShaderStrength ?? 1) > 0.005);
+  return {
+    active: armed,
+    live: armed && shaderOn && shOvState === 'live',
+    armedOnly: armed && !shaderOn,
+    source: shOvSource ? { id: shOvSource.id, kind: shOvSource.kind, title: shOvSource.title } : null,
+    fps: shOvFps,
+    state: armed ? shOvState : 'idle',
+    error: shOvError,
+  };
+}
+async function shOvSources() {
+  const own = new Set(BrowserWindow.getAllWindows().map((w) => { try { return w.getMediaSourceId(); } catch { return ''; } }));
+  const src = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 }, fetchWindowIcon: true });
+  const covered = new Set(state.windowed ? [] : visWins.filter((v) => !v.win.isDestroyed()).map((v) => String(screen.getDisplayMatching(v.win.getBounds()).id)));
+  const displays = screen.getAllDisplays();
+  shOvListed = new Map();
+  const out = { screens: [], apps: [] };
+  for (const x of src) {
+    if (x.id.startsWith('window:') && (own.has(x.id) || !x.name || x.thumbnail.isEmpty())) continue;
+    const kind = x.id.startsWith('screen:') ? 'screen' : 'window';
+    const i = kind === 'screen' ? displays.findIndex((d) => String(d.id) === String(x.display_id)) : -1;
+    const title = kind === 'screen' ? `Screen ${i >= 0 ? i + 1 : out.screens.length + 1}` : x.name.slice(0, 80);
+    const thumb = 'data:image/jpeg;base64,' + x.thumbnail.toJPEG(75).toString('base64');
+    shOvListed.set(x.id, { id: x.id, kind, title, display: kind === 'screen' ? String(x.display_id) : '' });
+    const item = { id: x.id, title, thumb, icon: x.appIcon && !x.appIcon.isEmpty() ? x.appIcon.resize({ width: 16, height: 16 }).toDataURL() : '' };
+    if (kind === 'screen') out.screens.push({ ...item, drift: covered.has(String(x.display_id)) }); else out.apps.push(item);
+  }
+  out.screens.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
+  return out;
+}
+function shOvTarget() {
+  if (!shOvSource) return null;
+  if (shOvSource.kind === 'window') return shOvRect;
+  const d = allDisplays().find((x) => String(x.id) === shOvSource.display);
+  return d ? d.bounds : null;
+}
+function shOvFollow() {
+  if (shOvFollowProc) { try { shOvFollowProc.kill(); } catch { /* gone */ } shOvFollowProc = null; }
+  const m = shOvSource && shOvSource.kind === 'window' && process.platform === 'win32' && /^window:(\d+):/.exec(shOvSource.id);
+  if (!m) return;
+  const p = shOvFollowProc = ps(followScript(m[1]), { stdio: ['ignore', 'pipe', 'ignore'] });
+  let buf = '';
+  p.stdout.setEncoding('utf8');
+  p.stdout.on('data', (d) => {
+    buf += d; const lines = buf.split(/\r?\n/); buf = lines.pop();
+    const l = lines.pop(); if (!l || shOvFollowProc !== p) return;
+    const [x, y, w, h, min] = l.trim().split(/\s+/);
+    const r = min === 'True' || !(+w > 0 && +h > 0) ? null : screen.screenToDipRect(null, { x: +x, y: +y, width: +w, height: +h });
+    if (JSON.stringify(r) !== JSON.stringify(shOvRect)) { shOvRect = r; shOvSync(); }
+  });
+  p.on('error', () => { if (shOvFollowProc === p) shOvFollowProc = null; });
+  p.on('close', () => {
+    if (shOvFollowProc !== p) return;
+    shOvFollowProc = null;
+    if (shOvSource && shOvSource.kind === 'window') shOvStop();
+  });
+}
+function shOvSync(cmd = '') {
+  const shaderOn = !!(state.sysShader && state.sysShader !== 'off' && (state.sysShaderStrength ?? 1) > 0.005);
+  const r = shOvTarget();
+  if (!shOvSource) {
+    shOvCapturing = false;
+    if (shOv && !shOv.isDestroyed()) { shOv.destroy(); shOv = null; shOvUp = false; }
+    return;
+  }
+  if (!shaderOn || !r) {
+    if (shOv && !shOv.isDestroyed()) {
+      if (shOv.isVisible()) shOv.hide();
+      if (shOvUp && winLive(shOv) && shOvCapturing) {
+        shOvCapturing = false;
+        shOvState = 'paused';
+        shOv.webContents.send('shader-overlay', { cmd: 'stop', shader: state.sysShader || 'off', strength: state.sysShaderStrength ?? 1, fps: shOvFps });
+      }
+    }
+    return;
+  }
+  if (!shOv || shOv.isDestroyed()) {
+    shOvUp = false;
+    shOvCapturing = false;
+    const w = shOv = new BrowserWindow({
+      show: false, transparent: false, backgroundColor: '#000000', frame: false, focusable: false, skipTaskbar: true,
+      resizable: false, hasShadow: false, alwaysOnTop: true, title: 'Drift shader overlay',
+      webPreferences: {
+        preload: path.join(__dirname, 'shader-overlay-preload.js'),
+        sandbox: true, contextIsolation: true, backgroundThrottling: false,
+      },
+    });
+    w.setIgnoreMouseEvents(true);
+    w.setAlwaysOnTop(true, 'screen-saver');
+    w.setContentProtection(true);       // excludes the overlay from WGC/desktopCapturer (no mirror loop)
+    w.webContents.setAudioMuted(true);
+    w.on('closed', () => { if (shOv === w) { shOv = null; shOvUp = false; shOvCapturing = false; } });
+    w.webContents.once('did-finish-load', () => { if (shOv === w) { shOvUp = true; shOvSync('start'); } });
+    w.loadFile(path.join(__dirname, 'renderer', 'shader-overlay.html')).catch(() => {});
+  }
+  const b = shOv.getBounds();
+  if (b.x !== r.x || b.y !== r.y || b.width !== r.width || b.height !== r.height) shOv.setBounds(r);
+  if (shOvUp && winLive(shOv)) {
+    const sendCmd = cmd || (!shOvCapturing ? 'start' : '');
+    if (sendCmd === 'start' || sendCmd === 'switch') {
+      shOvCapturing = true;
+      shOvState = 'starting';
+    }
+    shOv.webContents.send('shader-overlay', {
+      cmd: sendCmd,
+      shader: state.sysShader || 'off',
+      strength: state.sysShaderStrength ?? 1,
+      fps: shOvFps,
+    });
+  }
+  if (!shOv.isVisible() && !process.env.DRIFT_HIDDEN && shOvState === 'live') shOv.showInactive();
+}
+function shOvStart(id, fps) {
+  const s = shOvListed.get(String(id || ''));
+  if (!s) return { ok: false, error: 'Pick a monitor or game window first.' };
+  if (fps === 30 || fps === 60 || fps === 120) shOvFps = fps;
+  const switched = !!(shOvSource && shOvSource.id !== s.id);
+  shOvSource = s;
+  shOvRect = null;
+  shOvError = '';
+  shOvState = 'starting';
+  shOvFollow();
+  shOvSync(switched ? 'switch' : 'start');
+  pushState();
+  return { ok: true, info: shOvInfo() };
+}
+function shOvStop() {
+  shOvSource = null;
+  shOvRect = null;
+  shOvCapturing = false;
+  shOvState = 'idle';
+  shOvError = '';
+  if (shOvFollowProc) { try { shOvFollowProc.kill(); } catch { /* gone */ } shOvFollowProc = null; }
+  if (shOv && !shOv.isDestroyed()) { shOv.destroy(); shOv = null; shOvUp = false; }
+  pushState();
+  return { ok: true, info: shOvInfo() };
+}
+ipcMain.handle('shader-overlay-sources', () => shOvSources());
+ipcMain.handle('shader-overlay-start', (_e, id, fps) => shOvStart(id, +fps));
+ipcMain.handle('shader-overlay-stop', () => shOvStop());
+ipcMain.handle('shader-overlay-fps', (_e, fps) => {
+  shOvFps = +fps === 30 ? 30 : (+fps === 120 ? 120 : 60);
+  if (shOvSource) shOvSync();
+  pushState();
+  return { ok: true, info: shOvInfo() };
+});
+ipcMain.on('shader-overlay-status', (e, m) => {
+  if (!shOv || shOv.isDestroyed() || e.sender !== shOv.webContents || !m) return;
+  if (m.state === 'live') {
+    shOvState = 'live';
+    shOvError = '';
+    if (!shOv.isVisible() && !process.env.DRIFT_HIDDEN) shOv.showInactive();
+    pushState();
+  } else if (m.state === 'ended') {
+    shOvStop();
+  } else if (m.state === 'error') {
+    shOvState = 'error';
+    shOvError = String(m.error || 'Capture failed.');
+    shOvCapturing = false;
+    if (shOv && !shOv.isDestroyed() && shOv.isVisible()) shOv.hide();
+    pushState();
+  }
+});
 
 // ---- broadcast: watching (§5, §6; changed 2026-11-23). The Broadcast scene: picking the Share tab on a monitor turns it
 // into a black grid of everyone broadcasting in the hub, each a still (a signed picture the broadcaster sends every 10 s) until
@@ -4371,12 +5810,15 @@ function onBcEvent(hub, m) {
 // keeps them right, and CI runs it, so a version can't go out without them). The first time a newer version than the one
 // whose notes were last shown starts, they open by themselves on the main monitor, a moment after Drift has drawn.
 const NOTES_DIR = path.join(__dirname, 'renderer', 'whats-new');
+let notesCache = null;
 function notesList() {
+  if (notesCache) return notesCache;
   let names = [];
   try { names = fs.readdirSync(NOTES_DIR).filter((f) => /^\d+\.\d+\.\d+\.md$/.test(f)); } catch { return []; }
   const num = (v) => v.split('.').map(Number);
-  return names.map((f) => ({ version: f.slice(0, -3), text: fs.readFileSync(path.join(NOTES_DIR, f), 'utf8').slice(0, 200000) }))
+  notesCache = names.map((f) => ({ version: f.slice(0, -3), text: fs.readFileSync(path.join(NOTES_DIR, f), 'utf8').slice(0, 200000) }))
     .sort((a, b) => { const x = num(a.version), y = num(b.version); return y[0] - x[0] || y[1] - x[1] || y[2] - x[2]; });       // newest first
+  return notesCache;
 }
 ipcMain.handle('notes', () => ({ current: app.getVersion(), seen: state.notesSeen || '', list: notesList() }));
 // The window on the main monitor (or the first one), once it has loaded. since: the version whose notes were last shown.
@@ -5183,6 +6625,7 @@ function createAudioWindow() {
 
 function applySideEffects(prev) {
   if (state.cat && (!prev || !prev.cat || prev.catCount !== state.catCount || prev.catsUnlocked !== state.catsUnlocked)) catTick();       // the cats show up straight away
+  if (state.palette === 'content' && (!prev || prev.palette !== 'content')) { lastContentKey = ''; contentTick(); }
   // keep-awake
   if (state.keepAwake && blockerId === null) blockerId = powerSaveBlocker.start('prevent-display-sleep');
   if (!state.keepAwake && blockerId !== null) { powerSaveBlocker.stop(blockerId); blockerId = null; }
@@ -5373,6 +6816,9 @@ function patch(p, soon = false) {
     else if (k === 'surfGpu') state.surfGpu = !!p[k];
     else if (k === 'surfPin') state.surfPin = !!p[k];
     else if (k === 'iconPack') { if (['fluent', 'solid', 'outline', 'duo', 'apex'].includes(p[k])) state.iconPack = p[k]; }
+    else if (k === 'sysShader') { if (['off', 'night', 'crisp', 'oled', 'matte', 'vivid', 'paper', 'bloom', 'golden', 'film', 'noir', 'crt', 'vhs', 'cel', 'cyber', 'neonpink', 'gameboy'].includes(p[k])) state.sysShader = p[k]; }
+    else if (k === 'sysShaderStrength') state.sysShaderStrength = Math.max(0, Math.min(1, Number.isFinite(+p[k]) ? +p[k] : 1));
+    else if (k === 'sysShaderScope') { if (['all', 'content'].includes(p[k])) state.sysShaderScope = p[k]; }
     else if (k === 'dashboard') state.dashboard = !!p[k];
     else if (k === 'surfTheme') { if (['glass', 'tint', 'graphite', 'day', 'aurora', 'min'].includes(p[k])) state.surfTheme = p[k]; }
     else if (k === 'surfFit') { if (['own', 'exact', 'widest', 'sharpest'].includes(p[k]) || /^d\d+$/.test(p[k])) state.surfFit = p[k]; }
@@ -5401,6 +6847,7 @@ function patch(p, soon = false) {
   // Settings' Mirror layout takes a page open in our own Surf along with it: Mirror shows it on every monitor, Span and Mix put it back on its own one
   if (prev.mode !== state.mode && !('surfMirror' in p) && !remote && web.info().open) state.surfMirror = state.mode === 'mirror';
   applySideEffects(prev);
+  if (shOvSource && (prev.sysShader !== state.sysShader || prev.sysShaderStrength !== state.sysShaderStrength)) shOvSync();
   if (JSON.stringify(prev.mixer) !== JSON.stringify(state.mixer)) { web.gainChanged(); hubSound(); toVoice({ t: 'master', v: mixGain().master }); }       // (a voice room not open yet takes it as it starts)
   if (prev.surfGpu !== state.surfGpu) web.gpuChanged();       // the browser goes up again the other way
   else if (prev.surfMirror !== state.surfMirror || prev.surfFit !== state.surfFit || prev.surfPin !== state.surfPin) {
@@ -5498,6 +6945,13 @@ async function hasVideo(dir, depth, budget, isVideo) {
 // Reuse the collators across comparisons, including recursive playlist scans.
 const byMediaName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const byTrackName = new Intl.Collator(undefined, { numeric: true });
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let i = 0;
+  const worker = async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k], k); } };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
 async function listDir(dir, kind = 'video') {
   const isVideo = libMatch(kind);
   if (!dir || !inLib(kind, dir)) return { dir: '', parent: null, dirs: [], videos: [] };
@@ -5506,9 +6960,9 @@ async function listDir(dir, kind = 'video') {
   const cmp = (a, b) => byMediaName.compare(a.name, b.name);
   const budget = { n: 4000 };       // (shared by the folders, looked into side by side: a limit on the work, not an exact count)
   const subs = entries.filter((e) => e.isDirectory() && !e.name.startsWith('.') && !e.name.startsWith('$')).map((e) => ({ name: e.name, path: path.join(dir, e.name) }));
-  const has = await Promise.all(subs.map((d) => hasVideo(d.path, 2, budget, isVideo)));
+  const has = await mapLimit(subs, 16, (d) => hasVideo(d.path, 2, budget, isVideo));
   const dirs = subs.filter((_d, i) => has[i]).sort(cmp);
-  const videos = (await Promise.all(entries.filter((e) => e.isFile() && isVideo(e.name)).map((e) => fileInfo(path.join(dir, e.name))))).sort(cmp);
+  const videos = (await mapLimit(entries.filter((e) => e.isFile() && isVideo(e.name)), 16, (e) => fileInfo(path.join(dir, e.name)))).sort(cmp);
   const isRoot = libFolders(kind).some((f) => path.resolve(f) === path.resolve(dir));
   return { dir, name: path.basename(dir) || dir, parent: isRoot ? null : path.dirname(dir), dirs, videos };       // (for 'media', videos holds both: each says its kind)
 }
@@ -5539,7 +6993,8 @@ function addTracks(paths) {
   showVisualizer();
   const had = state.music.playlist.length;
   const list = [...state.music.playlist];
-  for (const p of paths) if (!list.includes(p)) list.push(p);
+  const seen = new Set(list);
+  for (const p of paths) if (!seen.has(p)) { seen.add(p); list.push(p); }
   patch({ music: { playlist: list, source: 'files', playing: true } });
   if (!had && winLive(audioWin)) audioWin.webContents.send('cmd', { type: 'play-index', index: 0 });
 }
@@ -5681,8 +7136,10 @@ ipcMain.handle('wallpaper-export', async (e, bytes) => {
 // A song's own title, artist, album and cover (tags.js), for the Media tab's tiles and the record sleeve. With no picture in the
 // file, a cover.jpg / folder.jpg (or the only picture) in its folder stands in. The picture comes back small for a tile, big for
 // the sleeve, as a data: URL. Only songs in the library or the playlist.
-const songCache = new Map();       // `${path}|${px}` -> { mtime, r }: the most recent 600
-const folderCoverCache = new Map();       // `${dir}|${px}` -> { mtime, art }
+const songThumbCache = new Map();       // `${path}|240` -> { mtime, r }: the most recent 400
+const songBigCache = new Map();         // `${path}|900` -> { mtime, r }: the most recent 32 (large sleeves)
+const folderCoverCache = new Map();     // `${dir}|${px}` -> { file, mtime, art, checkedAt }
+const folderCoverInflight = new Map();
 const songInflight = new Map();
 const COVER_FILES = ['cover', 'folder', 'front', 'album', 'albumartsmall'];
 let coverBusy = 0;
@@ -5702,23 +7159,34 @@ const runCoverDecode = (fn) => new Promise((res) => {
 });
 async function folderCoverUrl(file, px) {
   const dir = path.dirname(file), ckey = dir + '|' + px;
-  let names = [];
-  try { names = await fs.promises.readdir(dir); } catch { return ''; }
-  const imgs = names.filter((n) => /\.(jpe?g|png|webp)$/i.test(n)), stem = (n) => n.replace(/\.[^.]+$/, '').toLowerCase();
-  const pick = COVER_FILES.map((c) => imgs.find((n) => stem(n) === c)).find(Boolean)
-    || imgs.find((n) => /^albumart_\{.*\}_large$/.test(stem(n))) || (imgs.length === 1 ? imgs[0] : '');
-  if (!pick) return '';
-  try {
-    const full = path.join(dir, pick), st = await fs.promises.stat(full);
-    if (st.size > 20e6) return '';
-    const hit = folderCoverCache.get(ckey);
-    if (hit && hit.file === pick && hit.mtime === st.mtimeMs) return hit.art;
-    const pic = { mime: /\.png$/i.test(pick) ? 'image/png' : /\.webp$/i.test(pick) ? 'image/webp' : 'image/jpeg', data: await fs.promises.readFile(full) };
-    const art = await runCoverDecode(() => coverUrl(pic, px));
-    folderCoverCache.set(ckey, { file: pick, mtime: st.mtimeMs, art });
-    if (folderCoverCache.size > 200) folderCoverCache.delete(folderCoverCache.keys().next().value);
-    return art;
-  } catch { return ''; }
+  const now = Date.now(), cached = folderCoverCache.get(ckey);
+  if (cached && now - cached.checkedAt < 15000) return cached.art;
+  if (folderCoverInflight.has(ckey)) return folderCoverInflight.get(ckey);
+  const work = (async () => {
+    let names = [];
+    try { names = await fs.promises.readdir(dir); } catch { return ''; }
+    const imgs = names.filter((n) => /\.(jpe?g|png|webp)$/i.test(n)), stem = (n) => n.replace(/\.[^.]+$/, '').toLowerCase();
+    const pick = COVER_FILES.map((c) => imgs.find((n) => stem(n) === c)).find(Boolean)
+      || imgs.find((n) => /^albumart_\{.*\}_large$/.test(stem(n))) || (imgs.length === 1 ? imgs[0] : '');
+    if (!pick) {
+      folderCoverCache.set(ckey, { file: '', mtime: 0, art: '', checkedAt: Date.now() });
+      if (folderCoverCache.size > 200) folderCoverCache.delete(folderCoverCache.keys().next().value);
+      return '';
+    }
+    try {
+      const full = path.join(dir, pick), st = await fs.promises.stat(full);
+      if (st.size > 20e6) return '';
+      const hit = folderCoverCache.get(ckey);
+      if (hit && hit.file === pick && hit.mtime === st.mtimeMs) { hit.checkedAt = Date.now(); return hit.art; }
+      const pic = { mime: /\.png$/i.test(pick) ? 'image/png' : /\.webp$/i.test(pick) ? 'image/webp' : 'image/jpeg', data: await fs.promises.readFile(full) };
+      const art = await runCoverDecode(() => coverUrl(pic, px));
+      folderCoverCache.set(ckey, { file: pick, mtime: st.mtimeMs, art, checkedAt: Date.now() });
+      if (folderCoverCache.size > 200) folderCoverCache.delete(folderCoverCache.keys().next().value);
+      return art;
+    } catch { return ''; }
+  })().finally(() => folderCoverInflight.delete(ckey));
+  folderCoverInflight.set(ckey, work);
+  return work;
 }
 function coverUrl(pic, px) {
   let img = nativeImage.createFromBuffer(pic.data);
@@ -5731,15 +7199,15 @@ ipcMain.handle('song-tags', async (_e, p, big) => {
   p = String(p || '');
   if (!isAudio(p) || !(state.music.playlist.includes(p) || inLib('media', p))) return null;
   let st; try { st = await fs.promises.stat(p); } catch { return null; }
-  const px = big ? 900 : 240, key = p + '|' + px, hit = songCache.get(key);
-  if (hit && hit.mtime === st.mtimeMs) { songCache.delete(key); songCache.set(key, hit); return hit.r; }
+  const px = big ? 900 : 240, key = p + '|' + px, cache = big ? songBigCache : songThumbCache, hit = cache.get(key);
+  if (hit && hit.mtime === st.mtimeMs) { cache.delete(key); cache.set(key, hit); return hit.r; }
   if (songInflight.has(key)) return songInflight.get(key);
   const work = (async () => {
     const t = await readTags(p);
     const art = t.pic ? await runCoverDecode(() => coverUrl(t.pic, px)) : await folderCoverUrl(p, px);
     const r = { title: t.title, artist: t.artist, album: t.album, art };
-    songCache.set(key, { mtime: st.mtimeMs, r });
-    if (songCache.size > (big ? 600 : 600)) songCache.delete(songCache.keys().next().value);
+    cache.set(key, { mtime: st.mtimeMs, r });
+    if (cache.size > (big ? 32 : 400)) cache.delete(cache.keys().next().value);
     return r;
   })().finally(() => songInflight.delete(key));
   songInflight.set(key, work);
@@ -6196,9 +7664,31 @@ ipcMain.on('cmd', async (e, c) => {
       if (done) { mediaAsks.delete(String(c.id)); done(['private', 'share'].includes(c.choice) ? c.choice : 'cancel'); }
       break;
     }
-    case 'content-pic-in':       // a small picture of the broadcast this window is watching, for the "What's playing" colours (contentTick)
-      if (typeof c.url === 'string' && c.url.length < 40000 && /^data:image\/(jpeg|png);base64,/.test(c.url)) contentPics.broadcast = { url: c.url, at: Date.now() };
+    case 'content-pic-in': {       // a small picture of the Media tab video or broadcast this window is watching, for "What's playing" colours
+      if (c.kind === 'video') {
+        if (c.clear) {
+          if (contentPics.video) { contentPics.video = null; if (gameColorSmooth && gameColorSmooth.hwnd === 'media-video') gameColorSmooth = null; contentSend(); }
+          break;
+        }
+        const w = +c.w || 0, h = +c.h || 0;
+        const raw = c.rgba ? Buffer.from(c.rgba) : null;
+        if (raw && w >= 4 && w <= 64 && h >= 4 && h <= 64 && raw.length === w * h * 4) {
+          const bgra = Buffer.allocUnsafe(raw.length);
+          for (let i = 0; i < raw.length; i += 4) { bgra[i] = raw[i + 2]; bgra[i + 1] = raw[i + 1]; bgra[i + 2] = raw[i]; bgra[i + 3] = 255; }
+          const res = extractGamePalette(bgra, w, h, 'media-video');
+          if (res) {
+            contentPics.video = { url: '', pal: res.pal, luma: res.luma, name: String(c.name || '').slice(0, 120), at: Date.now() };
+            contentSend();
+          }
+        }
+        break;
+      }
+      if (typeof c.url === 'string' && c.url.length < 40000 && /^data:image\/(jpeg|png);base64,/.test(c.url)) {
+        contentPics.broadcast = { url: c.url, at: Date.now() };
+        contentSend();
+      }
       break;
+    }
     case 'screen-pick': {       // Mirror and Span: Scenes or Media picked on one monitor goes up on every monitor (app.js pickScreen)
       if ((state.mode !== 'mirror' && state.mode !== 'span') || !['scenes', 'media'].includes(c.tab)) break;
       for (const x of visWins) if (winLive(x.win) && x.win.webContents !== e.sender) x.win.webContents.send('cmd', { type: 'screen-pick', tab: c.tab });
@@ -6214,6 +7704,8 @@ ipcMain.on('cmd', async (e, c) => {
       const v = visWins.find((x) => x.win.webContents === e.sender);
       if (v) tabOf[v.key] = String(c.tab || '').slice(0, 20);
       p2p.setTab(String(c.tab || ''));
+      syncSurfBackdrop();
+      if (c.tab === 'media') contentTick();
       if (needAudioLevels() !== wasLevels) pushStateSoon();
       // Rejoin the live timeline without reopening the file or changing pause state.
       if (v && tabOf[v.key] === 'media' && cur() && !showsVideo(v.key) && videoLead()) {
@@ -6259,6 +7751,11 @@ else {
         desktopCapturer.getSources({ types: [bcSource.kind], thumbnailSize: { width: 0, height: 0 } }).then((src) => { const x = src.find((y) => y.id === bcSource.id); cb(x ? { video: x } : {}); }).catch(() => cb({}));
         return;
       }
+      if (from && shOv && !shOv.isDestroyed() && from === shOv.webContents) {       // the shader overlay window: exactly the picked monitor or game window
+        if (!shOvSource) { cb({}); return; }
+        desktopCapturer.getSources({ types: [shOvSource.kind], thumbnailSize: { width: 0, height: 0 } }).then((src) => { const x = src.find((y) => y.id === shOvSource.id); cb(x ? { video: x } : {}); }).catch(() => cb({}));
+        return;
+      }
       if (from && bcPreviewFor && bcPreviewFor.wc === from && Date.now() < bcPreviewFor.until) {       // Preview in your Broadcast tile (bcPreview): what you're sending, without its sound
         bcPreviewFor = null;
         if (!bcSource) { cb({}); return; }
@@ -6292,6 +7789,7 @@ else {
     setTimeout(() => { if (quitting) return; spotifyWatch(true); appNowWatch(true); }, SHOT_DIR ? 0 : 4000);
     const onDisplays = () => {
       invalidateDisplays();
+      if (shOvSource) shOvSync();
       if (displaySig() === lastSig) return;
       if (state.windowed) {       // keep live windowed windows intact when monitors connect/disconnect; rescue any stranded off-screen
         lastSig = displaySig();
@@ -6352,6 +7850,8 @@ else {
     if (updater) updater.install(false);       // a downloaded update goes in once Drift has closed
     if (pttProc) { try { pttProc.kill(); } catch { /* gone */ } }
     if (bcFollowProc) { try { bcFollowProc.kill(); } catch { /* gone */ } bcFollowProc = null; }
+    if (shOvFollowProc) { try { shOvFollowProc.kill(); } catch { /* gone */ } shOvFollowProc = null; }
+    if (shOv && !shOv.isDestroyed()) { try { shOv.destroy(); } catch { /* gone */ } shOv = null; }
     winHelperStop();
     if (bcSnd) { try { bcSnd.h.stop(); } catch { /* gone */ } bcSnd = null; }
     xcoder.stopAll(); for (const k of audioKids) { try { k.kill(); } catch { /* gone */ } } noteProgress(); saveNow(); });
@@ -6408,6 +7908,14 @@ async function runShots() {
   const log = [];
   const hook = () => { for (const v of visWins) v.win.webContents.on('console-message', (_e, _l, m) => log.push(`[${v.key}] ${m}`)); };
   hook();
+  if (process.env.DRIFT_TESTGAMEUI) {
+    try {
+      const result = await require('./scripts/test-game-ui').run({ visWins, pageRun, patch, gm, bjAt: () => bjAt });
+      console.log('[game-ui]', JSON.stringify(result));
+      quitting = true; app.exit(result.ok ? 0 : 1);
+    } catch (e) { console.error(e, log.slice(-10)); quitting = true; app.exit(1); }
+    return;
+  }
   if (process.env.DRIFT_TESTSURFMIRRORPERF) {
     try {
       const result = await require('./scripts/test-surf-mirror-perf').measure({ app, visWins, web, pageRun, patch, screen, webContents });
@@ -6439,12 +7947,13 @@ async function runShots() {
     try {
       await wait(800);
       const wc = visWins[0].win.webContents;
-      const results = [];
+      const results = [{ ok: state.dashboard === true, defaultDashboard: state.dashboard }];
       for (const viewSize of [WIN_MIN, { width: 1366, height: 768 }, { width: 1920, height: 1080 }, { width: 3440, height: 1440 }]) {
         wc.enableDeviceEmulation({ screenPosition: 'desktop', viewSize, scale: 1 });
         await wait(200);
         const withFiles = viewSize !== WIN_MIN;
-        patch({ video: { folders: withFiles ? [process.env.DRIFT_TESTDASH] : [] } });
+        patch({ dashboard: false, video: { folders: withFiles ? [process.env.DRIFT_TESTDASH] : [] } });
+        await wait(150);
         results.push(await pageRun(wc, require('./scripts/test-dashboard').checkDashboard, withFiles));
       }
       patch({ dashboard: true, mode: 'mirror', scene: 'aurora', cycleSkip: SCENES.filter(id => !['aurora', 'lake'].includes(id)) });

@@ -24,7 +24,13 @@
   let info = { me: {}, hubs: [], hosting: null, blocked: [] };
   let sel = { hub: '', ch: 0 };
   try { sel = { ...sel, ...JSON.parse(localStorage.getItem('chatSel') || '{}') }; } catch { /* first time, or storage is off */ }
-  const keep = () => { try { localStorage.setItem('chatSel', JSON.stringify(sel)); } catch { /* fine */ } };
+  let lastKept = '';
+  const keep = () => {
+    const s = JSON.stringify(sel);
+    if (s === lastKept) return;
+    lastKept = s;
+    try { localStorage.setItem('chatSel', s); } catch { /* fine */ }
+  };
   const cache = new Map();        // "hub:ch" -> { msgs: [], more: true, loading: false }
   const unread = new Map();       // "hub:ch" -> count
   const typing = new Map();       // "hub:ch" -> Map(member -> until)
@@ -1796,14 +1802,26 @@
   async function older(hub, ch) {
     const got = cache.get(keyOf(hub, ch));
     if (!got || got.loading || !got.msgs.length) return;
-    got.loading = true; drawList();
+    got.loading = true;
+    const moreBtn = sel.hub === hub && sel.ch === ch ? list.querySelector(':scope > .chMore') : null;
+    if (moreBtn) moreBtn.textContent = 'Loading…'; else drawList();
     const r = await call('history', hub, ch, { before: got.msgs[0].id, limit: 50 });
     if (cache.get(keyOf(hub, ch)) !== got) return;
     got.loading = false;
-    if (!r.error) { got.msgs = [...r.msgs, ...got.msgs]; got.more = r.msgs.length >= 50; }
+    const added = !r.error && Array.isArray(r.msgs) ? r.msgs : [];
+    if (!r.error) { got.msgs = [...added, ...got.msgs]; got.more = added.length >= 50; }
     if (sel.hub !== hub || sel.ch !== ch) return;
     const from = list.scrollHeight - list.scrollTop;
-    drawList();
+    const x = hubNow(), btn = list.querySelector(':scope > .chMore');
+    if (!r.error && x && x.status === 'connected' && btn) {
+      if (added.length) {
+        const byId = new Map(got.msgs.map((y) => [y.id, y]));
+        const frag = document.createDocumentFragment();
+        added.forEach((m, i) => frag.append(buildMsgRow(x, m, i ? added[i - 1] : null, byId)));
+        btn.after(frag);
+      }
+      if (got.more) btn.textContent = 'Show older messages'; else btn.remove();
+    } else drawList();
     if (r.error) toast('Couldn’t load older messages. Try again.');
     else if (looking()) list.scrollTop = list.scrollHeight - from;
   }
@@ -1903,6 +1921,14 @@
           if (kind === 'append' && x && x.status === 'connected' && got && got.msgs.length > 1) {
             const byId = m.msg.reply ? new Map(got.msgs.map((y) => [y.id, y])) : null;
             list.append(buildMsgRow(x, m.msg, prev, byId));
+            // Bound DOM & memory in long-lived rooms while following live chat
+            if (follow && got.msgs.length > 300) {
+              const drop = got.msgs.length - 300;
+              got.msgs.splice(0, drop);
+              got.more = true;
+              const rows = list.querySelectorAll(':scope > .chMsg');
+              for (let i = 0; i < drop && i < rows.length; i++) rows[i].remove();
+            }
           } else if (kind === 'edit' && x && x.status === 'connected' && got) {
             const oldEl = list.querySelector(`.chMsg[data-id="${m.msg.id}"]`);
             if (oldEl) {

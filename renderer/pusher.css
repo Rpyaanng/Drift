@@ -6,7 +6,7 @@
    76cqh, 3cqh in from each side. On its left the sign, the prize box's state, the pays and the last coins that paid; on its
    right who's at the machine. Everything that moves is short (≤ 200 ms) except the token's moment. */
 #cpTable.on.live .cpCab, #cpTable.on .bjBar { pointer-events: auto; }
-#cpTable .cpCab { position: absolute; left: 50%; top: 4vh; height: 78vh; aspect-ratio: 820 / 1000; transform: translateX(-50%); container-type: size;
+#cpTable .cpCab { position: absolute; left: 50%; top: 4vh; height: min(78vh, calc(92vw * 1000 / 820)); aspect-ratio: 820 / 1000; transform: translateX(-50%); container-type: size;
   border-radius: 4cqh 4cqh 2cqh 2cqh;
   background: linear-gradient(170deg, color-mix(in srgb, var(--bjDark) 70%, #3a3346), color-mix(in srgb, var(--bjDark) 85%, #000));
   box-shadow: 0 3cqh 8cqh rgba(0,0,0,.6), inset 0 0 0 .5cqh color-mix(in srgb, var(--bjAccent) 35%, #1a1622); }
@@ -75,3 +75,9 @@
 /* the bar: the one button that matters, dimmed for the moment till the next coin's ready */
 #cpTable .cpDrop { height: 48px; padding: 0 40px; font-size: 17px; touch-action: none; animation: paPulseText .5s ease-in-out infinite alternate; }
 #cpTable .cpDrop.wait { filter: saturate(.5) brightness(.8); animation: none; }
+@media (max-aspect-ratio: 6/5) {
+  #cpTable .cpCab { top: 2vh; height: min(58vh, calc(92vw * 1000 / 820)); }
+  #cpTable .cpSide, #cpTable .cpPlayers { top: calc(2vh + min(58vh, calc(92vw * 1000 / 820)) + 14px); width: min(44vw, 320px); max-height: calc(100vh - 2vh - min(58vh, calc(92vw * 1000 / 820)) - 110px); overflow-y: auto; }
+  #cpTable .cpSide { right: calc(50% + 10px); left: auto; }
+  #cpTable .cpPlayers { left: calc(50% + 10px); right: auto; }
+}

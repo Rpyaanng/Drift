@@ -130,9 +130,9 @@
   }
   // Rigid landing scan starting from current piece row `fromRow` (so tucked overhang pockets preview accurately!)
   function findRigidLandRowFrom(board, rp, col, fromRow) {
-    if (col < 0 || col + rp.w > COLS) return -2;
-    const start = Math.max(0, fromRow | 0);
-    if (!fitsAt(board, rp, col, start)) return -1;
+    if (col < 0 || col + rp.w > COLS) return null;
+    const start = Math.max(-4, fromRow | 0);
+    if (!fitsAt(board, rp, col, start)) return null;
     let landRow = start;
     for (let top = start + 1; top <= ROWS - rp.h; top++) {
       if (!fitsAt(board, rp, col, top)) break;
@@ -141,15 +141,15 @@
     return landRow;
   }
   function fitsAt(board, rp, col, topRow) {
-    if (col < 0 || col + rp.w > COLS || topRow < 0 || topRow + rp.h > ROWS) return false;
+    if (col < 0 || col + rp.w > COLS || topRow < -4 || topRow + rp.h > ROWS) return false;
     for (const cell of rp.cells) {
-      if (board[(topRow + cell.y) * COLS + (col + cell.x)] !== 0) return false;
+      if (topRow + cell.y >= 0 && board[(topRow + cell.y) * COLS + (col + cell.x)] !== 0) return false;
     }
     return true;
   }
   function landingPreview(board, rp, col, fromRow = 0) {
     const landRow = findRigidLandRowFrom(board, rp, col, fromRow);
-    if (landRow < 0) return { landRow: -1, spots: [] };
+    if (landRow === null) return { landRow: null, spots: [] };
     return { landRow, spots: rp.cells.map((cell) => ({ r: landRow + cell.y, c: col + cell.x, color: cell.c })) };
   }
 
@@ -301,8 +301,8 @@
         });
       },
       get on() { return enabled; },
-      toggle() { enabled = !enabled; return enabled; },
-      reset() { lastStep = -1; },
+      toggle() { enabled = !enabled; if (!enabled && ac && ac.state === 'running') ac.suspend().catch(() => {}); return enabled; },
+      reset() { lastStep = -1; if (ac && ac.state === 'running') ac.suspend().catch(() => {}); },
     };
   }
 
@@ -341,16 +341,19 @@
     const legend = el('div', 'plLegend');
     const mkLeg = (t, s) => { const d = el('div', 'plLegItem'); d.append(el('b', '', t), el('span', '', s)); return d; };
     legend.append(
-      mkLeg('◆ 2×2 OR 5+ MATCH', '4 Neon Colors, rigid shapes! Form 2×2 squares or 5+ clusters — Pulse Wave clears on the beat.'),
-      mkLeg('♪ RHYTHM = POWER', 'Drop on the beat for Surge & Beat Streaks (3× earns Prism Wild / Nova Core!). Avoid spam!'),
-      mkLeg('⚡ EARNED ATTACKS', 'Clear overhangs for Cascade Chains! 6+ clears or Chains send Static — clear while warned to Counter.'),
+      mkLeg('MOVE & DROP', '←/→ move · ↑ or Z rotate · ↓ soft drop · Space hard drop · C hold.'),
+      mkLeg('MAKE MATCHES', 'Connect same-color blocks in a 2×2 square or a group of 5+. The passing Pulse Wave clears them.'),
+      mkLeg('STAY IN THE BOARD', 'Pieces enter from above. If a piece locks above the top edge, you lose. In battle, the last player standing wins.'),
+      mkLeg('PLAY THE BEAT', 'Hard drop on the beat to build Surge and earn wild or Nova pieces with beat streaks.'),
+      mkLeg('CHAINS & ATTACKS', 'Clears can cause cascades. Large clears and chains send Static to opponents; clear while warned to counter.'),
+      mkLeg('USE SURGE', 'When your Surge meter is full, press Shift to activate it. In battle, use 1–4 to change your target.'),
     );
     const lobbyRow = el('div', 'plLobbyRow');
     const lobbyNames = el('span', 'plLobbyNames', 'Ready in arena...');
     const botToggle = el('button', 'plBotToggle', 'Bots: 3');
     botToggle.type = 'button';
     lobbyRow.append(lobbyNames, botToggle);
-    menuCard.append(hero, modesGrid, legend, lobbyRow);
+    menuCard.append(hero, modesGrid, el('div', 'plRulesTitle', 'HOW TO PLAY'), legend, lobbyRow);
     menuEl.append(menuCard);
 
     stage.append(wingL, center, wingR);
@@ -880,7 +883,7 @@
         const pc = pieceAt(v.round.seed, mp.activeIdx, local.activeBonus);
         const rp = rotatePiece(pc, 0);
         local.col = Math.floor((COLS - rp.w) / 2);
-        local.y = 0;
+        local.y = -rp.h;
       }
     }
 
@@ -907,7 +910,7 @@
     function touchLockReset() {
       const rp = currentRotated();
       if (!rp) return;
-      const rNow = Math.max(0, Math.floor(local.y));
+      const rNow = Math.max(-4, Math.floor(local.y));
       if (fitsAt(local.lastBoard, rp, local.col, rNow + 1)) {
         // Slid off an edge: resume falling!
         local.grounded = false;
@@ -920,7 +923,7 @@
 
     function tryShift(dir) {
       const rp = currentRotated(); if (!rp) return false;
-      const rNow = Math.max(0, Math.floor(local.y));
+      const rNow = Math.max(-4, Math.floor(local.y));
       const nc = local.col + dir;
       if (nc >= 0 && nc + rp.w <= COLS && fitsAt(local.lastBoard, rp, nc, rNow)) {
         local.col = nc;
@@ -936,7 +939,7 @@
       if (!v || !v.round || local.activeIdx < 0) return false;
       const candRot = (local.rot + dRot + 4) % 4;
       const next = rotatePiece(pieceAt(v.round.seed, local.activeIdx, local.activeBonus), candRot);
-      const rNow = Math.max(0, Math.floor(local.y));
+      const rNow = Math.max(-4, Math.floor(local.y));
       for (const [dx, dy] of KICKS) {
         const nc = local.col + dx, nr = rNow + dy;
         if (fitsAt(local.lastBoard, next, nc, nr)) {
@@ -960,9 +963,9 @@
       if (hard && nowPerf - local.lastDropClientMs < 225) return;       // matches server minDropMs anti-spam floor
       const rp = currentRotated(); if (!rp) return;
       const col = Math.max(0, Math.min(COLS - rp.w, local.col));
-      const curRow = Math.max(0, Math.floor(local.y));
+      const curRow = Math.max(-4, Math.floor(local.y));
       const pv = landingPreview(local.lastBoard, rp, col, curRow);
-      const landRow = pv.landRow >= 0 ? pv.landRow : curRow;
+      const landRow = pv.landRow !== null ? pv.landRow : curRow;
       local.lockedIdx = local.activeIdx;
       local.lastDropClientMs = nowPerf;
       local.grounded = false;
@@ -1045,7 +1048,7 @@
       const rect = well.getBoundingClientRect();
       if (!rect.width) return;
       const target = Math.max(0, Math.min(COLS - rp.w, Math.floor(((e.clientX - rect.left) / rect.width) * COLS - rp.w / 2 + 0.5)));
-      const rowFloor = Math.max(0, Math.floor(local.y));
+      const rowFloor = Math.max(-4, Math.floor(local.y));
       while (local.col !== target) {
         const nextC = local.col + (target > local.col ? 1 : -1);
         if (!fitsAt(local.lastBoard, rp, nextC, rowFloor)) break;
@@ -1577,10 +1580,63 @@
       }
     }
 
+    // Cached offscreen sprites for static neon-glass cells (avoids per-cell gradient + shadowBlur every frame)
+    const cellSprites = new Map();
+    function getCellSprite(s, val, primed, col) {
+      const sz = Math.max(8, Math.round(s)), key = `${val}|${primed ? 1 : 0}|${sz}|${col}`;
+      let entry = cellSprites.get(key);
+      if (entry) return entry;
+      const pad = primed ? Math.ceil(sz * 0.65) : 2;
+      const cv = document.createElement('canvas'); cv.width = sz + pad * 2; cv.height = sz + pad * 2;
+      const g = cv.getContext('2d'), x = pad, y = pad, p = sz * 0.075, rad = sz * 0.22;
+      g.beginPath(); g.roundRect(x + p, y + p, sz - 2 * p, sz - 2 * p, rad);
+      if (val === CELL_STATIC) {
+        g.fillStyle = '#24293d'; g.fill();
+        g.strokeStyle = 'rgba(255, 110, 145, 0.55)'; g.lineWidth = Math.max(1.2, sz * 0.06); g.stroke();
+        g.beginPath(); g.moveTo(x + sz * 0.22, y + sz * 0.76); g.lineTo(x + sz * 0.48, y + sz * 0.46); g.lineTo(x + sz * 0.78, y + sz * 0.24);
+        g.strokeStyle = 'rgba(255, 190, 210, 0.5)'; g.lineWidth = Math.max(1.2, sz * 0.055); g.stroke();
+      } else {
+        const gr = g.createLinearGradient(x, y + p, x, y + sz - p);
+        gr.addColorStop(0, mix(col, '#ffffff', primed ? 0.72 : 0.45));
+        gr.addColorStop(0.5, col);
+        gr.addColorStop(1, mix(col, '#050412', 0.35));
+        g.fillStyle = gr;
+        if (primed) { g.shadowColor = col; g.shadowBlur = sz * 0.65; }
+        g.fill();
+        g.strokeStyle = primed ? '#ffffff' : mix(col, '#ffffff', 0.6);
+        g.lineWidth = Math.max(1.1, sz * (primed ? 0.085 : 0.05)); g.stroke();
+        g.shadowBlur = 0;
+        g.fillStyle = 'rgba(255, 255, 255, 0.34)';
+        g.beginPath(); g.roundRect(x + p * 2.1, y + p * 1.6, sz - p * 4.2, sz * 0.16, rad * 0.5); g.fill();
+        const cx = x + sz * 0.5, cy = y + sz * 0.54, r = sz * 0.18;
+        g.strokeStyle = 'rgba(255, 255, 255, 0.9)'; g.lineWidth = Math.max(1.2, sz * 0.065);
+        if (val === CELL_A) {
+          g.beginPath(); g.moveTo(cx, cy - r); g.lineTo(cx + r, cy); g.lineTo(cx, cy + r); g.lineTo(cx - r, cy); g.closePath(); g.stroke();
+        } else if (val === CELL_B) {
+          g.beginPath(); g.arc(cx, cy, r * 0.85, 0, Math.PI * 2); g.stroke();
+        } else if (val === CELL_C) {
+          g.beginPath(); g.moveTo(cx, cy - r * 0.95); g.lineTo(cx + r * 0.95, cy + r * 0.78); g.lineTo(cx - r * 0.95, cy + r * 0.78); g.closePath(); g.stroke();
+        } else if (val === CELL_D) {
+          const sq = r * 0.82; g.strokeRect(cx - sq, cy - sq, sq * 2, sq * 2);
+          g.fillStyle = 'rgba(255, 255, 255, 0.92)'; g.beginPath(); g.arc(cx, cy, r * 0.24, 0, Math.PI * 2); g.fill();
+        }
+      }
+      if (cellSprites.size > 80) cellSprites.clear();
+      entry = { cv, pad, sz };
+      cellSprites.set(key, entry);
+      return entry;
+    }
+
     // Neon-glass block renderer (Cyan Plasma, Magenta Volt, Static, Prism Wild, Nova Core)
     function drawCell(g, x, y, s, val, primed, tSec, pal) {
-      const p = s * 0.075, rad = s * 0.22;
       const col = pal[val] || '#ffffff';
+      if (val !== CELL_WILD && val !== CELL_NOVA) {
+        const sp = getCellSprite(s, val, !!primed, col);
+        const scale = s / sp.sz;
+        g.drawImage(sp.cv, x - sp.pad * scale, y - sp.pad * scale, sp.cv.width * scale, sp.cv.height * scale);
+        return;
+      }
+      const p = s * 0.075, rad = s * 0.22;
       g.save();
       g.beginPath();
       g.roundRect(x + p, y + p, s - 2 * p, s - 2 * p, rad);
@@ -1754,11 +1810,11 @@
           const baseFall = mp.fallMs || v.round.fallMs || 560;
           const surgeSlow = (v.round.mode === 'solo' && mp.surgeBars > 0) ? 0.55 : 1.0;
           const fallSpeed = (1000 / Math.max(85, baseFall)) * surgeSlow * (local.softDrop ? 8.5 : 1);
-          const curRow = Math.max(0, Math.floor(local.y));
+          const curRow = Math.max(-4, Math.floor(local.y));
           const pv = landingPreview(local.lastBoard, rp, local.col, curRow);
 
-          if (pv.landRow < 0) {
-            // Spawn blocked -> immediate top-out drop
+          if (pv.landRow === null) {
+            // A changed board can obstruct the current position.
             commitDrop(false);
           } else {
             if (local.y < pv.landRow) {
@@ -1776,6 +1832,7 @@
             } else {
               // Exact rigid silhouette landing ghost
               for (const sp of pv.spots) {
+                if (sp.r < 0) continue;
                 const gCol = pal[sp.color] || '#ffffff';
                 ctx.save();
                 ctx.strokeStyle = hexA(gCol, 0.62);
@@ -2000,12 +2057,16 @@
       });
     }
 
+    let lastFeedKey = '', lastBoardKey = '', lastCtrlKey = '';
     function renderCombatFeed() {
+      const solo = !v || !v.round || v.round.mode === 'solo';
+      const mp = solo ? null : myPlayer(), myId = mp ? mp.id : '';
+      const recent = solo ? [] : (v.round.attacks || []).slice(-3).reverse();
+      const key = solo ? 'solo' : myId + '|' + JSON.stringify(recent);
+      if (key === lastFeedKey) return;
+      lastFeedKey = key;
       feedEl.innerHTML = '';
-      if (!v || !v.round || v.round.mode === 'solo') return;
-      const mp = myPlayer();
-      const myId = mp ? mp.id : '';
-      const recent = (v.round.attacks || []).slice(-3).reverse();
+      if (solo) return;
       for (const a of recent) {
         const row = el('div', 'plFeedRow');
         if (a.kind === 'counter') {
@@ -2109,9 +2170,13 @@
     }
 
     function renderBoardRecords() {
-      boardEl.innerHTML = '';
       const recs = (v && v.records) || [];
-      if (!recs.length || (v && v.phase === 'lobby')) { boardEl.classList.remove('on'); return; }
+      const hide = !recs.length || (v && v.phase === 'lobby');
+      const key = hide ? '' : JSON.stringify(recs);
+      if (key === lastBoardKey) return;
+      lastBoardKey = key;
+      boardEl.innerHTML = '';
+      if (hide) { boardEl.classList.remove('on'); return; }
       boardEl.classList.add('on');
       boardEl.append(el('div', 'bjBHead', 'Top Scores'));
       for (const r of recs) {
@@ -2122,10 +2187,14 @@
     }
 
     function renderControls() {
-      bar.innerHTML = '';
-      if (!v) return;
+      if (!v) { if (lastCtrlKey !== '') { lastCtrlKey = ''; bar.innerHTML = ''; } return; }
       const seated = v.you >= 0;
       const mp = myPlayer();
+      const key = [myTokens, seated, v.phase, v.humans >= v.seatsMax, canSpectateNow(), aliveList().length < 2,
+        v.round && v.round.canRematch, v.round && v.round.mode, mp && mp.alive, mp && mp.surge >= 100, mp && mp.surgeBars].join('|');
+      if (key === lastCtrlKey) return;
+      lastCtrlKey = key;
+      bar.innerHTML = '';
       bar.append(el('span', 'bjChips', `◆ ${fmt(myTokens)} tokens`));
 
       if (!seated) {
@@ -2220,8 +2289,13 @@
       for (const [k, b] of tgtBtns) b.classList.toggle('on', k === curTgt);
     }
 
+    let nextDraw = 0;
     function loop(ts) {
-      if (!holder.classList.contains('on') || !v) { raf = 0; return; }
+      if (!holder.classList.contains('on') || !v || (window.driftFrame && window.driftFrame.covered())) { raf = 0; return; }
+      raf = requestAnimationFrame(loop);
+      const fps = window.driftFrame ? window.driftFrame.fps() : 60, iv = 1000 / Math.max(15, fps);
+      if (ts < nextDraw - 2) return;
+      nextDraw = ts - nextDraw > iv ? ts + iv : nextDraw + iv;
       const dt = lastFrame ? Math.min(0.1, (ts - lastFrame) / 1000) : 0.016;
       lastFrame = ts;
       // Auto-transition from "YOU LOST" slam banner into live Spectating after 3.4s if match is still running
@@ -2242,9 +2316,9 @@
       } else {
         fxCtx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
       }
-      raf = requestAnimationFrame(loop);
     }
-    function startLoop() { if (!raf) { lastFrame = 0; raf = requestAnimationFrame(loop); } }
+    function startLoop() { if (!raf && !(window.driftFrame && window.driftFrame.covered())) { lastFrame = 0; nextDraw = 0; raf = requestAnimationFrame(loop); } }
+    if (window.driftFrame && window.driftFrame.onUncover) window.driftFrame.onUncover(() => { if (holder.classList.contains('on') && v) startLoop(); });
 
     return {
       view(nv, m) {
@@ -2252,6 +2326,7 @@
         if (!v) {
           if (raf) { cancelAnimationFrame(raf); raf = 0; }
           music.reset();
+          lastFeedKey = ''; lastBoardKey = ''; lastCtrlKey = '';
           bgIntensity = 0; bgSpeed = 1; lastBgBeat = -1;
           gridBolts.length = 0; bgShapes.length = 0; beatWaves.length = 0; shockwaves.length = 0;
           lostState = null; spectateId = null; local.wasAlive = false;

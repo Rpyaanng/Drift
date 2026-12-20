@@ -427,12 +427,15 @@ module.exports = function createHub(opts) {
     if (!wallet.has(id)) return undefined;
     const w = wallet.peek(id);
     let riding = 0;
-    for (const t of [bj, ...[...games.values()].map((x) => x.t)]) { const k = t.mine(id); if (k) riding += Math.max(0, k.chips - w.chips); }
+    const bk = bj.mine(id);
+    if (bk && bk.chips > w.chips) riding += bk.chips - w.chips;
+    for (const x of games.values()) { const k = x.t.mine(id); if (k && k.chips > w.chips) riding += k.chips - w.chips; }
     return { chips: w.chips + riding, outUntil: w.outUntil };
   }
   // sitting down here, at no table yet: the chips their PC sent are the ones they play (an older Drift sends none: the hub's)
   function walletTake(id, q) {
-    if (!q || typeof q !== 'object' || bjAt.has(id) || [...games.values()].some((x) => x.at.has(id))) return;
+    if (!q || typeof q !== 'object' || bjAt.has(id)) return;
+    for (const x of games.values()) if (x.at.has(id)) return;
     if (!Number.isFinite(+q.chips)) return;
     wallet.set(id, { chips: Math.min(1e12, +q.chips), outUntil: Math.min(Date.now() + 120000, +q.outUntil || 0) });
   }

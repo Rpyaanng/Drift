@@ -6,21 +6,17 @@
 <title>Drift</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="whatsnew.css">
-<link rel="stylesheet" href="mines.css">
-<link rel="stylesheet" href="scratch.css">
-<link rel="stylesheet" href="stacker.css">
-<link rel="stylesheet" href="derby.css">
-<link rel="stylesheet" href="pusher.css">
-<link rel="stylesheet" href="pulse.css">
 <link rel="stylesheet" href="wallpaper.css">
 <link rel="stylesheet" href="dashboard.css">
 <link rel="stylesheet" href="player-card.css">
+<link rel="stylesheet" href="sys-shaders.css">
 </head>
 <body>
 <div id="stage"><canvas id="c"></canvas><canvas id="vbg"></canvas><video id="v" playsinline muted></video><canvas id="vStill" hidden aria-hidden="true"></canvas><div id="vNotice" hidden><span></span><progress></progress></div></div>
+<div id="sysShaderFx" aria-hidden="true" hidden></div>
 <div id="wpStudio"></div>
 <div id="bjTable"></div><div id="bjPtrs"></div><div id="rlTable"></div><div id="pkTable"></div><div id="skTable"></div><div id="paTable"></div><div id="crTable"></div><div id="cpTable"></div><div id="stTable"></div><div id="scTable"></div><div id="dyTable"></div><div id="mnTable"></div><div id="plTable"></div><div id="slTable"></div><div id="gmPtrs"></div>
-<div id="mediaBack"><div class="mbBackArt" aria-hidden="true"></div><div class="mbOrb a" aria-hidden="true"></div><div class="mbOrb b" aria-hidden="true"></div><div class="mbFlash" aria-hidden="true"></div>
+<div id="mediaBack"><canvas class="mbBackLive" width="48" height="27" aria-hidden="true"></canvas><div class="mbBackArt" aria-hidden="true"></div><div class="mbOrb a" aria-hidden="true"></div><div class="mbOrb b" aria-hidden="true"></div><div class="mbFlash" aria-hidden="true"></div>
   <div class="mbBars" aria-hidden="true"></div>
   <div class="mbWorld">
   <div class="mbCard">
@@ -248,7 +244,7 @@
   </div>
 </div>
 
-<button id="dashHome" class="btn" aria-label="Drift menu" title="Drift menu · Ctrl+K to search" aria-controls="dashboard" aria-expanded="false" hidden>
+<button id="dashHome" class="btn" aria-label="Drift menu" title="Hover for Drift menu · Ctrl+K to search" aria-controls="dashboard" aria-expanded="false" hidden>
   <svg viewBox="10 160 492 190" aria-hidden="true"><use href="#wbmark-waves"/></svg>
 </button>
 <dialog id="dashboard" aria-label="Navigation">
@@ -268,6 +264,7 @@
     </button>
     <button data-go="broadcast" id="dashShare" hidden><span>Share &amp; watch</span></button>
     <button data-go="settings" aria-haspopup="dialog">Settings</button>
+    <button id="dashExit" class="danger"><svg data-icon="door" class="tabIco" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg>Exit Drift</button>
   </nav>
 </dialog>
 <dialog id="jumpDialog" aria-label="Go to a view">
@@ -333,12 +330,12 @@
           <div id="presets" role="radiogroup" aria-label="Ambient music"></div>
           <div class="sndFoot">
             <div class="sndVol"><span class="sndVolIcon" aria-hidden="true"><svg data-icon="volume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg></span><b>Volume</b><input type="range" id="volume" min="0" max="1" step="0.01" aria-label="Ambient volume" title="The ambient music and the nature sounds together"><output id="o-volume"></output></div>
-            <span class="sndOpt"><label class="chk" title="While a video or a page in Surf plays sound. Off: the ambient music carries on underneath."><input type="checkbox" id="ambientYields"><i></i>Pause for other media</label><button class="infoBtn" type="button" data-info="info-ambyield" aria-expanded="false" aria-controls="info-ambyield" aria-label="More info about Pause for other media" title="More info"><svg data-icon="info" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg></button></span>
+            <span class="sndOpt"><label class="chk" title="While a video, a page in Surf, Spotify, or another music app plays. Off: the ambient music carries on underneath."><input type="checkbox" id="ambientYields"><i></i>Pause for other media</label><button class="infoBtn" type="button" data-info="info-ambyield" aria-expanded="false" aria-controls="info-ambyield" aria-label="More info about Pause for other media" title="More info"><svg data-icon="info" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg></button></span>
           </div>
           <div class="infoBox" id="info-ambyield" role="region" aria-label="Pause for other media details" hidden>
             <ul>
-              <li><b>On</b> — Automatically pauses Drift's generated ambient music while a video or a Surf tab plays sound, and brings it back when they stop.</li>
-              <li><b>Off</b> — Ambient music keeps playing underneath videos and web pages.</li>
+              <li><b>On</b> — Automatically pauses Drift's generated ambient music while a video, a Surf tab, Spotify, or another music app plays, and brings it back when they stop.</li>
+              <li><b>Off</b> — Ambient music keeps playing underneath videos, web pages, and other apps.</li>
             </ul>
             <p>Nature sounds (rain, waves, wind, fireplace) aren't paused either way.</p>
           </div>
@@ -878,6 +875,7 @@
         <nav class="setNav" aria-label="Settings categories">
           <label class="setFind"><svg data-icon="search" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg><input type="search" id="setFind" placeholder="Search" spellcheck="false" autocomplete="off" aria-label="Find a setting"></label>
           <button data-cat="display"><svg data-icon="screen" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg><span>Display</span></button>
+          <button data-cat="shaders"><svg data-icon="shaders" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg><span>Shaders</span></button>
           <button data-cat="onscreen"><svg data-icon="onscreen" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg><span>On screen</span></button>
           <button data-cat="power"><svg data-icon="power" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg><span>Window and power</span></button>
           <button data-cat="video"><svg data-icon="media" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg><span>Video</span></button>
@@ -953,6 +951,63 @@
               <p>Caps how fast Drift redraws animated scenes. <b>60 fps</b> looks smoothest; <b>30 fps</b> roughly halves graphics load, which helps while gaming, running on battery, or keeping fans quiet.</p>
               <p>Videos and Surf web pages still play at their own frame rate regardless of this setting.</p>
             </div>
+          </div>
+        </div>
+        <div class="setPane" data-cat="shaders">
+          <header class="setHead"><h2>System shaders</h2><p>Change the look of Drift in real time — practical comfort modes and stylized visual packs. Press <kbd data-keyof="shader">G</kbd> to cycle.</p></header>
+          <div class="optCard solo" data-k="shader shaders pack filter post process bloom glow crt vhs retro cel shade night warm blue light oled contrast crisp sharpen matte paper e-ink golden hour film noir cyber prism neon pink magenta synthwave gameboy lcd">
+            <h3>System shaders</h3>
+            <div class="shBar" id="sysShaderBar">
+              <div class="shBarInfo">
+                <span class="shBarDot" id="sysShaderDot"></span>
+                <div class="shBarText">
+                  <b><span id="sysShaderName">Off (Vanilla)</span><span class="shBadge" id="sysShaderTag">Default</span></b>
+                  <em id="sysShaderDesc">Unfiltered Drift exactly as rendered.</em>
+                </div>
+              </div>
+              <button type="button" class="btn ghost" id="sysShaderOff" hidden>Turn off</button>
+            </div>
+            <div class="optRow slideRow" data-k="shader strength intensity amount opacity">
+              <div class="optText"><b>Strength<output id="o-sysShaderStrength">100%</output></b><em>Dial any shader up or down smoothly.</em></div>
+              <input type="range" id="sysShaderStrength" min="0" max="1" step="0.05" value="1" aria-label="Shader strength">
+            </div>
+            <div class="optRow" data-k="shader scope apply whole ui menus panels content scenes media games">
+              <div class="optText"><b>Apply shader to</b><em>Whole Drift shades menus too; Content only leaves controls crisp.</em></div>
+              <div class="seg" id="sysShaderScope" role="group" aria-label="Apply shader to">
+                <button type="button" data-v="all" title="Apply across scenes, media, games, and Drift's interface">Whole Drift</button>
+                <button type="button" data-v="content" title="Apply only to scenes, videos, music screen, and games">Content only</button>
+              </div>
+            </div>
+            <div class="shProj" id="shProj" data-k="shader overlay project monitor screen display game videogame window borderless capture">
+              <div class="shProjHead">
+                <div class="shProjText">
+                  <b><span>Project to monitor or game</span><span class="shProjPill" id="shProjPill" hidden>Live</span></b>
+                  <em id="shProjNote">Send the active shader over another monitor or borderless/windowed game.</em>
+                </div>
+                <div class="shProjBtns">
+                  <div class="seg shProjFps" id="shProjFps" role="group" aria-label="Overlay frame rate">
+                    <button type="button" data-fps="30" title="30 fps (lower GPU load)">30 fps</button>
+                    <button type="button" data-fps="60" title="60 fps (smoother motion)">60 fps</button>
+                    <button type="button" data-fps="120" title="120 fps (high refresh monitors)">120 fps</button>
+                  </div>
+                  <button type="button" class="btn ghost" id="shProjPick">Pick screen or game</button>
+                  <button type="button" class="btn ghost" id="shProjStop" hidden>Stop</button>
+                </div>
+              </div>
+              <div class="shProjPicker" id="shProjPicker" hidden>
+                <div class="shProjPickerBar">
+                  <span id="shProjHint">Pick a monitor or borderless/windowed game. Clicks pass straight through.</span>
+                  <button type="button" class="btn ghost" id="shProjRefresh">Refresh</button>
+                </div>
+                <div class="shProjList" id="shProjList"></div>
+              </div>
+            </div>
+            <div class="shFilterBar" id="sysShaderFilter" role="tablist" aria-label="Shader category">
+              <button type="button" role="tab" data-f="all" class="on" aria-selected="true">All</button>
+              <button type="button" role="tab" data-f="practical" aria-selected="false">Practical</button>
+              <button type="button" role="tab" data-f="cool" aria-selected="false">Cinematic &amp; Stylized</button>
+            </div>
+            <div id="sysShaderList" role="group" aria-label="System shader packs"></div>
           </div>
         </div>
         <div class="setPane" data-cat="onscreen">
@@ -1162,6 +1217,7 @@
 
 <script src="icons.js"></script>
 <script src="shaders.js"></script>
+<script src="sys-shaders.js"></script>
 <script src="sims.js"></script>
 <script src="scene-pics.js"></script>
 <script src="scenes/terms.js"></script>
@@ -1170,25 +1226,6 @@
 <script src="cursors.js"></script>
 <script src="menu.js"></script>
 <script src="panel-motion.js"></script>
-<script src="roll.js"></script>
-<script src="game-kit.js"></script>
-<script src="cabinet-fx.js"></script>
-<script src="blackjack.js"></script>
-<script src="roulette.js"></script>
-<script src="poker.js"></script>
-<script src="sketch.js"></script>
-<script src="pachinko-board.js"></script>
-<script src="pachinko.js"></script>
-<script src="crane-board.js"></script>
-<script src="crane.js"></script>
-<script src="pusher-board.js"></script>
-<script src="pusher.js"></script>
-<script src="mines.js"></script>
-<script src="scratch.js"></script>
-<script src="stacker.js"></script>
-<script src="derby.js"></script>
-<script src="pulse.js"></script>
-<script src="slots.js"></script>
 <script src="wallpaper.js"></script>
 <script src="rtc-cert.js"></script>
 <script src="app.js"></script>

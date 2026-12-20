@@ -10,7 +10,7 @@
   justify-content: center; gap: 18px; padding: 24px; pointer-events: none; }
 #plTable .plMenu.on { display: flex; }
 #plTable .plMenu.on .plMenuCard, #plTable .plMenu.on .plModeBtn, #plTable .plMenu.on .plBotToggle { pointer-events: auto; }
-#plTable .plMenuCard { width: min(760px, 92vw); padding: 26px 28px 22px; border-radius: 22px; display: flex; flex-direction: column; align-items: center; gap: 18px;
+#plTable .plMenuCard { width: min(760px, 92vw); max-height: 100%; overflow-y: auto; box-sizing: border-box; flex-shrink: 1; padding: 26px 28px 22px; border-radius: 22px; display: flex; flex-direction: column; align-items: center; gap: 18px;
   background: radial-gradient(ellipse 90% 80% at 50% 0%, rgba(40, 22, 92, .72), rgba(7, 9, 24, .88) 72%);
   backdrop-filter: blur(14px);
   box-shadow: 0 30px 90px rgba(0, 0, 0, .75), inset 0 0 0 1.5px color-mix(in srgb, var(--bjAccent) 50%, rgba(255,255,255,.18)),
@@ -41,6 +41,7 @@
 #plTable .plModeBadge { margin-top: auto; padding-top: 6px; font: 800 10.5px/1 "Segoe UI Variable Display", "Segoe UI", system-ui;
   letter-spacing: .08em; color: var(--mc); }
 
+#plTable .plRulesTitle { align-self: flex-start; margin-bottom: -10px; font: 800 11px/1 "Segoe UI", system-ui; letter-spacing: .16em; color: #a8f9ff; }
 #plTable .plLegend { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 #plTable .plLegItem { padding: 9px 11px; border-radius: 12px; background: rgba(255, 255, 255, .04);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); }
@@ -287,3 +288,9 @@
   text-shadow: 0 1px 8px rgba(0, 0, 0, .9); }
 @keyframes plPop { from { opacity: 0; transform: translate(-50%, -42%) scale(.68); } }
 @media (prefers-reduced-motion: reduce) { #plTable .plShout, #plTable .plLost, #plTable .plLostTitle, #plTable .plRival.dangerAtk, #plTable .plDangerPill, #plTable.underAtk .plWell { animation: none !important; } }
+
+@media (max-width: 650px) {
+  #plTable .plMenu { padding: 12px; }
+  #plTable .plMenuCard { padding: 18px; gap: 12px; }
+  #plTable .plModes, #plTable .plLegend { grid-template-columns: 1fr; }
+}

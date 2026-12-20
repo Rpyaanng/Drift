@@ -45,7 +45,7 @@ body.covered * { animation-play-state: paused !important; }
   --mb2: oklch(from var(--mbr2, #22c08a) calc(l * (.8 + .2 * var(--vivid))) calc(c * (.2 + .8 * var(--vivid))) h);
   --mb3: oklch(from var(--mbr3, #b58cff) calc(l * (.8 + .2 * var(--vivid))) calc(c * (.2 + .8 * var(--vivid))) h); }
 #mediaBack.music { --vivid: .55; }
-#mediaBack.music.playing { --vivid: 1; }
+#mediaBack.music.playing, #mediaBack.game { --vivid: 1; }
 /* app.js (tickMediaBack) swells them with the music: the bass, and the mids and highs, and drifts them slowly about (in its frame
    loop rather than a CSS animation, which ran at the monitor's rate whatever the frame cap). No blur filter: the gradient's eased
    stops make them as soft, and as their own layers (will-change) they're drawn once and only moved, not blurred again every frame.
@@ -54,10 +54,22 @@ body.covered * { animation-play-state: paused !important; }
 /* the song's cover, blown up across the whole screen behind everything (app.js sleeveArt). It comes already blurred, as a small
    picture (app.js coverBackdrop) that the browser scales up smoothly: no blur filter to run over a full-screen layer. Darker at
    the edges and under the text; fainter while paused. A layer of its own, so fading it paints nothing else. */
+#mediaBack .mbBackLive { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--t-move) ease; will-change: opacity; pointer-events: none; }
+#mediaBack.music .mbBackLive.on { opacity: .38; }
+#mediaBack.music.playing .mbBackLive.on { opacity: .6; }
 #mediaBack .mbBackArt { position: absolute; inset: 0; opacity: 0; transition: opacity var(--t-move) ease; will-change: opacity; pointer-events: none;
   background: radial-gradient(120% 100% at 50% 45%, rgba(0,0,0,.12) 0%, rgba(0,0,0,.62) 100%), var(--art, none) center/cover no-repeat; }
 #mediaBack.music .mbBackArt.on { opacity: .38; }
 #mediaBack.music.playing .mbBackArt.on { opacity: .6; }
+#mediaBack.game .mbBackArt.on { opacity: .82;
+  background: linear-gradient(to top, rgba(6,8,14,.86) 0%, rgba(6,8,14,.36) 46%, rgba(6,8,14,.52) 100%),
+    radial-gradient(120% 100% at 50% 45%, rgba(0,0,0,.1) 0%, rgba(0,0,0,.68) 100%), var(--art, none) center/cover no-repeat; }
+#mediaBack.game .mbOrb { opacity: .28; }
+#mediaBack.game .mbDisc { opacity: 0; pointer-events: none; }
+#mediaBack.game .mbArt { width: calc(var(--s) * .78); height: calc(var(--s) * 1.12); }
+#mediaBack.game .mbSleeve, #mediaBack.game .mbGlow { width: calc(var(--s) * .78); height: calc(var(--s) * 1.12); border-radius: 14px; }
+#mediaBack.game .mbSleeve svg { display: none; }
+#mediaBack.live-bg .mbBackArt { background: radial-gradient(120% 100% at 50% 45%, rgba(0,0,0,.12) 0%, rgba(0,0,0,.62) 100%); opacity: 1; }
 /* a wash of light up from the floor on each beat (the scenes' uBeat), its opacity set by app.js. Only as tall as the light it
    holds (the top 40% of the screen was always clear), so a beat redraws that much less. */
 #mediaBack .mbFlash { position: absolute; left: 0; right: 0; top: 40%; bottom: 0; opacity: 0; pointer-events: none; will-change: opacity;
@@ -268,10 +280,10 @@ body:has(#panel.open.show) #mediaBack .mbNote { -webkit-line-clamp: 3; }
 #mediaBack .mbNext div span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #mediaBack .mbNext div + div span { opacity: .75; }
 #mediaBack .mbNext div + div + div span { opacity: .55; }
-#mediaBack .mbBars { position: absolute; left: 0; right: 0; bottom: 0; height: 24vh; display: none; align-items: flex-end; gap: 3px; padding: 0 1.5vw; opacity: .42; will-change: opacity;       /* (app.js lifts it on the beat) */
+#mediaBack .mbBars { position: absolute; left: 0; right: 0; bottom: 0; height: 24vh; display: none; padding: 0 1.5vw; box-sizing: border-box; opacity: .42; will-change: opacity;       /* (app.js lifts it on the beat) */
   -webkit-mask: linear-gradient(to top, #000 10%, transparent); }
-#mediaBack.music .mbBars { display: flex; }
-#mediaBack .mbBars i { flex: 1; height: 100%; border-radius: 3px 3px 0 0; background: linear-gradient(to top, var(--mb2, #22c08a), color-mix(in srgb, var(--mb3, #b58cff) 80%, #fff)); transform-origin: bottom; transform: scaleY(.02); will-change: transform; }       /* (each its own layer: app.js scales them every frame) */
+#mediaBack.music .mbBars { display: block; }
+#mediaBack .mbBars canvas { width: 100%; height: 100%; display: block; }
 @media (max-width: 760px), (max-aspect-ratio: 1/1) {       /* narrow or portrait screens: stacked and centred */
   #mediaBack .mbCard { flex-direction: column; text-align: center; --s: clamp(160px, 30vh, 280px); }
   #mediaBack .mbInfo { align-items: center; }
@@ -1173,7 +1185,7 @@ body.surfing.dashboard:not(.windowed,.surf-pinned) #surfBar {
 #vcrumb { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
 #vcrumb b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
 #vgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-bottom: 10px; }
-.vt { all: unset; cursor: pointer; display: flex; flex-direction: column; justify-content: flex-start; align-self: start; min-width: 0; }       /* a button centres what is in it: keep every picture at the top of its row */
+.vt { all: unset; cursor: pointer; display: flex; flex-direction: column; justify-content: flex-start; align-self: start; min-width: 0; content-visibility: auto; contain-intrinsic-size: 160px 140px; }       /* a button centres what is in it: keep every picture at the top of its row */
 .vt .th { position: relative; aspect-ratio: 16/9; border-radius: 10px; overflow: hidden; background: #0c0f16 center/cover; border: 1px solid var(--line); transition: transform .2s, border-color .2s; display: grid; place-items: center; font-size: 26px; color: rgba(255,255,255,.35); }
 .vt:hover .th { transform: translateY(-2px); border-color: rgba(255,255,255,.3); }
 .vt.active .th { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
@@ -2840,7 +2852,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
    canvas), 78vh tall. Keep the controls below the travelling bucket and drain. */
 #paTable.on.live .paCab, #paTable.on .bjBar { pointer-events: auto; }
 #paTable.on .bjBar { top: min(83vh, calc(100vh - 84px)); }
-#paTable .paCab { position: absolute; left: 50%; top: 4vh; height: 78vh; aspect-ratio: 640 / 940; transform: translateX(-50%); container-type: size;
+#paTable .paCab { position: absolute; left: 50%; top: 4vh; height: min(78vh, calc(92vw * 940 / 640)); aspect-ratio: 640 / 940; transform: translateX(-50%); container-type: size;
   border-radius: 48cqw 48cqw 3cqw 3cqw / 33cqh 33cqh 2cqh 2cqh;
   background: linear-gradient(170deg, color-mix(in srgb, var(--bjDark) 70%, #3a3346), color-mix(in srgb, var(--bjDark) 85%, #000));
   box-shadow: 0 3cqh 8cqh rgba(0,0,0,.6), inset 0 0 0 .5cqw color-mix(in srgb, var(--bjAccent) 35%, #1a1622); }
@@ -2926,6 +2938,12 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #paTable .paDial { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 600; }
 #paTable .paDial input { width: 170px; margin: 0; --fill: 60%; }
 #paTable .paDial b { width: 28px; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-aspect-ratio: 6/5) {
+  #paTable .paCab { top: 2vh; height: min(58vh, calc(92vw * 940 / 640)); }
+  #paTable .paSide, #paTable .paPlayers { top: calc(2vh + min(58vh, calc(92vw * 940 / 640)) + 14px); width: min(44vw, 320px); max-height: calc(100vh - 2vh - min(58vh, calc(92vw * 940 / 640)) - 110px); overflow-y: auto; }
+  #paTable .paSide { right: calc(50% + 10px); left: auto; }
+  #paTable .paPlayers { left: calc(50% + 10px); right: auto; }
+}
 
 /* The crane machine (renderer/crane.js): the Pachinko machine's carnival, as a tall glass box. The cabinet in the middle (its
    marquee, the glass with the canvas in it, the base with the prize door under the chute), the prizes and the last tries on
@@ -2933,7 +2951,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
    78vh tall (78.2cqh wide), the glass 900 Ã— 960 inside it (crane-board.js W Ã— H: 76cqh tall, 71.2cqh wide, so 3.5cqh in from
    each side). */
 #crTable.on.live .crCab, #crTable.on .bjBar { pointer-events: auto; }
-#crTable .crCab { position: absolute; left: 50%; top: 4vh; height: 78vh; aspect-ratio: 782 / 1000; transform: translateX(-50%); container-type: size;
+#crTable .crCab { position: absolute; left: 50%; top: 4vh; height: min(78vh, calc(92vw * 1000 / 782)); aspect-ratio: 782 / 1000; transform: translateX(-50%); container-type: size;
   border-radius: 4cqh 4cqh 2cqh 2cqh;
   background: linear-gradient(170deg, color-mix(in srgb, var(--bjDark) 70%, #3a3346), color-mix(in srgb, var(--bjDark) 85%, #000));
   box-shadow: 0 3cqh 8cqh rgba(0,0,0,.6), inset 0 0 0 .5cqh color-mix(in srgb, var(--bjAccent) 35%, #1a1622); }
@@ -2996,6 +3014,12 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #crTable.dropping .crGlass { box-shadow: inset 0 0 3cqh rgba(0,0,0,.6), 0 0 0 .4cqh #ffd84a, 0 0 0 .7cqh color-mix(in srgb, var(--bjDark) 60%, #000); }
 @media (prefers-reduced-motion: reduce) { #crTable .crDrop { animation: none; } }
 #crTable .crPass { color: rgba(255,255,255,.65); font-weight: 500; }
+@media (max-aspect-ratio: 6/5) {
+  #crTable .crCab { top: 2vh; height: min(58vh, calc(92vw * 1000 / 782)); }
+  #crTable .crSide, #crTable .crPlayers { top: calc(2vh + min(58vh, calc(92vw * 1000 / 782)) + 14px); width: min(44vw, 320px); max-height: calc(100vh - 2vh - min(58vh, calc(92vw * 1000 / 782)) - 110px); overflow-y: auto; }
+  #crTable .crSide { right: calc(50% + 10px); left: auto; }
+  #crTable .crPlayers { left: calc(50% + 10px); right: auto; }
+}
 
 /* Scene Slots (renderer/slots.js; docs/plans/scene-slots.md): the carnival of the Pachinko machine and the crane, as a slot machine.
    The cabinet in the middle (its marquee, bulbs, the window with three reels of scene cards and the line across them, the
@@ -3006,7 +3030,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
    cabinet its front, then its sides, top and back, 10vh deep, and the lever out to its right. */
 #slTable { perspective: 100vh; perspective-origin: 50% 38%; }
 /* (at rest it's seen three-quarters on and a little from above, never flat on: that's where the depth shows) */
-#slTable .slRig { position: absolute; left: 50%; top: 5vh; height: 74vh; aspect-ratio: 700 / 900; transform-style: preserve-3d; transform-origin: 50% 40%; transform: translateX(-50%) rotateY(-24deg) rotateX(6deg); --deep: 22vh; }
+#slTable .slRig { position: absolute; left: 50%; top: 5vh; height: min(74vh, calc(86vw * 900 / 700)); aspect-ratio: 700 / 900; transform-style: preserve-3d; transform-origin: 50% 40%; transform: translateX(-50%) rotateY(-24deg) rotateX(6deg); --deep: 22vh; }
 #slTable .slFloor { position: absolute; left: 50%; top: 74vh; width: 66vh; height: 12vh; margin-left: -37vh; border-radius: 50%; pointer-events: none;       /* (thrown a little left, away from the light) */
   background: radial-gradient(ellipse at 50% 50%, rgba(0,0,0,.6), rgba(0,0,0,.25) 45%, transparent 70%); }
 /* the face's depth: blocks standing out from the cabinet (a top lit from above, sides and underside in shade), the window's well */
@@ -3173,7 +3197,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #slTable .slBtn.slDeckN { color: #3a1a00; text-shadow: 0 .2cqh 0 rgba(255,255,255,.4);
   background: radial-gradient(ellipse at 50% 20%, #fff0a0, #f0a21a 55%, #8a4a06); box-shadow: 0 .8cqh 0 #5a2e02, 0 1.2cqh 1.6cqh rgba(0,0,0,.5), inset 0 .3cqh .4cqh rgba(255,255,255,.7); }
 #slTable .slBtn:active:not(:disabled) { transform: translateY(.6cqh); box-shadow: 0 .2cqh 0 #4a0418, inset 0 .3cqh .4cqh rgba(255,255,255,.6); }
-#slTable .slBtn::after { content: ''; position: absolute; inset: -.6cqh; border-radius: inherit; box-shadow: 0 0 2.4cqh rgba(255,216,74,.75); opacity: 0; pointer-events: none; }       /* (the glow breathes by its opacity: no repaint) */
+#slTable .slBtn::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: 0 0 2.4cqh rgba(255,216,74,.75); opacity: 0; pointer-events: none; }       /* (the glow breathes by its opacity: no repaint) */
 #slTable .slDeck.ready .slBtn:not(:disabled)::after { animation: slBtnGlow 1s ease-in-out infinite alternate; }
 @keyframes slBtnGlow { to { opacity: 1; } }
 #slTable .slBtn:disabled { filter: grayscale(.8) brightness(.55); cursor: default; }

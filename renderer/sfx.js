@@ -555,6 +555,9 @@
     const g = a.createGain(); g.gain.value = Math.min(1, vol) * 0.5 * LEVEL[name]; g.connect(dst);
     let t = from, n = 0;
     while (t < to) t += Math.max(0.05, LOOPS[name](a, g, t, n++, lvl));
+    if (typeof OfflineAudioContext === 'undefined' || !(a instanceof OfflineAudioContext)) {
+      setTimeout(() => { try { g.disconnect(); } catch {} }, Math.max(2000, Math.ceil((to - from + 2) * 1000)));
+    }
     return n;
   }
   window.driftSfx = { play, playLoop, chain, names: Object.keys(SOUNDS), loops: Object.keys(LOOPS) };
@@ -599,12 +602,14 @@
   }
   api.on('cmd', (c) => {
     if (c.type !== 'sfxLoop' || !c.loops || typeof c.loops !== 'object') return;
-    wake();
     const want = c.loops, vol = +c.vol > 0 ? +c.vol : 0, ttl = (+c.ttl > 0 ? +c.ttl : 45) * 1000;
-    for (const name of Object.keys(running)) if (!want[name] || !vol) loopStop(name);
+    const activeNames = Object.keys(running);
+    for (const name of activeNames) if (!want[name] || !vol) loopStop(name);
     if (!vol) return;
-    for (const [name, o] of Object.entries(want)) {
-      if (!LOOPS[name]) continue;
+    const valid = Object.entries(want).filter(([name]) => !!LOOPS[name]);
+    if (!valid.length) return;
+    wake();
+    for (const [name, o] of valid) {
       const lvl = +(o && o.lvl) || 1, level = Math.min(1, vol) * 0.5 * LEVEL[name];
       let r = running[name];
       if (!r) {
@@ -617,10 +622,12 @@
     if (loopTimer) loopTick();
   });
   api.on('cmd', (c) => {
-    if (c.type !== 'sfx' || !Array.isArray(c.names)) return;
-    wake();
+    if (c.type !== 'sfx' || !Array.isArray(c.names) || !(+c.vol > 0)) return;
     const now = performance.now();
-    c.names.filter((n) => (SOUNDS[n] || LOOPS[n]) && !(now - (last[n] || 0) < 150)).slice(0, 2).forEach((n, i) => {       // never the same one twice at once, at most two together
+    const list = c.names.filter((n) => (SOUNDS[n] || LOOPS[n]) && !(now - (last[n] || 0) < 150)).slice(0, 2);
+    if (!list.length) return;
+    wake();
+    list.forEach((n, i) => {       // never the same one twice at once, at most two together
       last[n] = now;
       const at = ctx.currentTime + 0.01 + i * 0.16;
       if (LOOPS[n]) { if (now - (last['loop:' + n] || 0) > 6000) { last['loop:' + n] = now; playLoop(ctx, out, n, at, at + 3, 1, +c.vol); playLoop(ctx, out, n, at + 3, at + 6, 2, +c.vol); } }       // (a loop by name: tried in Settings, 3 s of each level)

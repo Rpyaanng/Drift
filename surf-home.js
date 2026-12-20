@@ -164,7 +164,8 @@ module.exports = function createHome(part, opts = {}) {
     for (const k of Object.keys(s.days)) if (k < cut) delete s.days[k];
     fs.promises.writeFile(statsFile(), JSON.stringify(s)).catch(() => {});
   };
-  setInterval(save, 30000).unref();
+  const saveTimer = setInterval(save, 30000);
+  saveTimer.unref();
   app.on('before-quit', save);
 
   // a page was gone to (the tab's main frame)
@@ -175,11 +176,12 @@ module.exports = function createHome(part, opts = {}) {
   }
   // every 15 seconds the page in front gets the time, if the browser is showing it
   const TICK = 15;
-  if (opts.front) setInterval(() => {
+  const frontTimer = opts.front ? setInterval(() => {
     const u = opts.front(), h = /^https?:/i.test(String(u || '')) ? host(u) : '';
     if (!h) return;
     const d = today(); d.secs[h] = (d.secs[h] || 0) + TICK; dirty = true;
-  }, TICK * 1000).unref();
+  }, TICK * 1000) : null;
+  if (frontTimer) frontTimer.unref();
 
   function browsing() {
     const s = load(), now = Date.now(), week = {}, days = [];
@@ -248,5 +250,12 @@ module.exports = function createHome(part, opts = {}) {
     return new Response(renderIcons(html, pack), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
   }
 
-  return { api, page, visit, forget, browsing };
+  function close() {
+    clearInterval(saveTimer);
+    if (frontTimer) clearInterval(frontTimer);
+    app.removeListener('before-quit', save);
+    save();
+  }
+
+  return { api, page, visit, forget, browsing, close };
 };

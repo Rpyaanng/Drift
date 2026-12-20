@@ -215,9 +215,9 @@ function applyGravity(board, colsSet) {
 
 // Check if rotated piece fits cleanly at (col, topRow) with no overlap
 function fitsAt(board, rotated, col, topRow) {
-  if (col < 0 || col + rotated.w > COLS || topRow < 0 || topRow + rotated.h > ROWS) return false;
+  if (col < 0 || col + rotated.w > COLS || topRow < -4 || topRow + rotated.h > ROWS) return false;
   for (const cell of rotated.cells) {
-    if (board[(topRow + cell.y) * COLS + (col + cell.x)] !== 0) return false;
+    if (topRow + cell.y >= 0 && board[(topRow + cell.y) * COLS + (col + cell.x)] !== 0) return false;
   }
   return true;
 }
@@ -225,12 +225,12 @@ function fitsAt(board, rotated, col, topRow) {
 // Rigid landing check: returns lowest valid top-row `landRow` (0..ROWS-h) or -1 if blocked/overflow
 function findRigidLandRow(board, rotated, col) {
   if (col < 0 || col + rotated.w > COLS) return -2;
-  let landRow = -1;
-  for (let top = 0; top <= ROWS - rotated.h; top++) {
+  let landRow = -rotated.h;
+  for (let top = landRow + 1; top <= ROWS - rotated.h; top++) {
     if (!fitsAt(board, rotated, col, top)) break;
     landRow = top;
   }
-  return landRow;
+  return landRow < 0 ? -1 : landRow;
 }
 
 // Fast BFS reachability check (<0.05 ms on 12x14) verifying a tucked/spun (targetCol, targetRow, targetRot)
@@ -244,18 +244,18 @@ function isPlacementReachable(board, piece, targetCol, targetRow, targetRot) {
   if (fitsAt(board, targetRp, targetCol, targetRow + 1)) return false;
 
   const spawnCol = Math.floor((COLS - rots[0].w) / 2);
-  const visited = new Uint8Array(COLS * ROWS * 4);
+  const visited = new Uint8Array(COLS * (ROWS + 4) * 4);
   const q = [];
   const push = (c, r, rot) => {
-    const k = (r * COLS + c) * 4 + rot;
+    const k = ((r + 4) * COLS + c) * 4 + rot;
     if (visited[k]) return;
     visited[k] = 1;
     q.push(c, r, rot);
   };
-  if (fitsAt(board, rots[0], spawnCol, 0)) push(spawnCol, 0, 0);
+  if (fitsAt(board, rots[0], spawnCol, -rots[0].h)) push(spawnCol, -rots[0].h, 0);
   // Also allow spawning shifted if spawnCol was partially crowded at row 0
   for (let c = 0; c <= COLS - rots[0].w; c++) {
-    if (fitsAt(board, rots[0], c, 0)) push(c, 0, 0);
+    if (fitsAt(board, rots[0], c, -rots[0].h)) push(c, -rots[0].h, 0);
   }
 
   for (let head = 0; head < q.length; head += 3) {

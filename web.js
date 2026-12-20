@@ -91,6 +91,8 @@ ipcMain.on('surf-menu-pick', (e, token, id) => { const b = browsers.get(e.sender
 ipcMain.on('surf-full', (e, on) => { const b = browsers.get(e.sender.session); if (b && b.full) b.full(e.sender, !!on); });       // (surf-menu.js: HTML5 full screen)
 ipcMain.on('surf-hub-note', (e, what) => { const b = browsers.get(e.sender.session); if (b && b.note) b.note(e.sender, String(what || '').slice(0, 20)); });       // (surf-hub-guard.js)
 ipcMain.on('surf-video', (e, m) => { const b = browsers.get(e.sender.session); if (b && b.video && m && typeof m === 'object') b.video(e.sender, { playing: m.playing === true, more: typeof m.more === 'boolean' ? m.more : undefined }); });       // (surf-frames.js)
+ipcMain.on('surf-media', (e, m) => { const b = browsers.get(e.sender.session); if (b && b.media && m && typeof m === 'object') b.media(e.sender, e.senderFrame, m); });       // (surf-frames.js: video metadata & playback for Media tab)
+ipcMain.on('surf-media-frame', (e, buf) => { const b = browsers.get(e.sender.session); if (b && b.mediaFrame) b.mediaFrame(e.sender, e.senderFrame, buf); });       // (surf-frames.js: 48x27 RGBA video frame for blurred Media backdrop)
 let uaSet = false;
 
 // hooks (all supplied by the main process):
@@ -235,6 +237,65 @@ module.exports = function createWeb(hooks, opts = {}) {
       if (!was && m.playing) painting();       // may restore 60 fps if this tab was stepped down as a non-video tab
       if (hooks.video) hooks.video({ ...m, tab: t.id });
     };
+    const okArt = (u) => {
+      const s = String(u || '').trim();
+      if (!s || s.length > 4000000) return '';
+      if (/^https?:\/\//i.test(s) && s.length <= 2000) return s;
+      if (/^data:image\/(png|jpeg|jpg|gif|webp|bmp);base64,[A-Za-z0-9+/=]+$/i.test(s)) return s;
+      return '';
+    };
+    const ytThumbs = (u) => {
+      try {
+        const p = new URL(u), host = p.hostname.toLowerCase(), h = host.replace(/^www\.|^m\.|^music\./i, '');
+        let id = '';
+        if (h === 'youtu.be') id = p.pathname.slice(1).split('/')[0];
+        else if (h === 'youtube.com' || h === 'youtube-nocookie.com') {
+          const v = p.searchParams.get('v');
+          if (v) id = v;
+          else { const m = /^\/(?:shorts|live|embed)\/([A-Za-z0-9_-]{11})(?:[/?#]|$)/.exec(p.pathname); if (m) id = m[1]; }
+        }
+        if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return [];
+        return [`https://i.ytimg.com/vi/${id}/maxresdefault.jpg`, `https://i.ytimg.com/vi/${id}/mqdefault.jpg`, `https://i.ytimg.com/vi/${id}/hqdefault.jpg`];
+      } catch { return []; }
+    };
+    const media = headless ? null : (wc, frame, m) => {
+      const t = tabs.find((x) => live(x) && x.wc === wc);
+      if (!t) return;
+      if (m.gone) {
+        if (t.media && (!t.media.frame || !frame || t.media.frame === frame)) { t.media = null; notifyMedia(); }
+        return;
+      }
+      const clean = (s, max) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, max);
+      const rawTitle = clean(m.title, 200);
+      const title = rawTitle || clean(t.title, 200) || site(t.url);
+      if (!title) return;
+      const now = Date.now(), prev = t.media;
+      const playing = !!m.playing;
+      const playAt = playing ? ((!prev || !prev.playing || prev.title !== title) ? now : prev.playAt) : (prev ? prev.playAt : now);
+      const arts = [];
+      const addArt = (u) => { const s = okArt(u); if (s && !arts.includes(s) && arts.length < 8) arts.push(s); };
+      if (Array.isArray(m.arts)) for (const u of m.arts) addArt(u);
+      if (m.art) addArt(m.art);
+      for (const u of ytThumbs(t.url)) addArt(u);
+      t.media = {
+        tab: t.id, frame, title, hasMeta: !!m.hasMeta,
+        artist: clean(m.artist, 160), album: clean(m.album, 160), site: site(t.url),
+        arts, playing, muted: !!m.muted,
+        can: String(m.can || '').replace(/[^pbns]/g, ''),
+        dur: Math.max(0, Math.round(+m.dur || 0)), pos: Math.max(0, Math.round(+m.pos || 0)),
+        at: now, playAt,
+      };
+      notifyMedia();
+    };
+    const mediaFrame = headless ? null : (wc, frame, buf) => {
+      if (!hooks.mediaFrame || !backdropWant) return;
+      if (!(buf instanceof Uint8Array || Buffer.isBuffer(buf)) || buf.byteLength !== 48 * 27 * 4) return;
+      const m = pickMedia();
+      if (!m) return;
+      const t = byId(m.tab);
+      if (!live(t) || t.wc !== wc || (m.frame && frame && m.frame !== frame)) return;
+      hooks.mediaFrame(buf);
+    };
     const willDownload = (item, wc) => { if (headless) holdDownload(item, wc); else download(item, wc); };
     const drift = async (req) => {
       const u = new URL(req.url);
@@ -254,7 +315,7 @@ module.exports = function createWeb(hooks, opts = {}) {
       }
       try { return await home.page(HOME_FILE, hooks.prefs?.()?.iconPack); } catch { return new Response('', { status: 404 }); }
     };
-    browsers.set(ses, { scriptlets, gain, note: headless ? (_wc, what) => { if (hooks.note) hooks.note(what); } : null, video, menuPick,
+    browsers.set(ses, { scriptlets, gain, note: headless ? (_wc, what) => { if (hooks.note) hooks.note(what); } : null, video, media, mediaFrame, menuPick,
       full: (wc, yes) => { const t = tabs.find((x) => x.wc === wc); if (t) setFull(t, yes); }, willDownload, drift });
     if (!initSessions.has(ses)) {
       initSessions.add(ses);
@@ -583,6 +644,7 @@ module.exports = function createWeb(hooks, opts = {}) {
     page.on('did-start-navigation', (e, u, inPage, main) => {       // another site: its icon, not the last one's
       const d = e && e.url !== undefined ? { u: e.url, inPage: e.isSameDocument, main: e.isMainFrame } : { u, inPage, main };
       if (mine() && d.main && !d.inPage) {
+        if (t.media) { t.media = null; notifyMedia(); }
         if (t.loadError) { t.loadError = ''; hooks.changed(); }
         if (t.target) { t.target = ''; targetOut(t); }
         if (t.icon && site(d.u) !== site(t.url)) { t.icon = ''; hooks.changed(); }
@@ -596,7 +658,7 @@ module.exports = function createWeb(hooks, opts = {}) {
     });
     page.on('page-favicon-updated', (_e, urls) => { if (mine()) favicon(t, page, urls); });
     page.on('did-navigate-in-page', (_e, _u, main) => { if (main) moved(); });
-    page.on('page-title-updated', (_e, title) => { if (!mine()) return; t.title = String(title || '').slice(0, 200); if (pages) pages.titled(t.url, t.title); hooks.changed(); });
+    page.on('page-title-updated', (_e, title) => { if (!mine()) return; t.title = String(title || '').slice(0, 200); if (pages) pages.titled(t.url, t.title); if (t.media && !t.media.hasMeta && t.title) { t.media.title = t.title; notifyMedia(); } hooks.changed(); });
     page.on('found-in-page', (_e, r) => { if (mine() && finding && finding.wc === page && r && r.finalUpdate) { finding.n = r.activeMatchOrdinal || 0; finding.of = r.matches || 0; hooks.changed(); } });       // (Ctrl+F: find())
     page.on('did-start-navigation', (e, _u, inPage, main) => { if ((e && e.isMainFrame !== undefined ? e.isMainFrame && !e.isSameDocument : main && !inPage) && finding && finding.wc === page) findStop(); });
     page.on('enter-html-full-screen', () => { if (mine()) setFull(t, true); });
@@ -623,6 +685,7 @@ module.exports = function createWeb(hooks, opts = {}) {
     page.on('destroyed', () => {       // its tab was closed, or the monitors changed under it
       if (!mine()) return;
       const wasFull = t.full;
+      if (t.media) { t.media = null; notifyMedia(); }
       t.wc = null; t.full = false; t.ready = false; t.loading = false;
       if (!t.pending) t.pending = t.url;       // if it is still wanted, it loads again where it turns up next
       restream(t);
@@ -873,8 +936,53 @@ module.exports = function createWeb(hooks, opts = {}) {
     }
     holder = null; outSid = ''; fresh.clear(); gpu = false;
   }
+  function pickMedia() {
+    if (headless) return null;
+    let best = null, bestRank = -1, bestAt = -1;
+    for (const t of tabs) {
+      const m = live(t) && t.media;
+      if (!m || !m.title) continue;
+      const rank = m.playing ? (!m.muted ? 3 : 2) : 1;
+      if (rank > bestRank || (rank === bestRank && m.playAt > bestAt)) { best = m; bestRank = rank; bestAt = m.playAt; }
+    }
+    return best;
+  }
+  let backdropWant = false, backdropTarget = null;
+  function syncBackdrop() {
+    if (headless) return;
+    const m = backdropWant ? pickMedia() : null;
+    const t = m && m.playing ? byId(m.tab) : null;
+    const next = live(t) ? (m.frame && !m.frame.isDestroyed() ? m.frame : t.wc) : null;
+    if (next === backdropTarget) return;
+    if (backdropTarget) { try { if (!backdropTarget.isDestroyed()) backdropTarget.send('surf-media-backdrop', false); } catch {} }
+    backdropTarget = next;
+    if (backdropTarget) { try { if (!backdropTarget.isDestroyed()) backdropTarget.send('surf-media-backdrop', true); } catch { backdropTarget = null; } }
+  }
+  function setMediaBackdrop(on) {
+    if (headless) return;
+    backdropWant = !!on;
+    syncBackdrop();
+  }
+  function notifyMedia() {
+    if (headless || !hooks.media) return;
+    const m = pickMedia();
+    syncBackdrop();
+    hooks.media(m ? { tab: m.tab, title: m.title, artist: m.artist, album: m.album, site: m.site, arts: m.arts, playing: m.playing, can: m.can, dur: m.dur, pos: m.pos, at: m.at, playAt: m.playAt } : null);
+  }
+  function mediaDo(action, value) {
+    const m = pickMedia();
+    if (!m) return false;
+    const t = byId(m.tab);
+    if (!live(t)) return false;
+    try {
+      const target = m.frame && !m.frame.isDestroyed() ? m.frame : t.wc;
+      target.send('surf-media-do', { action, value });
+      return true;
+    } catch { return false; }
+  }
   // A tab lets go of its page. An offscreen page is ours to close; a <webview> goes when the window takes it away.
   function drop(t) {
+    if (t.media) { t.media = null; notifyMedia(); }
     const wc = t.wc; t.wc = null;
     if (wc && !wc.isDestroyed() && wc.drift) {
       const w = BrowserWindow.fromWebContents(wc);
@@ -932,7 +1040,7 @@ module.exports = function createWeb(hooks, opts = {}) {
     }
     hooks.changed();
   }
-  function close() { if (!on && !tabs.length) return; on = false; local = false; unplace(); tabs.length = 0; views.clear(); hooks.changed(); }
+  function close() { if (!on && !tabs.length) return; on = false; local = false; unplace(); tabs.length = 0; views.clear(); notifyMedia(); hooks.changed(); }
   // The hub's browser: its pages, offscreen, running whether or not this PC shows them. Starts on Drift's start page.
   function start() {
     if (!headless) return;
@@ -1371,7 +1479,7 @@ module.exports = function createWeb(hooks, opts = {}) {
   // to their clipboard, not this PC's (hooks.clip, when there is one; without it they get no Copy), and a friend can't paste this
   // PC's clipboard, as with Ctrl+V.
   const menuBy = new WeakMap();       // page -> { who, local, at, view }: the last right-click played back into it
-  const menus = new Map();       // page -> { token, p, by, ids }: the menu open in it
+  const menus = new WeakMap();       // page -> { token, p, by, ids }: the menu open in it
   const shorten = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
   function menuOpen(page, p) {
     if (!p || page.isDestroyed()) return;
@@ -1563,7 +1671,7 @@ module.exports = function createWeb(hooks, opts = {}) {
     const t = cur(v), z = live(t) && !out ? Math.round(t.wc.getZoomFactor() * 100) : 100, bmOn = !!pages.settings().bmBar;
     const loadError = live(t) && !out ? t.loadError : '';
     return { loadError, star: !!t && isWeb(t.url) && pages.marked(t.url), canStar: !!t && isWeb(t.url) && !out, canPage: !!t && isWeb(t.url) && !out && !loadError,
-      muted: !!(t && t.muted), zoom: z, dl: dlSummary(), bmBar: bmOn, bookmarks: bmOn ? pages.listMarks().slice(0, 40) : [],
+      muted: !!(t && t.muted), zoom: z, dl: dlSummary(), bmBar: bmOn, bookmarks: bmOn ? pages.listMarks(40) : [],
       closed: closed.slice(-6).reverse(),
       find: finding && finding.wc === (t && t.wc) ? { q: finding.q, n: finding.n, of: finding.of } : null, engine: pages.engine().name };
   }
@@ -1629,22 +1737,24 @@ module.exports = function createWeb(hooks, opts = {}) {
   }
   // Each tab is sized for the monitors showing it (pageSize, stretched toward their shapes as mirroring does); one shown nowhere
   // keeps the size it had. A tab moving between monitors takes its new size without loading again.
-  function tabDips(t) {
+  function tabDips(t, ks) {
     if (headless) return dips(1, t.full);
-    const d = hooks.display(key) || {}, s = d.scaleFactor || 1, ks = shownOn(t), full = !!(t && t.full && !out);
-    const px = ks.length ? hooks.pageSize(ks.includes(key) ? key : ks[0], ks, full) : null;
+    const d = hooks.display(key) || {}, s = d.scaleFactor || 1, shown = ks || shownOn(t), full = !!(t && t.full && !out);
+    const px = shown.length ? hooks.pageSize(shown.includes(key) ? key : shown[0], shown, full) : null;
     return px ? [Math.round(px.w / s), Math.round(px.h / s)] : dips(s, full);
   }
   // `any`: a page just made, sized whether or not anyone shows it yet (the hub's always at SIZE)
-  function fitTab(t, any) {
-    if (!live(t) || !t.wc.drift || (!any && (headless || !shownOn(t).length))) return;
+  function fitTab(t, any, ks) {
+    if (!live(t) || !t.wc.drift) return;
+    const shown = ks || (!any && !headless ? shownOn(t) : null);
+    if (!any && (headless || !shown.length)) return;
     const pw = BrowserWindow.fromWebContents(t.wc);
     if (!pw || pw.isDestroyed()) return;
-    const [tw, th] = tabDips(t), [cw, ch] = pw.getContentSize();
+    const [tw, th] = tabDips(t, shown), [cw, ch] = pw.getContentSize();
     if (cw !== tw || ch !== th) pw.setContentSize(tw, th);
   }
   // Windows currently covered by another app or minimised (main.js coverSet): excluded from offscreen painting and texture sends.
-  const covered = new Set();
+  const covered = new WeakSet();
   function setCovered(wc, yes) {
     if (!wc) return;
     const had = covered.has(wc), onNow = !!yes;
@@ -1655,11 +1765,11 @@ module.exports = function createWeb(hooks, opts = {}) {
   // 144-240Hz monitors don't flood shared-texture IPC/GPU transfers). Tabs playing video cap at 60 fps (matching video
   // cadence and preventing strain oscillation back and forth to high refresh rates); when multiple tabs paint at once
   // or under GPU strain, all tabs cap at 60 fps and non-video tabs step down to 30 fps.
-  function tabFps(t, activeCount) {
+  function tabFps(t, activeCount, ks) {
     if (headless) return 30;
-    const ks = shownOn(t);
+    const shown = ks || shownOn(t);
     let hz = 0;
-    for (const k of ks) { const fd = hooks.display(k); hz = Math.max(hz, Math.round((fd && fd.displayFrequency) || 60)); }
+    for (const k of shown) { const fd = hooks.display(k); hz = Math.max(hz, Math.round((fd && fd.displayFrequency) || 60)); }
     if (!hz) { const fd = hooks.display(key); hz = Math.round((fd && fd.displayFrequency) || 60); }
     let fps = Math.max(30, Math.min(120, hz || 60));
     const playingVid = !!(t.vidAt && Date.now() - t.vidAt < 5000);
@@ -1707,8 +1817,9 @@ module.exports = function createWeb(hooks, opts = {}) {
         continue;
       }
       if (t.throttled) { t.throttled = false; try { t.wc.setBackgroundThrottling(false); } catch {} }
-      fitTab(t);
-      const fps = tabFps(t, activeCount);
+      const ks = headless ? null : shownOn(t);
+      fitTab(t, false, ks);
+      const fps = tabFps(t, activeCount, ks);
       if (t.fps !== fps) { t.fps = fps; t.wc.setFrameRate(fps); }
       const to = drawing(t);
       t.to = to;
@@ -1818,10 +1929,10 @@ module.exports = function createWeb(hooks, opts = {}) {
   }
   const bmBarOn = () => !!(pages && pages.settings().bmBar);
 
-  return { home, suggest, searchFor, host, attached, act, pick, show, hide, close, shared,
+  return { home, suggest, searchFor, host, attached, act, pick, show, hide, close, shared, mediaDo, setMediaBackdrop,
     nav: (d, v) => nav(d, usable(v)), navHistory, bmBarOn,
     frame, source, input, info, blockChanged, forget, outside: goOutside, saved, restore, viewer, gpuChanged, resized, gainChanged, setCovered, refreshRate: painting,
     pin, unview, gather, shows, rekey, sids, tabOf: (v) => { const t = cur(v); return t ? t.id : 0; },
     menuNow: (v) => { const m = alive(v) && menus.get(cur(v).wc); return m ? m.items : null; } /* the right-click menu open in a view's tab (tests) */,
-    start, captureFrame, audioChanged, openKey: () => (headless ? (on && local ? hooks.screen(key) : '') : (on && !parked ? hooks.screen(key) : '')), isGpu: () => !!(on && (headless || gpu)), isOpen: () => !!(headless ? (on && local) : (on && !parked)), hasTabs: () => tabs.length > 0, pageWc: (v) => (on && !out && alive(v) ? cur(v).wc : null) /* a view's tab: main.js contentTick pictures it */, hover: (v) => (alive(v) ? hoverOf(cur(v).wc).who : ''), running: () => on, stop: () => { close(); if (lan) lan.close(); } };
+    start, captureFrame, audioChanged, openKey: () => (headless ? (on && local ? hooks.screen(key) : '') : (on && !parked ? hooks.screen(key) : '')), isGpu: () => !!(on && (headless || gpu)), isOpen: () => !!(headless ? (on && local) : (on && !parked)), hasTabs: () => tabs.length > 0, pageWc: (v) => (on && !out && alive(v) ? cur(v).wc : null) /* a view's tab: main.js contentTick pictures it */, hover: (v) => (alive(v) ? hoverOf(cur(v).wc).who : ''), running: () => on, stop: () => { close(); if (homeApi && homeApi.close) homeApi.close(); if (lan) lan.close(); } };
 };

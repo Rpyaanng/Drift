@@ -262,21 +262,26 @@
   player.addEventListener('playing', () => { errors = 0; });
   player.addEventListener('error', () => { if (player.src && player.error) skipBroken(); });
   // the panel's progress bar: where the song is, twice a second (and right away when it changes)
-  let lastPos = '';
+  let lastPos = '', posTimer = 0;
   const sendPos = () => {
     const d = S.music.source === 'files' && isFinite(player.duration) ? player.duration : 0;
     const p = { type: 'music-pos', t: d ? player.currentTime : 0, d, path: d ? curPath : '' };
     const k = `${p.t.toFixed(1)}|${p.d}|${p.path}`;
     if (k !== lastPos) { lastPos = k; api.cmd(p); }
   };
-  setInterval(() => { if (S.music.source === 'files') sendPos(); }, 500);
+  const syncPosTimer = () => {
+    const on = S.music.source === 'files' && !player.paused;
+    if (on && !posTimer) posTimer = setInterval(sendPos, 500);
+    else if (!on && posTimer) { clearInterval(posTimer); posTimer = 0; }
+  };
   ['loadedmetadata', 'seeked', 'emptied'].forEach((ev) => player.addEventListener(ev, sendPos));
+  ['play', 'pause', 'ended', 'emptied'].forEach((ev) => player.addEventListener(ev, syncPosTimer));
 
   // ---------- Spotify, or a video with its sound on: listen to what the PC is playing so the visuals can react
   // (analysis only, never recorded or replayed). A video's soundtrack plays in the window showing it, not through this window's
   // own sound graph, so the PC's sound is the only place the visuals can hear it. ----------
   // A page in Surf (Spotify's web player, YouTube…) plays in its own tab, so it is the same: only the PC's sound has it.
-  const hearPC = () => S.needAudioLevels !== false && (!!(S.spotify || {}).lead || (!!S.videoLeader && !S.video.paused) || !!(S.web || {}).audible);
+  const hearPC = () => S.needAudioLevels !== false && (!!(S.spotify || {}).lead || !!S.extMedia || (!!S.videoLeader && !S.video.paused) || !!(S.web || {}).audible);
   let pcStream = null, pcSrc = null, pcAnalyser = null, pcBusy = false, pcFailed = false, pcAgain = false;
   function dropPC() {
     if (pcQuietTimer) { clearInterval(pcQuietTimer); pcQuietTimer = 0; }
@@ -387,18 +392,29 @@
       if (gpc === pc) signal({ type: 'answer', sdp: pc.localDescription.sdp });
     } else if (d.type === 'ice' && d.c && gpc) await gpc.addIceCandidate(d.c);
   }
-  setInterval(() => {       // no sound for a while (the route failed, their Drift restarted…): ask again
-    if (!gWant) return;
-    const now = Date.now();
-    if (gpc && gpc.connectionState === 'connected') gGood = now; else if (now - Math.max(gAsked, gGood) > 6000) ask();
-  }, 2000);
+  let gWatchTimer = 0;
+  const syncGWatch = () => {
+    if (gWant && !gWatchTimer) gWatchTimer = setInterval(() => {       // no sound for a while (the route failed, their Drift restarted…): ask again
+      if (!gWant) return;
+      const now = Date.now();
+      if (gpc && gpc.connectionState === 'connected') gGood = now; else if (now - Math.max(gAsked, gGood) > 6000) ask();
+    }, 2000);
+    else if (!gWant && gWatchTimer) { clearInterval(gWatchTimer); gWatchTimer = 0; }
+  };
+  const lastTargets = new WeakMap();
+  const setTarget = (param, val, t, tc) => {
+    const prev = lastTargets.get(param);
+    if (prev !== undefined && Math.abs(prev - val) < 1e-6) return;
+    lastTargets.set(param, val);
+    param.setTargetAtTime(val, t, tc);
+  };
   function syncShare(hush) {
     const m = S.music, p = S.p2p || {}, t = T(), videoSound = !!S.videoLeader && !S.video.paused;
     if (p.role !== 'host') for (const id of [...pcs.keys()]) dropPeer(id);
-    shareBus.gain.setTargetAtTime(m.playing && (m.source === 'files' || m.source === 'generative') && !hush ? 1 : 0, t, m.playing ? 0.1 : 0.35);       // when the music gives way here, it does for friends too
+    setTarget(shareBus.gain, m.playing && (m.source === 'files' || m.source === 'generative') && !hush ? 1 : 0, t, m.playing ? 0.1 : 0.35);       // when the music gives way here, it does for friends too
     const want = theirs() && p.status === 'connected';
-    if (want && !gWant) { gWant = true; ask(); } else if (!want && gWant) { gWant = false; hangUp(); }
-    remoteBus.gain.setTargetAtTime(theirs() && !videoSound ? (S.p2p.music.src === 'files' ? mediaGain() : ambGain()) * 1.4 : 0, t, 0.08);       // their music, at the level of its kind here
+    if (want && !gWant) { gWant = true; syncGWatch(); ask(); } else if (!want && gWant) { gWant = false; syncGWatch(); hangUp(); }
+    setTarget(remoteBus.gain, theirs() && !videoSound ? (S.p2p.music.src === 'files' ? mediaGain() : ambGain()) * 1.4 : 0, t, 0.08);       // their music, at the level of its kind here
   }
 
   // ---------- apply state ----------
@@ -424,18 +440,18 @@
   function apply() {
     const m = S.music, t = T();
     const videoSound = !!S.videoLeader && !S.video.paused;   // the video's own soundtrack takes over from the music (while it plays: a paused video left on one monitor in Mix shouldn't silence it)
-    // Settings' "Pause ambient music for other media" (on unless turned off): the generated music waits while a video or a Surf
-    // page plays sound. Off, it carries on underneath. Music from the library always gives way to a video.
-    const yieldAmb = S.ambientYields !== false, other = videoSound || !!(S.web || {}).audible;
+    // Settings' "Pause ambient music for other media" (on unless turned off): the generated music waits while a video, a Surf
+    // page, Spotify, or another music app plays sound. Off, it carries on underneath. Music from the library always gives way to a video.
+    const yieldAmb = S.ambientYields !== false, other = videoSound || !!(S.web || {}).audible || !!S.extMedia;
     curHush = m.source === 'off' || theirs() || (m.source === 'files' ? videoSound : yieldAmb && other);
     if (audioNeeded()) { clearTimeout(suspTimer); suspTimer = null; if (ctx.state === 'suspended') ctx.resume(); }
-    if (!fading) master.gain.setTargetAtTime(m.playing ? 1 : 0, t, 0.35);
-    out.gain.setTargetAtTime(outLevel(), t, 0.05);
+    if (!fading) setTarget(master.gain, m.playing ? 1 : 0, t, 0.35);
+    setTarget(out.gain, outLevel(), t, 0.05);
     syncShare(curHush);
-    musicBus.gain.setTargetAtTime(curHush ? 0 : 1.4, t, other ? 0.5 : 0.08);
-    ambLvl.gain.setTargetAtTime(ambGain(), t, 0.08); mediaLvl.gain.setTargetAtTime(mediaGain(), t, 0.08);
-    natLvl.gain.setTargetAtTime(Math.min(1.6, ambGain() / 0.36), t, 0.08);       // the nature sounds as they always were at the usual Ambient level (60%)
-    for (const k of Object.keys(N)) N[k].gain.setTargetAtTime(Math.pow(m.nature[k] || 0, 1.6), t, 0.1);
+    setTarget(musicBus.gain, curHush ? 0 : 1.4, t, other ? 0.5 : 0.08);
+    setTarget(ambLvl.gain, ambGain(), t, 0.08); setTarget(mediaLvl.gain, mediaGain(), t, 0.08);
+    setTarget(natLvl.gain, Math.min(1.6, ambGain() / 0.36), t, 0.08);       // the nature sounds as they always were at the usual Ambient level (60%)
+    for (const k of Object.keys(N)) setTarget(N[k].gain, Math.pow(m.nature[k] || 0, 1.6), t, 0.1);
     syncNatureBranches();
     // files
     const wantFiles = m.source === 'files' && m.playing && m.playlist.length > 0 && !theirs();
@@ -443,9 +459,11 @@
     else if (curPath) { const i = m.playlist.indexOf(curPath); if (i !== cur) { cur = i; sayNow(); } }
     if (wantFiles) { if (!curPath) playIndex(0); else if (player.paused && player.src) player.play().catch(() => {}); }
     else if (!player.paused) player.pause();
+    syncPosTimer();
     listenToPC(hearPC());
     tickMusic();
     maybeSuspend();
+    syncTick();
   }
   api.on('state', (ns) => { S = ns; apply(); });
   api.on('cmd', (c) => {
@@ -469,8 +487,9 @@
   const td = new Uint8Array(analyser.fftSize);
   let bassAvg = 0, prevBass = 0, lastBeat = 0, aclock = 0, lastTick = performance.now(), wGain = 1;
   const beatTimes = [0, 0, 0, 0], lOut = [0, 0, 0];
-  setInterval(() => {
-    if (ctx.state !== 'running') { silent = true; return; }
+  let tickTimer = 0;
+  function tick() {
+    if (ctx.state !== 'running') { silent = true; syncTick(); return; }
     if (++n % 6 === 0) tickMusic();
     if (n % 3 === 0) tickFire();
     if (S.needAudioLevels === false) { silent = true; return; }
@@ -511,7 +530,13 @@
     aclock += dt * lOut[0] * S.reactivity * 1.6;
     api.levels({ l: lOut, s: specOut, w: waveOut, b: beatTimes, a: aclock });
     silent = quiet;
-  }, 33);
+  }
+  function syncTick() {
+    const on = ctx.state === 'running';
+    if (on && !tickTimer) { lastTick = performance.now(); tickTimer = setInterval(tick, 33); }
+    else if (!on && tickTimer) { clearInterval(tickTimer); tickTimer = 0; silent = true; }
+  }
+  ctx.addEventListener('statechange', syncTick);
 
   apply();
 })();

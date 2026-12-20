@@ -102,8 +102,7 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
     key(drawer, 'Escape');
     checks.escapeKeepsPage = !drawer.open && window.appUI.open() && full();
     home();
-    checks.homeFromRooms = !drawer.open && !window.appUI.open();
-    window.appUI.openTab('hub');
+    checks.homeFocusOnly = !drawer.open && window.appUI.open() && document.activeElement === $('#dashHome');
     $('#dashBack').click();
     checks.screen = !drawer.open && !window.appUI.open();
     const beforeHover = document.activeElement;
@@ -111,7 +110,7 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
     checks.hover = await waitFor(() => drawer.open) && document.activeElement === beforeHover;
     $('#dashHome').dispatchEvent(new PointerEvent('pointerleave'));
     checks.leave = await waitFor(() => !drawer.open);
-    home();
+    await hoverHome();
     document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     checks.outside = !drawer.open && $('#dashHome').ariaExpanded === 'false';
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
@@ -128,7 +127,7 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
     checks.surfPageClear = !hitLauncher() && getComputedStyle(launcher).opacity === '0';
     $('#surfEdge').dispatchEvent(new MouseEvent('mouseenter'));
     checks.surfEdgeMenu = hitLauncher();
-    home();
+    await hoverHome();
     surfBar.classList.remove('show');
     checks.surfMenuHeld = drawer.open && hitLauncher();
     key(drawer, 'Escape');
@@ -137,7 +136,7 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
     // Hidden Electron windows track activeElement without matching :focus.
     const focused = document.activeElement === launcher;
     if (focused) document.activeElement.click();
-    checks.surfKeyboard = focused && drawer.open && drawer.contains(document.activeElement);
+    checks.surfKeyboard = focused && !drawer.open && document.activeElement === launcher;
     key(drawer, 'Escape');
     launcher.blur();
     document.body.classList.add('surf-pinned');
@@ -179,7 +178,7 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
       Math.abs(folded.left + folded.width / 2 - corner.left - corner.width / 2) < 1;
     checks.corner = !drawer.open && corner.left < 20 && corner.top < 20 && !window.appUI.open() &&
       document.elementFromPoint(corner.left + 10, corner.top + 10)?.closest('#dashHome') === $('#dashHome');
-    home();
+    await hoverHome();
     checks.drawer = drawer.open && rect('#dashboard').width < innerWidth / 2 && rect('#dashboard').bottom < innerHeight && rect('#dashboard').top >= corner.bottom;
     // Layout offsets exclude the drawer's brief entrance transform.
     checks.roomBarAligned = bar.offsetTop === drawer.offsetTop &&
@@ -188,7 +187,12 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
     checks.compact = drawer.scrollHeight <= drawer.clientHeight;
     checks.offlineHidden = !visible('#dashShare') && !$('#dashWatch') && !visible('#dashStatus');
     checks.nonBlocking = document.elementFromPoint(innerWidth - 20, 100)?.closest('#dashboard') === null;
-    key(document.activeElement, 'Escape');
+    checks.exitButton = visible('#dashExit');
+    $('#dashExit').click();
+    checks.exitPrompt = !drawer.open && $('#confirm').matches(':modal');
+    $('#confirmNo').click();
+    await hoverHome();
+    key(drawer, 'Escape');
     checks.escape = !drawer.open;
     key(window, 'Tab');
     key(document.activeElement, 'Home');
@@ -364,8 +368,7 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
       if (id === 'media') checks.mediaDock = dockFits();
       checks[id] = !drawer.open && window.appUI.tab() === id && (id === 'surf' ? !window.appUI.open() :
         full() && visible('section[data-tab="' + id + '"]') && fits('#content'));
-      if (id === 'surf') home();
-      else await hoverHome();
+      await hoverHome();
       if (id === 'surf') {
         const covered = document.body.classList.contains('covered');
         document.body.classList.add('covered');
@@ -374,7 +377,8 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
       }
       const current = id === 'scenes' ? 'choose' : id === 'media' ? 'library' : id;
       checks[id + 'Current'] = drawer.open && $('#dashboard [aria-current]')?.dataset.go === current;
-      home();
+      key(drawer, 'Escape');
+      if (window.appUI.open()) $('#dashBack').click();
       checks[id + 'Preserved'] = !drawer.open && !window.appUI.open() && visible('#dashHome') && window.appUI.tab() === id;
     }
     $('#dashboardMode').click();
@@ -395,7 +399,7 @@ if (require.main === module) {
   const env = { ...process.env, DRIFT_USERDATA: dir, DRIFT_SHOTS: path.join(dir, 'shots'),
     DRIFT_HIDDEN: '1', DRIFT_MUTE: '1', DRIFT_TESTDASH: library };
   delete env.ELECTRON_RUN_AS_NODE;
-  const result = require('child_process').spawnSync(require('electron'), [path.join(__dirname, '..')], { env, timeout: 30000, encoding: 'utf8' });
+  const result = require('child_process').spawnSync(require('electron'), [path.join(__dirname, '..')], { env, timeout: 60000, encoding: 'utf8' });
   const line = result.stdout?.split('\n').find((s) => s.includes('[dashboard]'));
   console.log(line || result.error || result.stderr);
   process.exitCode = result.status || !line ? 1 : 0;

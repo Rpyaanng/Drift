@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('drift', {
   songStats: (title, artist) => ipcRenderer.invoke('song-stats', title, artist),       // the song's numbers from Deezer, or null (main.js deezerStats)
   songAbout: (title, artist) => ipcRenderer.invoke('song-about', title, artist),       // a sentence or two on the song from Wikipedia, '' for none (main.js songAbout)
   songLyrics: (title, artist, dur) => ipcRenderer.invoke('song-lyrics', title, artist, dur),       // its words from LRCLIB, timed when it can be: { kind, lines } or null (main.js findLyrics)
+  gameInfo: (name, proc) => ipcRenderer.invoke('game-info', name, proc),       // active video game background, cover & summary from Steam / Wikipedia (main.js gameInfo)
   appArt: () => ipcRenderer.invoke('app-art'),       // { key, url }: the cover of what another app plays, a data: URL or '' (main.js appNowWatch)       // { title, artist, album, art: data: URL or '' } (tags.js)
   subCues: () => ipcRenderer.invoke('sub-cues'),
   subSearch: (q) => ipcRenderer.invoke('sub-search', q),
@@ -30,6 +31,10 @@ contextBridge.exposeInMainWorld('drift', {
   setWallpaperData: (bytes, ext) => ipcRenderer.invoke('wallpaper-set-data', bytes, ext),
   readWallpaper: (file) => ipcRenderer.invoke('wallpaper-read', file),
   exportWallpaper: (bytes) => ipcRenderer.invoke('wallpaper-export', bytes),
+  shaderOverlaySources: () => ipcRenderer.invoke('shader-overlay-sources'),
+  shaderOverlayStart: (id, fps) => ipcRenderer.invoke('shader-overlay-start', id, fps),
+  shaderOverlayStop: () => ipcRenderer.invoke('shader-overlay-stop'),
+  shaderOverlayFps: (fps) => ipcRenderer.invoke('shader-overlay-fps', fps),
   pathOf: (file) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },       // where a dropped or picked file is on this PC ('' for one pasted from memory)
 });
 

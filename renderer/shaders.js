@@ -797,46 +797,66 @@ vec3 scene(vec2 uv, vec2 p){
 cubes: `
 float colH(vec2 cell){
   float h = hash21(cell + 0.5), h2 = hash21(cell * 1.7 + 9.3);
-  return 0.12 + 0.55 * h * h + 1.7 * spec(h2 * 0.9) + 0.12 * sin(uTime * 0.5 + cell.x * 0.7 + cell.y * 0.5);
+  return 0.18 + 0.85 * h * h + 1.4 * spec(h2 * 0.9) + 0.06 * sin(uTime * 0.5 + cell.x * 0.7 + cell.y * 0.5);
 }
 vec3 scene(vec2 uv, vec2 p){
   vec3 ro = vec3(0.5, 3.1, uTime * 0.55), rd = normalize(vec3(p.x, p.y - 0.02, 1.25));
   rd.yz *= rot(0.36);
   rd.xz *= rot(0.12 * sin(uTime * 0.05));
-  vec3 sky = mix(pal(0.32), uC0 * 0.6, smoothstep(-0.05, 0.45, rd.y));
-  sky += pal(0.8) * exp(-abs(rd.y) * 14.0) * (0.35 + 0.5 * uAudio.x);
-  sky += vec3(0.9, 0.95, 1.0) * stars(rd.xy / (abs(rd.z) + 0.3), 26.0) * step(0.0, rd.y) * 0.6;
-  if (rd.y > -0.01) return sky;
-  vec2 d2 = vec2(abs(rd.x) < 1e-4 ? 1e-4 : rd.x, abs(rd.z) < 1e-4 ? 1e-4 : rd.z);
+  vec3 sky = mix(uC0 * 0.8, pal(0.22) * 0.65, exp(-abs(rd.y) * 5.0));
+  sky += pal(0.65) * exp(-abs(rd.y) * 18.0) * (0.12 + 0.2 * uAudio.x);
+  sky += vec3(0.8, 0.9, 1.0) * stars(rd.xy / (abs(rd.z) + 0.3), 26.0) * step(0.0, rd.y) * 0.35;
+  if (rd.y >= -0.001) return sky;
+
+  // Traverse the grid, intersecting an inset box in each cell. The gaps make
+  // individual columns readable instead of merging into a solid height field.
+  vec2 d2 = vec2(abs(rd.x) < 0.0001 ? (rd.x < 0.0 ? -0.0001 : 0.0001) : rd.x,
+                 abs(rd.z) < 0.0001 ? (rd.z < 0.0 ? -0.0001 : 0.0001) : rd.z);
   vec2 cell = floor(ro.xz), stp = sign(d2), inv = 1.0 / abs(d2);
   vec2 tMax = (cell + 0.5 + 0.5 * stp - ro.xz) / d2;
-  float t0 = 0.0, hitT = -1.0, hTop = 0.0; vec3 nrm = vec3(0.0, 1.0, 0.0); vec2 lastAxis = vec2(0.0);
+  float floorT = -ro.y / rd.y, hitT = floorT, hTop = 0.0;
+  vec3 nrm = vec3(0.0, 1.0, 0.0); vec2 hitCell = cell;
+  bool hitBox = false;
   for (int i = 0; i < 90; i++){
     float t1 = min(tMax.x, tMax.y), hc = colH(cell);
-    float y0 = ro.y + rd.y * t0, y1 = ro.y + rd.y * t1;
-    if (y0 < hc){ hitT = t0; hTop = hc; nrm = vec3(-stp.x * lastAxis.x, 0.0, -stp.y * lastAxis.y); break; }
-    if (y1 < hc){ hitT = (hc - ro.y) / rd.y; hTop = hc; break; }
-    if (tMax.x < tMax.y){ tMax.x += inv.x; cell.x += stp.x; lastAxis = vec2(1.0, 0.0); }
-    else { tMax.y += inv.y; cell.y += stp.y; lastAxis = vec2(0.0, 1.0); }
-    t0 = t1;
-    if (t0 > 60.0) break;
+    vec3 lo = vec3(cell.x + 0.09, 0.0, cell.y + 0.09);
+    vec3 hi = vec3(cell.x + 0.91, hc, cell.y + 0.91);
+    vec3 ta = (lo - ro) / vec3(d2.x, rd.y, d2.y);
+    vec3 tb = (hi - ro) / vec3(d2.x, rd.y, d2.y);
+    vec3 nearT = min(ta, tb), farT = max(ta, tb);
+    float enter = max(max(nearT.x, nearT.y), nearT.z);
+    float leave = min(min(farT.x, farT.y), farT.z);
+    if (leave >= max(enter, 0.0) && enter < hitT){
+      hitT = max(enter, 0.0); hTop = hc; hitCell = cell; hitBox = true;
+      if (nearT.y >= nearT.x && nearT.y >= nearT.z) nrm = vec3(0.0, 1.0, 0.0);
+      else if (nearT.x >= nearT.z) nrm = vec3(-sign(d2.x), 0.0, 0.0);
+      else nrm = vec3(0.0, 0.0, -sign(d2.y));
+      break;
+    }
+    if (t1 > min(floorT, 60.0)) break;
+    if (tMax.x < tMax.y){ tMax.x += inv.x; cell.x += stp.x; }
+    else { tMax.y += inv.y; cell.y += stp.y; }
   }
-  if (hitT < 0.0) return sky;
   vec3 q = ro + rd * hitT;
-  vec2 f = fract(q.xz) - 0.5;
-  float hh = hash21(cell * 1.7 + 9.3), lvl = spec(hh * 0.9);
-  vec3 base = pal(0.25 + 0.3 * hash21(cell + 0.5) + 0.35 * min(hTop / 2.4, 1.0)), col;
-  if (nrm.y > 0.5){
-    float e = max(abs(f.x), abs(f.y));
-    col = base * (0.5 + 2.2 * lvl) * (1.0 - smoothstep(0.4, 0.48, e)) + pal(0.95) * smoothstep(0.4, 0.47, e) * (0.3 + 1.5 * lvl);
+  vec3 col;
+  if (hitBox){
+    vec2 local = q.xz - hitCell - 0.5;
+    float seed = hash21(hitCell + 0.5), lvl = spec(hash21(hitCell * 1.7 + 9.3) * 0.9);
+    vec3 base = pal(0.26 + 0.25 * seed + 0.18 * min(hTop / 2.4, 1.0));
+    // A narrow bevel-like highlight gives the surfaces a crisp, finished edge.
+    float edge = nrm.y > 0.5 ? 0.41 - max(abs(local.x), abs(local.y)) :
+                 min(hTop - q.y, 0.41 - (abs(nrm.x) > 0.5 ? abs(local.y) : abs(local.x)));
+    float bevel = 1.0 - smoothstep(0.008, 0.035, max(edge, 0.0));
+    float light = 0.38 + 0.62 * max(dot(nrm, normalize(vec3(-0.5, 0.85, -0.7))), 0.0);
+    col = base * light * (0.75 + 0.35 * lvl);
+    col += mix(base, pal(0.92), 0.55) * bevel * (0.20 + 0.45 * lvl);
+    if (nrm.y < 0.5) col *= 0.68 + 0.32 * clamp(q.y / max(hTop, 0.01), 0.0, 1.0);
   } else {
-    float u = abs(nrm.x) > 0.5 ? f.y : f.x, top = hTop - q.y;
-    col = base * (abs(nrm.x) > 0.5 ? 0.3 : 0.2) * (0.45 + 0.55 * q.y / max(hTop, 0.01));
-    col += pal(0.95) * exp(-top * 16.0) * (0.25 + 1.5 * lvl);
-    col *= 1.0 - 0.6 * smoothstep(0.42, 0.5, abs(u));
+    vec2 grid = abs(fract(q.xz) - 0.5);
+    float seams = smoothstep(0.47, 0.5, max(grid.x, grid.y));
+    col = mix(uC0 * 1.1, pal(0.22) * 0.28, seams);
   }
-  col += pal(0.9) * beatRings(q.xz * 0.06, ro.xz * 0.06 + vec2(0.0, 0.5), 0.35) * 0.35;
-  return mix(sky, col, exp(-hitT * 0.045));
+  return mix(sky, col, exp(-hitT * 0.055));
 }`,
 
 lattice: `

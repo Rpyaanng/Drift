@@ -32,6 +32,7 @@ function decodeText(buf) {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { /* not UTF-8: an older Windows-encoded file */ }
   return new TextDecoder('windows-1252').decode(buf);
 }
+const TAG_RE = [['i', /<i>/g, /<\/i>/g], ['b', /<b>/g, /<\/b>/g], ['u', /<u>/g, /<\/u>/g]];
 // Cue text becomes safe HTML: everything is escaped, then only italic / bold / underline are allowed back in.
 function cleanText(raw) {
   let top = false;
@@ -41,8 +42,8 @@ function cleanText(raw) {
   t = t.replace(/&(amp|lt|gt|nbsp|lrm|rlm);/g, (_m, e) => ({ amp: '&', lt: '<', gt: '>', nbsp: ' ', lrm: '', rlm: '' }[e]));
   t = t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/&lt;(\/?)([ibu])&gt;/gi, (_m, s, g) => `<${s}${g.toLowerCase()}>`);
   t = t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).join('\n');
-  for (const g of ['i', 'b', 'u']) {      // close anything left open so one cue can't restyle the next
-    const open = (t.match(new RegExp(`<${g}>`, 'g')) || []).length, close = (t.match(new RegExp(`</${g}>`, 'g')) || []).length;
+  for (const [g, reOpen, reClose] of TAG_RE) {      // close anything left open so one cue can't restyle the next
+    const open = (t.match(reOpen) || []).length, close = (t.match(reClose) || []).length;
     if (open > close) t += `</${g}>`.repeat(open - close); else if (close > open) t = `<${g}>`.repeat(close - open) + t;
   }
   return { t, top };
@@ -69,17 +70,20 @@ function parseSrtVtt(text) {
 }
 function parseAss(text) {
   const cues = [];
-  let fmt = null, inEvents = false;
+  let fmt = null, iStart = -1, iEnd = -1, iText = -1, inEvents = false;
   const t = (s) => { const m = /(\d+):(\d+):(\d+)[.,](\d+)/.exec(s); return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] + +m[4].padEnd(3, '0').slice(0, 3) / 1000 : NaN; };
   for (const line of text.split(/\r?\n/)) {
     if (/^\[.*\]\s*$/.test(line)) { inEvents = /^\[events\]/i.test(line); continue; }
     if (!inEvents) continue;
-    if (/^format:/i.test(line)) { fmt = line.slice(7).split(',').map((x) => x.trim().toLowerCase()); continue; }
+    if (/^format:/i.test(line)) {
+      fmt = line.slice(7).split(',').map((x) => x.trim().toLowerCase());
+      iStart = fmt.indexOf('start'); iEnd = fmt.indexOf('end'); iText = fmt.indexOf('text');
+      continue;
+    }
     if (!/^dialogue:/i.test(line) || !fmt) continue;
     const parts = line.slice(9).split(','), n = fmt.length;
     const f = parts.slice(0, n - 1); f.push(parts.slice(n - 1).join(','));
-    const get = (k) => f[fmt.indexOf(k)] || '';
-    const s = t(get('start')), e = t(get('end')), raw = get('text');
+    const s = t(f[iStart] || ''), e = t(f[iEnd] || ''), raw = f[iText] || '';
     if (!(e > s) || /\{[^}]*\\p[1-9]/.test(raw)) continue;      // skip vector drawings
     const c = cleanText(raw);
     if (c.t) cues.push({ s, e, t: c.t, top: c.top });

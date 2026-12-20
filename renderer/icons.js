@@ -36,6 +36,7 @@
     wind: line('M3 8h9a3 3 0 1 0-3-3M3 16h8a3 3 0 1 1-3 3') + accent(line('M6 12h12a3 3 0 1 0-2.5-4.5')),
     fire: tint(line('M11 2Q23 10 19 17a8 8 0 0 1-15-3q0-3 3-6l1 4q5-4 3-10Z')) + accent(solid('M12 12q-6 7 0 9 6-2 0-9Z')),
     screen: screen + accent(line('M12 18v3m-4 0h8')),
+    shaders: tint(line('M12 3 21 8.5 12 14 3 8.5Z')) + line('M3 13.5 12 19l9-5.5') + accent(spark),
     onscreen: tint(box(2,4,20,16,4)) + accent(ring(12,12,4.5)+line('M12 10v2l1.5 1')),
     keys: tint(box(2,5,20,14,3)) + [6,10,14,18].map(x=>dot(x,9,1.1)+dot(x,12.5,1.1)).join('') + accent(line('M9 16h6')),
     power: line('M6.5 5A9 9 0 1 0 17.5 5') + accent(line('M12 2v10')),

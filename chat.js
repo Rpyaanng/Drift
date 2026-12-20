@@ -141,13 +141,18 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   const readJson = (n, d) => { try { return JSON.parse(fs.readFileSync(file(n), 'utf8')); } catch { return d; } };
   const writeJson = (n, v) => { const f = file(n); fs.writeFileSync(f + '.tmp', JSON.stringify(v, null, 1)); fs.renameSync(f + '.tmp', f); };
   const pendingWrites = new Map();       // filename -> { v, timer }
+  const writeChains = new Map();         // filename -> Promise chain to prevent .tmp collisions
   const writeJsonAsync = (n, v) => {
     const had = pendingWrites.get(n);
     if (had) clearTimeout(had.timer);
     const entry = { v, timer: setTimeout(() => {
       pendingWrites.delete(n);
       const f = file(n), data = JSON.stringify(v, null, 1);
-      fs.promises.writeFile(f + '.tmp', data).then(() => fs.promises.rename(f + '.tmp', f)).catch((e) => log('chat: save ' + n + ': ' + e.message));
+      const prev = writeChains.get(n) || Promise.resolve();
+      const next = prev.then(() => fs.promises.writeFile(f + '.tmp', data).then(() => fs.promises.rename(f + '.tmp', f)))
+        .catch((e) => log('chat: save ' + n + ': ' + e.message))
+        .finally(() => { if (writeChains.get(n) === next) writeChains.delete(n); });
+      writeChains.set(n, next);
     }, 150) };
     pendingWrites.set(n, entry);
   };
@@ -180,7 +185,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   // trust[hub][member id] = { name (the first name seen with that id), key, at, verified (safety number compared) }.
   // If a name we know turns up under a different id, the panel warns: it may be a new PC, or the hub pretending.
   const trust = readJson('trust.json', {});
-  const saveTrust = () => writeJson('trust.json', trust);
+  const saveTrust = () => writeJsonAsync('trust.json', trust);
   function meet(c) {
     const t = trust[c.h.id] || (trust[c.h.id] = {});
     let added = false;
@@ -234,7 +239,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     hub = createHub({ dir: file('hub'), owner: pub, name: hosting.name, port: hosting.port, seal, unseal, addrs: () => opts.addrs ? opts.addrs() : ['127.0.0.1'], log, fresh: fresh && !keepLogs(), bjTimes: opts.bjTimes, gameTimes: opts.gameTimes, gameSettings: opts.gameSettings });
     fresh = false;
     const port = await hub.start();
-    if (port !== hosting.port) { hosting.port = port; writeJson('hosting.json', hosting); }
+    if (port !== hosting.port) { hosting.port = port; writeJsonAsync('hosting.json', hosting); }
     let h = saved.find((x) => x.id === hub.pin.toString('base64url'));
     if (!h) { h = { id: hub.pin.toString('base64url'), port, addrs: [], name: hub.name(), joined: true, mine: true }; saved.unshift(h); }
     Object.assign(h, { port, addrs: ['127.0.0.1', '::1'], mine: true, gone: '' }); save();       // the host reaches its own hub here
@@ -260,7 +265,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   async function host({ name, internet = true } = {}) {
     if (hub) return info();
     hosting = { name: String(name || '').slice(0, LIMITS.name) || (hosting && hosting.name) || `${me.name || 'My'} room`, port: hosting && hosting.port || 47900, internet: !!internet };
-    writeJson('hosting.json', hosting);
+    writeJsonAsync('hosting.json', hosting);
     await startHub();
     return info();
   }
@@ -1089,7 +1094,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   // channel between their transfer windows. As with broadcasts, this only signs and checks the setup messages: every SDP that
   // reaches a window has passed, and the certificate each end really used must be one the other signed (ftCert).
   const myOffers = readJson('offers.json', {});       // offer id -> hub id
-  const saveOffers = () => writeJson('offers.json', myOffers);
+  const saveOffers = () => writeJsonAsync('offers.json', myOffers);
   const fts = new Map();       // transfer id -> { x, hub, offer, role ('send' | 'recv'), peer, relay, want, offered, prints, verdict, refused }
   const ftSeen = new Set();       // request nonces already used (a copy of one is a replay)
   async function offer(hubId, ch, meta, text, reply) {
@@ -1329,14 +1334,14 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   function setName(name) {
     me.name = String(name || '').replace(/[\x00-\x1f<>]/g, '').trim().slice(0, LIMITS.name);
     infoCache = null;
-    writeJson('identity.json', me);
+    writeJsonAsync('identity.json', me);
     for (const c of conns.values()) if (c.status === 'connected') ask(c.h.id, { t: 'name', name: me.name });
   }
   // Your picture: kept with your identity and given to every hub you're in.
   function setAvatar(data) {
     const clean = data ? cleanAvatar(data) : '';
     if (clean === null) return { error: 'That picture can\'t be used.' };
-    me.avatar = clean; myAvId = avatarId(clean); infoCache = null; writeJson('identity.json', me);
+    me.avatar = clean; myAvId = avatarId(clean); infoCache = null; writeJsonAsync('identity.json', me);
     for (const c of conns.values()) if (c.status === 'connected' && c.wire) c.wire.send({ t: 'avatar', re: 'av', data: clean });
     changed();
     return { av: myAvId };
@@ -1359,7 +1364,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
       if (m.banner === null) return { error: 'That picture can\'t be used as a banner.' };
     }
     const r = await ask(id, m);
-    if (!r.error && hub && id === hostedId() && hosting && hosting.name !== hub.name()) { hosting.name = hub.name(); writeJson('hosting.json', hosting); }
+    if (!r.error && hub && id === hostedId() && hosting && hosting.name !== hub.name()) { hosting.name = hub.name(); writeJsonAsync('hosting.json', hosting); }
     return r;
   }
   const bannerOf = (id, kind = 'banner') => {
@@ -1407,7 +1412,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     if (o.card !== undefined) me.card = createHub.cleanCard(o.card);
     if (o.status !== undefined) me.status = String(o.status || '').replace(/[\x00-\x1f\x7f<>]/g, '').trim().slice(0, 60);
     if (o.status !== undefined || o.card !== undefined) {
-      writeJson('identity.json', me);
+      writeJsonAsync('identity.json', me);
       changed();
       clearTimeout(flairTimer);
       flairTimer = null;
@@ -1420,7 +1425,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   }
   function block(member, on) {
     if (on) blocked.add(member); else blocked.delete(member);
-    writeJson('blocked.json', [...blocked]); changed();
+    writeJsonAsync('blocked.json', [...blocked]); changed();
   }
   let infoCache = null;
   function info() {

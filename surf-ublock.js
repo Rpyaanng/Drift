@@ -72,12 +72,15 @@ export function reset() {`],
         shadowRoot.append(iframe);`],
 ];
 
+const { promisify } = require('util');
+const inflateRawAsync = promisify(zlib.inflateRaw);
+
 // The files of a zip, as { name: Buffer }. (Only what GitHub's zips use: stored or deflated, no zip64.)
-function unzip(buf) {
+async function unzip(buf) {
   let end = buf.length - 22;
   while (end >= 0 && buf.readUInt32LE(end) !== 0x06054b50) end--;
   if (end < 0) throw new Error('not a zip file');
-  const count = buf.readUInt16LE(end + 10), out = {};
+  const count = buf.readUInt16LE(end + 10), out = {}, entries = [];
   let p = buf.readUInt32LE(end + 16);
   for (let i = 0; i < count; i++) {
     if (buf.readUInt32LE(p) !== 0x02014b50) throw new Error('damaged zip file');
@@ -87,13 +90,22 @@ function unzip(buf) {
     p += 46 + nameLen + extraLen + noteLen;
     if (name.endsWith('/')) continue;
     const data = at + 30 + buf.readUInt16LE(at + 26) + buf.readUInt16LE(at + 28), raw = buf.subarray(data, data + size);
-    out[name] = method === 0 ? raw : method === 8 ? zlib.inflateRawSync(raw) : null;
-    if (!out[name]) throw new Error(`zip entry ${name}: unknown compression`);
+    if (method === 0) out[name] = raw;
+    else if (method === 8) entries.push({ name, raw });
+    else throw new Error(`zip entry ${name}: unknown compression`);
   }
+  let idx = 0;
+  const worker = async () => {
+    while (idx < entries.length) {
+      const e = entries[idx++];
+      out[e.name] = await inflateRawAsync(e.raw);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(8, entries.length) }, worker));
   return out;
 }
 
-function patch(files) {
+async function patch(files) {
   for (const [file, from, to] of PATCHES) {
     const key = TOP + file;
     if (!files[key]) throw new Error(`uBlock Origin ${VERSION}: ${file} is missing`);
@@ -102,7 +114,7 @@ function patch(files) {
     if (typeof from === 'string' ? n !== 1 : n < 1) throw new Error(`uBlock Origin ${VERSION}: a patch to ${file} no longer applies`);
     files[key] = Buffer.from(s.replace(from, to), 'utf8');
   }
-  files[TOP + 'js/drift-shim.js'] = fs.readFileSync(SHIM);
+  files[TOP + 'js/drift-shim.js'] = await fs.promises.readFile(SHIM);
   const mf = JSON.parse(files[TOP + 'manifest.json'].toString('utf8'));
   if (mf.key) throw new Error(`uBlock Origin ${VERSION}: its manifest has a key of its own now`);
   mf.key = KEY;
@@ -111,16 +123,16 @@ function patch(files) {
 
 // The folder uBlock Origin is ready to load from, inside `root` (made the first time: downloads ~6 MB).
 let making = null;
-function prepare(root) {
+async function prepare(root) {
   const dir = path.join(root, `${VERSION}-${REV}`), done = path.join(dir, '.drift-ready');
-  if (fs.existsSync(done)) return Promise.resolve(dir);
+  try { await fs.promises.access(done); return dir; } catch {}
   if (!making) making = (async () => {
     const res = await net.fetch(URL);
     if (!res.ok) throw new Error(`downloading uBlock Origin: HTTP ${res.status}`);
     const zip = Buffer.from(await res.arrayBuffer());
     if (crypto.createHash('sha256').update(zip).digest('hex') !== SHA256) throw new Error('the uBlock Origin download isn\'t the expected file');
-    const files = unzip(zip);
-    patch(files);
+    const files = await unzip(zip);
+    await patch(files);
     const tmp = `${dir}.tmp-${process.pid}`;
     await fs.promises.rm(tmp, { recursive: true, force: true });
     for (const [name, data] of Object.entries(files)) {

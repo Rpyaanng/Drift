@@ -108,9 +108,14 @@ module.exports = function createPages(part, hooks) {
   }
   const engine = () => ENGINES[settings().search];
   const searchUrl = (q) => engine().q + encodeURIComponent(String(q || '').trim().slice(0, 2000));
+  let dlDirCache = '', dlDirOk = false, dlDirAt = 0;
   const downloadsDir = () => {
     const d = settings().dlDir;
-    if (d && fs.existsSync(d)) return d;
+    if (d) {
+      const now = Date.now();
+      if (d !== dlDirCache || now - dlDirAt > 5000) { dlDirCache = d; dlDirOk = fs.existsSync(d); dlDirAt = now; }
+      if (dlDirOk) return d;
+    }
     try { return app.getPath('downloads'); } catch { return app.getPath('home'); }
   };
 
@@ -184,7 +189,11 @@ module.exports = function createPages(part, hooks) {
     if (marked(u)) { removeMark((b) => b.u === u); return false; }
     return !!addMark(u, t, icon);
   }
-  const listMarks = () => marks().map(({ id, u, t, icon }) => ({ id, u, t, icon }));
+  const listMarks = (limit) => {
+    const list = marks();
+    const slice = limit > 0 && list.length > limit ? list.slice(0, limit) : list;
+    return slice.map(({ id, u, t, icon }) => ({ id, u, t, icon }));
+  };
   const removeMarkById = (id) => removeMark((b) => b.id === +id);
 
   // ---- what the address bar suggests as it's typed into: bookmarks, then the history, best first ----

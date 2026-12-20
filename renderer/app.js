@@ -31,6 +31,7 @@
     { id: 'volUp', name: 'Volume up', def: ['ArrowUp'] },
     { id: 'volDown', name: 'Volume down', def: ['ArrowDown'] },
     { id: 'colour', name: 'Next colour', def: ['p'] },
+    { id: 'shader', name: 'Next system shader', def: ['g'] },
     { id: 'clock', name: 'Clock', def: ['c'] },
     { id: 'breathing', name: 'Breathing guide', def: ['b'] },
     { id: 'full', name: 'Full screen', def: ['f'], vid: true },
@@ -423,11 +424,28 @@
   // colours: a fixed palette, or "Cycle" which blends through every palette on the wall clock (same on every monitor)
   const PAL_IDS = Object.keys(PALETTES);
   const rgbOf = {}, rgb = (id) => rgbOf[id] || (rgbOf[id] = PALETTES[id].c.map(hex));       // (worked out once: it's asked for every frame. Read only)
-  // "What's playing" (palette 'content'): the colours of the cover of the song that's on (syncContentPal), eased in from the
-  // ones before over 2 s. With no cover, the last ones stay (Aurora before there are any).
-  // A page open in Surf, or else a friend's broadcast being watched, comes before the cover: main.js contentTick sends a small
-  // picture of it every few seconds (contentLive: { from, url }, null when neither is up).
+  // "What's playing" (palette 'content'): the colours of whatever you're playing or watching (syncContentPal), eased in from the
+  // ones before over 2 s. With no source, the last ones stay (Aurora before there are any).
+  // An active video game comes first, then a page open in Surf or a friend's broadcast, then the song's cover: main.js contentTick
+  // sends a small picture every few seconds (contentLive: { from, url, name }, null when none is up).
   let contentFor = null, contentPal = null, contentHex = null, contentFrom = null, contentAt = 0, contentLive = null;
+  let contentLuma = null, contentLumaFrom = null;
+  function currentContentLuma() {
+    if (contentLuma === null) return null;
+    const k = Math.min(1, (performance.now() - contentAt) / 2000), e = k * k * (3 - 2 * k);
+    return e >= 1 || contentLumaFrom === null ? contentLuma : contentLumaFrom + (contentLuma - contentLumaFrom) * e;
+  }
+  function effectiveBright(beatVal) {
+    if (S.palette !== 'content') return S.brightness;
+    const luma = currentContentLuma();
+    if (luma === null) return S.brightness;
+    // Picture-driven base brightness (dark scenes stay moody ~0.36-0.55x, bright scenes open up to ~1.25x)
+    const baseMul = 0.36 + Math.pow(Math.max(0, Math.min(1, luma)), 0.75) * 0.94;
+    // Audio boost punches through even on dark scenes when music/game audio hits
+    const audioLevel = audio[0] * 0.55 + audio[1] * 0.30 + audio[2] * 0.15;
+    const audioBoost = S.reactivity > 0 ? Math.min(0.65, audioLevel * 0.42 + (beatVal || 0) * S.reactivity * 0.28) : 0;
+    return S.brightness * (baseMul + audioBoost);
+  }
   function currentColors(at) {
     if (S.palette === 'custom' && Array.isArray(S.customColors)) return S.customColors.map(hex);
     if (S.palette === 'content') {
@@ -466,21 +484,28 @@
   }
   // The accent goes to main too, for Surf's start page, which takes it by default (surf-home.js /api/accent), with the palette's
   // lightest colour as its second (Aurora's two are the start page's own green and lilac). Only a change is sent.
-  let accentSent = '', accentDomKey = '';
+  let accentSent = '', accentDomKey = '', accentLastRgb = null, contentAccentTimer = 0;
   let coverPal = null;       // the cover's colours while Media's screen shows another app's song (coverColors): they're that screen's, in place of the palette
-  function setAccent() {
-    const pc = currentColors(), a = toHex(driftAccentRGB(pc[2]));
+  function setAccent(force = false) {
+    const pc = currentColors(), aRgb = driftAccentRGB(pc[2]), a = toHex(aRgb);
     const b = toHex(pc[3]);
     const mbCols = coverPal || [toHex(pc[0]), toHex(pc[1]), a, b];
     const domKey = a + '|' + mbCols.join(',');
     if (domKey !== accentDomKey) {
-      accentDomKey = domKey;
-      window.driftSetAccent(document.documentElement, a);
-      const mbSt = $('#mediaBack').style;
-      mbSt.setProperty('--mbr0', mbCols[0]); mbSt.setProperty('--mbr1', mbCols[1]); mbSt.setProperty('--mbr2', mbCols[2]); mbSt.setProperty('--mbr3', mbCols[3]);
-      if (window.Cats && window.Cats.sync) window.Cats.sync(false);
+      // In content-aware mode, ignore tiny per-tick color jitter so :root CSS recalcs don't stutter every few seconds
+      const minorShift = !force && S.palette === 'content' && !coverPal && accentLastRgb
+        && Math.max(Math.abs(aRgb[0] - accentLastRgb[0]), Math.abs(aRgb[1] - accentLastRgb[1]), Math.abs(aRgb[2] - accentLastRgb[2])) < 0.04;
+      if (!minorShift) {
+        accentDomKey = domKey;
+        accentLastRgb = aRgb;
+        window.driftSetAccent(document.documentElement, a);
+        const mbSt = $('#mediaBack').style;
+        mbSt.setProperty('--mbr0', mbCols[0]); mbSt.setProperty('--mbr1', mbCols[1]); mbSt.setProperty('--mbr2', mbCols[2]); mbSt.setProperty('--mbr3', mbCols[3]);
+        if (window.Cats && window.Cats.sync) window.Cats.sync(false);
+      }
     }
     if (a + b !== accentSent) {
+      if (!force && S.palette === 'content' && !coverPal && accentDomKey !== domKey) return;
       accentSent = a + b; api.cmd({ type: 'accent', a, b });
       api.chat('flair', { accent: a }).catch(() => {});       // (your card in friends' hub bars wears it too: chat.js setFlair)
       for (const el of document.querySelectorAll('.ptr')) if (el.lastChild) el.style.setProperty('--c', el.classList.contains('self') ? window.driftSelfColor(a) : window.driftPtrColor(el.lastChild.textContent, a));       // everyone's pointer takes the new palette (yours is the accent itself)
@@ -559,8 +584,8 @@
     const bcLive = bcOn && bcList.some((t) => t.live);
     const mediaPlays = (!!S.videoLeader && !S.video.paused) || surfPlays || bcLive || !!S.extVideo;
     const panelShown = panel.classList.contains('show');
-    // Full-screen Dashboard pages are 100% opaque over the viewport: pause hidden WebGL, MediaBack and rAF churn while open.
-    const dashCovers = !S.windowed && !!S.dashboard && panelShown && panel.classList.contains('open') && !panel.classList.contains('notab');
+    // Dashboard pages cover the viewport: pause hidden WebGL, MediaBack and rAF churn while open.
+    const dashCovers = !!S.dashboard && panelShown && panel.classList.contains('open') && !panel.classList.contains('notab');
     const catsQuiet = !S.cat || mediaPlays;
     const surfBcIdle = (webUp || bcOn) && !panelShown && catsQuiet;
     const vidIdle = videoOn() && !panelShown && catsQuiet && !S.breathing;
@@ -600,12 +625,13 @@
         if (sm) sm.update(t);
         const wall = Date.now(), colors = currentColors();
         for (let i = 0; i < 4; i++) frameAge[i] = beats[i] ? (wall - beats[i]) / 1000 : 99;
+        const beatVal = Math.exp(-frameAge[0] * 4), effBright = effectiveBright(beatVal);
         let still = '';
         // Between flips the clock is static unless the palette, overlays or music move.
         const clockIdle = drawId === 'flipclock' && wall % 60000 > 500 && S.overlay === 'none';
         if (S.frozen || clockIdle) {       // (moving to sound, it isn't still: only when it's quiet or the scene doesn't listen)
           const heard = S.reactivity > 0 && (audio[0] + audio[1] + audio[2] > 0.003 || frameAge[0] < 3 || frameAge[1] < 3 || frameAge[2] < 3 || frameAge[3] < 3);
-          if (!heard) still = [drawId, clockIdle && !S.frozen ? Math.floor(wall / 60000) : t, S.brightness, S.overlay, innerWidth, innerHeight, devicePixelRatio, vp.aspect.toFixed(4), vp.view.join(','), sm ? sm.version : '', colors.join(), drawId === 'wallpaper' ? JSON.stringify(S.wallpaper || '') + '|' + wpLayersHash + '|' + (wpLiveLayers ? Date.now() : '') : ''].join('|');
+          if (!heard) still = [drawId, clockIdle && !S.frozen ? Math.floor(wall / 60000) : t, effBright.toFixed(3), S.overlay, innerWidth, innerHeight, devicePixelRatio, vp.aspect.toFixed(4), vp.view.join(','), sm ? sm.version : '', colors.join(), drawId === 'wallpaper' ? JSON.stringify(S.wallpaper || '') + '|' + wpLayersHash + '|' + (wpLiveLayers ? Date.now() : '') : ''].join('|');
         }
         if (drawId === 'wallpaper') {
           wpMouse[0] += (wpMouseTarget[0] - wpMouse[0]) * 0.08;
@@ -613,8 +639,8 @@
         }
         if (!still || still !== stillKey) {
           frameDrawOpts.view = vp.view; frameDrawOpts.aspect = vp.aspect; frameDrawOpts.time = t; frameDrawOpts.wall = wall;
-          frameDrawOpts.bright = S.brightness; frameDrawOpts.colors = colors; frameDrawOpts.sim = sm;
-          frameDrawOpts.react = S.reactivity * 1.6; frameDrawOpts.beat = Math.exp(-frameAge[0] * 4);
+          frameDrawOpts.bright = effBright; frameDrawOpts.colors = colors; frameDrawOpts.sim = sm;
+          frameDrawOpts.react = S.reactivity * 1.6; frameDrawOpts.beat = beatVal;
           frameDrawOpts.atime = aTime; frameDrawOpts.overlay = OVERLAY_NUM[S.overlay] || 0;
           const wpEditingNow = drawId === 'wallpaper' && window.WallpaperStudio?.isOpen() && ((S.wallpaper && S.wallpaper.layers && S.wallpaper.layers.length) > 0);
           frameDrawOpts.wp = wpEditingNow ? { ...S.wallpaper, drift: 0 } : S.wallpaper;
@@ -1439,7 +1465,7 @@
   $('#catCount').max = CAT_MAX;
   $('#catCount').addEventListener('input', (e) => { fill(e.target); $('#o-catCount').textContent = e.target.value; P({ catCount: +e.target.value }); });
   const ease = (x) => x * x * (3 - 2 * x);
-  let lastClock = '', accentAt = 0, pgAt = 0, thumbAt = 0, clockRect = null;
+  let lastClock = '', lastClockBucket = -1, lastClockLook = '', accentAt = 0, pgAt = 0, thumbAt = 0, clockRect = null;
   const clockTime = $('#clockFace .time'), clockHm = $('#clockFace .hm'), clockAp = $('#clockFace .ap'), clockDate = $('#clockFace .date'), clockRuleBox = $('#clockFace .rule'), clockRule = $('#clockFace .rule i');
   function measureClockRect() {
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
@@ -1503,21 +1529,26 @@
     if (showClock) {
       const o = S.clockOpts || {}, look = `p-${o.place || 'top'} s-${o.size || 'm'}${o.date === false ? ' nodate' : ''}`;
       if (clockEl.dataset.look !== look) { clockEl.dataset.look = look; clockEl.className = clockEl.className.replace(/\b(p|s)-\S+|\bnodate\b/g, '').trim() + ' ' + look; clockRect = null; }
-      const d = new Date(), f = clockFmt(!!o.secs), t = f.format(d) + look;
-      if (t !== lastClock) {
-        const lenChanged = t.length !== lastClock.length;
-        lastClock = t;
-        if (lenChanged) clockRect = null;
-        const parts = f.formatToParts(d), ap = parts.filter((x) => x.type === 'dayPeriod').map((x) => x.value).join('');
-        // the hours and minutes, with the colon wrapped so it can pulse; AM/PM (where the locale uses it) set small beside them
-        clockHm.innerHTML = parts.filter((x) => x.type !== 'dayPeriod').map((x) => x.type === 'literal' ? (/[:.]/.test(x.value) ? '<b>' + x.value.trim() + '</b>' : '') : x.value).join('');
-        clockAp.textContent = ap; clockDate.textContent = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
+      const nowMs = Date.now(), bucket = Math.floor(nowMs / (o.secs ? 1000 : 60000)), lookKey = look + '|' + !!o.secs;
+      if (bucket !== lastClockBucket || lookKey !== lastClockLook) {
+        lastClockBucket = bucket; lastClockLook = lookKey;
+        const d = new Date(nowMs), f = clockFmt(!!o.secs), t = f.format(d) + look;
+        if (t !== lastClock) {
+          const lenChanged = t.length !== lastClock.length;
+          lastClock = t;
+          if (lenChanged) clockRect = null;
+          const parts = f.formatToParts(d), ap = parts.filter((x) => x.type === 'dayPeriod').map((x) => x.value).join('');
+          // the hours and minutes, with the colon wrapped so it can pulse; AM/PM (where the locale uses it) set small beside them
+          clockHm.innerHTML = parts.filter((x) => x.type !== 'dayPeriod').map((x) => x.type === 'literal' ? (/[:.]/.test(x.value) ? '<b>' + x.value.trim() + '</b>' : '') : x.value).join('');
+          clockAp.textContent = ap; clockDate.textContent = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
+        }
       }
       // Over Surf or while media plays (unless seconds are explicitly shown), hold the minute bar steady so nothing mutates over the video every second
-      const rule = stillClock && !o.secs ? 'scaleX(1)' : `scaleX(${((d.getSeconds() + (stillClock ? 0 : d.getMilliseconds() / 1000)) / 60).toFixed(4)})`;      // fills across each minute
+      const secInMin = (nowMs % 60000) / 1000;
+      const rule = stillClock && !o.secs ? 'scaleX(1)' : `scaleX(${((stillClock ? Math.floor(secInMin) : secInMin) / 60).toFixed(4)})`;      // fills across each minute
       if (clockRule.style.transform !== rule) clockRule.style.transform = rule;
       // the colon breathes (.9 → .3 → .9 every 2 s), on the wall clock so every monitor's pulses together; held at .6 while media plays or over Surf/Broadcast
-      const op = stillClock ? '0.6' : (0.9 - 0.6 * wave(Date.now() / 2000)).toFixed(2);
+      const op = stillClock ? '0.6' : (0.9 - 0.6 * wave(nowMs / 2000)).toFixed(2);
       for (const colon of clockHm.children) if (colon.style.opacity !== op) colon.style.opacity = op;
       if (mouse.in && !clockRect) syncClockHover(mouse.x, mouse.y);
     } else {
@@ -1604,15 +1635,22 @@
     }
     if (vtEl.classList.contains('on')) syncPausedTitle(sceneFor(S));       // (moved while paused: where it is now)
     if (tab === 'media' && panel.classList.contains('show') && videoOn() && performance.now() - pgAt > 1000) { pgAt = performance.now(); paintProgress(lib?.files.get(S.videoPath)); }
-    if (S.palette === 'cycle' && performance.now() - accentAt > 500) { accentAt = performance.now(); setAccent(); }
+    if (S.palette === 'cycle' && performance.now() - accentAt > 1500) { accentAt = performance.now(); setAccent(); }
     if ((bjOn || gmOn || slOn) && S.palette === 'cycle') bjColors();
-    if (performance.now() - thumbAt > 250) { thumbAt = performance.now(); if (thumbsWanted()) makeThumbs(); }       // (the scenes' pictures, when the colours have moved: Cycle, What's playing)
+    if (performance.now() - thumbAt > (S.palette === 'cycle' ? 1000 : S.palette === 'content' ? 2000 : 250)) {
+      thumbAt = performance.now();
+      // Don't thrash 47 WebGL+2D scene thumbnails mid-ease during live content-aware colour transitions; repaint once the ease settles
+      const contentEasing = S.palette === 'content' && contentAt > 0 && performance.now() - contentAt < 2000;
+      if (thumbsWanted() && !contentEasing) { spLastUsed = performance.now(); makeThumbs(); }
+      else if (!thumbsWanted() && SP && performance.now() - spLastUsed > 60000) { SP.dispose?.(); SP = null; paintedRows.clear(); thumbDoneKey = ''; }
+    }       // (the scenes' pictures, when the colours have moved: Cycle, What's playing)
     if (S.sleepAt > Date.now()) { const m = Math.ceil((S.sleepAt - Date.now()) / 60000); const sTxt = m + ' min left'; if (sleepOut.textContent !== sTxt) sleepOut.textContent = sTxt; } else if (sleepOut.textContent) sleepOut.textContent = '';
   }
 
   // ---------- thumbnails (created lazily on first Scenes picker / Scene Slots open) ----------
-  let SP = null;
+  let SP = null, spLastUsed = 0;
   function getSP() {
+    spLastUsed = performance.now();
     if (!SP && window.SCENE_TERMS && window.driftScenePics) {
       SP = window.driftScenePics.composer(window.SCENE_TERMS, (id) => `scenes/${id}.png`);
       SP?.ready.then(() => { if (thumbsWanted()) makeThumbs(); });
@@ -1932,7 +1970,7 @@
   const CYCLED = SCENES.filter((s) => !s.game);       // the scenes the automatic changes, and Next / Previous, go through
   $('#palettes').innerHTML = Object.entries(PALETTES).map(([id, p]) => `<button class="sw" data-id="${id}" aria-label="${p.name}" title="${p.name}" style="background:linear-gradient(90deg,${p.c.join(',')})"></button>`).join('')
     + `<button class="sw cyc" aria-label="Cycle through every colour" data-id="cycle" title="Cycle through every colour" style="background:linear-gradient(90deg,${Object.values(PALETTES).map((p) => p.c[2]).join(',')})">↻</button>`
-    + `<button class="sw art" aria-label="Use colours from the current cover art" data-id="content" title="What's playing: colours from the cover of the song that's on">♪</button>`
+    + `<button class="sw art" aria-label="Use colours from what's playing" data-id="content" title="What's playing: colours from your game, Surf page, broadcast, or song cover">♪</button>`
     + `<button class="sw cus" aria-label="Your own colours" data-id="custom" title="Your own colours">✎</button>`;
   // each a tile with a little picture of its mood (style.css .pArt), drawn from the palette, like the scene tiles
   $('#presets').innerHTML = PRESETS.map((p) => `<button class="preset" role="radio" data-id="${p.id}"><i class="pArt" aria-hidden="true"></i><b>${p.name}</b><span>${p.desc}</span></button>`).join('')
@@ -2064,7 +2102,9 @@
       const artist = a.c === 'spotify' || a.tm ? '' : (S.nowPlaying || {}).artist;       // (Spotify's title has the artist in it already)
       return { ctx: 'music', kind: a.c === 'spotify' ? 'Spotify' : 'Music', title: a.nowName, sub: artist || (a.playing ? '' : 'Paused'), ctl: 'media' };
     }
-    const pal = S.palette === 'cycle' ? 'Every colour' : S.palette === 'content' ? 'Cover colours' : S.palette === 'custom' ? 'Your colours' : (PALETTES[S.palette] || {}).name || '';
+    const contentLabel = contentLive && contentLive.from === 'game' ? (contentLive.name ? `${contentLive.name} colours` : 'Game colours')
+      : contentLive && contentLive.from === 'video' ? (contentLive.name ? `${contentLive.name.replace(/\.[^.]+$/, '')} colours` : 'Video colours') : 'Cover colours';
+    const pal = S.palette === 'cycle' ? 'Every colour' : S.palette === 'content' ? contentLabel : S.palette === 'custom' ? 'Your colours' : (PALETTES[S.palette] || {}).name || '';
     return { ctx: 'scene', kind: 'Scene', title: a.nowName || 'Scene', sub: S.frozen ? 'Paused' : pal, ctl: a.cur === 'video' ? '' : 'media' };
   }
   function syncWinBar(a) {
@@ -2127,8 +2167,8 @@
       roomsVisible = inRooms;
       api.cmd({ type: 'rooms-visible', on: inRooms });
     }
-    homeBtn.ariaLabel = dashOpen ? 'Back to screen' : 'Drift menu';
-    homeBtn.title = dashOpen ? 'Back to screen (Esc) · Hover for Drift menu' : 'Drift menu · Ctrl+K to search';
+    homeBtn.ariaLabel = 'Drift menu';
+    homeBtn.title = 'Hover for Drift menu · Ctrl+K to search';
     const libraryOpen = dashOpen && tab === 'media';
     const videos = videoButton;
     videos.ariaExpanded = String(libraryOpen);
@@ -2337,8 +2377,9 @@
   // to leave the scene showing, as if nothing had happened. Now it shows Media's backdrop: what's playing (music, with its
   // spectrum), or how to start. screenTab: the last of those four picked here (Hub and Settings don't change it). ----
   let screenTab = ['scenes', 'media', 'surf', 'broadcast'].includes(tab) ? tab : 'scenes';
-  const mbEl = $('#mediaBack'), mbBars = [];
-  for (let i = 0; i < 64; i++) { const b = document.createElement('i'); mbEl.querySelector('.mbBars').append(b); mbBars.push(b); }       // a mirrored skyline: the bass in the middle
+  const mbEl = $('#mediaBack');
+  const mbBarsCv = document.createElement('canvas'), mbBarsCtx = mbBarsCv.getContext('2d');
+  mbEl.querySelector('.mbBars').append(mbBarsCv);       // single canvas for the 64 mirrored spectrum bars (replaces 64 compositor layers)
   let mbOn = false, mbKey = '', whereSent = '';
   // The sleeve shows the song's own cover when it has one (in its tags, or a cover.jpg beside it: main.js song-tags), over the
   // lights drawn from its title. For this PC's own songs, and another app's (Spotify, Apple Music, a browser...: p is then
@@ -2378,23 +2419,70 @@
     const list = musicOn() && !theirMusic() && filesOn() ? S.music.playlist : [], at = (S.nowPlaying || {}).index ?? -1;
     return list.length && at >= 0 ? list[at] || '' : '';
   }
-  // the "What's playing" palette follows it: each window reads the same cover, so every monitor gets the same colours
+  // the "What's playing" palette follows it: each window reads the same cover (or pre-extracted game palette), so every monitor gets the same colours
   function syncContentPal() {
     if (S.palette !== 'content') return;
-    const live = contentLive ? contentLive.url : '', p = live ? 'live:' + live : nowArtPath();
+    const src = contentLive ? contentLive.from : '';
+    const art = nowArtPath();
+    // Priority: games first -> media (video, broadcast, music/Spotify cover) -> Surf media
+    const useLive = !!contentLive && (src === 'game' || src === 'video' || src === 'broadcast' || !art);
+    const livePal = useLive && Array.isArray(contentLive.pal) && contentLive.pal.length === 4 ? contentLive.pal : null;
+    const liveLuma = useLive && typeof contentLive.luma === 'number' ? contentLive.luma : null;
+    const live = useLive ? contentLive.url : '';
+    const p = livePal ? 'pal:' + livePal.join(',') + '|' + liveLuma : live ? 'live:' + live : art;
     if (p === contentFor) return;
     contentFor = p;
-    (live ? Promise.resolve(live) : artFor(p)).then((url) => (url ? coverColors(url) : null)).then((pal) => {
+    (livePal ? Promise.resolve(livePal) : (live ? Promise.resolve(live) : artFor(p)).then((url) => (url ? coverColors(url) : null))).then((pal) => {
       if (contentFor !== p || !pal || S.palette !== 'content') return;
-      if (contentHex && pal.join() === contentHex.join()) return;       // (a page that's still, or barely changed: nothing to ease to)
-      contentFrom = contentPal ? currentColors() : rgb('aurora'); contentPal = pal.map(hex); contentHex = pal; contentAt = performance.now();
-      syncUI();
-      setTimeout(setAccent, 2100);       // (once it has eased in. The tiles follow it in by themselves: makeThumbs)
+      const nextLuma = livePal ? liveLuma : (typeof pal.luma === 'number' ? pal.luma : null);
+      const lumaUnchanged = (nextLuma === null && contentLuma === null) || (nextLuma !== null && contentLuma !== null && Math.abs(nextLuma - contentLuma) < 0.01);
+      if (contentHex && pal.join() === contentHex.join() && lumaUnchanged) return;       // (a page that's still, or barely changed: nothing to ease to)
+      contentFrom = contentPal ? currentColors() : rgb('aurora'); contentPal = pal.map(hex); contentHex = pal;
+      contentLumaFrom = contentLuma !== null ? currentContentLuma() : (nextLuma !== null ? nextLuma : 0.45);
+      contentLuma = nextLuma;
+      contentAt = performance.now();
+      // Avoid calling full syncUI() on every live colour tick — only update the swatch gradient when visible, and debounce the :root accent update until the 2s ease settles.
+      if (panel.classList.contains('show')) {
+        const swArt = $('.sw.art');
+        if (swArt) swArt.style.background = `linear-gradient(90deg,${pal.join(',')})`;
+      } else panelDirty = true;
+      clearTimeout(contentAccentTimer);
+      contentAccentTimer = setTimeout(() => { contentAccentTimer = 0; setAccent(); }, 2100);
     });
   }
   // A cover blurred for the screen's backdrop (style.css .mbBackArt): drawn once into a 64 × 64 canvas with a blur, a little
   // larger than it so the blur's soft edges fall outside, and kept as a small JPEG that the browser scales up across the screen.
   const mbBack = mbEl.querySelector('.mbBackArt'), mbBlurs = new Map();       // cover URL -> its blurred copy ('' if it wouldn't load)
+  const mbLive = mbEl.querySelector('.mbBackLive'), mbLiveCtx = mbLive ? mbLive.getContext('2d') : null;
+  let mbLiveTmp = null, mbLiveTmpCtx = null, mbLiveImg = null, mbLiveOn = false;
+  function clearLiveBack() {
+    if (!mbLiveOn) return;
+    mbLiveOn = false;
+    if (mbLive) mbLive.classList.remove('on');
+    mbEl.classList.remove('live-bg');
+  }
+  function drawLiveBack(buf) {
+    if (!mbOn || !mbLiveCtx || musicPlaying() || !(S.appNow && S.appNow.surf && S.appNow.show)) return;
+    const u8 = buf instanceof Uint8Array ? buf : (buf && buf.buffer ? new Uint8Array(buf.buffer, buf.byteOffset || 0, buf.byteLength || 0) : null);
+    if (!u8 || u8.length !== 48 * 27 * 4) return;
+    if (!mbLiveTmp) {
+      mbLiveTmp = document.createElement('canvas'); mbLiveTmp.width = 48; mbLiveTmp.height = 27;
+      mbLiveTmpCtx = mbLiveTmp.getContext('2d');
+      mbLiveImg = mbLiveTmpCtx.createImageData(48, 27);
+    }
+    mbLiveImg.data.set(u8);
+    mbLiveTmpCtx.putImageData(mbLiveImg, 0, 0);
+    mbLiveCtx.save();
+    mbLiveCtx.globalAlpha = mbLiveOn ? 0.28 : 1;
+    mbLiveCtx.filter = 'blur(2.5px) saturate(1.25)';
+    mbLiveCtx.drawImage(mbLiveTmp, -6, -4, 60, 35);
+    mbLiveCtx.restore();
+    if (!mbLiveOn) {
+      mbLiveOn = true;
+      mbLive.classList.add('on');
+      mbEl.classList.add('live-bg');
+    }
+  }
   function coverBackdrop(url) {
     if (mbBlurs.has(url)) return Promise.resolve(mbBlurs.get(url));
     return new Promise((res) => {
@@ -2441,19 +2529,38 @@
         try {
           const c = document.createElement('canvas'); c.width = c.height = 32;
           const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, 32, 32);
-          const d = g.getImageData(0, 0, 32, 32).data, bins = Array.from({ length: 12 }, () => ({ w: 0, h: 0, s: 0, l: 0 }));
+          const d = g.getImageData(0, 0, 32, 32).data, N = 36, TAU = Math.PI * 2;
+          const bins = Array.from({ length: N }, () => ({ w: 0, sin: 0, cos: 0, s: 0, l: 0 }));
+          let sumY = 0, pxCount = 0;
           for (let i = 0; i < d.length; i += 4) {
+            sumY += (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255; pxCount++;
             const [h, s, l] = hsl(d[i], d[i + 1], d[i + 2]);
-            if (s < 0.18 || l < 0.08 || l > 0.94) continue;       // greys, near-black and near-white say nothing of its colour
-            const w = s * (1 - Math.abs(l - 0.5)), bin = bins[Math.floor(h * 12) % 12];       // (vivid mid-tones count most)
-            bin.w += w; bin.h += h * w; bin.s += s * w; bin.l += l * w;
+            if (s < 0.14 || l < 0.06 || l > 0.94) continue;       // greys, near-black and near-white say nothing of its colour
+            const w = s * (1 - Math.abs(l - 0.5)), bin = bins[Math.floor(h * N) % N], ang = h * TAU;       // (vivid mid-tones count most)
+            bin.w += w; bin.sin += Math.sin(ang) * w; bin.cos += Math.cos(ang) * w; bin.s += s * w; bin.l += l * w;
           }
-          const top = bins.map((x, i) => ({ ...x, i })).filter((x) => x.w > 0).sort((a, b) => b.w - a.w);
-          if (!top.length || top[0].w < 3) { res(['#07080a', '#262a30', '#9aa3ad', '#eef1f4']); return; }       // a cover with no colour to speak of: greys
-          const one = top[0], h1 = one.h / one.w, s1 = one.s / one.w, l1 = one.l / one.w;
-          const far = top.find((x) => Math.min(Math.abs(x.i - one.i), 12 - Math.abs(x.i - one.i)) >= 2 && x.w >= one.w * 0.2);       // another hue, 60° or more away
-          const h2 = far ? far.h / far.w : (h1 + 0.1) % 1, s2 = far ? far.s / far.w : s1;
-          res([hex(h1, Math.min(s1, 0.5), 0.05), hex(h1, Math.min(s1, 0.6), 0.2), hex(h1, clamp(s1, 0.45, 0.9), clamp(l1, 0.5, 0.65)), hex(h2, clamp(s2, 0.4, 0.85), 0.72)]);
+          const avgY = pxCount > 0 ? sumY / pxCount : 0.45;
+          const smooth = bins.map((_, i) => 0.25 * bins[(i + N - 1) % N].w + 0.5 * bins[i].w + 0.25 * bins[(i + 1) % N].w);
+          let p1 = 0;
+          for (let i = 1; i < N; i++) if (smooth[i] > smooth[p1]) p1 = i;
+          const peak = (p) => {
+            let wt = 0, sn = 0, cs = 0, sw = 0, lw = 0;
+            for (let o = -1; o <= 1; o++) { const b = bins[(p + o + N) % N]; wt += b.w; sn += b.sin; cs += b.cos; sw += b.s; lw += b.l; }
+            return wt > 0 ? { w: wt, h: ((Math.atan2(sn, cs) / TAU) + 1) % 1, s: sw / wt, l: lw / wt } : null;
+          };
+          const one = peak(p1);
+          if (!one || one.w < 3) { const out = ['#07080a', '#262a30', '#9aa3ad', '#eef1f4']; out.luma = avgY; res(out); return; }       // a cover with no colour to speak of: greys
+          let p2 = -1, p2s = 0;
+          for (let i = 0; i < N; i++) {
+            const dist = Math.min(Math.abs(i - p1), N - Math.abs(i - p1));
+            if (dist >= 5 && smooth[i] > p2s && smooth[i] >= smooth[p1] * 0.2) { p2 = i; p2s = smooth[i]; }
+          }
+          const far = p2 >= 0 ? peak(p2) : null;
+          const h1 = one.h, s1 = one.s, l1 = one.l;
+          const h2 = far ? far.h : (h1 + 0.1) % 1, s2 = far ? far.s : s1;
+          const out = [hex(h1, Math.min(s1, 0.5), 0.05), hex(h1, Math.min(s1, 0.6), 0.2), hex(h1, clamp(s1, 0.45, 0.9), clamp(l1, 0.5, 0.65)), hex(h2, clamp(s2, 0.4, 0.85), 0.72)];
+          out.luma = avgY;
+          res(out);
         } catch { res(null); }
       };
       img.src = url;
@@ -2593,8 +2700,49 @@
     const el = mbEl.querySelector('.mbNote'), t = mbSongText || (mbBioNow && mbSongFor ? firstWords(mbBioNow.about) : '') || mbNoteBase;
     if (el.textContent !== t) el.textContent = t;
   }
-  mbSongWiki.addEventListener('click', (e) => { e.preventDefault(); if (mbBioNow) surf('go', { text: mbBioNow.bandUrl || mbBioNow.url }); });
+  mbSongWiki.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (mbEl.classList.contains('game') && mbGameNow && mbGameNow.url) surf('go', { text: mbGameNow.url });
+    else if (mbBioNow) surf('go', { text: mbBioNow.bandUrl || mbBioNow.url });
+  });
   mbBioEl.querySelector('.mbWiki').addEventListener('click', (e) => { e.preventDefault(); if (mbBioNow) surf('go', { text: mbBioNow.url }); });
+  // Active video game on the Media screen (main.js gameInfo): fetches high-res background, cover art, and summary from Steam / Wikipedia
+  const mbGames = new Map();       // key -> info
+  let mbGameFor = null, mbGameNow = null;
+  function showGame(info, fallbackName) {
+    if (!mbEl.classList.contains('game')) return;
+    mbGameNow = info || null;
+    const title = (info && info.title) || fallbackName || 'Game';
+    const bg = (info && info.bg) || '', cov = (info && (info.cover || info.bg)) || '';
+    mbEl.querySelector('.mbTitle').textContent = title;
+    mbEl.querySelector('.mbArtist').textContent = (info && info.sub) || '';
+    mbEl.querySelector('.mbNo').textContent = (info && info.source) || 'Game';
+    mbEl.querySelector('.mbKickTxt').textContent = 'Now playing';
+    mbNoteBase = (info && info.about) || 'Playing on this PC.';
+    setMbNote();
+    mbSongWiki.hidden = !(info && info.url);
+    if (info && info.url) mbSongWiki.querySelector('span').textContent = info.source === 'Steam' ? 'Open on Steam' : 'Read more on Wikipedia';
+    if (cov) mbCover.style.backgroundImage = `linear-gradient(to top, rgba(0,0,0,.48), transparent 36%), url("${cov}")`;
+    mbSleeve.classList.toggle('art', !!cov);
+    if (bg) { mbBack.style.setProperty('--art', `url("${bg}")`); mbBack.classList.add('on'); }
+    else mbBack.classList.remove('on');
+    tintFrom(cov || bg);
+  }
+  function mbGame(gn) {
+    const k = gn ? `${gn.name}\n${gn.proc || ''}` : '';
+    if (k === mbGameFor) return;
+    mbGameFor = k; mbGameNow = null;
+    if (!k) return;
+    if (mbGames.has(k)) { showGame(mbGames.get(k), gn.name); return; }
+    showGame(null, gn.name);
+    api.gameInfo(gn.name, gn.proc || '').then((info) => {
+      if (info && (info.bg || info.cover || info.about)) {
+        mbGames.set(k, info);
+        if (mbGames.size > 16) mbGames.delete(mbGames.keys().next().value);
+      }
+      if (mbGameFor === k) showGame(info, gn.name);
+    }).catch(() => {});
+  }
   // Another app's song (main.js appNowWatch): its buttons and where it's up to, under the title, as far as the app allows them
   // (sp.can). Each goes to that app through Windows' media controls (main.js appNowDo); between the app's reports the bar moves
   // on by the clock (mbCtlTick, from tickMediaBack), and a drag along it seeks once it's let go.
@@ -2756,12 +2904,46 @@
     if (whereNow !== whereSent) { whereSent = whereNow; api.chat('where', whereNow).catch(() => {}); }       // friends' hub bars jump here when they click you (chat.js drawCall)
     const on = screenTab === 'media' && !videoOn() && !surfUp && !bcHere();
     if (on !== mbOn) { mbOn = on; mbEl.classList.toggle('on', on); syncCanvas(); if (on) { requestAnimationFrame(measureMbLean); wakeFrame(); } }
-    if (!on) return;
+    if (!on) { clearLiveBack(); return; }
     if (mbRole() !== mbRoleWas) { mbRoleWas = mbRole(); mbPan(mbScene); }       // (into Span or out of it: this monitor's own scene, or the arrows back)
     mbEl.classList.remove('rest');       // frame() already eases to S.sceneFps (30 fps) when sharing the GPU with a video, so Media animations stay smooth instead of freezing
     // another app's song (Spotify, Apple Music, a browser...: main.js appNowWatch) when none of Drift's own is playing (a paused
-    // playlist doesn't hide it) and it has played (appNowShown)
+    // playlist doesn't hide it) and it has played (appNowShown); or an active video game when no music is playing.
     const tm = theirMusic(), an = S.appNow, sp = !musicPlaying() && an && an.show && an.title ? an : null, music = musicOn() || !!sp;
+    const gn = !musicPlaying() && !(sp && sp.playing) && S.gameNow && S.gameNow.name ? S.gameNow : null;
+    if (gn) {
+      clearLiveBack();
+      mbCtlSync(null);
+      mbBio('');
+      mbSongNote('', '');
+      mbStats('', '');
+      mbLyrics('', '');
+      mbLyrSp = null; mbLyrPath = '';
+      mbArtFor = null;
+      const gk = JSON.stringify(['game', gn.name, gn.proc || '']);
+      if (gk !== mbKey) {
+        mbKey = gk;
+        mbEl.classList.add('game');
+        mbEl.classList.remove('music', 'playing');
+        mbPan('song');
+        mbEl.querySelector('.mbNext').replaceChildren();
+        let hh = 7; for (const ch of gn.name) hh = (Math.imul(hh, 31) + ch.charCodeAt(0)) >>> 0;
+        const r = (n) => { hh = (Math.imul(hh ^ (hh >>> 15), 2246822507) + n) >>> 0; return (hh % 1000) / 1000; };
+        const sl = mbEl.querySelector('.mbSleeve').style;
+        sl.setProperty('--ax', (12 + r(1) * 40).toFixed(1) + '%'); sl.setProperty('--ay', (8 + r(2) * 40).toFixed(1) + '%');
+        sl.setProperty('--bx', (52 + r(3) * 40).toFixed(1) + '%'); sl.setProperty('--by', (55 + r(4) * 40).toFixed(1) + '%');
+        sl.setProperty('--rot', Math.round(110 + r(5) * 140) + 'deg');
+        requestAnimationFrame(measureMbLean);
+      }
+      mbGame(gn);
+      return;
+    }
+    if (mbEl.classList.contains('game')) {
+      mbEl.classList.remove('game');
+      mbGame(null);
+      mbSongWiki.hidden = !mbBioNow;
+    }
+    if (!(sp && sp.surf)) clearLiveBack();
     const playingNow = sp ? !!sp.playing : musicPlaying();
     mbCtlSync(sp);
     const title = sp ? sp.title : tm ? (tm.src === 'files' ? tm.title || 'Music' : (PRESETS.find((x) => x.id === tm.preset) || { name: 'Ambient' }).name) : (S.nowPlaying || {}).title || 'Music';
@@ -2770,7 +2952,7 @@
     sleeveArt(sp ? 'app:' + (sp.key || 0) : music && list.length && at >= 0 ? list[at] || '' : '');
     mbBio(artist);
     mbLyrSp = sp; mbLyrPath = !sp && music && list.length && at >= 0 ? list[at] || '' : '';       // (whose clock the lyrics follow: mbLyrPos)
-    const k = JSON.stringify([music, title, artist, playingNow, !!tm, !!sp, sp && sp.album, sp && sp.app, sp && spLead(), at, list.length, !!S.music.shuffle]);
+    const k = JSON.stringify([music, title, artist, playingNow, !!tm, !!sp, !!(sp && sp.surf), sp && sp.album, sp && sp.app, sp && spLead(), at, list.length, !!S.music.shuffle]);
     if (k === mbKey) return;
     mbKey = k;
     mbEl.classList.toggle('music', music);
@@ -2803,7 +2985,7 @@
     mbSongNote(music && !tm ? title : '', music && !tm ? artist : '');
     mbStats(music && !tm ? title : '', music && !tm ? artist : '');
     mbLyrics(music && !tm ? title : '', music && !tm ? artist : '');
-    mbNoteBase = music ? (sp ?`Playing in ${sp.app || 'another app'}.${spLead() ? ' The toolbar\'s controls are Spotify\'s while it plays.' : ''} Pick a song or a video to play one of yours here instead.`
+    mbNoteBase = music ? (sp ? `Playing in ${sp.app || 'another app'}.${!sp.surf && spLead() ? ' The toolbar\'s controls are Spotify\'s while it plays.' : ''} Pick a song or a video to play one of yours here instead.`
       : tm ? `${(S.p2p || {}).host || 'Your friend'}'s music, playing along with you` : 'Songs in the same folder play one after another. Pick a video to watch it here.')
       : 'Pick a video or a song in the panel to play it on this screen.';
     setMbNote();
@@ -2817,7 +2999,12 @@
   let mbSpin = 0, mbAT = 0, mbT = 0, mbRestAt = 0;
   // The record and the sleeve each lean toward the pointer: aim is where the pointer is from its middle (-1..1 across the screen), tilt the lean so far
   const mbDisc = mbEl.querySelector('.mbDisc'), mbLean = [{ el: mbDisc, aim: [0, 0], tilt: [0, 0], deg: 7, cx: 0, cy: 0 }, { el: mbSleeve, aim: [0, 0], tilt: [0, 0], deg: 8, cx: 0, cy: 0 }];
-  const measureMbLean = () => { for (const m of mbLean) { const r = m.el.getBoundingClientRect(); m.cx = r.left + r.width / 2; m.cy = r.top + r.height / 2; } };
+  let mbBarsCw = 0, mbBarsCh = 0;
+  const measureMbLean = () => {
+    for (const m of mbLean) { const r = m.el.getBoundingClientRect(); m.cx = r.left + r.width / 2; m.cy = r.top + r.height / 2; }
+    mbBarsCw = mbBarsEl.clientWidth || innerWidth;
+    mbBarsCh = mbBarsEl.clientHeight || innerHeight * 0.24;
+  };
   addEventListener('resize', () => { if (mbOn) measureMbLean(); }, { passive: true });
   addEventListener('mousemove', (e) => {
     if (!mbOn) return;
@@ -2828,7 +3015,35 @@
       m.aim[1] = Math.max(-1, Math.min(1, (e.clientY - m.cy) / hh));
     }
   }, { passive: true });
-  const mbBarPrev = new Array(32).fill('');
+  const mbBarPrev = new Float32Array(32).fill(-1);
+  let mbBarsGrad = null, mbBarsGradKey = '', mbBarsW = 0, mbBarsH = 0;
+  function drawMbBars() {
+    const w = Math.min(1280, Math.max(256, Math.round(mbBarsCw || innerWidth)));
+    const h = Math.min(320, Math.max(64, Math.round(mbBarsCh || innerHeight * 0.24)));
+    let dirty = w !== mbBarsW || h !== mbBarsH;
+    if (dirty) { mbBarsW = mbBarsCv.width = w; mbBarsH = mbBarsCv.height = h; mbBarsGrad = null; }
+    for (let i = 0; i < 32; i++) {
+      const v = Math.round((0.02 + 0.98 * Math.min(1, (specNow[i * 2] + specNow[i * 2 + 1]) / 510)) * 500) / 500;
+      if (v !== mbBarPrev[i]) { mbBarPrev[i] = v; dirty = true; }
+    }
+    const c0 = mbEl.style.getPropertyValue('--mbr2') || '#22c08a', c1 = mbEl.style.getPropertyValue('--mbr3') || '#b58cff';
+    const gk = c0 + '|' + c1;
+    if (gk !== mbBarsGradKey || !mbBarsGrad) {
+      mbBarsGradKey = gk; dirty = true;
+      mbBarsGrad = mbBarsCtx.createLinearGradient(0, h, 0, 0);
+      mbBarsGrad.addColorStop(0, c0);
+      mbBarsGrad.addColorStop(1, c1);
+    }
+    if (!dirty) return;
+    mbBarsCtx.clearRect(0, 0, w, h);
+    mbBarsCtx.fillStyle = mbBarsGrad;
+    const gap = Math.max(2, Math.round(w / 420)), bw = Math.max(1, (w - gap * 63) / 64), step = bw + gap;
+    for (let i = 0; i < 32; i++) {
+      const bh = Math.max(2, mbBarPrev[i] * h), y = h - bh;
+      mbBarsCtx.fillRect((31 - i) * step, y, bw, bh);
+      mbBarsCtx.fillRect((32 + i) * step, y, bw, bh);
+    }
+  }
   let mbLastGx = '', mbLastGy = '';
   const mbPrev = { glowS: '', glowO: '', sleeveS: '', ringsO: '', barsO: '', orb0T: '', orb0O: '', orb1T: '', orb1O: '', flashO: '', spin: '' };
   let mbDrift = 0; const mbAt = ['', ''];
@@ -2847,14 +3062,20 @@
       if (ta !== mbAt[0]) mbOrbs[0].style.translate = mbAt[0] = ta;
       if (tb !== mbAt[1]) mbOrbs[1].style.translate = mbAt[1] = tb;
     }
-    if (!mbEl.classList.contains('music')) return;
+    if (!mbEl.classList.contains('music')) {
+      if (mbEl.classList.contains('game')) {
+        const m = mbLean[1];
+        m.tilt[0] += (m.aim[0] - m.tilt[0]) * Math.min(1, dt * 5); m.tilt[1] += (m.aim[1] - m.tilt[1]) * Math.min(1, dt * 5);
+        const tl = Math.hypot(m.tilt[0], m.tilt[1]), still = tl < 0.002 || stillMotion.matches;
+        const rot = still ? '' : `${(-m.tilt[1] / tl).toFixed(3)} ${(m.tilt[0] / tl).toFixed(3)} 0 ${(Math.min(1, tl) * m.deg).toFixed(2)}deg`;
+        if (m.el.style.rotate !== rot) m.el.style.rotate = rot;
+      }
+      return;
+    }
     mbCtlTick();
     mbLyrTick();
-    // Always-visible stage backdrop (64 spectrum bars, reactive orbs, beat flash) sits outside .mbWorld so it stays live on Lyrics / Bio / Numbers too
-    for (let i = 0; i < 32; i++) {
-      const t = `scaleY(${(0.02 + 0.98 * Math.min(1, (specNow[i * 2] + specNow[i * 2 + 1]) / 510)).toFixed(3)})`;
-      if (t !== mbBarPrev[i]) { mbBarPrev[i] = t; mbBars[31 - i].style.transform = t; mbBars[32 + i].style.transform = t; }
-    }
+    // Always-visible stage backdrop (64 spectrum bars on one canvas, reactive orbs, beat flash) sits outside .mbWorld so it stays live on Lyrics / Bio / Numbers too
+    drawMbBars();
     const playing = mbEl.classList.contains('playing');
     const beat = beats[0] && playing ? Math.exp(-((Date.now() - beats[0]) / 1000) * 4) * Math.min(1, S.reactivity) : 0;
     const lo = Math.min(1.5, audio[0]), mid = Math.min(1.5, audio[1]), hi = Math.min(1.5, audio[2]);
@@ -2969,6 +3190,7 @@
     syncWallpaperImg();
     const pack = S.iconPack || 'fluent';
     if (document.body.dataset.iconPack !== pack) document.body.dataset.iconPack = pack;
+    if (window.DriftSysShaders) window.DriftSysShaders.apply(S.sysShader || 'off', S.sysShaderStrength ?? 1, S.sysShaderScope || 'all');
     const sbTheme = S.surfTheme || 'glass';       // System-wide interface style (Settings → Appearance → Interface style, also drift://settings)
     if (sbTheme !== themeWas) {
       themeWas = sbTheme;
@@ -3078,6 +3300,7 @@
     $('#surfTheme').value = sbTheme;
     for (const b of $$('#iconPacks button')) setPressed(b, b.dataset.iconPack === document.body.dataset.iconPack, 'active');
     for (const b of $$('#dashStyles button')) setPressed(b, b.dataset.theme === sbTheme, 'active');
+    if (window.DriftSysShaders) syncSysShadersUI();
     for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'autoUpdate', 'ambientYields']) $('#' + k).checked = !!S[k];
     {       // the clock's and the breathing guide's Customise options
       const c = S.clockOpts || {}, b = S.breathOpts || {}, ph = b.rhythm === 'custom' && Array.isArray(b.custom) ? b.custom : BREATH[b.rhythm] || BREATH.relax;
@@ -3096,8 +3319,9 @@
     if (!(S.sleepAt > Date.now())) $('#sleep').value = '0';
     const sp = S.spotify || { status: 'unsupported', title: '' };
     const tm0 = theirMusic();
+    const extName = sp.status === 'playing' ? 'Spotify' : ((S.appNow && !S.appNow.surf && S.appNow.app) || 'another app');
     $('#ambNote').textContent = tm0 ? `Waiting while you listen to ${(S.p2p || {}).host || 'your friend'}'s music` : S.music.source === 'files' ? 'Waiting while your music plays — it comes back when you stop it'
-      : ambOn && S.music.playing && spLead() && sp.status === 'playing' ? 'Spotify is playing too. Choose Off to hear only Spotify.' : '';
+      : ambOn && S.music.playing && S.extMedia ? (S.ambientYields !== false ? `Paused while ${extName} plays — it comes back when you pause it` : `${extName} is playing too. Turn on "Pause for other media" or choose Off to hear only ${extName}.`) : '';
     $('#stopMusic').style.display = S.music.source === 'files' ? '' : 'none';
     $('#videoFit').value = S.video.fit; $('#videoAuto').checked = S.video.autoplay !== false;
     $('#stopVideo').style.display = cur === 'video' ? '' : 'none';
@@ -3415,18 +3639,60 @@
   // Over the room the shader draws, on this screen while it shows the scene: every screen in Mix and Mirror, the middle one in
   // Span (the others have the room's light without a table). While it's up main.js is told, and seats you: at the active hub's
   // table when you're online in one, at your own otherwise. Online, the others' pointers over the table show on it, and yours goes to them.
+  // ---------- On-demand script & stylesheet loader for casino games (saves ~450 KB JS + ~100 KB CSS per window on startup) ----------
+  const loadedAssets = new Map();
+  function loadScript(src) {
+    if (loadedAssets.has('js:' + src)) return loadedAssets.get('js:' + src);
+    const p = new Promise((res, rej) => {
+      const s = document.createElement('script'); s.src = src; s.async = false;
+      s.onload = () => res(); s.onerror = () => rej(new Error('Failed to load ' + src));
+      document.body.appendChild(s);
+    });
+    loadedAssets.set('js:' + src, p);
+    return p;
+  }
+  function loadCss(href) {
+    if (loadedAssets.has('css:' + href)) return loadedAssets.get('css:' + href);
+    const p = new Promise((res) => {
+      const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href;
+      l.onload = () => res(); l.onerror = () => res();
+      document.head.appendChild(l);
+    });
+    loadedAssets.set('css:' + href, p);
+    return p;
+  }
+  async function loadGameAssets(jsList, cssList = []) {
+    const cssP = Promise.all(cssList.map(loadCss));
+    for (const s of jsList) await loadScript(s);
+    await cssP;
+  }
+
   const bjEl = $('#bjTable'), bjPtrBox = $('#bjPtrs'), bjPtrEls = new Map();
-  let bjPtrList = [], bjColKey = '', bjHub = '', bjT = null;       // bjHub: the hub whose table it is ('' alone)
-  // Lazily initialized on first open so unused game DOM, canvases and timers aren't allocated at startup
-  const getBjT = () => bjT || (bjT = window.driftBJ(bjEl, (m) => api.cmd({ type: 'bj', ...m }), { face: (id) => (bjHub && window.chatUI ? window.chatUI.face(bjHub, id, '') : null),
-    me: () => (window.chatUI ? window.chatUI.info().me.id || '' : '') }));       // (you, on the hub's board of biggest pots)
+  let bjPtrList = [], bjColKey = '', bjHub = '', bjT = null, bjLoad = null, bjQueue = [];       // bjHub: the hub whose table it is ('' alone)
+  const getBjT = () => {
+    if (bjT) return bjT;
+    if (typeof window.driftBJ === 'function') {
+      bjT = window.driftBJ(bjEl, (m) => api.cmd({ type: 'bj', ...m }), { face: (id) => (bjHub && window.chatUI ? window.chatUI.face(bjHub, id, '') : null),
+        me: () => (window.chatUI ? window.chatUI.info().me.id || '' : '') });
+      return bjT;
+    }
+    if (!bjLoad) {
+      bjLoad = loadGameAssets(['roll.js', 'game-kit.js', 'blackjack.js']).then(() => {
+        const t = getBjT();
+        if (!t) return;
+        if (lastGameLook) t.colors(lastGameLook);
+        if (bjOn) { const q = bjQueue; bjQueue = []; for (const c of q) bjCmd(c); } else bjQueue.length = 0;
+      }).catch(() => { bjLoad = null; });
+    }
+    return null;
+  };
   const bjHere = () => shown === 'blackjack' && sceneFor(S) === 'blackjack' && (S.mode !== 'span' || isCenter) && !webUp && !mbOn && !bcHere();
   function bjSync() {
     const on = bjHere();
     if (on !== bjOn) {
       bjOn = on; bjEl.classList.toggle('on', on);
-      if (on) { getBjT(); if (lastGameLook) bjT.colors(lastGameLook); }
-      if (!on) { if (bjT) bjT.view(null); bjPtrList = []; drawPtrs(bjPtrBox, bjPtrEls, null, []); }
+      if (on) { const t = getBjT(); if (t && lastGameLook) t.colors(lastGameLook); }
+      if (!on) { bjQueue.length = 0; if (bjT) bjT.view(null); bjPtrList = []; drawPtrs(bjPtrBox, bjPtrEls, null, []); }
       api.cmd({ type: 'bj', op: 'here', on, key: me.key });
       syncMediaBack();       // (where you are, for friends' hub bars)
     }
@@ -3435,6 +3701,7 @@
   function bjCmd(c) {
     if (!bjOn) return;
     const t = getBjT();
+    if (!t) { bjQueue.push(c); return; }
     if (c.note) t.note(c.note);
     if ('v' in c) { bjHub = String(c.hub || ''); t.view(c.v || null, c.mode); }
     if (Array.isArray(c.ptrs)) { bjPtrList = c.ptrs; drawPtrs(bjPtrBox, bjPtrEls, t.box(), bjPtrList); }
@@ -3468,15 +3735,39 @@
   // the active hub's table or your own, the others' pointers over the felt and yours to them. The same light from the palette.
   const gmPtrBox = $('#gmPtrs'), gmPtrEls = new Map();
   let gmPtrList = [], gmPtrAt = 0, gmPtrOut = false, gmHub = '';
-  const GM = { roulette: { el: $('#rlTable'), make: window.driftRoulette }, poker: { el: $('#pkTable'), make: window.driftPoker }, sketch: { el: $('#skTable'), make: window.driftSketch }, pachinko: { el: $('#paTable'), make: window.driftPachinko }, crane: { el: $('#crTable'), make: window.driftCrane },
-    pusher: { el: $('#cpTable'), make: window.driftPusher }, stacker: { el: $('#stTable'), make: window.driftStacker }, scratch: { el: $('#scTable'), make: window.driftScratch },
-    derby: { el: $('#dyTable'), make: window.driftDerby }, mines: { el: $('#mnTable'), make: window.driftMines }, pulse: { el: $('#plTable'), make: window.driftPulse } };       // (1.14.0's games: docs/plans/new-games-contract.md)
-  for (const [g, x] of Object.entries(GM)) if (typeof x.make !== 'function' || !x.el) delete GM[g]; else { x.on = false; x.t = null; }       // (a game whose drawing didn't load: left out, not the others with it)
+  const GM = {
+    roulette: { el: $('#rlTable'), fn: 'driftRoulette', js: ['roll.js', 'game-kit.js', 'roulette.js'] },
+    poker: { el: $('#pkTable'), fn: 'driftPoker', js: ['roll.js', 'game-kit.js', 'poker.js'] },
+    sketch: { el: $('#skTable'), fn: 'driftSketch', js: ['game-kit.js', 'sketch.js'] },
+    pachinko: { el: $('#paTable'), fn: 'driftPachinko', js: ['roll.js', 'game-kit.js', 'cabinet-fx.js', 'pachinko-board.js', 'pachinko.js'] },
+    crane: { el: $('#crTable'), fn: 'driftCrane', js: ['roll.js', 'game-kit.js', 'cabinet-fx.js', 'crane-board.js', 'crane.js'] },
+    pusher: { el: $('#cpTable'), fn: 'driftPusher', js: ['roll.js', 'game-kit.js', 'cabinet-fx.js', 'pusher-board.js', 'pusher.js'], css: ['pusher.css'] },
+    stacker: { el: $('#stTable'), fn: 'driftStacker', js: ['game-kit.js', 'stacker.js'], css: ['stacker.css'] },
+    scratch: { el: $('#scTable'), fn: 'driftScratch', js: ['roll.js', 'game-kit.js', 'scratch.js'], css: ['scratch.css'] },
+    derby: { el: $('#dyTable'), fn: 'driftDerby', js: ['roll.js', 'game-kit.js', 'derby.js'], css: ['derby.css'] },
+    mines: { el: $('#mnTable'), fn: 'driftMines', js: ['roll.js', 'game-kit.js', 'mines.js'], css: ['mines.css'] },
+    pulse: { el: $('#plTable'), fn: 'driftPulse', js: ['game-kit.js', 'pulse.js'], css: ['pulse.css'] },
+  };       // (1.14.0's games: docs/plans/new-games-contract.md)
+  for (const [g, x] of Object.entries(GM)) if (!x.el) delete GM[g]; else { x.on = false; x.t = null; x.load = null; x.q = []; }
   const getGmT = (g) => {
     const x = GM[g]; if (!x) return null;
-    if (!x.t) x.t = x.make(x.el, (m) => api.cmd({ type: 'game', g, ...m }), { face: (id) => (gmHub && window.chatUI ? window.chatUI.face(gmHub, id, '') : null),
-      me: () => (window.chatUI ? window.chatUI.info().me.id || '' : '') });
-    return x.t;
+    if (x.t) return x.t;
+    const make = window[x.fn];
+    if (typeof make === 'function') {
+      x.t = make(x.el, (m) => api.cmd({ type: 'game', g, ...m }), { face: (id) => (gmHub && window.chatUI ? window.chatUI.face(gmHub, id, '') : null),
+        me: () => (window.chatUI ? window.chatUI.info().me.id || '' : '') });
+      return x.t;
+    }
+    if (!x.load) {
+      x.load = loadGameAssets(x.js, x.css || []).then(() => {
+        const t = getGmT(g);
+        if (!t) return;
+        if (t.tokens) t.tokens(S.tokens || 0);
+        if (lastGameLook) t.colors(lastGameLook);
+        if (x.on) { bjColors(true); const q = x.q; x.q = []; for (const c of q) gmCmd(c); } else x.q.length = 0;
+      }).catch(() => { x.load = null; });
+    }
+    return null;
   };
   const gmHere = (g) => shown === g && sceneFor(S) === g && (S.mode !== 'span' || isCenter) && !webUp && !mbOn && !bcHere();
   const gmBox = () => (gmOn && GM[gmOn] && GM[gmOn].t ? GM[gmOn].t.box() : null);
@@ -3488,7 +3779,7 @@
       if (on === x.on) continue;
       x.on = on; x.el.classList.toggle('on', on);
       if (on) { const t = getGmT(g); gmOn = g; if (t && t.tokens) t.tokens(S.tokens || 0); bjColors(true); } else if (gmOn === g) gmOn = '';
-      if (!on) { if (x.t) x.t.view(null); gmPtrList = []; drawPtrs(gmPtrBox, gmPtrEls, null, []); if (gmPtrOut === g) gmPtrOff(); }
+      if (!on) { x.q.length = 0; if (x.t) x.t.view(null); gmPtrList = []; drawPtrs(gmPtrBox, gmPtrEls, null, []); if (gmPtrOut === g) gmPtrOff(); }
       api.cmd({ type: 'game', g, op: 'here', on, key: me.key });
       syncMediaBack();
     }
@@ -3497,7 +3788,7 @@
     const x = GM[c.g]; if (!x) return;
     if (!x.on && !x.t) return;
     const t = x.on ? getGmT(c.g) : x.t;
-    if (!t) return;
+    if (!t) { if (x.on) x.q.push(c); return; }
     if (c.note && x.on) t.note(c.note);
     if ('v' in c && x.on) { gmHub = String(c.hub || ''); t.view(c.v || null, c.mode); }
     if (c.ink && t.ink) t.ink(c.ink);       // (Sketch & Guess: the drawing as it grows)
@@ -3520,24 +3811,41 @@
   // Up on this screen while it shows the scene, like the tables. It's given your tokens and the scenes still locked (S.tokens,
   // S.locked: main.js), asks main.js for a scene when you pull (slotsSpin), and spins round to the one it's told.
   const slEl = $('#slTable'), SCENE_NAMES = Object.fromEntries(SCENES.filter((s) => !s.game).map((s) => [s.id, s.name]));
-  let slT = null;
-  const getSlT = () => slT || (slT = window.driftSlots(slEl, (m) => api.cmd({ type: 'slots', ...m }), {
-    names: SCENE_NAMES, preview: (id) => { scenePreview = id && SCENE_NAMES[id] ? id : ''; }, warm: (id) => { if (R && SCENE_NAMES[id]) R.warm(id); },
-    paint: (pic, id) => !!SCENE_NAMES[id] && paintScenePic(pic, id),       // (the picker's own pictures, in the palette that's on: makeThumbs)
-    go: (id) => P(S.mode === 'mix' ? { perDisplay: { [me.key]: id } } : { scene: id }) }));
+  let slT = null, slLoad = null, slQueue = [];
+  const getSlT = () => {
+    if (slT) return slT;
+    if (typeof window.driftSlots === 'function') {
+      slT = window.driftSlots(slEl, (m) => api.cmd({ type: 'slots', ...m }), {
+        names: SCENE_NAMES, preview: (id) => { scenePreview = id && SCENE_NAMES[id] ? id : ''; }, warm: (id) => { if (R && SCENE_NAMES[id]) R.warm(id); },
+        paint: (pic, id) => !!SCENE_NAMES[id] && paintScenePic(pic, id),       // (the picker's own pictures, in the palette that's on: makeThumbs)
+        go: (id) => P(S.mode === 'mix' ? { perDisplay: { [me.key]: id } } : { scene: id }) });
+      return slT;
+    }
+    if (!slLoad) {
+      slLoad = loadGameAssets(['game-kit.js', 'slots.js']).then(() => {
+        const t = getSlT();
+        if (!t) return;
+        slViewKey = '';
+        if (slOn) { slSync(); bjColors(true); const q = slQueue; slQueue = []; for (const c of q) t.result(c); } else slQueue.length = 0;
+      }).catch(() => { slLoad = null; });
+    }
+    return null;
+  };
   const slHere = () => shown === 'slots' && sceneFor(S) === 'slots' && (S.mode !== 'span' || isCenter) && !webUp && !mbOn && !bcHere();
   function slSync() {
     const on = slHere();
     if (on !== slOn) {
       slOn = on; slEl.classList.toggle('on', on); slViewKey = '';
-      if (on) { getSlT(); bjColors(true); } else if (slT) slT.view(null);
+      if (on) { getSlT(); bjColors(true); } else { slQueue.length = 0; if (slT) slT.view(null); }
       syncMediaBack();
     }
     if (on) {
       makeThumbs();
+      const t = getSlT();
+      if (!t) return;
       const locked = (S.locked || []).filter((id) => SCENE_NAMES[id]);
       const vk = `${S.tokens || 0}|${locked.length}|${(S.unlocked || []).length}|${JSON.stringify(S.stats || null)}`;
-      if (vk !== slViewKey) { slViewKey = vk; getSlT().view({ tokens: S.tokens || 0, locked, unlocked: S.unlocked || [], total: Object.keys(SCENE_NAMES).length, stats: S.stats || null }); }
+      if (vk !== slViewKey) { slViewKey = vk; t.view({ tokens: S.tokens || 0, locked, unlocked: S.unlocked || [], total: Object.keys(SCENE_NAMES).length, stats: S.stats || null }); }
     }
   }
   function syncGames() { bjSync(); gmSync(); slSync(); }
@@ -4419,6 +4727,26 @@
   const bcAt = (e) => { const b = bcBox(); if (!b) return null; const x = (e.clientX - b.l) / b.w, y = (e.clientY - b.t) / b.h; return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null; };
   let bcPtrAt = 0, bcPtrSent = false, bcPingAt = 0;
   const bcSharing = () => !!(bcFull && (bcInfo(bcFull) || {}).share);
+  // The "What's playing" colours: sample local Media tab video (32x18) every 2s so other monitors track what you're watching
+  const vidPicCan = document.createElement('canvas'); vidPicCan.width = 32; vidPicCan.height = 18;
+  const vidPicCtx = vidPicCan.getContext('2d', { willReadFrequently: true });
+  let vidPicWasOn = false, vidPicLastAt = -1;
+  setInterval(() => {
+    const active = S.palette === 'content' && videoOn() && !webUp && !bcOn && !mbOn && (S.mode === 'mix' || me.index === 0);
+    if (!active) {
+      if (vidPicWasOn) { vidPicWasOn = false; vidPicLastAt = -1; api.cmd({ type: 'content-pic-in', kind: 'video', clear: true }); }
+      return;
+    }
+    if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+    if (video.paused && vidPicWasOn && video.currentTime === vidPicLastAt) return;
+    try {
+      vidPicCtx.drawImage(video, 0, 0, 32, 18);
+      const rgba = vidPicCtx.getImageData(0, 0, 32, 18).data;
+      vidPicWasOn = true;
+      vidPicLastAt = video.currentTime;
+      api.cmd({ type: 'content-pic-in', kind: 'video', w: 32, h: 18, rgba: new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength), name: S.videoName || '' });
+    } catch { /* ignore cross-origin/unready frame */ }
+  }, 2000);
   // The "What's playing" colours: while the broadcast grid is on this screen, a small picture of the one watched full screen (or
   // the first one with a picture) every few seconds, to main.js (content-pic-in), which hands it to every window
   const bcPicCan = document.createElement('canvas'); bcPicCan.width = bcPicCan.height = 32;
@@ -5389,9 +5717,7 @@
     armHide();
   }
   homeBtn.onclick = () => {
-    if (!panelOpen() || tab === 'surf') return openDrawer();
-    closeDrawer();
-    closePanel();
+    homeBtn.focus({ preventScroll: true });
   };
   homeBtn.oncontextmenu = () => closeDrawer();
   homeBtn.driftMenu = () => [
@@ -5407,7 +5733,13 @@
     { sep: true },
     { label: 'Settings', act: () => dashNavigate('settings') },
     ...(document.body.classList.contains('dash-open') ? [{ sep: true }, { label: 'Back to screen', key: 'Esc', act: () => closePanel() }] : []),
+    { sep: true },
+    { label: 'Exit Drift', danger: true, act: () => askQuit() },
   ];
+  $('#dashExit').onclick = () => {
+    closeDrawer();
+    askQuit();
+  };
   $('#dashConnection').onclick = () => dashNavigate('hub');
   function browseVideos() {
     closeDrawer();
@@ -5439,7 +5771,7 @@
     }
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
     e.preventDefault();
-    const items = $$('[data-go]', drawer).filter((x) => !x.hidden), i = items.indexOf(document.activeElement);
+    const items = $$('[data-go], #dashExit', drawer).filter((x) => !x.hidden), i = items.indexOf(document.activeElement);
     items[e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 :
       (i + (e.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length].focus();
   };
@@ -5473,8 +5805,17 @@
     }
     for (const b of $$('#scView button:not([data-v=pick])')) add('choose', b.textContent, 'Scenes', () => b.click(), b.dataset.v === 'sound' ? 'audio music' : '');
     for (const b of $$('.setNav button[data-cat]')) {
-      const extra = b.dataset.cat === 'display' ? 'appearance theme style dashboard monitor icon pack fluent default sharp apex shark solid duo outline' : '';
+      const extra = b.dataset.cat === 'display' ? 'appearance theme style dashboard monitor icon pack fluent default sharp apex shark solid duo outline'
+        : b.dataset.cat === 'shaders' ? 'shader shaders pack filter post process bloom glow crt vhs retro cel night oled crisp matte paper golden film noir cyber neon pink synthwave gameboy' : '';
       add('settings', $('span', b).textContent, 'Settings', () => b.click(), extra);
+    }
+    if (window.DriftSysShaders && jumpSearch.value.trim()) {
+      for (const sh of window.DriftSysShaders.list) {
+        add('settings', sh.name, 'Shader', () => {
+          P({ sysShader: sh.id });
+          toast(`Shader: ${sh.name}`, 1400);
+        }, `shader ${sh.id} ${sh.tag} ${sh.desc}`);
+      }
     }
     for (const f of S.video.folders || []) {
       add('library', folderLabel(f), 'Folder', () => {
@@ -5615,6 +5956,203 @@
     $('#dashStyles').append(b);
   }
   $('#surfTheme').addEventListener('change', (e) => P({ surfTheme: e.target.value }));
+  // Settings → Shaders: Minecraft-style visual shader pack browser, strength & scope controls
+  let sysShaderFilterCat = 'all';
+  function renderSysShaderList() {
+    const host = $('#sysShaderList');
+    if (!host || !window.DriftSysShaders) return;
+    const all = window.DriftSysShaders.list;
+    const makeCard = (sh) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'shCard';
+      b.dataset.shader = sh.id;
+      b.setAttribute('aria-pressed', String((S.sysShader || 'off') === sh.id));
+      b.innerHTML = `<div class="shPrev" style="background:${sh.swatch}"><span class="shPrevTag">${sh.tag}</span></div>`
+        + `<div class="shMeta"><b>${sh.name}</b><em>${sh.desc}</em></div>`;
+      b.addEventListener('click', () => {
+        const next = sh.id === (S.sysShader || 'off') && sh.id !== 'off' ? 'off' : sh.id;
+        P({ sysShader: next });
+      });
+      return b;
+    };
+    host.replaceChildren();
+    const groups = sysShaderFilterCat === 'all'
+      ? [
+          { title: 'Default', items: all.filter((s) => s.group === 'none') },
+          { title: 'Practical', items: all.filter((s) => s.group === 'practical') },
+          { title: 'Cinematic & Stylized', items: all.filter((s) => s.group === 'cool') },
+        ]
+      : [{ title: sysShaderFilterCat === 'practical' ? 'Practical' : 'Cinematic & Stylized', items: all.filter((s) => s.group === sysShaderFilterCat) }];
+    for (const g of groups) {
+      if (!g.items.length) continue;
+      const h = document.createElement('div');
+      h.className = 'shGroupHead';
+      h.textContent = g.title;
+      const grid = document.createElement('div');
+      grid.className = 'shGrid';
+      for (const sh of g.items) grid.appendChild(makeCard(sh));
+      host.append(h, grid);
+    }
+  }
+  function syncSysShadersUI() {
+    if (!window.DriftSysShaders || !$('#sysShaderList')) return;
+    const curId = S.sysShader || 'off';
+    const sh = window.DriftSysShaders.get(curId);
+    const str = Number.isFinite(+S.sysShaderStrength) ? +S.sysShaderStrength : 1;
+    const sc = S.sysShaderScope === 'content' ? 'content' : 'all';
+    $('#sysShaderDot').style.background = sh.swatch;
+    $('#sysShaderName').textContent = sh.name;
+    $('#sysShaderTag').textContent = sh.tag;
+    $('#sysShaderDesc').textContent = sh.desc;
+    $('#sysShaderOff').hidden = sh.id === 'off';
+    setVal($('#sysShaderStrength'), str);
+    $('#o-sysShaderStrength').textContent = Math.round(str * 100) + '%';
+    for (const b of $$('#sysShaderScope button')) setPressed(b, b.dataset.v === sc);
+    for (const b of $$('#sysShaderList .shCard')) setPressed(b, b.dataset.shader === sh.id);
+    syncShaderProjUI();
+  }
+  let shProjLoading = false;
+  function syncShaderProjUI() {
+    const box = $('#shProj');
+    if (!box) return;
+    const ov = S.shaderOverlay || {};
+    const active = !!ov.active;
+    const live = !!ov.live;
+    const armedOnly = !!ov.armedOnly;
+    const src = ov.source;
+    const fps = ov.fps === 30 ? 30 : (ov.fps === 120 ? 120 : 60);
+    box.classList.toggle('live', live);
+    const pill = $('#shProjPill');
+    pill.hidden = !active;
+    pill.classList.toggle('armed', armedOnly || ov.state === 'error');
+    pill.textContent = ov.state === 'error' ? 'Error' : (live ? 'Live' : (armedOnly ? 'Armed' : 'Starting'));
+    const note = $('#shProjNote');
+    if (ov.error) {
+      note.textContent = ov.error;
+    } else if (active && src) {
+      note.textContent = armedOnly
+        ? `Armed for ${src.title} — pick any shader below to project it.`
+        : `Projecting ${window.DriftSysShaders.get(S.sysShader || 'off').name} over ${src.title} (${fps} fps).`;
+    } else {
+      note.textContent = 'Send the active shader over another monitor or borderless/windowed game.';
+    }
+    $('#shProjStop').hidden = !active;
+    $('#shProjPick').textContent = active ? 'Switch target' : 'Pick screen or game';
+    for (const b of $$('#shProjFps button')) setPressed(b, +b.dataset.fps === fps);
+    for (const b of $$('#shProjList .shProjItem')) setPressed(b, !!(src && b.dataset.id === src.id));
+  }
+  async function loadShaderProjSources() {
+    const list = $('#shProjList');
+    if (!list || !window.drift.shaderOverlaySources || shProjLoading) return;
+    shProjLoading = true;
+    list.innerHTML = '<div class="shProjEmpty">Scanning monitors and windows…</div>';
+    try {
+      const res = await window.drift.shaderOverlaySources();
+      list.replaceChildren();
+      const curId = S.shaderOverlay && S.shaderOverlay.source ? S.shaderOverlay.source.id : '';
+      const addGroup = (title, items) => {
+        if (!items || !items.length) return;
+        const h = document.createElement('div');
+        h.className = 'shProjGroup';
+        h.textContent = title;
+        const g = document.createElement('div');
+        g.className = 'shProjGrid';
+        for (const it of items) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'shProjItem';
+          btn.dataset.id = it.id;
+          btn.setAttribute('aria-pressed', String(it.id === curId));
+          const img = document.createElement('img');
+          img.className = 'shProjThumb';
+          img.src = it.thumb;
+          img.alt = '';
+          const lbl = document.createElement('div');
+          lbl.className = 'shProjLabel';
+          if (it.icon) {
+            const ic = document.createElement('img');
+            ic.src = it.icon;
+            ic.alt = '';
+            lbl.append(ic);
+          }
+          const sp = document.createElement('span');
+          sp.textContent = it.title + (it.drift ? ' (Drift)' : '');
+          lbl.append(sp);
+          btn.append(img, lbl);
+          btn.addEventListener('click', async () => {
+            const fps = S.shaderOverlay && (S.shaderOverlay.fps === 30 || S.shaderOverlay.fps === 120) ? S.shaderOverlay.fps : 60;
+            const r = await window.drift.shaderOverlayStart(it.id, fps);
+            if (r && r.error) toast(r.error, 2600);
+            else {
+              $('#shProjPicker').hidden = true;
+              if ((S.sysShader || 'off') === 'off') toast(`Armed for ${it.title} — pick a shader below`, 2400);
+              else toast(`Shader live on ${it.title}`, 1800);
+            }
+          });
+          g.append(btn);
+        }
+        list.append(h, g);
+      };
+      addGroup('Monitors', res && res.screens);
+      addGroup('Games & Windows', res && res.apps);
+      if (!list.childNodes.length) {
+        list.innerHTML = '<div class="shProjEmpty">No monitors or windows found.</div>';
+      }
+    } catch {
+      list.innerHTML = '<div class="shProjEmpty">Could not list monitors and windows.</div>';
+    } finally {
+      shProjLoading = false;
+    }
+  }
+  if (window.DriftSysShaders && $('#sysShaderList')) {
+    renderSysShaderList();
+    $('#sysShaderOff').addEventListener('click', () => P({ sysShader: 'off' }));
+    if ($('#shProjPick')) {
+      $('#shProjPick').addEventListener('click', () => {
+        const picker = $('#shProjPicker');
+        const opening = picker.hidden;
+        picker.hidden = !opening;
+        if (opening) loadShaderProjSources();
+      });
+      $('#shProjRefresh').addEventListener('click', () => loadShaderProjSources());
+      $('#shProjStop').addEventListener('click', async () => {
+        await window.drift.shaderOverlayStop();
+        toast('Shader overlay stopped', 1500);
+      });
+      $('#shProjFps').addEventListener('click', (e) => {
+        const fps = +(e.target.closest('button')?.dataset.fps || 0);
+        if (fps === 30 || fps === 60 || fps === 120) window.drift.shaderOverlayFps(fps);
+      });
+    }
+    let shStrTimer = 0;
+    $('#sysShaderStrength').addEventListener('input', (e) => {
+      const v = +e.target.value;
+      $('#o-sysShaderStrength').textContent = Math.round(v * 100) + '%';
+      window.DriftSysShaders.apply(S.sysShader || 'off', v, S.sysShaderScope || 'all');
+      clearTimeout(shStrTimer);
+      shStrTimer = setTimeout(() => P({ sysShaderStrength: v }), 50);
+    });
+    $('#sysShaderStrength').addEventListener('change', (e) => {
+      clearTimeout(shStrTimer);
+      P({ sysShaderStrength: +e.target.value });
+    });
+    $('#sysShaderScope').addEventListener('click', (e) => {
+      const v = e.target.closest('button')?.dataset.v;
+      if (v) P({ sysShaderScope: v });
+    });
+    $('#sysShaderFilter').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-f]');
+      if (!b) return;
+      sysShaderFilterCat = b.dataset.f;
+      for (const x of $$('#sysShaderFilter button')) {
+        const on = x === b;
+        x.classList.toggle('on', on);
+        x.setAttribute('aria-selected', String(on));
+      }
+      renderSysShaderList();
+    });
+  }
   for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'autoUpdate', 'ambientYields']) $('#' + k).addEventListener('change', (e) => P({ [k]: e.target.checked }));
   $('#shuffle').addEventListener('change', (e) => P({ music: { shuffle: e.target.checked } }));
   // Settings → Updates: what the updater is doing, and the one button that does the next thing
@@ -6162,7 +6700,7 @@
       s.append(b, a.name); return s;
     });
     $('#keyGrid').replaceChildren(...grid(false)); $('#keyGridVid').replaceChildren(...grid(true));
-    for (const el of $$('[data-keyof]')) { const ks = keysOf(el.dataset.keyof); el.textContent = ks.map(keyLabel).join(' / '); el.closest('em').hidden = !ks.length; }
+    for (const el of $$('[data-keyof]')) { const ks = keysOf(el.dataset.keyof); el.textContent = ks.map(keyLabel).join(' / '); const em = el.closest('em'); if (em) em.hidden = !ks.length; }
     $('#vcc').title = `Subtitles on / off${keysOf('subs').length ? ` (${keyLabel(keysOf('subs')[0])})` : ''}`;
     syncMediaFullUI();
     const box = $('#setFind'); if (box.value) box.dispatchEvent(new Event('input'));       // (a search running: the new rows are looked through too)
@@ -6355,7 +6893,13 @@
       setVol(v); toast('Volume ' + Math.round(v * 100) + '%', 1200);
     }
     else if (id === 'play') { e.preventDefault(); ctxToggle(); }
-    else if (id === 'colour') { const ids = [...Object.keys(PALETTES), 'cycle', 'content', ...(Array.isArray(S.customColors) ? ['custom'] : [])]; const n = ids[(ids.indexOf(S.palette) + 1) % ids.length]; P({ palette: n }); toast(n === 'cycle' ? 'Colour cycle' : n === 'custom' ? 'Your colours' : PALETTES[n].name, 1200); }
+    else if (id === 'colour') { const ids = [...Object.keys(PALETTES), 'cycle', 'content', ...(Array.isArray(S.customColors) ? ['custom'] : [])]; const n = ids[(ids.indexOf(S.palette) + 1) % ids.length]; P({ palette: n }); toast(n === 'cycle' ? 'Colour cycle' : n === 'content' ? "What's playing" : n === 'custom' ? 'Your colours' : PALETTES[n].name, 1200); }
+    else if (id === 'shader' && window.DriftSysShaders) {
+      const ids = window.DriftSysShaders.ids;
+      const next = ids[(ids.indexOf(S.sysShader || 'off') + 1) % ids.length];
+      P({ sysShader: next });
+      toast('Shader: ' + window.DriftSysShaders.get(next).name, 1400);
+    }
     else if (id === 'full') { e.preventDefault(); toggleMediaFull(); }
     else if (id === 'subs') { subAsk = true; api.cmd({ type: 'sub-toggle' }); }
     else if (id === 'subTrack') subCycle();
@@ -6428,11 +6972,18 @@
     }
     else if (c.type === 'media-ask') askMedia(c);
     else if (c.type === 'media-nav') { if (tab === 'media' && panelOpen()) libGo(c.dir < 0 ? -1 : 1); }       // the mouse's side buttons (main.js app-command)
-    else if (c.type === 'content-pic') {       // the Surf page's or a broadcast's picture, for the "What's playing" colours (main.js contentTick)
-      if ((contentLive ? contentLive.url : '') === (c.url || '')) return;
-      contentLive = c.url ? { from: c.from, url: c.url } : null;
+    else if (c.type === 'content-pic') {       // the active game's palette, or Surf page's / broadcast's picture, for the "What's playing" colours (main.js contentTick)
+      const palKey = Array.isArray(c.pal) ? c.pal.join(',') : '';
+      const curPalKey = contentLive && Array.isArray(contentLive.pal) ? contentLive.pal.join(',') : '';
+      const lumaVal = typeof c.luma === 'number' ? c.luma : null;
+      const curLumaVal = contentLive && typeof contentLive.luma === 'number' ? contentLive.luma : null;
+      const prevFrom = contentLive ? contentLive.from : '', prevName = contentLive ? contentLive.name : '';
+      if ((contentLive ? contentLive.url : '') === (c.url || '') && curPalKey === palKey && curLumaVal === lumaVal && prevFrom === (c.from || '') && prevName === (c.name || '')) return;
+      contentLive = (c.url || palKey) ? { from: c.from, url: c.url || '', pal: Array.isArray(c.pal) ? c.pal : null, luma: lumaVal, name: c.name || '' } : null;
+      if (S.windowed && (prevFrom !== (c.from || '') || prevName !== (c.name || ''))) syncWinBar();
       syncContentPal();
     }
+    else if (c.type === 'media-back-frame') drawLiveBack(c.buf);
     else if (c.type === 'screen-pick') {       // Mirror and Span: Scenes or Media was picked on another monitor (pickScreen): this one shows it too
       if (S.mode !== 'mirror' && S.mode !== 'span' && !c.into) return;
       screenTab = c.tab;
@@ -6459,7 +7010,7 @@
     else if (c.type === 'vptrs') showVptrs(Array.isArray(c.list) ? c.list : []);
     else if (c.type === 'bj') bjCmd(c);
     else if (c.type === 'game') gmCmd(c);
-    else if (c.type === 'slots') getSlT().result(c);       // (Scene Slots: the scene won, or why not)
+    else if (c.type === 'slots') { const t = getSlT(); if (t) t.result(c); else slQueue.push(c); }       // (Scene Slots: the scene won, or why not)
     else if (c.type === 'web-url') toBar();       // Ctrl+L in the web page
     else if (c.type === 'web-find') openFind(c.dir || '');       // Ctrl+F / Ctrl+G in the web page (web.js)
     else if (c.type === 'web-target') setSurfStatus(c.url);       // link hover preview pill (web.js update-target-url)

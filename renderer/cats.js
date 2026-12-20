@@ -32,11 +32,12 @@
 
   const probe = (cls) => {
     const d = document.createElement('div'); d.className = cls;
-    d.style.cssText = 'position:fixed;left:-9999px;top:0;height:1px;width:var(--cat-w);visibility:hidden;pointer-events:none';
+    d.style.cssText = 'position:fixed;left:-9999px;top:0;height:1px;width:var(--cat-w);color:var(--accent);visibility:hidden;pointer-events:none';
+    d._c = {};
+    for (const n of COLOURS) { const i = document.createElement('i'); i.style.color = `var(--cat-${n})`; d.append(i); d._c[n] = i; }
     document.body.append(d); return d;
   };
-  const colour = (el, v) => { el.style.color = v; return getComputedStyle(el).color; };
-  const keyNow = () => [colour(probes.awake, 'var(--accent)'), devicePixelRatio || 1, probes.awake.getBoundingClientRect().width].join('|');
+  const keyNow = () => [getComputedStyle(probes.awake).color, devicePixelRatio || 1, probes.awake.getBoundingClientRect().width].join('|');
 
   // the template, cut down to some of its pieces: keepOnly keeps those (with their parents, for their fill and filter, and
   // the <defs>); drop removes some
@@ -121,24 +122,25 @@
 
   // the size and colours to draw at now
   function geometry() {
-    const key = keyNow(), W = probes.awake.getBoundingClientRect().width || 33, k = (devicePixelRatio || 1) * HEAD;
+    const rectW = probes.awake.getBoundingClientRect().width, W = rectW || 33, k = (devicePixelRatio || 1) * HEAD;
+    const key = [getComputedStyle(probes.awake).color, devicePixelRatio || 1, rectW].join('|');
     const u = VB.w / W, H = W * VB.h / VB.w, bw = W + 2 * PAD, bh = H * (1 - CUT) + PAD;
     // the canvas covers the cat and PAD around it, to the paw line; drawn PAD further down, so what's below the line still
     // casts its glow up, as it did before it was cut off
     const cw = Math.ceil(bw * k), ch = Math.ceil(bh * k), chFull = Math.ceil((bh + PAD) * k);
     const g = { cw, ch, chFull, x0: VB.x - PAD * u, y0: VB.y - PAD * u, vw: cw / k * u, vh: chFull / k * u };
     const cols = {};
-    for (const s of ['awake', 'asleep']) cols[s] = Object.fromEntries(COLOURS.map((n) => [n, colour(probes[s], `var(--cat-${n})`)]));
-    return { key, k, u, g, cols };
+    for (const s of ['awake', 'asleep']) cols[s] = Object.fromEntries(COLOURS.map((n) => [n, getComputedStyle(probes[s]._c[n]).color]));
+    return { key, W: rectW, k, u, g, cols };
   }
 
   async function draw() {
     if (!ensureInit()) return;
     busy = true;
     try {
-      const { key, k, u, g, cols } = geometry(), { cw, ch } = g;
+      const { key, W, k, u, g, cols } = geometry(), { cw, ch } = g;
       const a = cols.awake, z = cols.asleep;
-      const ew = Math.round(probes.awake.getBoundingClientRect().width * EMOTE_W) || 12;
+      const ew = Math.round(W * EMOTE_W) || 12;
       const tasks = [];
       const put = (name, p) => tasks.push(p.then((url) => [name, url]));
       for (const p of ['bang', 'tail', 'body']) {
@@ -183,7 +185,8 @@
     const tb = s.querySelector('.catTail').getBBox(), eb = s.querySelector('.catEyes').getBBox();
     hold.remove();
     pivots = { tail: [tb.x + tb.width * .13, tb.y + tb.height * .91], eyes: [eb.x + eb.width / 2, eb.y + eb.height / 2] };
-    addEventListener('resize', () => sync(false), { passive: true });
+    let resizeTimer = 0;
+    addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => sync(false), 150); }, { passive: true });
     return true;
   }
 

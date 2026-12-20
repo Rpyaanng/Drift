@@ -220,7 +220,7 @@ module.exports = function createFiles(opts) {
     if (L.cur.got < len) return { piece: 'more', got: doneBytes(d, L) + L.cur.got };
     const ok = L.cur.h.digest().equals(L.hashes[i]);
     L.cur = null;
-    if (ok) { L.bits[i >> 3] |= 1 << (i & 7); L.done += len; d.done = L.bits.toString('base64'); save(); }
+    if (ok) { L.bits[i >> 3] |= 1 << (i & 7); L.done += len; d.done = L.bits.toString('base64'); d._got = L.done; save(); }
     return { piece: ok ? 'ok' : 'bad', got: L.done };
   }
   const doneBytes = (_d, L) => L.done;
@@ -231,8 +231,8 @@ module.exports = function createFiles(opts) {
     for (let i = 0; i < pieceCount(d.size, d.piece); i++) if (!hasBit(L.bits, i)) return { error: 'Some of it is still missing.' };
     await L.fh.close().catch(() => {}); live.delete(id);
     const final = d.part.replace(/\.drift-part$/, ''), to = fs.existsSync(final) ? uniqueName(path.dirname(final), path.basename(final)) : final;
-    try { fs.renameSync(d.part, to); } catch (e) { return { error: `Drift couldn't finish the file: ${e.message}` }; }
-    d.path = to; d.name = path.basename(to); d.at = Date.now(); existsCache.set(to, { ok: true, at: d.at }); save(true);
+    try { await fs.promises.rename(d.part, to); } catch (e) { return { error: `Drift couldn't finish the file: ${e.message}` }; }
+    d.path = to; d.name = path.basename(to); d.at = Date.now(); d._got = d.size; existsCache.set(to, { ok: true, at: d.at }); save(true);
     return { path: to };
   }
   // Stop for now: what's checked is kept, to carry on later.
@@ -248,7 +248,7 @@ module.exports = function createFiles(opts) {
     await recvPause(id);
     const d = downs[id];
     if (!d) return;
-    if (!d.path) try { fs.unlinkSync(d.part); } catch { /* gone */ }
+    if (!d.path) await fs.promises.unlink(d.part).catch(() => {});
     else existsCache.delete(d.path);
     delete downs[id]; save(true);
   }
@@ -258,7 +258,8 @@ module.exports = function createFiles(opts) {
     const L = live.get(offer);
     let got;
     if (L) got = L.done;
-    else { const bits = bitsOf(d); got = 0; for (let i = 0; i < pieceCount(d.size, d.piece); i++) if (hasBit(bits, i)) got += pieceLen(d.size, d.piece, i); }
+    else if (typeof d._got === 'number') got = d._got;
+    else { const bits = bitsOf(d); got = 0; for (let i = 0; i < pieceCount(d.size, d.piece); i++) if (hasBit(bits, i)) got += pieceLen(d.size, d.piece, i); d._got = got; }
     return { offer, hub: d.hub, from: d.from, name: d.name, size: d.size, root: d.root, piece: d.piece, got, path: d.path && existsCached(d.path) ? d.path : '',
       partial: !d.path, running: !!L, paused: !!d.paused, why: d.why || '', direct: !!d.direct, risky: RISKY.test(d.name) };
   };
