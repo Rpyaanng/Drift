@@ -6816,7 +6816,7 @@ function patch(p, soon = false) {
     else if (k === 'surfGpu') state.surfGpu = !!p[k];
     else if (k === 'surfPin') state.surfPin = !!p[k];
     else if (k === 'iconPack') { if (['fluent', 'solid', 'outline', 'duo', 'apex'].includes(p[k])) state.iconPack = p[k]; }
-    else if (k === 'sysShader') { if (['off', 'night', 'crisp', 'oled', 'matte', 'vivid', 'paper', 'bloom', 'golden', 'film', 'noir', 'crt', 'vhs', 'cel', 'cyber', 'neonpink', 'gameboy'].includes(p[k])) state.sysShader = p[k]; }
+    else if (k === 'sysShader') { if (['off', 'night', 'crisp', 'oled', 'matte', 'vivid', 'paper', 'bloom', 'golden', 'film', 'noir', 'crt', 'vhs', 'cel', 'cyber', 'neonpink', 'gameboy', 'pixel', 'motionpixel', 'halftone', 'sketch', 'oil', 'duotone', 'thermal'].includes(p[k])) state.sysShader = p[k]; }
     else if (k === 'sysShaderStrength') state.sysShaderStrength = Math.max(0, Math.min(1, Number.isFinite(+p[k]) ? +p[k] : 1));
     else if (k === 'sysShaderScope') { if (['all', 'content'].includes(p[k])) state.sysShaderScope = p[k]; }
     else if (k === 'dashboard') state.dashboard = !!p[k];
@@ -7763,14 +7763,15 @@ else {
         return;
       }
       if (from && visWins.some((v) => !v.win.isDestroyed() && v.win.webContents === from)) {
-        const may = !!state.surfMirror;       // for this PC's other monitors
+        const liveShader = ['motionpixel', 'pixel', 'halftone', 'sketch', 'oil'].includes(state.sysShader);
+        const may = !!state.surfMirror || liveShader;       // for this PC's other monitors or live WebGL shaders over Surf
         const f = may ? web.frame(from) : null;
         const out = !f && may ? web.source(from) : null;
         if (out) {       // the page is open in the PC's own browser: its window, and the PC's sound (a window's own sound can't be picked out)
-          desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } }).then((src) => { const w = src.find((x) => x.id === out); cb(w ? { video: w, audio: 'loopback' } : {}); }).catch(() => cb({}));
+          desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } }).then((src) => { const w = src.find((x) => x.id === out); cb(w ? (req.audioRequested ? { video: w, audio: 'loopback' } : { video: w }) : {}); }).catch(() => cb({}));
           return;
         }
-        cb(f ? { video: f, audio: f, enableLocalEcho: true } : {});       // without local echo, capturing the page's sound silences it on this PC
+        cb(f ? (req.audioRequested ? { video: f, audio: f, enableLocalEcho: true } : { video: f }) : {});       // without local echo, capturing the page's sound silences it on this PC
         return;
       }
       desktopCapturer.getSources({ types: ['screen'] }).then((src) => cb({ video: src[0], audio: 'loopback' })).catch(() => cb({}));

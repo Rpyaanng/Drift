@@ -646,6 +646,7 @@
           frameDrawOpts.wp = wpEditingNow ? { ...S.wallpaper, drift: 0 } : S.wallpaper;
           frameDrawOpts.wpMouse = wpEditingNow ? [0, 0] : wpMouse;
           const drew = R.draw(drawId, frameDrawOpts);
+          if (drew !== false && window.DriftSysShaders && window.DriftSysShaders.onSceneFrame) window.DriftSysShaders.onSceneFrame(canvas);
           stillKey = drew === false ? '' : still;
           if (isGameBg && drew !== false) gameBgAt = now;
         }
@@ -1843,7 +1844,7 @@
     button.classList.toggle(cls, on);
     button.ariaPressed = String(on);
   }
-  const inControls = (el) => el?.closest?.('#panel, #dashboard, #dashHome, #mixer, #surfBar, #winBar, #meCrop');
+  const inControls = (el) => el?.closest?.('#panel, #dashboard, #dashHome, #mixer, #subMenu, #surfBar, #winBar, #meCrop');
   // Is the user moving through the controls with the keyboard? Tab turns it on, any pointer press turns it off. A button clicked
   // with the mouse keeps focus too, so "focus is in the panel" alone would hold the panel up and steal Space, arrows and Escape.
   let kbNav = false;
@@ -2248,7 +2249,7 @@
   $('#vFull').addEventListener('click', () => toggleMediaFull());
   stage.addEventListener('dblclick', (e) => {
     if (!videoOn() || webUp || bcOn || mbOn) return;
-    if (e.target.closest('#panel, #dashboard, #dashHome, #winBar, #surfBar, #mixer, #confirm, #vNotice, #chatOverlay')) return;
+    if (e.target.closest('#panel, #dashboard, #dashHome, #winBar, #surfBar, #mixer, #subMenu, #confirm, #vNotice, #chatOverlay')) return;
     e.preventDefault();
     toggleMediaFull();
   });
@@ -3151,7 +3152,7 @@
     if ($('#wpStudio').contains(e.target)) { if (panel.classList.contains('open')) panel.classList.remove('open'); return; }       // Wallpaper Maker studio overlay handles its own clicks
     if (e.target.closest('#mediaBack a, #mediaBack button, #mediaBack .mbTrack, #mediaBack .mbLyrView')) return;       // the Media screen's links, arrows (mbPan), another app's song's controls (mbCtlSync) and the lyrics (a click plays from that line: mbLyrics)
     if (e.target.closest('#bjTable .bjFelt, #bjTable .bjBar, #rlTable .rlFelt, #rlTable .bjBar, #pkTable .pkFelt, #pkTable .bjBar, #skTable .skFelt, #skTable .bjBar, #paTable .paCab, #paTable .bjBar, #crTable .crCab, #crTable .bjBar')) return;       // a game's table and its buttons (the room around it still brings the panel)
-    if (!panel.contains(e.target) && !confirmEl.contains(e.target) && !$('#mixer').contains(e.target)) { if (panel.classList.contains('open')) { panel.classList.remove('open'); } else showPanel(); } });
+    if (!panel.contains(e.target) && !confirmEl.contains(e.target) && !$('#mixer').contains(e.target) && !$('#subMenu').contains(e.target)) { if (panel.classList.contains('open')) { panel.classList.remove('open'); } else showPanel(); } });
 
   const fill = (el) => { const p = ((el.value - el.min) / (el.max - el.min)) * 100 + '%'; if (el._fill !== p) { el._fill = p; el.style.setProperty('--fill', p); } };
   const setVal = (el, v) => { if (document.activeElement !== el || el.tagName !== 'INPUT') { el.value = v; } if (el.type === 'range') fill(el); };
@@ -5258,40 +5259,70 @@
   $('#subLang').innerHTML = langOpts + '<option value="">Any language</option>';
   $('#subLang').value = (S.subs || {}).lang || 'en';
   let subTrackKey = null, subFor = null, subRes = null, subJob = 0;
+  const subMenuEl = $('#subMenu'), vccBtn = $('#vcc');
   const offStr = (v) => (!v ? 'In sync' : (v > 0 ? '+' : '−') + Math.abs(v).toFixed(Math.abs(v * 10 % 1) > 0.01 ? 2 : 1) + ' s');
+  function placeSubMenu() {
+    if (!subMenuEl.classList.contains('open')) return;
+    const b = vccBtn.getBoundingClientRect(), w = subMenuEl.offsetWidth, h = subMenuEl.offsetHeight;
+    subMenuEl.style.left = Math.round(Math.max(8, Math.min(innerWidth - w - 8, b.right - w))) + 'px';
+    subMenuEl.style.top = Math.round(Math.max(8, b.top - 12 - h)) + 'px';
+  }
+  const subMenuTab = (name) => {
+    subMenuEl.dataset.tab = name;
+    for (const b of $$('.subTabs [data-sub-tab]', subMenuEl)) {
+      const on = b.dataset.subTab === name;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', String(on));
+    }
+    placeSubMenu();
+    if (name === 'find' && subMenuEl.classList.contains('open')) $('#subQ').focus();
+  };
+  const subMenuOpen = (on) => {
+    if (on) mixOpen(false);
+    subMenuEl.classList.toggle('open', on);
+    vccBtn.classList.toggle('lit', on);
+    vccBtn.setAttribute('aria-expanded', String(on));
+    if (on) { syncSubUI(); placeSubMenu(); }
+  };
   function syncSubUI() {
-    const si = S.subsInfo || { tracks: [] }, sb = S.subs || {}, box = $('#subBox'), tracks = si.tracks || [];
-    box.classList.toggle('on', videoOn());
-    const vcc = $('#vcc');
-    vcc.style.display = videoOn() && tab === 'media' ? '' : 'none'; setPressed(vcc, !!si.sel, 'on');       // (subtitles are the Media tab's)
+    const si = S.subsInfo || { tracks: [] }, sb = S.subs || {}, tracks = si.tracks || [];
+    const showVcc = videoOn() && tab === 'media';
+    vccBtn.style.display = showVcc ? '' : 'none';
+    vccBtn.classList.toggle('on', !!si.sel);
+    if (!showVcc && subMenuEl.classList.contains('open')) subMenuOpen(false);
     if (si.file !== subFor) {       // a different video: start the online search over with its name filled in
       subFor = si.file; subRes = null; subJob++; renderSubResults();
       const g = si.guess || {};
       $('#subQ').value = g.title || ''; $('#subS').value = g.season || ''; $('#subE').value = g.episode || '';
     }
-    const key = tracks.map((t) => t.id + t.label).join('|');
+    const sel = si.sel || 'off';
+    const key = sel + '|' + tracks.map((t) => t.id + t.label + (t.usable ? 1 : 0)).join('|');
     if (key !== subTrackKey) {
       subTrackKey = key;
-      $('#subTrack').innerHTML = '<option value="off">Off</option>' + tracks.map((t) => `<option value="${esc(t.id)}"${t.usable ? '' : ' disabled'}>${esc(t.label)}</option>`).join('');
+      const items = [{ id: 'off', label: 'Off', usable: true }, ...tracks];
+      $('#subTrackList').innerHTML = items.map((t) => {
+        const active = t.id === sel;
+        return `<button type="button" class="subTrackBtn${active ? ' active' : ''}" role="radio" aria-checked="${active}" data-id="${esc(t.id)}"${t.usable ? '' : ' disabled'}><span>${esc(t.label)}</span><i></i></button>`;
+      }).join('');
     }
-    if (document.activeElement !== $('#subTrack')) $('#subTrack').value = si.sel || 'off';
-    $('#subNote').textContent = si.busy ? 'Reading subtitles…' : si.note ? si.note : !tracks.length ? 'None came with this video.' : !si.sel && tracks.some((t) => t.usable) ? `${tracks.filter((t) => t.usable).length} available` : '';
+    $('#subNote').textContent = si.busy ? 'Reading subtitles…' : si.note ? si.note : !tracks.length ? 'None embedded' : !si.sel && tracks.some((t) => t.usable) ? `${tracks.filter((t) => t.usable).length} available` : '';
     $('#subOff').textContent = offStr(si.offset || 0);
     setVal($('#subSize'), sb.size || 1); setVal($('#subLift'), sb.lift || 0);
     $('#o-subSize').textContent = Math.round((sb.size || 1) * 100) + '%';
     $('#o-subLift').textContent = sb.lift ? '+' + Math.round(sb.lift) + '%' : 'Bottom';
     if (document.activeElement !== $('#subColor')) $('#subColor').value = sb.color || '#ffffff';
     $('#subBg').value = sb.bg || 'outline'; $('#subPref').value = sb.lang || 'en';
+    placeSubMenu();
   }
   function renderSubResults() {
     const box = $('#subResults'), row = $('#subMatchRow');
     $('#subGo').disabled = $('#subLang').disabled = !!subRes?.busy;
     row.style.display = 'none';
-    if (!subRes) { box.innerHTML = ''; return; }
-    if (subRes.busy) { box.innerHTML = '<p class="note">Searching…</p>'; return; }
-    if (!subRes.ok) { box.innerHTML = `<p class="note">${esc(subRes.error || 'The search failed.')}</p>`; return; }
+    if (!subRes) { box.innerHTML = ''; placeSubMenu(); return; }
+    if (subRes.busy) { box.innerHTML = '<p class="note">Searching…</p>'; placeSubMenu(); return; }
+    if (!subRes.ok) { box.innerHTML = `<p class="note">${esc(subRes.error || 'The search failed.')}</p>`; placeSubMenu(); return; }
     const titles = subRes.titles || [], pk = subRes.picked;
-    if (!pk) { box.innerHTML = '<p class="note">Nothing by that name was found. Check the spelling or try a shorter name.</p>'; return; }
+    if (!pk) { box.innerHTML = '<p class="note">Nothing by that name was found. Check the spelling or try a shorter name.</p>'; placeSubMenu(); return; }
     if (titles.length > 1) {
       row.style.display = '';
       $('#subMatch').innerHTML = titles.map((t) => `<option value="${esc(t.id)}" data-type="${t.type}">${esc(t.name)}${t.year ? ' (' + t.year + ')' : ''} — ${t.type === 'series' ? 'show' : 'film'}</option>`).join('');
@@ -5301,9 +5332,11 @@
     if (!subRes.subs.length) {
       const others = (subRes.langs || []).map((c) => (LANGS.find((l) => l[0] === c) || [])[1]).filter(Boolean);
       box.innerHTML = `<p class="note">No ${wantName ? esc(wantName) + ' ' : ''}subtitles were found for ${esc(pk.name)}${pk.type === 'series' ? ' — check the season and episode numbers' : ''}.${others.length ? ' Other languages there: ' + esc(others.slice(0, 12).join(', ')) + '.' : ''}</p>`;
+      placeSubMenu();
       return;
     }
     box.innerHTML = subRes.subs.map((s, i) => `<button class="subres" data-i="${i}" title="Use these subtitles"><b>${esc(s.langName)}</b><span>${esc(s.name)}</span>${s.score >= 4 ? '<em>Likely match</em>' : ''}</button>`).join('');
+    placeSubMenu();
   }
   async function subSearch(id, type) {
     if (subRes?.busy) return;
@@ -5315,10 +5348,13 @@
     if (job !== subJob) return;
     subRes = r || { error: 'Couldn’t search for subtitles. Try again in a moment.' }; renderSubResults();
   }
-  $('#subTrack').addEventListener('change', (e) => { api.cmd({ type: 'sub-select', id: e.target.value }); e.target.blur(); });
+  $('#subTrackList').addEventListener('click', (e) => {
+    const b = e.target.closest('.subTrackBtn'); if (!b || b.disabled) return;
+    subAsk = true;
+    api.cmd({ type: 'sub-select', id: b.dataset.id });
+  });
+  for (const b of $$('.subTabs [data-sub-tab]', subMenuEl)) b.addEventListener('click', () => subMenuTab(b.dataset.subTab));
   $('#subFile').addEventListener('click', () => api.cmd({ type: 'sub-file' }));
-  $('#subFind').addEventListener('click', () => { const b = $('#subBox'); b.classList.remove('look'); if (b.classList.toggle('find')) $('#subQ').focus(); });
-  $('#subMore').addEventListener('click', () => { const b = $('#subBox'); b.classList.remove('find'); b.classList.toggle('look'); });
   $('#subGo').addEventListener('click', () => subSearch());
   $('#subOnline').addEventListener('input', (e) => {
     if (subRes && e.target.matches('input')) { subJob++; subRes = null; renderSubResults(); }
@@ -5351,11 +5387,23 @@
   $('#subColor').addEventListener('input', (e) => api.patch({ subs: { color: e.target.value } }));
   $('#subTiming').addEventListener('click', (e) => { const d = e.target.dataset.d; if (d) api.cmd({ type: 'sub-offset', delta: +d }); });
   $('#subOffReset').addEventListener('click', () => api.cmd({ type: 'sub-offset', value: 0 }));
-  $('#vcc').addEventListener('click', () => { subAsk = true; api.cmd({ type: 'sub-toggle' }); });
+  addEventListener('resize', placeSubMenu);
+  panel.addEventListener('transitionend', placeSubMenu);
+  subMenuEl.addEventListener('mouseenter', () => { overPanel = true; });
+  subMenuEl.addEventListener('mouseleave', () => { overPanel = false; armHide(); });
+  vccBtn.addEventListener('click', (e) => {
+    subMenuOpen(!subMenuEl.classList.contains('open'));
+    if (!e.detail && subMenuEl.classList.contains('open')) subMenuEl.querySelector('.subTrackBtn.active, button:enabled')?.focus();
+  });
+  addEventListener('mousedown', (e) => { if (subMenuEl.classList.contains('open') && !subMenuEl.contains(e.target) && !vccBtn.contains(e.target)) subMenuOpen(false); }, true);
+  subMenuEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { subMenuOpen(false); vccBtn.focus(); }
+    if (['Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) e.stopPropagation();
+  });
   const subNudge = (d) => { const v = Math.round((((S.subsInfo || {}).offset || 0) + d) * 20) / 20; api.cmd({ type: 'sub-offset', value: v }); toast('Subtitle timing: ' + offStr(v), 1400); };
   const subCycle = () => {
     const si = S.subsInfo || {}, ids = ['off', ...(si.tracks || []).filter((t) => t.usable).map((t) => t.id)];
-    if (ids.length < 2) { toast('No subtitles for this video yet — use "Find online" in the Media tab.', 4000); return; }
+    if (ids.length < 2) { toast('No subtitles for this video yet — use "Find online" in the CC menu.', 4000); return; }
     subAsk = true; api.cmd({ type: 'sub-select', id: ids[(ids.indexOf(si.sel || 'off') + 1) % ids.length] });
   };
 
@@ -5806,7 +5854,7 @@
     for (const b of $$('#scView button:not([data-v=pick])')) add('choose', b.textContent, 'Scenes', () => b.click(), b.dataset.v === 'sound' ? 'audio music' : '');
     for (const b of $$('.setNav button[data-cat]')) {
       const extra = b.dataset.cat === 'display' ? 'appearance theme style dashboard monitor icon pack fluent default sharp apex shark solid duo outline'
-        : b.dataset.cat === 'shaders' ? 'shader shaders pack filter post process bloom glow crt vhs retro cel night oled crisp matte paper golden film noir cyber neon pink synthwave gameboy' : '';
+        : b.dataset.cat === 'shaders' ? 'shader shaders pack filter post process bloom glow crt vhs retro cel night oled crisp matte paper golden film noir cyber neon pink synthwave gameboy pixel art pixelate dither 8-bit 16-bit motion pixelize mosaic halftone dots comic print sketch ink drawing oil paint painterly risograph duotone thermal infrared heat' : '';
       add('settings', $('span', b).textContent, 'Settings', () => b.click(), extra);
     }
     if (window.DriftSysShaders && jumpSearch.value.trim()) {
@@ -6315,7 +6363,7 @@
     mixEl.style.left = Math.round(Math.max(8, Math.min(innerWidth - w - 8, right - w))) + 'px';
     mixEl.style.top = Math.round(Math.max(8, b.top - 12 - h)) + 'px';
   }
-  const mixOpen = (on) => { mixEl.classList.toggle('open', on); mixBtn.classList.toggle('lit', on); mixBtn.setAttribute('aria-expanded', String(on)); if (on) { syncMixer(); placeMixer(); } };
+  const mixOpen = (on) => { if (on) subMenuOpen(false); mixEl.classList.toggle('open', on); mixBtn.classList.toggle('lit', on); mixBtn.setAttribute('aria-expanded', String(on)); if (on) { syncMixer(); placeMixer(); } };
   addEventListener('resize', placeMixer);
   panel.addEventListener('transitionend', placeMixer);       // (the panel slides a little as it comes up)
   mixEl.addEventListener('mouseenter', () => { overPanel = true; });       // over the mixer is over the panel: it stays up
@@ -6701,7 +6749,7 @@
     });
     $('#keyGrid').replaceChildren(...grid(false)); $('#keyGridVid').replaceChildren(...grid(true));
     for (const el of $$('[data-keyof]')) { const ks = keysOf(el.dataset.keyof); el.textContent = ks.map(keyLabel).join(' / '); const em = el.closest('em'); if (em) em.hidden = !ks.length; }
-    $('#vcc').title = `Subtitles on / off${keysOf('subs').length ? ` (${keyLabel(keysOf('subs')[0])})` : ''}`;
+    $('#vcc').title = `Subtitles${keysOf('subs').length ? ` (${keyLabel(keysOf('subs')[0])} toggles)` : ''}`;
     syncMediaFullUI();
     const box = $('#setFind'); if (box.value) box.dispatchEvent(new Event('input'));       // (a search running: the new rows are looked through too)
     if (focused) $(`.keyBtn[data-act="${focused}"]`)?.focus({ preventScroll: true });

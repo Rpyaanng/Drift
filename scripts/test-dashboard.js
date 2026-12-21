@@ -158,7 +158,7 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
       const bar = rect('#bar'), source = rect('.dockSource'), controls = rect('.transport'), tools = rect('.dockTools');
       return Math.abs(bar.bottom - innerHeight) < 1 && bar.left === 0 && bar.width === innerWidth &&
         visible('#dashNow b') && source.right <= controls.left && controls.right <= tools.left &&
-        Math.abs(controls.left + controls.right - innerWidth) < 2 && rect('#exit').right < innerWidth && fits('#bar');
+        Math.abs(controls.left + controls.right - innerWidth) < 2 && !visible('#exit') && fits('#bar');
     };
     checks.screenDock = dockFits();
     const panel = $('#panel'), title = $('#dashNow b'), savedTitle = title.textContent;

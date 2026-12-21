@@ -887,9 +887,9 @@ body:has(#confirm.on) { cursor: auto; }
 #content::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 4px; }
 /* the scroll bars stop short of their box's rounded corners, rather than running into them */
 /* Settings' own scroll area and the volume mixer: the slim 6px bar the chat lists have */
-#settingsDialog > section::-webkit-scrollbar, #mixer::-webkit-scrollbar { width: 6px; }
-#settingsDialog > section::-webkit-scrollbar-thumb, #mixer::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 3px; }
-#mixer::-webkit-scrollbar-track { background: transparent; margin: 12px 0; }
+#settingsDialog > section::-webkit-scrollbar, #mixer::-webkit-scrollbar, #subMenu::-webkit-scrollbar { width: 6px; }
+#settingsDialog > section::-webkit-scrollbar-thumb, #mixer::-webkit-scrollbar-thumb, #subMenu::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 3px; }
+#mixer::-webkit-scrollbar-track, #subMenu::-webkit-scrollbar-track { background: transparent; margin: 12px 0; }
 #content::-webkit-scrollbar-track, #subResults::-webkit-scrollbar-track, #chSide::-webkit-scrollbar-track, #chList::-webkit-scrollbar-track,
 #shHelp::-webkit-scrollbar-track, #shOpts::-webkit-scrollbar-track { background: transparent; margin: 12px 0; }
 
@@ -1008,6 +1008,11 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 14px; height:
 #vbar { position: relative; display: none; align-items: center; gap: 12px; padding: 10px 18px 0; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
 #panel.hasvideo #vbar, #panel.hasmusic #vbar { display: flex; }
 #vbar input { margin: 0; flex: 1; }
+#vbar #seek { height: 22px; }
+#vbar #seek::-webkit-slider-runnable-track { height: 4px; border-radius: 999px; transition: height .15s var(--ease); }
+#vbar #seek:is(:hover, :focus-visible)::-webkit-slider-runnable-track { height: 6px; }
+#vbar #seek::-webkit-slider-thumb { width: 13px; height: 13px; margin-top: -4.5px; transition: transform .15s var(--ease), box-shadow .15s var(--ease), margin-top .15s var(--ease); }
+#vbar #seek:is(:hover, :focus-visible)::-webkit-slider-thumb { margin-top: -3.5px; transform: scale(1.18); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 28%, transparent), 0 2px 8px rgba(0,0,0,.55); }
 #vbar span { min-width: 38px; text-align: center; }
 #vFull { width: 28px; height: 28px; flex: none; margin-left: 2px; border-radius: 8px; }
 #vFull[hidden] { display: none; }
@@ -1015,11 +1020,11 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 14px; height:
 #vFull .out, #vFull.lit .in { display: none; }
 #vFull.lit .out { display: block; }
 #vFull.lit { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
-#seekTime { position: absolute; bottom: 22px; translate: -50% 0; pointer-events: none; padding: 4px 8px; border-radius: 7px; background: rgba(10,12,18,.9); color: #fff; }
+#seekTime { position: absolute; bottom: 26px; translate: -50% 0; pointer-events: none; padding: 5px 9px; border-radius: 9px; background: rgba(10,12,18,.92); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 12px 32px rgba(0,0,0,.55); color: #fff; font-weight: 500; }
 #seekTime b { font-weight: inherit; }
-#seekTime canvas { display: none; border-radius: 4px; background: #000; }       /* the moment under the pointer (app.js scrubTo); width and height set to the video's shape */
-#seekTime.pic { padding: 4px 4px 3px; }
-#seekTime.pic canvas { display: block; margin-bottom: 3px; }
+#seekTime canvas { display: none; border-radius: 6px; background: #000; }       /* the moment under the pointer (app.js scrubTo); width and height set to the video's shape */
+#seekTime.pic { padding: 5px 5px 4px; }
+#seekTime.pic canvas { display: block; margin-bottom: 4px; }
 #qvol { width: 96px; margin: 0; flex: none; }
 #mixBtn svg, .mixIco svg { width: 18px; height: 18px; display: block; }
 #mixBtn.lit { background: rgba(255,255,255,.12); }
@@ -1260,45 +1265,74 @@ body:has(#panel.show) #algo { opacity: 0; backdrop-filter: none; }
 #subs.bg-outline #subText { -webkit-text-stroke: .16em rgba(0,0,0,.9); paint-order: stroke fill; text-shadow: 0 .04em .2em rgba(0,0,0,.7); }
 #subs.bg-shadow #subText { text-shadow: 0 .05em .22em rgba(0,0,0,.95), 0 0 .7em rgba(0,0,0,.7); }
 #subs.bg-box #subText { background: rgba(0,0,0,.66); padding: .14em .55em .2em; border-radius: .28em; }
-#subBox { display: none; margin: 0 0 14px; padding: 12px 14px 2px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.03); }
-#subBox.on { display: block; }
-#subBox .row { margin-bottom: 10px; }
-#subBox #subTrack { flex: 1 1 220px; min-width: 160px; max-width: 420px; }
-#subBox .note { margin: 0; }
-#subBox p.note { margin: 0 0 10px; }
-#subOnline, #subLook { display: none; padding-top: 4px; border-top: 1px solid var(--line); margin-top: 2px; }
-#subBox.find #subOnline, #subBox.look #subLook { display: block; }
-#subBox.find #subFind, #subBox.look #subMore { color: var(--ink); border-color: var(--accent); }
-#subOnline .row:first-child, #subLook .grid4 { margin-top: 10px; }
-#subQ { flex: 1 1 200px; width: auto; }
-input.num { width: 46px; text-align: center; padding: 6px 4px; }
+#subMenu { display: none; position: fixed; left: 0; top: 0; width: min(376px, calc(100vw - 16px)); padding: 16px; box-sizing: border-box; z-index: 32;
+  background: rgba(11,13,19,.86); backdrop-filter: blur(30px) saturate(150%); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 24px 80px rgba(0,0,0,.55); }
+#subMenu.open { display: block; }
+#subMenu .subMenuHead { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0 2px 12px; }
+#subMenu .subMenuHead h3 { margin: 0; }
+#subMenu .subMenuHead #subNote { margin: 0; font-size: 11.5px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#subMenu .subTabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 3px; margin-bottom: 12px; border-radius: 11px; background: rgba(255,255,255,.05); border: 1px solid var(--line); }
+#subMenu .subTabs button { all: unset; cursor: pointer; text-align: center; padding: 6px 8px; border-radius: 8px; font: 550 12px/1.2 var(--font-ui); color: var(--dim); transition: background var(--t-quick), color var(--t-quick); }
+#subMenu .subTabs button:hover { color: var(--ink); background: rgba(255,255,255,.06); }
+#subMenu .subTabs button.active { color: var(--ink); background: color-mix(in srgb, var(--accent) 20%, rgba(255,255,255,.06)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); font-weight: 600; }
+#subMenu .subPane { display: none; }
+#subMenu[data-tab="tracks"] [data-sub-pane="tracks"],
+#subMenu[data-tab="look"] [data-sub-pane="look"],
+#subMenu[data-tab="find"] [data-sub-pane="find"] { display: block; }
+#subTrackList { display: flex; flex-direction: column; gap: 3px; max-height: 196px; overflow-y: auto; }
+.subTrackBtn { all: unset; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 11px; border-radius: 10px; font: 500 13px/1.3 var(--font-ui); color: var(--ink); transition: background var(--t-quick), color var(--t-quick); }
+.subTrackBtn:hover:not(:disabled) { background: rgba(255,255,255,.08); }
+.subTrackBtn.active { background: color-mix(in srgb, var(--accent) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent); font-weight: 600; }
+.subTrackBtn:disabled { opacity: .4; cursor: default; }
+.subTrackBtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.subTrackBtn i { flex: none; width: 16px; height: 16px; display: grid; place-items: center; font-style: normal; color: var(--accent); font-size: 13px; }
+.subTrackBtn.active i::after { content: '✓'; }
+#subMenu .subFoot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+#subMenu .subFoot .btn { padding: 6px 12px; font-size: 12px; }
+#subMenu .subFoot .note { margin: 0; font-size: 11px; }
+.subLookGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.subLookGrid label { margin: 0; }
+.subTimingBox { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.subTimingHead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.subTimingHead #subOff { margin-left: auto; font-size: 12.5px; min-width: 0; }
+.subTimingHead .btn { padding: 4px 9px; font-size: 11.5px; }
+#subTiming { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+#subTiming .btn { padding: 6px 4px; text-align: center; font-size: 12px; }
+.subTimingBox .note { margin: 0; font-size: 11px; }
+.subSearchRow { display: flex; gap: 6px; margin-bottom: 8px; }
+.subSearchRow #subQ { flex: 1; min-width: 0; width: auto; }
+.subSearchRow .btn { flex: none; padding: 6px 13px; }
+.subSearchMeta { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.subSearchMeta .subMini { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
+.subSearchMeta select { flex: 1; min-width: 0; margin: 0; }
+#subMenu #subMatchRow { margin-bottom: 8px; flex-wrap: nowrap; }
+#subMenu #subMatch { flex: 1; min-width: 0; max-width: none; margin: 0; }
+#subMenu #subOnline > .note { margin: 4px 0 0; font-size: 11px; line-height: 1.4; }
+input.num { width: 44px; text-align: center; padding: 6px 4px; }
 .sublbl { color: var(--dim); font-size: 12px; }
-#subMatch { flex: 1 1 260px; min-width: 0; max-width: min(100%, 520px); }
-#subResults { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-height: min(190px, 32vh); overflow-y: auto; margin-bottom: 10px; }
-#subResults::-webkit-scrollbar { width: 8px; }
+#subResults { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-height: 170px; overflow-y: auto; margin-bottom: 8px; }
+#subResults:empty { display: none; margin: 0; }
+#subResults::-webkit-scrollbar { width: 6px; }
 #subResults::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
-.subres { all: unset; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 5%, transparent); font-size: 12.5px; color: var(--ink); min-width: 0; }
+.subres { all: unset; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 5%, transparent); font-size: 12px; color: var(--ink); min-width: 0; }
 .subres:hover:not(:disabled) { background: var(--line); }
-.subres b { flex: none; width: 84px; color: var(--dim); font-weight: 600; }
+.subres b { flex: none; width: 68px; color: var(--dim); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .subres span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
-.subres em { flex: none; font-style: normal; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 28%, transparent); color: var(--ink); }
+.subres em { flex: none; font-style: normal; font-size: 10.5px; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 28%, transparent); color: var(--ink); }
 .subres:disabled { opacity: .65; cursor: progress; }
 .subres.done { outline: 1px solid var(--accent); }
-.grid4 { display: grid; grid-template-columns: 1fr 1fr 1fr 1.1fr; gap: 18px; }
-.grid4 label { margin-bottom: 10px; }
-.substy { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-.substy select { margin: 0; flex: 1; }
-.substy input[type=color] { width: 38px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 7px; background: none; cursor: pointer; flex: none; }
+.substy { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.substy select { margin: 0; flex: 1; min-width: 0; }
+.substy input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 7px; background: none; cursor: pointer; flex: none; }
 .substy input[type=color]::-webkit-color-swatch-wrapper { padding: 2px; }
 .substy input[type=color]::-webkit-color-swatch { border: 0; border-radius: 5px; }
 #subLook select { width: 100%; }
 #subLook #subPref { margin-top: 6px; }
-#subOff { min-width: 70px; text-align: center; font-variant-numeric: tabular-nums; color: var(--ink); }
-#subTiming .btn { padding: 6px 10px; }
+#subOff { font-variant-numeric: tabular-nums; color: var(--ink); }
 #eject svg { width: 15px; height: 15px; display: block; margin: auto; }
 #vcc { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; color: var(--dim); }
 #vcc.on { color: #0b0d13; background: var(--ink); }
-@media (max-width: 760px) { .grid4 { grid-template-columns: 1fr 1fr; gap: 8px; } }
+#vcc.lit { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
 
 /* ---------- watch together + video conversion ---------- */
 .tabs button { position: relative; white-space: nowrap; }
@@ -2532,15 +2566,12 @@ body.surfing.inHub #chatOverlay.typing #coBtn { bottom: calc(50% - 17px); }     
 .libBar #vcrumb b { flex: 0 1 auto; max-width: 220px; }
 .libBar #vcrumb .note { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .libBar .btn { flex: none; white-space: nowrap; }
-[data-tab="media"] #subBox { padding: 12px 14px 2px; background: rgba(255,255,255,.03); }
-[data-tab="media"] #subBox h3 { margin-right: 4px; }
 #mShare { margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--ink); }
 @media (max-width: 960px) {
   [data-tab="media"] .vlib { grid-template-columns: 184px minmax(0, 1fr); gap: 10px; }
   [data-tab="media"] .vlib :is(.optCard, .vmain) { padding-inline: 10px; }
   .libBar #vcrumb:not(:empty) { flex-basis: 100%; }
   .libBar #vsearch { flex: 1 1 132px; }
-  #subLook .grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 }
 @media (max-width: 600px) { [data-tab="media"] .vlib { grid-template-columns: minmax(0, 1fr); } }
 
@@ -3779,10 +3810,10 @@ body.windowed #sbPin { display: none !important; }
 /* ---------- Menus and popups ----------
    All come in the same way (popIn, at the top), from the side they open on, and none is taller than --pop-max-h without
    scrolling. They go at once when closed, as the OS's own menus do. */
-#driftMenu, #mixer.open, #chPick:not([hidden]), #surfBar .sbSuggest:not([hidden]), #surfBar .sbDlPop:not([hidden]), #sbFind:not([hidden]),
+#driftMenu, #mixer.open, #subMenu.open, #chPick:not([hidden]), #surfBar .sbSuggest:not([hidden]), #surfBar .sbDlPop:not([hidden]), #sbFind:not([hidden]),
 #confirm.on .box { animation: popIn var(--t-pop) var(--ease); }
 #driftMenu { transform-origin: var(--pop-at, top left); --pop-y: -4px; max-height: var(--pop-max-h); }       /* (menu.js turns both when it opens above or left of the pointer) */
-#mixer { transform-origin: bottom right; max-height: var(--pop-max-h); overflow-y: auto; }       /* above the speaker */
+#mixer, #subMenu { transform-origin: bottom right; max-height: var(--pop-max-h); overflow-y: auto; }       /* above the speaker / CC button */
 #chPick { transform-origin: bottom right; height: min(380px, calc(100% - 60px)); }       /* above the compose box's button, and never taller than the chat it's in */
 #surfBar .sbSuggest { transform-origin: top left; --pop-y: -4px; max-height: var(--pop-max-h); overflow-y: auto; }       /* drop down from the bar */
 #surfBar .sbDlPop { transform-origin: top right; --pop-y: -4px; }
@@ -3796,7 +3827,7 @@ body.windowed #sbPin { display: none !important; }
 
 /* Tinted: frosted glass coloured by the active palette's accent */
 body.theme-tint #panel { background: color-mix(in srgb, var(--accent) 16%, rgba(11,13,19,.82)); border-color: color-mix(in srgb, var(--accent) 30%, rgba(255,255,255,.1)); }
-body.theme-tint #mixer, body.theme-tint #driftMenu, body.theme-tint #confirm .box, body.theme-tint #chPick {
+body.theme-tint #mixer, body.theme-tint #subMenu, body.theme-tint #driftMenu, body.theme-tint #confirm .box, body.theme-tint #chPick {
   background: color-mix(in srgb, var(--accent) 15%, rgba(12,14,20,.9)); border-color: color-mix(in srgb, var(--accent) 32%, rgba(255,255,255,.1)); }
 body.theme-tint #toast, body.theme-tint #edgeHint, body.theme-tint #algo, body.theme-tint #bcBar, body.theme-tint #sbFind, body.theme-tint #sbStatus, body.theme-tint #ssLine {
   background: color-mix(in srgb, var(--accent) 16%, rgba(12,14,20,.82)); border-color: color-mix(in srgb, var(--accent) 32%, rgba(255,255,255,.1)); }
@@ -3810,7 +3841,7 @@ body.theme-tint :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, 
 
 /* Graphite: solid flat desktop dark chrome â€” no backdrop blur, crisp edges */
 body.theme-graphite #panel { background: #202124; backdrop-filter: none !important; border-color: #3c4043; border-radius: 12px; }
-body.theme-graphite #mixer, body.theme-graphite #driftMenu, body.theme-graphite #confirm .box, body.theme-graphite #chPick {
+body.theme-graphite #mixer, body.theme-graphite #subMenu, body.theme-graphite #driftMenu, body.theme-graphite #confirm .box, body.theme-graphite #chPick {
   background: #202124; backdrop-filter: none !important; border-color: #3c4043; border-radius: 10px; }
 body.theme-graphite #panel .optCard, body.theme-graphite #panel .mixRow.master { background: #292a2d; border-color: #3c4043; }
 body.theme-graphite #panel { --tray-bg: #17181b; }
@@ -3825,10 +3856,10 @@ body.theme-graphite :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTab
   background: #202124; box-shadow: 0 10px 34px rgba(0,0,0,.55), inset 0 0 0 1px #3c4043; }
 
 /* Daylight: crisp light chrome with dark ink across Drift's UI surfaces */
-body.theme-day :is(#panel, #mixer, #driftMenu, #confirm .box, #toast, #edgeHint, #bcBar, #sbFind, #sbStatus, #ssLine, #callBar, #dashHome, #chPick, #heldCard, #wpStudio .wpDrawer, #wpStudio .wpPill, #wpStudio .wpEmpty, #wpStudio .wpDropBox) {
+body.theme-day :is(#panel, #mixer, #subMenu, #driftMenu, #confirm .box, #toast, #edgeHint, #bcBar, #sbFind, #sbStatus, #ssLine, #callBar, #dashHome, #chPick, #heldCard, #wpStudio .wpDrawer, #wpStudio .wpPill, #wpStudio .wpEmpty, #wpStudio .wpDropBox) {
   --ink: #1a1d24; --dim: #555b66; --line: rgba(0,0,0,.1); color: #1a1d24; }
 body.theme-day #panel { background: rgba(240,242,247,.93); border-color: rgba(0,0,0,.12); box-shadow: 0 24px 70px rgba(0,0,0,.28), 0 0 0 1px rgba(255,255,255,.55) inset; }
-body.theme-day #mixer, body.theme-day #driftMenu, body.theme-day #confirm .box, body.theme-day #chPick {
+body.theme-day #mixer, body.theme-day #subMenu, body.theme-day #driftMenu, body.theme-day #confirm .box, body.theme-day #chPick {
   background: rgba(246,247,250,.96); border-color: rgba(0,0,0,.12); box-shadow: 0 18px 50px rgba(0,0,0,.24); }
 body.theme-day #toast, body.theme-day #edgeHint, body.theme-day #bcBar, body.theme-day #sbFind, body.theme-day #sbStatus, body.theme-day #ssLine, body.theme-day #callBar, body.theme-day #dashHome {
   background: rgba(242,244,248,.94); border-color: rgba(0,0,0,.12); box-shadow: 0 10px 30px rgba(0,0,0,.18); }
@@ -3851,21 +3882,23 @@ body.theme-day #panel { --tray-bg: rgba(0,0,0,.055); --tray-shadow: inset 0 0 0 
 body.theme-day #panel .cc { color: var(--dim); }
 body.theme-day #panel #vcc.on { color: #fff; background: var(--ink); }
 body.theme-day #panel .tabs button.active { background: rgba(255,255,255,.88); color: #1a1d24; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
-body.theme-day :is(#panel, #confirm, #wpStudio) .btn { background: rgba(0,0,0,.075); color: #1a1d24; }
-body.theme-day :is(#panel, #confirm, #wpStudio) .btn:hover { background: rgba(0,0,0,.13); }
-body.theme-day :is(#panel, #confirm, #wpStudio) .btn.primary { background: var(--accent); color: var(--on-accent); }
-body.theme-day :is(#panel, #confirm, #wpStudio) .btn.ghost { background: transparent; border-color: rgba(0,0,0,.16); color: #464c58; }
-body.theme-day :is(#panel, #confirm, #wpStudio) .btn.ghost:hover { color: #1a1d24; border-color: rgba(0,0,0,.32); }
-body.theme-day :is(#panel, #wpStudio) select {
+body.theme-day :is(#panel, #subMenu, #confirm, #wpStudio) .btn { background: rgba(0,0,0,.075); color: #1a1d24; }
+body.theme-day :is(#panel, #subMenu, #confirm, #wpStudio) .btn:hover { background: rgba(0,0,0,.13); }
+body.theme-day :is(#panel, #subMenu, #confirm, #wpStudio) .btn.primary { background: var(--accent); color: var(--on-accent); }
+body.theme-day :is(#panel, #subMenu, #confirm, #wpStudio) .btn.ghost { background: transparent; border-color: rgba(0,0,0,.16); color: #464c58; }
+body.theme-day :is(#panel, #subMenu, #confirm, #wpStudio) .btn.ghost:hover { color: #1a1d24; border-color: rgba(0,0,0,.32); }
+body.theme-day :is(#panel, #subMenu, #wpStudio) select {
   background: rgba(255,255,255,.88) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%231a1d24' stroke-opacity='.65' stroke-width='1.4'/%3E%3C/svg%3E") no-repeat right 12px center;
   color: #1a1d24; border-color: rgba(0,0,0,.14); }
-body.theme-day :is(#panel, #wpStudio) select option { background: #fff; color: #1a1d24; }
-body.theme-day :is(#panel, #mixer, #wpStudio) input[type=range]::-webkit-slider-runnable-track { background: linear-gradient(to right, var(--accent) var(--fill, 50%), rgba(0,0,0,.14) var(--fill, 50%)); }
-body.theme-day :is(#panel, #mixer, #wpStudio) input[type=range]::-webkit-slider-thumb { background: #fff; box-shadow: 0 1px 5px rgba(0,0,0,.3), 0 0 0 1px rgba(0,0,0,.12); }
+body.theme-day :is(#panel, #subMenu, #wpStudio) select option { background: #fff; color: #1a1d24; }
+body.theme-day :is(#panel, #mixer, #subMenu, #wpStudio) input[type=range]::-webkit-slider-runnable-track { background: linear-gradient(to right, var(--accent) var(--fill, 50%), rgba(0,0,0,.14) var(--fill, 50%)); }
+body.theme-day :is(#panel, #mixer, #subMenu, #wpStudio) input[type=range]::-webkit-slider-thumb { background: #fff; box-shadow: 0 1px 5px rgba(0,0,0,.3), 0 0 0 1px rgba(0,0,0,.12); }
 body.theme-day :is(#panel, #wpStudio) .chk i { background: rgba(0,0,0,.18); }
 body.theme-day #panel .chk input:checked + i { background: var(--accent); }
-body.theme-day #panel :is(input[type="text"], input[type="search"], input[type="number"], textarea) { background: rgba(255,255,255,.86); color: #1a1d24; border-color: rgba(0,0,0,.14); }
-body.theme-day #panel :is(input[type="text"], input[type="search"], input[type="number"], textarea):focus { border-color: var(--accent); }
+body.theme-day :is(#panel, #subMenu) :is(input[type="text"], input[type="search"], input[type="number"], textarea) { background: rgba(255,255,255,.86); color: #1a1d24; border-color: rgba(0,0,0,.14); }
+body.theme-day :is(#panel, #subMenu) :is(input[type="text"], input[type="search"], input[type="number"], textarea):focus { border-color: var(--accent); }
+body.theme-day #subMenu .subTabs { background: rgba(0,0,0,.045); }
+body.theme-day #subMenu .subTrackBtn:hover:not(:disabled), body.theme-day #subMenu .subTabs button:hover { background: rgba(0,0,0,.06); }
 body.theme-day #panel .icon:hover, body.theme-day #panel .setNav button:hover { background: rgba(0,0,0,.07); }
 body.theme-day #panel .setNav button.on { background: color-mix(in srgb, var(--accent) 16%, white); }
 body.theme-day #panel .mon, body.theme-day #panel .preset, body.theme-day #panel .winItem { background: rgba(255,255,255,.72); border-color: rgba(0,0,0,.1); }
@@ -3874,7 +3907,7 @@ body.theme-day #panel .mon.on, body.theme-day #panel .winItem.mine { border-colo
 body.theme-day #panel .winAct:hover { background: rgba(0,0,0,.07); color: #1a1d24; }
 body.theme-day #panel .winAct.winClose:hover { background: color-mix(in srgb, var(--danger) 16%, transparent); color: #c5221f; }
 body.theme-day #panel .tile { color: #fff; }
-body.theme-day #panel #content::-webkit-scrollbar-thumb, body.theme-day #mixer::-webkit-scrollbar-thumb { background: rgba(0,0,0,.2); }
+body.theme-day #panel #content::-webkit-scrollbar-thumb, body.theme-day #mixer::-webkit-scrollbar-thumb, body.theme-day #subMenu::-webkit-scrollbar-thumb { background: rgba(0,0,0,.2); }
 /* Settings under Daylight: what the rules above leave pale on pale (find box, keys, code, info buttons, the reset and danger reds) */
 body.theme-day #panel .setFind { background: rgba(255,255,255,.72); }
 body.theme-day #panel :is(.optText em kbd, .infoBox kbd, .infoBox code, .keyGrid kbd) { background: rgba(0,0,0,.06); border-color: rgba(0,0,0,.14); color: #1a1d24; }
@@ -3893,7 +3926,7 @@ body.theme-day #winBar[data-ctx="surf"] .wbBtn:not(.wbClose):hover, body.theme-d
 body.theme-day #winBar[data-ctx="surf"] .wbSep, body.theme-day #winBar[data-ctx="settings"] .wbSep, body.theme-day #winBar[data-ctx="hub"] .wbSep { background: rgba(0,0,0,.12); }
 
 /* Aurora: dark glass framed in a luminous accent-to-highlight gradient edge */
-body.theme-aurora #panel, body.theme-aurora #mixer, body.theme-aurora #driftMenu, body.theme-aurora #confirm .box, body.theme-aurora #wpStudio .wpDrawer, body.theme-aurora #wpStudio .wpPill, body.theme-aurora #wpStudio .wpEmpty {
+body.theme-aurora #panel, body.theme-aurora #mixer, body.theme-aurora #subMenu, body.theme-aurora #driftMenu, body.theme-aurora #confirm .box, body.theme-aurora #wpStudio .wpDrawer, body.theme-aurora #wpStudio .wpPill, body.theme-aurora #wpStudio .wpEmpty {
   border: 1px solid transparent;
   background: linear-gradient(rgba(13,14,20,.9), rgba(13,14,20,.9)) padding-box, linear-gradient(100deg, var(--accent), var(--hi) 55%, #4fb3ff) border-box;
   box-shadow: 0 0 34px -8px color-mix(in srgb, var(--accent) 44%, transparent), 0 22px 64px rgba(0,0,0,.6); }
@@ -3908,7 +3941,7 @@ body.theme-aurora :is(#bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable
 body.theme-min #panel { background: rgba(10,12,18,.52); border-color: rgba(255,255,255,.06); box-shadow: 0 12px 44px rgba(0,0,0,.35); }
 body.theme-min #panel { --tray-bg: transparent; --tray-shadow: none; }
 body.theme-min #panel .optCard { background: rgba(255,255,255,.025); border-color: rgba(255,255,255,.06); }
-body.theme-min #mixer, body.theme-min #driftMenu, body.theme-min #confirm .box, body.theme-min #wpStudio .wpDrawer, body.theme-min #wpStudio .wpPill {
+body.theme-min #mixer, body.theme-min #subMenu, body.theme-min #driftMenu, body.theme-min #confirm .box, body.theme-min #wpStudio .wpDrawer, body.theme-min #wpStudio .wpPill {
   background: rgba(10,12,18,.72); border-color: rgba(255,255,255,.07); box-shadow: 0 12px 40px rgba(0,0,0,.38); }
 body.theme-min #toast, body.theme-min #edgeHint, body.theme-min #callBar, body.theme-min #dashHome, body.theme-min #bcBar { background: rgba(10,12,18,.56); border-color: rgba(255,255,255,.06); }
 
@@ -3917,7 +3950,7 @@ body.theme-min #toast, body.theme-min #edgeHint, body.theme-min #callBar, body.t
 body.windowed.idle #winBar:focus-within { opacity: 1; transform: none; pointer-events: auto; }
 #surfBar:focus-within { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 #panel :is(.vf button, .chReact.add):focus-visible { opacity: 1; }
-#mixer input[type=range]:focus-visible, #driftMenu .dmItem:focus-visible,
+#mixer input[type=range]:focus-visible, #subMenu :is(button, select, input):focus-visible, #driftMenu .dmItem:focus-visible,
 #panel :is(button, [role="button"], a[href], select, input[type=range], input[type=color]):focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }

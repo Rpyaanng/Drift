@@ -6,9 +6,10 @@ html[data-sys-shader-scope="all"][data-sys-shader-filter="1"] {
   filter: url(#driftSysShaderFilter);
 }
 
-/* Content only (scenes, media, wallpaper maker & games — menus & panels stay crisp) */
+/* Content only (scenes, media, Surf, wallpaper maker & games — menus & panels stay crisp) */
 html[data-sys-shader-scope="content"][data-sys-shader-filter="1"] :is(
   #stage, #mediaBack, #wpStudio,
+  webview.web, #webGpu, #webStream, #webMirror,
   #bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #cpTable,
   #stTable, #scTable, #dyTable, #mnTable, #plTable, #slTable
 ) {
@@ -173,6 +174,46 @@ html[data-sys-shader-scope="content"][data-sys-shader-filter="1"] :is(
 }
 #sysShaderFx.sh-gameboy::after {
   box-shadow: inset 0 0 42px rgba(10, 32, 10, .48);
+}
+
+/* Live WebGL shader canvas (Pixel Art, Motion Pixel, Halftone, Ink Sketch, Oil Paint) */
+#sysShaderFx.sh-live-gl {
+  opacity: 1;
+  z-index: 19;
+}
+body.web #sysShaderFx.sh-live-gl {
+  z-index: 3; /* above webview/#webGpu/#webStream/#webMirror (0), below #surfEdge (4), #surfBar (5), #panel (22) */
+}
+#sysShaderFx.sh-live-gl::before,
+#sysShaderFx.sh-live-gl::after {
+  display: none;
+}
+
+/* Risograph: fine soy-ink stipple grain + zine edge warmth */
+#sysShaderFx.sh-duotone::before {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.95' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.11'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+}
+#sysShaderFx.sh-duotone::after {
+  background: radial-gradient(120% 105% at 50% 50%, transparent 54%, rgba(16, 18, 56, .28) 100%);
+}
+
+/* Thermal Vision: subtle infrared sensor scanlines + optic vignette */
+#sysShaderFx.sh-thermal::before {
+  background:
+    repeating-linear-gradient(to bottom, rgba(255, 255, 255, .02) 0px, transparent 1px, rgba(0, 0, 0, .14) 2px, rgba(0, 0, 0, .14) 3px);
+}
+#sysShaderFx.sh-thermal::after {
+  background: radial-gradient(114% 102% at 50% 50%, transparent 52%, rgba(8, 2, 24, .44) 100%);
+}
+#sysShaderMotion {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
 }
 
 /* ---- Settings → Shaders UI ---- */
@@ -349,6 +390,47 @@ html[data-sys-shader-scope="content"][data-sys-shader-filter="1"] :is(
   background:
     repeating-linear-gradient(to right, rgba(15, 56, 15, .24) 0 1px, transparent 1px 3px),
     repeating-linear-gradient(to bottom, rgba(15, 56, 15, .24) 0 1px, transparent 1px 3px);
+}
+.shCard[data-shader="pixel"] .shPrev::after {
+  background:
+    repeating-linear-gradient(to right, rgba(255, 255, 255, .14) 0 1px, transparent 1px 6px),
+    repeating-linear-gradient(to bottom, rgba(255, 255, 255, .14) 0 1px, transparent 1px 6px),
+    linear-gradient(to top, rgba(0, 0, 0, .34) 0%, transparent 55%);
+}
+.shCard[data-shader="motionpixel"] .shPrev::after {
+  background:
+    linear-gradient(90deg, transparent 0 44%, rgba(56, 242, 175, .16) 44% 100%),
+    repeating-linear-gradient(to right, rgba(255, 255, 255, .22) 0 1px, transparent 1px 8px),
+    repeating-linear-gradient(to bottom, rgba(255, 255, 255, .22) 0 1px, transparent 1px 8px);
+  mask-image: linear-gradient(105deg, transparent 28%, #000 58%);
+  -webkit-mask-image: linear-gradient(105deg, transparent 28%, #000 58%);
+}
+.shCard[data-shader="halftone"] .shPrev::after {
+  background:
+    radial-gradient(circle, rgba(16, 10, 24, .48) 0 1.6px, transparent 1.9px) 0 0 / 7px 7px,
+    radial-gradient(circle, rgba(16, 10, 24, .48) 0 1.6px, transparent 1.9px) 3.5px 3.5px / 7px 7px,
+    linear-gradient(to top, rgba(0, 0, 0, .28) 0%, transparent 55%);
+}
+.shCard[data-shader="sketch"] .shPrev::after {
+  background:
+    repeating-linear-gradient(-45deg, rgba(24, 20, 16, .22) 0 1px, transparent 1px 5px),
+    linear-gradient(to top, rgba(24, 18, 12, .32) 0%, transparent 60%);
+}
+.shCard[data-shader="oil"] .shPrev::after {
+  background:
+    repeating-linear-gradient(to right, rgba(255, 245, 224, .10) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(to bottom, rgba(0, 0, 0, .14) 0 1px, transparent 1px 4px),
+    linear-gradient(to top, rgba(0, 0, 0, .35) 0%, transparent 55%);
+}
+.shCard[data-shader="duotone"] .shPrev::after {
+  background:
+    radial-gradient(circle at 75% 30%, rgba(255, 77, 109, .32), transparent 58%),
+    linear-gradient(to top, rgba(18, 27, 74, .42) 0%, transparent 55%);
+}
+.shCard[data-shader="thermal"] .shPrev::after {
+  background:
+    repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0, 0, 0, .24) 2px 3px),
+    linear-gradient(to top, rgba(10, 2, 28, .44) 0%, transparent 55%);
 }
 .shCard[data-shader="bloom"] .shPrev::before {
   width: 44px;

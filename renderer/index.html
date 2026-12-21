@@ -417,44 +417,6 @@
             <button class="btn ghost dangerBtn" id="stopVideo">■ Stop video</button>
             <button class="btn ghost dangerBtn" id="stopMusic" title="Stop the music and go back to the ambient sound chosen in Scenes → Sound">■ Stop music</button>
           </div>
-          <div id="subBox">
-            <div class="row">
-              <h3>Subtitles</h3>
-              <select id="subTrack" title="Which subtitles to show. S turns them on or off, V switches to the next one."></select>
-              <button class="btn ghost" id="subFile" title="Use a subtitle file from your PC (.srt, .vtt, .ass)">Load file…</button>
-              <button class="btn ghost" id="subFind" title="Look for subtitles on the internet">Find online…</button>
-              <button class="btn ghost" id="subMore">Look &amp; timing</button>
-              <span class="note" id="subNote"></span>
-            </div>
-            <div id="subOnline">
-              <div class="row">
-                <input type="search" id="subQ" placeholder="Film or show name" spellcheck="false">
-                <span class="sublbl">Season</span><input type="search" id="subS" class="num" inputmode="numeric" maxlength="3">
-                <span class="sublbl">Episode</span><input type="search" id="subE" class="num" inputmode="numeric" maxlength="4">
-                <select id="subLang" title="Language to look for"></select>
-                <button class="btn" id="subGo">Search</button>
-              </div>
-              <div class="row" id="subMatchRow"><span class="sublbl">Found</span><select id="subMatch" title="Not the right film or show? Pick another one."></select></div>
-              <div id="subResults"></div>
-              <p class="note">Searching sends the name in the box to Cinemeta and OpenSubtitles — nothing else. Leave Season and Episode empty for a film. Timing a little off? Use Look &amp; timing.</p>
-            </div>
-            <div id="subLook">
-              <div class="grid4">
-                <label>My language<select id="subPref" title="Drift picks subtitles in this language when a video has them"></select></label>
-                <label>Size <output id="o-subSize"></output><input type="range" id="subSize" min="0.5" max="2.5" step="0.05"></label>
-                <label>Height on screen <output id="o-subLift"></output><input type="range" id="subLift" min="0" max="70" step="1"></label>
-                <label>Style<span class="substy"><select id="subBg"><option value="outline">Outline</option><option value="shadow">Soft shadow</option><option value="box">Dark box</option></select><input type="color" id="subColor" aria-label="Subtitle text colour" title="Text colour"></span></label>
-              </div>
-              <div class="row" id="subTiming">
-                <span class="sublbl">Timing</span>
-                <button class="btn" data-d="-0.5">− 0.5 s</button><button class="btn" data-d="-0.1">− 0.1 s</button>
-                <b id="subOff"></b>
-                <button class="btn" data-d="0.1">+ 0.1 s</button><button class="btn" data-d="0.5">+ 0.5 s</button>
-                <button class="btn ghost" id="subOffReset">Reset</button>
-                <span class="note" style="margin:0">Words appear before they're spoken? Press + (or X). Too late? Press − (or Z). Remembered for each video.</span>
-              </div>
-            </div>
-          </div>
           <div id="libTools" class="dashOnly">
             <div role="group" aria-label="Media type">
               <button data-kind="all" aria-pressed="true">All</button>
@@ -955,7 +917,7 @@
         </div>
         <div class="setPane" data-cat="shaders">
           <header class="setHead"><h2>System shaders</h2><p>Change the look of Drift in real time — practical comfort modes and stylized visual packs. Press <kbd data-keyof="shader">G</kbd> to cycle.</p></header>
-          <div class="optCard solo" data-k="shader shaders pack filter post process bloom glow crt vhs retro cel shade night warm blue light oled contrast crisp sharpen matte paper e-ink golden hour film noir cyber prism neon pink magenta synthwave gameboy lcd">
+          <div class="optCard solo" data-k="shader shaders pack filter post process bloom glow crt vhs retro cel shade night warm blue light oled contrast crisp sharpen matte paper e-ink golden hour film noir cyber prism neon pink magenta synthwave gameboy lcd pixel art pixelate dither 8-bit 16-bit motion pixelize mosaic halftone dots comic print sketch ink drawing crosshatch oil paint painterly kuwahara risograph duotone thermal infrared heat">
             <h3>System shaders</h3>
             <div class="shBar" id="sysShaderBar">
               <div class="shBarInfo">
@@ -1197,7 +1159,7 @@
       <button class="icon" id="eject" aria-label="Eject" title="Eject"><svg data-icon="eject" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg></button>
       </span>
       <span class="dockTools">
-        <button class="icon" id="vcc" aria-label="Subtitles" title="Subtitles on / off (S)"><svg data-icon="captions" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg></button>
+        <button class="icon" id="vcc" aria-label="Subtitles" title="Subtitles" aria-haspopup="dialog" aria-controls="subMenu" aria-expanded="false"><svg data-icon="captions" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg></button>
         <button class="icon" id="roomPin" aria-label="Pin room bar" title="Keep the room bar visible" aria-controls="callBar" aria-pressed="false"><svg data-icon="pin" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg></button>
         <button class="icon" id="mixBtn" aria-label="Volume mixer" title="Volume mixer" aria-haspopup="dialog" aria-controls="mixer" aria-expanded="false"></button>
         <input type="range" id="qvol" aria-label="Volume" min="0" max="1" step="0.01">
@@ -1213,6 +1175,56 @@
 <div id="mixer" role="dialog" aria-label="Volume mixer">
   <h3 class="mixHead">Volume mixer</h3>
   <div id="mixRows"></div>
+</div>
+
+<!-- the subtitles menu (the toolbar's CC button): tracks, appearance, timing and online search -->
+<div id="subMenu" role="dialog" aria-label="Subtitles" data-tab="tracks">
+  <div class="subMenuHead">
+    <h3 class="mixHead">Subtitles</h3>
+    <span class="note" id="subNote"></span>
+  </div>
+  <div class="subTabs" role="tablist" aria-label="Subtitle settings">
+    <button type="button" role="tab" data-sub-tab="tracks" aria-selected="true" class="active">Tracks</button>
+    <button type="button" role="tab" id="subMore" data-sub-tab="look" aria-selected="false">Style &amp; timing</button>
+    <button type="button" role="tab" id="subFind" data-sub-tab="find" aria-selected="false">Find online</button>
+  </div>
+  <div class="subPane" data-sub-pane="tracks">
+    <div id="subTrackList" role="radiogroup" aria-label="Subtitle track"></div>
+    <div class="subFoot">
+      <button class="btn ghost" id="subFile" title="Use a subtitle file from your PC (.srt, .vtt, .ass)">Load file…</button>
+      <span class="note">S toggles · V cycles</span>
+    </div>
+  </div>
+  <div class="subPane" id="subLook" data-sub-pane="look">
+    <div class="subLookGrid">
+      <label>Size <output id="o-subSize"></output><input type="range" id="subSize" min="0.5" max="2.5" step="0.05"></label>
+      <label>Height <output id="o-subLift"></output><input type="range" id="subLift" min="0" max="70" step="1"></label>
+      <label>Style<span class="substy"><select id="subBg"><option value="outline">Outline</option><option value="shadow">Soft shadow</option><option value="box">Dark box</option></select><input type="color" id="subColor" aria-label="Subtitle text colour" title="Text colour"></span></label>
+      <label>My language<select id="subPref" title="Drift picks subtitles in this language when a video has them"></select></label>
+    </div>
+    <div class="subTimingBox">
+      <div class="subTimingHead"><span class="sublbl">Timing</span><b id="subOff"></b><button class="btn ghost" id="subOffReset">Reset</button></div>
+      <div class="row" id="subTiming">
+        <button class="btn" data-d="-0.5">−0.5 s</button><button class="btn" data-d="-0.1">−0.1 s</button>
+        <button class="btn" data-d="0.1">+0.1 s</button><button class="btn" data-d="0.5">+0.5 s</button>
+      </div>
+      <p class="note">Early? Press + (or X). Late? Press − (or Z).</p>
+    </div>
+  </div>
+  <div class="subPane" id="subOnline" data-sub-pane="find">
+    <div class="subSearchRow">
+      <input type="search" id="subQ" placeholder="Film or show name" spellcheck="false">
+      <button class="btn primary" id="subGo">Search</button>
+    </div>
+    <div class="subSearchMeta">
+      <label class="subMini"><span class="sublbl">S</span><input type="search" id="subS" class="num" inputmode="numeric" maxlength="3" placeholder="—"></label>
+      <label class="subMini"><span class="sublbl">E</span><input type="search" id="subE" class="num" inputmode="numeric" maxlength="4" placeholder="—"></label>
+      <select id="subLang" title="Language to look for"></select>
+    </div>
+    <div class="row" id="subMatchRow"><span class="sublbl">Found</span><select id="subMatch" title="Not the right film or show? Pick another one."></select></div>
+    <div id="subResults"></div>
+    <p class="note">Sends only the name to Cinemeta &amp; OpenSubtitles. Leave S/E empty for a film.</p>
+  </div>
 </div>
 
 <script src="icons.js"></script>

@@ -77,7 +77,7 @@ body.dashboard.theme-day :is(#dashboard, #panel.dashboardMode.open, #jumpDialog)
 }
 
 /* Seamless custom thin scrollbars across dashboard & command palette */
-body.dashboard :is(#dashboard, #panel.dashboardMode, #jumpDialog, #mixer, #driftMenu, #confirm) {
+body.dashboard :is(#dashboard, #panel.dashboardMode, #jumpDialog, #mixer, #subMenu, #driftMenu, #confirm) {
   &, & * {
     scrollbar-width: thin;
     scrollbar-color: color-mix(in srgb, var(--ink) 22%, transparent) transparent;
@@ -98,7 +98,7 @@ body.dashboard :is(#dashboard, #panel.dashboardMode, #jumpDialog, #mixer, #drift
   & :is(button, select):enabled { transition: background-color .15s, border-color .15s, color .15s, box-shadow .15s, transform .15s; }
   & :is(button, select):enabled:active { filter: brightness(.93); }
 }
-body.dashboard.kb-nav :is(#dashboard, #panel.dashboardMode, #jumpDialog, #mixer, #driftMenu, #confirm) :is(button, select, input, summary):focus-visible {
+body.dashboard.kb-nav :is(#dashboard, #panel.dashboardMode, #jumpDialog, #mixer, #subMenu, #driftMenu, #confirm) :is(button, select, input, summary):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -708,17 +708,9 @@ body.surfing.dashboard:not(.windowed, .surf-pinned) #surfBar { border-radius: 14
 
 /* Bottom controls share one layout on the screen and inside dashboard pages. */
 #videoLibrary { display: none; }
-body.dashboard #panel.dashboardMode:is(:not(.open), .notab) {
-  inset: auto 0 0;
-  transform: none;
-  width: auto;
-  border: 0;
-  border-radius: 0;
-  background: color-mix(in srgb, var(--sidebar) 91%, transparent);
-  box-shadow: 0 -8px 28px #0002;
-}
 body.dashboard #panel.dashboardMode {
   --dock-pad: clamp(16px, 1.7vw, 36px);
+  & #exit, & #ctxTag { display: none; }
   & #bar {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -730,40 +722,128 @@ body.dashboard #panel.dashboardMode {
   & #bar .quick { display: contents; }
   & .dockSource, & .dockTools { display: flex; align-items: center; gap: 12px; min-width: 0; }
   & .dockTools { justify-self: end; gap: 6px; }
-  & #dashNow { display: grid; gap: 2px; min-width: 0; }
+  & #dashNow { display: grid; gap: 1px; min-width: 0; }
   & #dashNow span {
-    font: 500 10px/1.25 var(--font-ui);
+    font: 600 9.5px/1.25 var(--font-ui);
     text-transform: uppercase;
-    letter-spacing: .1em;
-    color: color-mix(in srgb, var(--accent) 65%, var(--ink));
+    letter-spacing: .12em;
+    color: color-mix(in srgb, var(--accent) 70%, var(--ink));
   }
   & #dashNow b {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font: 600 13px/1.35 var(--font-ui); color: var(--ink);
+    font: 600 13.5px/1.35 var(--font-ui); color: var(--ink);
   }
-  & #vbar { padding-inline: var(--dock-pad); border-top: 1px solid var(--line); }
+  & #vbar { padding: 8px var(--dock-pad) 2px; gap: 14px; border-top: 1px solid var(--line); }
   & #vbar #seek { min-width: 0; }
-  &:is(.hasvideo, .hasmusic):not(.surf) #bar { border-top: 0; padding-top: 3px; }
-  & #seekTime { bottom: 34px; z-index: 2; }
-  /* The classic tray has a trailing gap before volume. The dashboard grid
-     already spaces the groups and centers the entire tray, including Eject. */
-  & .quick .transport { margin: 0; }
+  & #vbar span { min-width: 42px; font-weight: 500; letter-spacing: .02em; }
+  & #vcur { text-align: left; color: var(--ink); opacity: .9; }
+  & #vdur { text-align: right; }
+  & #vFull { width: 32px; height: 32px; border-radius: 999px; }
+  &:is(.hasvideo, .hasmusic):not(.surf) #bar { border-top: 0; padding-top: 4px; padding-bottom: 10px; }
+  & #seekTime { bottom: 36px; z-index: 2; }
+  /* Clean centered transport with a circular Play/Pause focal button */
+  & .quick .transport {
+    margin: 0;
+    padding: 0;
+    gap: 6px;
+    background: none;
+    box-shadow: none;
+    border-radius: 0;
+  }
+  & .quick .transport .icon { width: 34px; height: 34px; border-radius: 999px; }
+  & .quick .transport .icon svg { width: 16px; height: 16px; }
+  & .quick .transport #play {
+    width: 38px;
+    height: 38px;
+    background: var(--ink);
+    color: var(--sidebar, #0d1017);
+    box-shadow: 0 3px 14px rgba(0, 0, 0, .28);
+  }
+  & .quick .transport #play svg { width: 17px; height: 17px; }
+  & .quick .transport #play .icPlay { translate: 1px 0; }
+  & .quick .transport #play:hover:not(:disabled) { transform: scale(1.07); box-shadow: 0 5px 18px rgba(0, 0, 0, .38); }
+  & .quick .transport #play:active:not(:disabled) { transform: scale(.95); }
+  & .dockTools .icon { width: 34px; height: 34px; border-radius: 999px; }
+  & #qvol { width: 88px; height: 20px; }
+  & #qvol::-webkit-slider-runnable-track { height: 4px; border-radius: 999px; }
+  & #qvol::-webkit-slider-thumb { width: 12px; height: 12px; margin-top: -4px; transition: transform .15s var(--ease); }
+  & #qvol:is(:hover, :focus-visible)::-webkit-slider-thumb { transform: scale(1.16); }
+  & .quick .sep { height: 16px; margin: 0 4px; }
+  & #barClock { font-size: 12.5px; padding: 0 0 0 2px; }
 }
 
-/* Videos button on the video player bar â€” goes straight to Media tab video selection UI */
+/* Seamless gradient scrim for all on-screen bars in dashboard mode (Scenes, Video, Music, Surf, Share) */
+body.dashboard #panel.dashboardMode:is(:not(.open), .notab) {
+  inset: auto 0 0;
+  transform: none;
+  width: auto;
+  border: 0;
+  border-radius: 0;
+  --ink: #f3f6fb;
+  --dim: rgba(243, 246, 251, .68);
+  --line: rgba(255, 255, 255, .14);
+  background: linear-gradient(
+    to top,
+    rgba(7, 9, 14, .92) 0%,
+    rgba(7, 9, 14, .76) 55%,
+    rgba(7, 9, 14, .48) 100%
+  );
+  backdrop-filter: none;
+  box-shadow: none;
+  &::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: 76px;
+    pointer-events: none;
+    background: linear-gradient(
+      to top,
+      rgba(7, 9, 14, .48) 0%,
+      rgba(7, 9, 14, .18) 45%,
+      transparent 100%
+    );
+  }
+  & #vbar { border-top: 0; padding-top: 6px; padding-bottom: 4px; }
+  & #bar { border-top: 0; padding-top: 10px; padding-bottom: 14px; }
+  &:is(.hasvideo, .hasmusic):not(.surf) #bar { padding-top: 6px; padding-bottom: 14px; }
+  & :is(#vcur, #vdur, #barClock) { text-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
+  & #dashNow span { color: color-mix(in srgb, var(--accent) 78%, #fff); }
+  & #dashNow b { text-shadow: 0 1px 6px rgba(0, 0, 0, .45); }
+  & input[type=range]::-webkit-slider-runnable-track {
+    background: linear-gradient(to right, var(--accent) var(--fill, 0%), rgba(255, 255, 255, .24) var(--fill, 0%));
+  }
+  & input[type=range]::-webkit-slider-thumb {
+    background: #fff;
+    box-shadow: 0 1px 6px rgba(0, 0, 0, .55);
+  }
+  & .icon { color: rgba(243, 246, 251, .88); }
+  & .icon:hover:not(:disabled) { background: rgba(255, 255, 255, .14); color: #fff; }
+  & .quick .transport #play {
+    background: rgba(255, 255, 255, .95);
+    color: #0c0f16;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, .4);
+  }
+  & .quick .transport #play:hover:not(:disabled) { background: #fff; }
+  & #vcc.on { background: rgba(255, 255, 255, .92); color: #0c0f16; }
+  & #barClock { color: rgba(243, 246, 251, .8); opacity: 1; }
+}
+
+/* Videos button on the video player bar — goes straight to Media tab video selection UI */
 body.dashboard #panel.dashboardMode.hasvideo:not(.surf) #videoLibrary {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 10px;
-  height: 32px;
+  gap: 7px;
+  padding: 0 13px 0 11px;
+  height: 34px;
   color: var(--ink);
   background: var(--wash);
   border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08);
   font: 500 12.5px var(--font-ui);
-  border-radius: 8px;
+  border-radius: 999px;
   cursor: pointer;
 }
 body.dashboard #panel.dashboardMode.hasvideo:not(.surf) #videoLibrary:hover {
@@ -774,6 +854,16 @@ body.dashboard #panel.dashboardMode.hasvideo:not(.surf) #videoLibrary svg { colo
 body.dashboard #panel.dashboardMode.hasvideo:not(.surf) #videoLibrary[aria-expanded=true] {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
   border-color: var(--accent);
+}
+body.dashboard #panel.dashboardMode.hasvideo:not(.open, .surf) #videoLibrary {
+  background: rgba(255, 255, 255, .1);
+  border-color: rgba(255, 255, 255, .16);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .25);
+}
+body.dashboard #panel.dashboardMode.hasvideo:not(.open, .surf) #videoLibrary:hover {
+  background: color-mix(in srgb, var(--accent) 24%, rgba(255, 255, 255, .12));
+  border-color: color-mix(in srgb, var(--accent) 58%, rgba(255, 255, 255, .2));
 }
 
 #panel.dashboardMode #vgrid[data-kind="video"] .video { order: -1; }
@@ -945,7 +1035,6 @@ body.dashboard #jumpDialog {
   #panel.dashboardMode .roomChoices { margin-bottom: 16px; }
 }
 @container (max-height: 420px) {
-  #panel.dashboardMode .vmain #subBox { order: 1; }
   #panel.dashboardMode .libBar { padding-block: 10px; }
   #panel.dashboardMode .vmain.has-groups #libTools { padding-bottom: 7px; margin-bottom: 10px; }
 }
@@ -971,7 +1060,7 @@ body.dashboard #jumpDialog {
   #panel.dashboardMode .setNav::before { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  body.dashboard :is(#dashboard, #panel.dashboardMode, #mixer, #driftMenu, #confirm, #dashHome) :is(button, select, .tile, .vt) {
+  body.dashboard :is(#dashboard, #panel.dashboardMode, #mixer, #subMenu, #driftMenu, #confirm, #dashHome) :is(button, select, .tile, .vt) {
     transition: none;
   }
 }
