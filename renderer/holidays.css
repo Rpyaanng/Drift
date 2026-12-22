@@ -1,0 +1,73 @@
+/* Decorations never take pointer events or add space to the controls. */
+body[data-holiday] :is(#panel, #dashboard, #mixer, #settingsDialog, #tiles .tile)::before,
+body[data-holiday] #panel::after {
+  position: absolute; pointer-events: none; user-select: none; z-index: 4;
+}
+body[data-holiday] #panel::before {
+  content: ""; inset: -3px 12px auto; height: 15px;
+  background: var(--holiday-lights) repeat-x center top / 116px 15px;
+  filter: drop-shadow(0 1px 3px #ffc45966);
+}
+body[data-holiday] #panel::after {
+  content: ""; bottom: calc(100% - 2px); right: 9%; width: 116px; height: 48px;
+  background: var(--holiday-ledge) no-repeat center bottom / contain;
+  filter: drop-shadow(0 2px 3px #13102566);
+}
+body[data-holiday] #panel.dashboardMode.open:not(.notab)::after {
+  bottom: auto; top: 6px; right: calc(50% - 52px); width: 104px; height: 42px;
+}
+body[data-holiday] :is(#dashboard, #mixer, #settingsDialog)::before {
+  content: ""; inset: 0 6px auto; height: 12px;
+  background: var(--holiday-lights) repeat-x center top / 96px 12px;
+}
+body[data-holiday] #tiles .tile:not(.locked):is(.active, :nth-child(4n+2))::before {
+  content: ""; width: 26px; height: 26px; left: calc(50% - 13px); top: 1px;
+  background: var(--holiday-trim) center / contain no-repeat;
+  filter: drop-shadow(0 1px 2px #271b3c88);
+}
+body[data-holiday=snow] #panel::before {
+  height: 19px; background: var(--holiday-trim) repeat-x center -2px / 190px 11px,
+    var(--holiday-lights) repeat-x center 3px / 112px 15px;
+}
+body[data-holiday=snow] #tiles .tile:not(.locked):nth-child(n)::before {
+  content: ""; inset: -2px 0 auto; width: auto; height: 10px;
+  background: var(--holiday-trim) repeat-x center top / 160px 10px;
+}
+body[data-holiday=snow] #tiles .tile:not(.locked):nth-child(odd)::before { background-position-x: 32px; }
+body[data-holiday=snow] #bar { position: relative; }
+body[data-holiday=snow] #panel.open #bar::before {
+  content: ""; position: absolute; pointer-events: none; inset: -4px 0 auto; height: 10px;
+  background: var(--holiday-trim) repeat-x center top / 200px 10px;
+}
+#holidayBanner .ornaments svg > g > g { transform-box: fill-box; transform-origin: center; }
+#holidayFall { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  body[data-holiday] #panel.open.show:not(.notab, .surf, .hasvideo, .holidayStill) #holidayFall {
+    display: block; position: absolute; inset: 0; z-index: 3; overflow: hidden;
+    border-radius: inherit; pointer-events: none; container-type: size;
+  }
+  #holidayFall i {
+    position: absolute; top: -20px; width: var(--size); height: var(--size);
+    background: var(--holiday-trim) center / contain no-repeat;
+    animation: holidayFloat var(--period) linear infinite;
+  }
+  [data-holiday=snow] #holidayFall i {
+    background: white; border-radius: 50%; box-shadow: 0 0 4px #acf0ff;
+  }
+  [data-holiday=spooky] #holidayFall i {
+    background: #ffac48; border-radius: 60% 0 60% 60%; box-shadow: 0 0 6px #ff672a;
+    animation-direction: reverse;
+  }
+  [data-holiday=newYear] #holidayFall i { height: 4px; background: #ffd86b; }
+  [data-holiday=newYear] #holidayFall i:nth-child(3n) { background: #d6abff; }
+  [data-holiday=newYear] #holidayFall i:nth-child(3n+1) { background: #78faff; }
+  @keyframes holidayFloat {
+    0% { transform: translate(0,0) rotate(0); opacity: 0; }
+    12%, 78% { opacity: .7; }
+    47% { transform: translate(var(--sway),47cqh) rotate(150deg); }
+    100% { transform: translate(0,calc(100cqh + 24px)) rotate(310deg); opacity: 0; }
+  }
+}
+@media (max-width: 840px) {
+  body[data-holiday] #panel.dashboardMode.open:not(.notab)::after { display: none; }
+}

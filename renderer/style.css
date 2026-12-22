@@ -1389,7 +1389,7 @@ section[data-tab="settings"] { --set-card-x: 22px; --set-row-y: 14px; --set-row-
 [data-tab="settings"] .setPane .optMore .optRow { padding: calc(var(--set-row-y) - 4px) 0; }       /* (the folded options sit a little tighter under their switch) */
 /* a category with one card: the pane's own heading names it, so the card's goes (back while finding, where cards from every category mix) */
 [data-tab="settings"]:not(.finding) .optCard.solo > h3:first-child { display: none; }
-[data-tab="settings"]:not(.finding) .optCard.solo > h3:first-child + * { border-top: 0; padding-top: 0; }
+[data-tab="settings"]:not(.finding) .optCard.solo > h3:first-child + .optRow { border-top: 0; padding-top: 0; }
 @media (max-width: 760px) {
   .setWrap { grid-template-columns: 1fr; gap: 14px; min-height: 0; }
   .setNav { position: static; flex-direction: row; flex-wrap: wrap; gap: 4px; padding: 0 0 12px; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -2443,6 +2443,25 @@ body.surfing.inHub #chatOverlay.typing #coBtn { bottom: calc(50% - 17px); }     
 @keyframes coIn { from { opacity: 0; transform: translateY(6px); } }
 /* Scenes tab: one view at a time (app.js scView), picked at the top. The tiles sit straight on the panel, with no card around
    them; Colour & motion and Sound are two cards side by side, in the same cards as Settings. */
+#holidayBanner:not([hidden]) {
+  display: flex; align-items: center; flex: none; gap: 12px; padding: 0 18px; height: 60px;
+  background: radial-gradient(ellipse at 56% 120%, color-mix(in srgb, var(--glow) 28%, transparent), transparent 65%), var(--sky);
+  color: white; overflow: hidden; border-bottom: 1px solid #ffffff25;
+}
+#panel:not(.dashboardMode) #holidayBanner { border-radius: 14px; margin-bottom: 12px; }
+#holidayBanner strong { font: 600 16px var(--font-display); letter-spacing: -.02em; }
+#holidayBanner [role="timer"]:not([hidden]) {
+  display: block; margin-top: 2px; color: var(--glow); white-space: nowrap;
+  font: 600 17px/1.1 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: .05em;
+}
+#holidayBanner .ornaments { flex: 1; min-width: 0; color: var(--glow); height: 100%; }
+#holidayBanner svg { width: 100%; height: 100%; filter: drop-shadow(0 0 8px color-mix(in srgb, var(--glow) 35%, transparent)); }
+#holidayBanner button {
+  flex: none; padding: 7px 12px; border: 1px solid currentColor; border-radius: 20px;
+  color: var(--glow); background: #0002; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+#holidayBanner button:hover, #holidayBanner button:focus-visible { color: var(--sky); background: var(--glow); }
+#holidayBanner button:disabled { opacity: .65; cursor: default; }
 .scHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
 .scHead .btn { padding: 4px 10px; font-size: 11.5px; }
 .scPane { display: none; }

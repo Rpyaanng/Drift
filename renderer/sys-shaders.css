@@ -1,13 +1,14 @@
 /* Drift — System Shaders: GPU filter hooks, full-screen FX overlays & Settings UI */
 
 /* ---- Active filter hooks ---- */
-/* Whole Drift (scenes, media, games, dashboard, overlays & panels) */
-html[data-sys-shader-scope="all"][data-sys-shader-filter="1"] {
+/* Whole Drift (scenes, media, games, dashboard, overlays & panels).
+ * Skipped when data-sys-shader-gl="1" (fast WebGL pipeline is actively shading Surf / Media video). */
+html[data-sys-shader-scope="all"][data-sys-shader-filter="1"]:not([data-sys-shader-gl="1"]) {
   filter: url(#driftSysShaderFilter);
 }
 
 /* Content only (scenes, media, Surf, wallpaper maker & games — menus & panels stay crisp) */
-html[data-sys-shader-scope="content"][data-sys-shader-filter="1"] :is(
+html[data-sys-shader-scope="content"][data-sys-shader-filter="1"]:not([data-sys-shader-gl="1"]) :is(
   #stage, #mediaBack, #wpStudio,
   webview.web, #webGpu, #webStream, #webMirror,
   #bjTable, #rlTable, #pkTable, #skTable, #paTable, #crTable, #cpTable,
@@ -176,7 +177,7 @@ html[data-sys-shader-scope="content"][data-sys-shader-filter="1"] :is(
   box-shadow: inset 0 0 42px rgba(10, 32, 10, .48);
 }
 
-/* Live WebGL shader canvas (Pixel Art, Motion Pixel, Halftone, Ink Sketch, Oil Paint) */
+/* Live WebGL shader canvas (Pixel Art, Low-Res Pixel, Motion Pixel, Censored, Halftone, Ink Sketch, Manga Ink, Superhot, Oil Paint) */
 #sysShaderFx.sh-live-gl {
   opacity: 1;
   z-index: 19;
@@ -228,6 +229,10 @@ body.web #sysShaderFx.sh-live-gl {
   border: 1px solid var(--line);
   background: color-mix(in srgb, var(--ink) 4%, transparent);
 }
+#sysShaderOff {
+  flex: none;
+  white-space: nowrap;
+}
 #sysShaderOff[hidden] {
   display: none;
 }
@@ -274,6 +279,16 @@ body.web #sysShaderFx.sh-live-gl {
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--ink);
+}
+.shBadge.shOptsBadge {
+  text-transform: none;
+  letter-spacing: .02em;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  border: 1px solid var(--line);
+  color: var(--dim);
+}
+.shBadge.shOptsBadge[hidden] {
+  display: none;
 }
 .shFilterBar {
   display: flex;
@@ -397,6 +412,16 @@ body.web #sysShaderFx.sh-live-gl {
     repeating-linear-gradient(to bottom, rgba(255, 255, 255, .14) 0 1px, transparent 1px 6px),
     linear-gradient(to top, rgba(0, 0, 0, .34) 0%, transparent 55%);
 }
+.shCard[data-shader="lowres"] .shPrev::after {
+  background:
+    repeating-linear-gradient(to right, rgba(255, 255, 255, .20) 0 1px, transparent 1px 11px),
+    repeating-linear-gradient(to bottom, rgba(255, 255, 255, .20) 0 1px, transparent 1px 11px),
+    linear-gradient(to top, rgba(0, 0, 0, .34) 0%, transparent 55%);
+}
+.shCard[data-shader="flat"] .shPrev::after {
+  background:
+    linear-gradient(135deg, rgba(36, 48, 94, .42) 0 33%, rgba(55, 110, 111, .30) 33% 66%, rgba(247, 108, 108, .28) 66% 100%);
+}
 .shCard[data-shader="motionpixel"] .shPrev::after {
   background:
     linear-gradient(90deg, transparent 0 44%, rgba(56, 242, 175, .16) 44% 100%),
@@ -404,6 +429,12 @@ body.web #sysShaderFx.sh-live-gl {
     repeating-linear-gradient(to bottom, rgba(255, 255, 255, .22) 0 1px, transparent 1px 8px);
   mask-image: linear-gradient(105deg, transparent 28%, #000 58%);
   -webkit-mask-image: linear-gradient(105deg, transparent 28%, #000 58%);
+}
+.shCard[data-shader="censored"] .shPrev::after {
+  background:
+    repeating-linear-gradient(to right, rgba(0, 0, 0, .28) 0 1px, transparent 1px 10px),
+    repeating-linear-gradient(to bottom, rgba(0, 0, 0, .28) 0 1px, transparent 1px 10px),
+    linear-gradient(to top, rgba(0, 0, 0, .30) 0%, transparent 55%);
 }
 .shCard[data-shader="halftone"] .shPrev::after {
   background:
@@ -415,6 +446,16 @@ body.web #sysShaderFx.sh-live-gl {
   background:
     repeating-linear-gradient(-45deg, rgba(24, 20, 16, .22) 0 1px, transparent 1px 5px),
     linear-gradient(to top, rgba(24, 18, 12, .32) 0%, transparent 60%);
+}
+.shCard[data-shader="manga"] .shPrev::after {
+  background:
+    radial-gradient(circle, rgba(10, 10, 14, .45) 0 1.2px, transparent 1.5px) 0 0 / 5px 5px,
+    linear-gradient(135deg, rgba(8, 8, 12, .55) 0 36%, transparent 36% 72%, rgba(255, 255, 255, .25) 72% 100%);
+}
+.shCard[data-shader="superhot"] .shPrev::after {
+  background:
+    radial-gradient(circle at 72% 46%, rgba(235, 18, 14, .92) 0 18%, rgba(255, 92, 32, .45) 26%, transparent 56%),
+    linear-gradient(125deg, rgba(240, 246, 250, .42) 0 58%, rgba(16, 18, 22, .35) 58% 100%);
 }
 .shCard[data-shader="oil"] .shPrev::after {
   background:
@@ -431,6 +472,11 @@ body.web #sysShaderFx.sh-live-gl {
   background:
     repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0, 0, 0, .24) 2px 3px),
     linear-gradient(to top, rgba(10, 2, 28, .44) 0%, transparent 55%);
+}
+.shCard[data-shader="lsd"] .shPrev::after {
+  background:
+    conic-gradient(from 40deg at 68% 42%, rgba(255, 0, 170, .28), rgba(0, 255, 224, .28), rgba(255, 230, 0, .28), rgba(140, 60, 255, .28), rgba(255, 0, 170, .28)),
+    linear-gradient(to top, rgba(16, 4, 34, .42) 0%, transparent 55%);
 }
 .shCard[data-shader="bloom"] .shPrev::before {
   width: 44px;
@@ -458,6 +504,25 @@ body.web #sysShaderFx.sh-live-gl {
   background: var(--accent);
   color: var(--on-accent);
 }
+.shPrevOpts {
+  position: absolute;
+  right: 7px;
+  bottom: 6px;
+  z-index: 1;
+  font: 600 9.5px/1 var(--font-ui);
+  letter-spacing: .04em;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: rgba(8, 10, 16, .62);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16);
+  color: rgba(255, 255, 255, .92);
+  backdrop-filter: blur(6px);
+}
+.shCard[aria-pressed="true"] .shPrevOpts {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 65%, rgba(255, 255, 255, .25));
+  background: color-mix(in srgb, var(--accent) 28%, rgba(8, 10, 16, .72));
+  color: #fff;
+}
 
 .shMeta {
   padding: 0 4px;
@@ -473,6 +538,110 @@ body.web #sysShaderFx.sh-live-gl {
   font: 400 11.5px/1.38 var(--font-ui);
   font-style: normal;
   color: var(--dim);
+}
+
+/* ---- Per-shader customization controls ---- */
+.shCustom {
+  margin: 10px 0 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 3.5%, transparent);
+}
+.shCustom[hidden] {
+  display: none;
+}
+.shCustomHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.shCustomTitle {
+  font: 600 10.5px/1.2 var(--font-ui);
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.shCustomReset {
+  all: unset;
+  cursor: pointer;
+  font: 600 11px/1.2 var(--font-ui);
+  color: var(--dim);
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  transition: color var(--t-quick) var(--ease), border-color var(--t-quick) var(--ease), background var(--t-quick) var(--ease);
+}
+.shCustomReset:hover {
+  color: var(--ink);
+  border-color: rgba(255, 255, 255, .22);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.shCustomReset[hidden] {
+  display: none;
+}
+.shCustom .optRow {
+  padding: 7px 0;
+  border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+.shCustom .optRow:first-of-type {
+  border-top: 0;
+  padding-top: 2px;
+}
+.shCustom .optRow:last-child {
+  padding-bottom: 2px;
+}
+.shColorCtrl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.shSwatches {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.shSw {
+  all: unset;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  cursor: pointer;
+  border: 1.5px solid rgba(255, 255, 255, .22);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .28);
+  transition: transform .12s var(--ease), box-shadow .12s var(--ease), border-color .12s var(--ease);
+}
+.shSw:hover {
+  transform: scale(1.14);
+}
+.shSw[aria-pressed="true"] {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 75%, transparent);
+  transform: scale(1.08);
+}
+.shColorPick {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: transparent;
+  cursor: pointer;
+  overflow: hidden;
+}
+.shColorPick::-webkit-color-swatch-wrapper {
+  padding: 2px;
+}
+.shColorPick::-webkit-color-swatch {
+  border: 0;
+  border-radius: 4px;
 }
 
 /* ---- Project to monitor or game (Capture-Through-Shader Overlay) ---- */
@@ -526,7 +695,7 @@ body.web #sysShaderFx.sh-live-gl {
   background: color-mix(in srgb, var(--ink) 16%, transparent);
   color: var(--ink);
 }
-.shProjPill[hidden], #shProjStop[hidden], #shProjPicker[hidden] {
+.shProjPill[hidden], #shProjSnap[hidden], #shProjStop[hidden], #shProjPicker[hidden] {
   display: none;
 }
 .shProjBtns {
@@ -625,6 +794,7 @@ body.web #sysShaderFx.sh-live-gl {
 
 /* Daylight theme adjustments */
 body.theme-day .shBar,
+body.theme-day .shCustom,
 body.theme-day .shProj,
 body.theme-day .shProjItem,
 body.theme-day .shCard {

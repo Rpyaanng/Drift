@@ -58,10 +58,12 @@ const MIME = { '.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.wav': 'audio/wav',
 
 const DEFAULTS = {
   dashboard: true,
+  holidayTheme: true,
   iconPack: 'fluent',
   sysShader: 'off',        // system-wide visual shader pack (Settings → Shaders, renderer/sys-shaders.js)
   sysShaderStrength: 1,    // 0..1 intensity
   sysShaderScope: 'all',   // 'all' (whole Drift) | 'content' (scenes, media & games only)
+  sysShaderOpts: {},       // per-shader custom options: { superhot: { color: '#0a7cff', ... }, ... }
   scene: 'aurora',
   mode: 'span',            // span | mirror | mix
   perDisplay: {},          // mix mode: { d0: 'nebula', ... }
@@ -224,6 +226,8 @@ function loadSettings() {
   try {
     const s = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
     state = { ...DEFAULTS, ...s, music: { ...DEFAULTS.music, ...(s.music || {}), nature: { ...DEFAULTS.music.nature, ...((s.music || {}).nature || {}) } } };
+    // Keep an explicit opt-out, and retire saved holiday previews.
+    state.holidayTheme = s.holidayTheme !== false && s.holidayTheme !== 'off';
     if (typeof s.dashboard !== 'boolean') state.dashboard = false;       // existing pre-1.16 settings stay in classic mode; first run uses DEFAULTS.dashboard
     state.sleepAt = 0; state.frozen = false;
     state.video = { ...DEFAULTS.video, ...(s.video || {}) };
@@ -1372,7 +1376,7 @@ public static class Helper {
     "UnrealWindow", "UnityWndClass", "SDL_app", "GLFW30", "Valve001", "CryENGINE", "LaunchUnrealUWindowsClient",
     "grcWindow", "RiotWindowClass", "TankWindowClass", "GxWindowClass", "Frostbite", "REDEngine", "Godot_Engine",
     "LWJGL", "Direct3DWindowClass", "RGSS Player", "D3 Main Window Class", "Fallout4", "Skyrim", "Starfield",
-    "GameWindow", "TGameWindow", "OgreD3D9Wnd", "Source2"
+    "GameWindow", "TGameWindow", "OgreD3D9Wnd", "Source2", "sgaWindowClass"
   };
   static readonly string[] GAME_PATH_PARTS = new[] {
     @"\\steamapps\\common\\", @"\\epic games\\", @"\\riot games\\", @"\\xboxgames\\", @"\\gog galaxy\\games\\",
@@ -1520,15 +1524,19 @@ public static class Helper {
 
     // Primary path: DXGI Desktop Duplication + D3D11 hardware GenerateMips (area-averaged, HDR-safe, works on fullscreen DX11/12/Vulkan)
     int dxW, dxH; byte[] dxBuf;
-    int dxRes = DxgiCapture(bestMonH, bestMon, cl, ct, cr, cb, out dxW, out dxH, out dxBuf);
-    if (dxRes == 2) return "G|U|" + bestW.ToInt64() + "|" + GameB64(bestTitle) + "|" + GameB64(bestProc);
-    if (dxRes == 1 && dxBuf != null) {
+    // Desktop Duplication can return a blank first frame while the game is already rendering.
+    for (int attempt = 0; attempt < 2; attempt++) {
+      bool first = !dxHasFrame || dxMon != bestMonH;
+      int dxRes = DxgiCapture(bestMonH, bestMon, cl, ct, cr, cb, out dxW, out dxH, out dxBuf);
+      if (dxRes == 2) return attempt > 0 ? bPrefix : "G|U|" + bestW.ToInt64() + "|" + GameB64(bestTitle) + "|" + GameB64(bestProc);
+      if (dxRes != 1 || dxBuf == null) break;
       int maxC = 0;
       for (int i = 0; i < dxBuf.Length; i += 4) {
         if (dxBuf[i] > maxC) maxC = dxBuf[i];
         if (dxBuf[i + 1] > maxC) maxC = dxBuf[i + 1];
         if (dxBuf[i + 2] > maxC) maxC = dxBuf[i + 2];
       }
+      if (maxC < 8 && first && attempt == 0) continue;
       if (maxC < 8) return bPrefix;
       return "G|F|" + bestW.ToInt64() + "|" + dxW + "|" + dxH + "|" + GameB64(bestTitle) + "|" + GameB64(bestProc) + "|" + Convert.ToBase64String(dxBuf);
     }
@@ -2383,7 +2391,7 @@ ipcMain.handle('artist-bio', (_e, artist) => {
 // colours from it. A picture not renewed for 9 s (12 s for a game) has gone (the game closed/minimized, the page put away).
 const contentPics = { game: null, video: null, broadcast: null, surf: null };       // { url, pal?, luma?, at, name?, hwnd? }
 let gameNow = { name: '', proc: '', hwnd: '', at: 0 };
-let lastContentKey = '', contentBusy = false, contentCapAt = 0;
+let contentBusy = false, contentCapAt = 0;
 let gameCapBusy = false, gameCapTimer = null, gameBlackStreak = 0, gameFallbackBusy = false, gameFallbackAt = 0;
 let gameColorSmooth = null, gameDetectAt = 0; // { hwnd, h1, s1, l1, h2, s2, flatStreak }
 function setGameNow(name, proc, hwnd) {
@@ -2789,12 +2797,14 @@ function contentSend() {
   const luma = pic && typeof pic.luma === 'number' ? pic.luma : null;
   const name = (from === 'game' || from === 'video') ? (pic.name || '') : '';
   const key = from + '|' + name + '|' + (pal ? pal.join(',') + '|' + luma : url);
-  if (key === lastContentKey) return;
-  lastContentKey = key;
-  for (const v of visWins) if (winLive(v.win) && !v.covered && !surfCovers(v.key)) v.win.webContents.send('cmd', { type: 'content-pic', from, url, pal, luma, name });
+  for (const v of visWins) {
+    if (!winLive(v.win) || v.covered || surfCovers(v.key) || v.lastContentKey === key) continue;
+    v.win.webContents.send('cmd', { type: 'content-pic', from, url, pal, luma, name });
+    v.lastContentKey = key;
+  }
 }
 function gameCapFallback(hwnd, isFull, cx, cy, name) {
-  if (gameFallbackBusy || Date.now() - gameFallbackAt < 8000 || state.palette !== 'content' || allSurf()) return;
+  if (gameFallbackBusy || shOvLive() || Date.now() - gameFallbackAt < 15000 || state.palette !== 'content' || allSurf()) return;
   gameFallbackBusy = true; gameFallbackAt = Date.now();
   const types = isFull ? ['screen'] : ['window'];
   desktopCapturer.getSources({ types, thumbnailSize: { width: 32, height: 32 } }).then((srcs) => {
@@ -2880,11 +2890,18 @@ function onGamePic(line) {
 }
 function contentTick() {
   const wantContent = state.palette === 'content' && !allSurf();
-  const wantGame = wantContent || anyMediaBack();
-  if (!wantGame) return;
+  // Always run lightweight foreground game detection (GAME 0) when a monitor is covered or windowed so Auto Game Mode
+  // can ease Drift's side-monitor scenes while gaming, even when Content palette / Media tab aren't active.
+  const anyCovered = state.windowed || visWins.some((v) => v.covered);
+  const wantGame = wantContent || anyMediaBack() || anyCovered;
+  if (!wantGame) {
+    if (gameNow.name) setGameNow('', '', '');
+    return;
+  }
   const now = Date.now(), sv = !!surfVideo();
   // DXGI GPU downsample is ~0.2ms so poll games every 2s for responsive ambient lighting; keep detection-only at 4s
-  if (process.platform === 'win32' && !process.env.DRIFT_HIDDEN && !gameCapBusy && strain === 0 && (wantContent || now - gameDetectAt >= 4000)) {
+  // Video playback can leave strain elevated after it stops. Keep sampling at a reduced rate.
+  if (process.platform === 'win32' && !process.env.DRIFT_HIDDEN && !gameCapBusy && ((wantContent && strain === 0) || now - gameDetectAt >= 4000)) {
     gameDetectAt = now;
     winHelperEnsure();
     if (winHelperSend(wantContent ? 'GAME 1' : 'GAME 0')) {
@@ -3014,12 +3031,27 @@ const EXT_VID_APP = /chrome|msedge|microsoftedge|firefox|308046B0AF4A39CB|brave|
 function extVideo() {
   return !!(appNow.playing && EXT_VID_APP.test(appNow.id) && (state.windowed || visWins.some((v) => v.covered)));
 }
+function shOvLive() {
+  return !!(shOvSource && shOvState === 'live' && state.sysShader && state.sysShader !== 'off' && (state.sysShaderStrength ?? 1) > 0.005);
+}
+function gameModeOn() {
+  return !!(gameNow.name || shOvLive());
+}
 function sceneFps(videoWithScenes) {
+  // Auto Game Mode: while projecting a shader onto a game (or while a videogame is active), ease side-monitor
+  // scenes so Drift leaves nearly the entire GPU budget for the game.
+  if (shOvLive()) return 15;
+  if (gameNow.name) return Math.max(15, Math.round(Math.min(state.fps, 24) * STRAIN[strain]));
   const sv = surfVideo();
   const shared = videoWithScenes || (!!sv && visWins.some((v) => v.key !== sv)) || extVideo();
   if (!shared) return state.fps;
   const top = Math.min(state.fps, VIDEO_SCENE_FPS);
   return Math.max(15, Math.round(top * STRAIN[strain]));
+}
+function sceneQuality() {
+  if (shOvLive()) return Math.min(state.quality, 0.45);
+  if (gameNow.name) return Math.min(state.quality, 0.5);
+  return state.quality;
 }
 function publicState() {
   const c = cur(), lead = videoLead();
@@ -3040,7 +3072,7 @@ function publicState() {
   return { ...state, ...one, winList, displays, surf: undefined, locked: lockedScenes(), video, subs: { ...state.subs, perFile: undefined }, subsInfo: subInfo, time: clock, nowPlaying, vclock,
     videoUrl: c ? (c.path ? pathToFileURL(c.path).href : c.src) : '', videoName: c ? c.name : '', videoPath: c ? c.path : '', videoLeader: lead && c ? lead.key : '',
     localVideoClock: !!(c && !remote && !xcActive() && p2p.role() === 'off'),
-    videoWithScenes, sceneFps: sceneFps(videoWithScenes), surfVideo: surfVideo(), extVideo: extVideo(), extMedia: extMedia(), needAudioLevels: needAudioLevels(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: publicAppNow(), gameNow: gameNow.name ? { name: gameNow.name, proc: gameNow.proc } : null, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
+    videoWithScenes, sceneFps: sceneFps(videoWithScenes), sceneQuality: sceneQuality(), gameMode: gameModeOn(), surfVideo: surfVideo(), extVideo: extVideo(), extMedia: extMedia(), needAudioLevels: needAudioLevels(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: publicAppNow(), gameNow: gameNow.name ? { name: gameNow.name, proc: gameNow.proc } : null, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
     xc: { ...xc, ...xcWant(), base: xcBase() }, encoders: xcoder.list(), canTonemap: !xcoder.ready() || xcoder.canTonemap(),
     p2p: { ...p2p.info(), ctrl: !remote || !!remote.ctrl, own: !!(c && c.remote && c.path), viaHost: viaHost(), quality: shareQuality(), waitingFor: heldFor || [], defaultName: shareName(true), file: remote ? remote.file || '' : '', music: remote ? remote.music : null, chatHub: sessionHub(), lan: cachedLan() },
     mediaSolo: mediaSolo ? mediaSolo.text : '',       // why what this PC plays isn't on the hub's stream (mediaRefused)       // music: a friend's, playing here in place of ours; chatHub: the hub this session is in; lan: this PC's address on its network (Help)
@@ -4676,7 +4708,9 @@ function startChat() {
 // ---- Hub sounds (renderer/sfx.js makes them, in the hidden audio window, so they never double across monitors) ----
 // Each one is a change this PC can see: a small picture of the hub is taken whenever something may have changed, and
 // compared with the last one. The first picture only sets the scene, so starting Drift is quiet.
-const SFX_NAMES = new Set(['join', 'leave', 'peerJoin', 'peerLeave', 'mute', 'unmute', 'connect', 'disconnect', 'lost',
+const holidayThemes = require('./renderer/holidays').themes;
+const SFX_NAMES = new Set([...Object.keys(holidayThemes).map(key => 'holiday_' + key),
+  'join', 'leave', 'peerJoin', 'peerLeave', 'mute', 'unmute', 'connect', 'disconnect', 'lost',
   'liveOn', 'liveOff', 'viewerJoin', 'viewerLeave', 'bcStart', 'shareOn', 'shareOff', 'message',
   'bjCard', 'bjDeal', 'bjChip', 'bjTurn', 'bjWin', 'bjBlackjack', 'bjPush', 'bjLose', 'bjBust', 'bjOut', 'bjBack',       // (the Blackjack table's: bjSounds)
   'bjShuffle', 'rlSpin', 'rlDrop', 'rlWin', 'rlBig', 'pkCheck', 'pkFold', 'pkShuffle', 'pkRaise', 'pkAllIn', 'pkRiver', 'pkPot', 'pkBig',       // (Roulette's and Hold'em's, with the Blackjack table's cards and chips: GM_SOUNDS)
@@ -5564,7 +5598,8 @@ function shOvSync(cmd = '') {
       if (shOvUp && winLive(shOv) && shOvCapturing) {
         shOvCapturing = false;
         shOvState = 'paused';
-        shOv.webContents.send('shader-overlay', { cmd: 'stop', shader: state.sysShader || 'off', strength: state.sysShaderStrength ?? 1, fps: shOvFps });
+        shOv.webContents.send('shader-overlay', { cmd: 'stop', shader: state.sysShader || 'off', strength: state.sysShaderStrength ?? 1, opts: (state.sysShaderOpts && state.sysShaderOpts[state.sysShader]) || {}, fps: shOvFps });
+        pushState();
       }
     }
     return;
@@ -5582,7 +5617,10 @@ function shOvSync(cmd = '') {
     });
     w.setIgnoreMouseEvents(true);
     w.setAlwaysOnTop(true, 'screen-saver');
-    w.setContentProtection(true);       // excludes the overlay from WGC/desktopCapturer (no mirror loop)
+    // Only exclude from OS capture for full-screen targets (prevents feedback loop).
+    // Window/game targets capture only the target HWND via WGC, so keeping content protection off lets
+    // Windows Snipping Tool, OBS, and Discord capture the shaded game window directly.
+    w.setContentProtection(shOvSource.kind === 'screen');
     w.webContents.setAudioMuted(true);
     w.on('closed', () => { if (shOv === w) { shOv = null; shOvUp = false; shOvCapturing = false; } });
     w.webContents.once('did-finish-load', () => { if (shOv === w) { shOvUp = true; shOvSync('start'); } });
@@ -5590,6 +5628,7 @@ function shOvSync(cmd = '') {
   }
   const b = shOv.getBounds();
   if (b.x !== r.x || b.y !== r.y || b.width !== r.width || b.height !== r.height) shOv.setBounds(r);
+  shOv.setContentProtection(shOvSource.kind === 'screen');
   if (shOvUp && winLive(shOv)) {
     const sendCmd = cmd || (!shOvCapturing ? 'start' : '');
     if (sendCmd === 'start' || sendCmd === 'switch') {
@@ -5600,6 +5639,7 @@ function shOvSync(cmd = '') {
       cmd: sendCmd,
       shader: state.sysShader || 'off',
       strength: state.sysShaderStrength ?? 1,
+      opts: (state.sysShaderOpts && state.sysShaderOpts[state.sysShader]) || {},
       fps: shOvFps,
     });
   }
@@ -5638,6 +5678,17 @@ ipcMain.handle('shader-overlay-fps', (_e, fps) => {
   if (shOvSource) shOvSync();
   pushState();
   return { ok: true, info: shOvInfo() };
+});
+ipcMain.handle('shader-overlay-snap', async () => {
+  if (!shOv || shOv.isDestroyed() || !shOvLive()) return { ok: false, error: 'Shader overlay is not live.' };
+  try {
+    const img = await shOv.webContents.capturePage();
+    if (!img || img.isEmpty()) return { ok: false, error: 'Could not capture shaded frame.' };
+    clipboard.writeImage(img);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e && e.message || 'Could not capture shaded frame.') };
+  }
 });
 ipcMain.on('shader-overlay-status', (e, m) => {
   if (!shOv || shOv.isDestroyed() || e.sender !== shOv.webContents || !m) return;
@@ -6625,7 +6676,10 @@ function createAudioWindow() {
 
 function applySideEffects(prev) {
   if (state.cat && (!prev || !prev.cat || prev.catCount !== state.catCount || prev.catsUnlocked !== state.catsUnlocked)) catTick();       // the cats show up straight away
-  if (state.palette === 'content' && (!prev || prev.palette !== 'content')) { lastContentKey = ''; contentTick(); }
+  if (state.palette === 'content' && (!prev || prev.palette !== 'content')) {
+    for (const v of visWins) v.lastContentKey = '';
+    contentTick();
+  }
   // keep-awake
   if (state.keepAwake && blockerId === null) blockerId = powerSaveBlocker.start('prevent-display-sleep');
   if (!state.keepAwake && blockerId !== null) { powerSaveBlocker.stop(blockerId); blockerId = null; }
@@ -6816,9 +6870,31 @@ function patch(p, soon = false) {
     else if (k === 'surfGpu') state.surfGpu = !!p[k];
     else if (k === 'surfPin') state.surfPin = !!p[k];
     else if (k === 'iconPack') { if (['fluent', 'solid', 'outline', 'duo', 'apex'].includes(p[k])) state.iconPack = p[k]; }
-    else if (k === 'sysShader') { if (['off', 'night', 'crisp', 'oled', 'matte', 'vivid', 'paper', 'bloom', 'golden', 'film', 'noir', 'crt', 'vhs', 'cel', 'cyber', 'neonpink', 'gameboy', 'pixel', 'motionpixel', 'halftone', 'sketch', 'oil', 'duotone', 'thermal'].includes(p[k])) state.sysShader = p[k]; }
+    else if (k === 'sysShader') { if (['off', 'night', 'crisp', 'oled', 'matte', 'vivid', 'paper', 'bloom', 'golden', 'film', 'noir', 'crt', 'vhs', 'cel', 'flat', 'cyber', 'neonpink', 'gameboy', 'pixel', 'lowres', 'motionpixel', 'censored', 'halftone', 'sketch', 'manga', 'superhot', 'oil', 'duotone', 'thermal', 'lsd'].includes(p[k])) state.sysShader = p[k]; }
     else if (k === 'sysShaderStrength') state.sysShaderStrength = Math.max(0, Math.min(1, Number.isFinite(+p[k]) ? +p[k] : 1));
     else if (k === 'sysShaderScope') { if (['all', 'content'].includes(p[k])) state.sysShaderScope = p[k]; }
+    else if (k === 'sysShaderOpts') {
+      if (p[k] && typeof p[k] === 'object' && !Array.isArray(p[k])) {
+        const clean = {};
+        let nSh = 0;
+        for (const [sid, bag] of Object.entries(p[k])) {
+          if (++nSh > 32 || !/^[a-z0-9]{1,20}$/.test(sid) || !bag || typeof bag !== 'object' || Array.isArray(bag)) continue;
+          const out = {};
+          let nKey = 0;
+          for (const [ok, ov] of Object.entries(bag)) {
+            if (++nKey > 8 || !/^[a-zA-Z0-9_]{1,20}$/.test(ok)) continue;
+            if (typeof ov === 'number' && Number.isFinite(ov)) out[ok] = ov;
+            else if (typeof ov === 'string' && (/^#[0-9a-fA-F]{6}$/.test(ov) || /^[a-z0-9_-]{1,20}$/i.test(ov))) out[ok] = ov;
+            else if (typeof ov === 'boolean') out[ok] = ov;
+          }
+          if (Object.keys(out).length) clean[sid] = out;
+        }
+        state.sysShaderOpts = clean;
+      }
+    }
+    else if (k === 'holidayTheme') {
+      if (typeof p[k] === 'boolean') state.holidayTheme = p[k];
+    }
     else if (k === 'dashboard') state.dashboard = !!p[k];
     else if (k === 'surfTheme') { if (['glass', 'tint', 'graphite', 'day', 'aurora', 'min'].includes(p[k])) state.surfTheme = p[k]; }
     else if (k === 'surfFit') { if (['own', 'exact', 'widest', 'sharpest'].includes(p[k]) || /^d\d+$/.test(p[k])) state.surfFit = p[k]; }
@@ -6847,7 +6923,7 @@ function patch(p, soon = false) {
   // Settings' Mirror layout takes a page open in our own Surf along with it: Mirror shows it on every monitor, Span and Mix put it back on its own one
   if (prev.mode !== state.mode && !('surfMirror' in p) && !remote && web.info().open) state.surfMirror = state.mode === 'mirror';
   applySideEffects(prev);
-  if (shOvSource && (prev.sysShader !== state.sysShader || prev.sysShaderStrength !== state.sysShaderStrength)) shOvSync();
+  if (shOvSource && (prev.sysShader !== state.sysShader || prev.sysShaderStrength !== state.sysShaderStrength || JSON.stringify(prev.sysShaderOpts) !== JSON.stringify(state.sysShaderOpts))) shOvSync();
   if (JSON.stringify(prev.mixer) !== JSON.stringify(state.mixer)) { web.gainChanged(); hubSound(); toVoice({ t: 'master', v: mixGain().master }); }       // (a voice room not open yet takes it as it starts)
   if (prev.surfGpu !== state.surfGpu) web.gpuChanged();       // the browser goes up again the other way
   else if (prev.surfMirror !== state.surfMirror || prev.surfFit !== state.surfFit || prev.surfPin !== state.surfPin) {
@@ -7763,7 +7839,7 @@ else {
         return;
       }
       if (from && visWins.some((v) => !v.win.isDestroyed() && v.win.webContents === from)) {
-        const liveShader = ['motionpixel', 'pixel', 'halftone', 'sketch', 'oil'].includes(state.sysShader);
+        const liveShader = !!(state.sysShader && state.sysShader !== 'off' && (state.sysShaderStrength ?? 1) > 0.005);
         const may = !!state.surfMirror || liveShader;       // for this PC's other monitors or live WebGL shaders over Surf
         const f = may ? web.frame(from) : null;
         const out = !f && may ? web.source(from) : null;

@@ -1,5 +1,7 @@
 const { contextBridge, ipcRenderer, sharedTexture, webUtils } = require('electron');
 
+let gpuFrameCb = null;
+
 contextBridge.exposeInMainWorld('drift', {
   init: () => ipcRenderer.invoke('init'),
   patch: (p) => ipcRenderer.send('patch', p),
@@ -35,6 +37,8 @@ contextBridge.exposeInMainWorld('drift', {
   shaderOverlayStart: (id, fps) => ipcRenderer.invoke('shader-overlay-start', id, fps),
   shaderOverlayStop: () => ipcRenderer.invoke('shader-overlay-stop'),
   shaderOverlayFps: (fps) => ipcRenderer.invoke('shader-overlay-fps', fps),
+  shaderOverlaySnap: () => ipcRenderer.invoke('shader-overlay-snap'),
+  onGpuFrame: (fn) => { gpuFrameCb = typeof fn === 'function' ? fn : null; },
   pathOf: (file) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },       // where a dropped or picked file is on this PC ('' for one pasted from memory)
 });
 
@@ -91,6 +95,7 @@ if (sharedTexture && sharedTexture.setSharedTextureReceiver) {
         }
         if (exact) g.drawImage(f, dx, dy);
         else g.drawImage(f, dx, dy, dw, dh);
+        if (gpuFrameCb) { try { gpuFrameCb(fw, fh); } catch { /* ignore */ } }
       } finally { f.close(); }
     } catch { /* a frame that couldn't be drawn: the next one will be */ } finally { tex.release(); }
   });

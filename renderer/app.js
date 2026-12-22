@@ -16,6 +16,7 @@
   };
   const init = await api.init();
   let S = init.state;
+  const syncHolidays = window.mountHolidays(api);
   const me = { key: init.key, index: init.index, bounds: init.bounds, union: init.union, peers: init.peers || [], displays: init.displays || [] };
   const liveDisplays = () => (Array.isArray(S.displays) && S.displays.length ? S.displays : me.displays);
   let winIsFull = false, winIsMax = false, winMonitor = 0, mediaFull = false;
@@ -534,7 +535,8 @@
   }
   function resize() {
     const dpr = window.devicePixelRatio || 1;
-    const w = Math.max(2, Math.round(innerWidth * dpr * S.quality)), h = Math.max(2, Math.round(innerHeight * dpr * S.quality));
+    const q = Number.isFinite(S.sceneQuality) ? S.sceneQuality : S.quality;
+    const w = Math.max(2, Math.round(innerWidth * dpr * q)), h = Math.max(2, Math.round(innerHeight * dpr * q));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; stillKey = ''; }
   }
   addEventListener('resize', resize);
@@ -582,7 +584,8 @@
     if (covered) return;
     const w = S.web || {}, surfPlays = !!w.audible || !!S.surfVideo || (!!w.open && !!w.stream && !!w.live);
     const bcLive = bcOn && bcList.some((t) => t.live);
-    const mediaPlays = (!!S.videoLeader && !S.video.paused) || surfPlays || bcLive || !!S.extVideo;
+    const mediaPlays = (!!S.videoLeader && !S.video.paused) || surfPlays || bcLive || !!S.extVideo || !!S.gameMode;
+    if (document.body.dataset.holiday) panel.classList.toggle('holidayStill', mediaPlays || webUp || bcOn);
     const panelShown = panel.classList.contains('show');
     // Dashboard pages cover the viewport: pause hidden WebGL, MediaBack and rAF churn while open.
     const dashCovers = !!S.dashboard && panelShown && panel.classList.contains('open') && !panel.classList.contains('notab');
@@ -1520,7 +1523,7 @@
     // the clock holds still (its colon stops pulsing, the minute rule moves once a second) and the breathing ring moves 10 times a second.
     const w = S.web || {}, surfPlays = !!w.audible || !!S.surfVideo || (!!w.open && !!w.stream && !!w.live);       // (surfVideo: a video playing there, sound or not: main.js)
     const bcLive = bcOn && bcList.some((t) => t.live);
-    const mediaPlays = (!!S.videoLeader && !S.video.paused) || surfPlays || bcLive || !!S.extVideo;
+    const mediaPlays = (!!S.videoLeader && !S.video.paused) || surfPlays || bcLive || !!S.extVideo || !!S.gameMode;
     const surfFull = document.body.classList.contains('surf-full');
     const medFull = document.body.classList.contains('media-full');
     const showClock = !!(S.clock && showHere && !surfFull && !medFull);
@@ -3181,6 +3184,7 @@
   new ResizeObserver(() => placeInk(true)).observe($('.tabGroup'));
   let panelDirty = false, panelInited = false, themeWas = '';
   function syncUI(navigating = false) {
+    syncHolidays(S.holidayTheme);
     $('#dashHome').hidden = !S.dashboard;
     panel.classList.toggle('dashboardMode', !!S.dashboard);
     syncDashBody();
@@ -3191,7 +3195,7 @@
     syncWallpaperImg();
     const pack = S.iconPack || 'fluent';
     if (document.body.dataset.iconPack !== pack) document.body.dataset.iconPack = pack;
-    if (window.DriftSysShaders) window.DriftSysShaders.apply(S.sysShader || 'off', S.sysShaderStrength ?? 1, S.sysShaderScope || 'all');
+    if (window.DriftSysShaders) window.DriftSysShaders.apply(S.sysShader || 'off', S.sysShaderStrength ?? 1, S.sysShaderScope || 'all', S.sysShaderOpts || {});
     const sbTheme = S.surfTheme || 'glass';       // System-wide interface style (Settings → Appearance → Interface style, also drift://settings)
     if (sbTheme !== themeWas) {
       themeWas = sbTheme;
@@ -4473,7 +4477,13 @@
 
   // -- sharing: one connection per friend, all fed by a single capture of the page --
   const pcs = new Map(), asks = new Map();
-  let cap = null, capAudio = false;
+  let cap = null, capAudio = false, capStream = null, capHolders = 0;
+  const capListeners = new Set();
+  function notifyCap(st) {
+    if (capStream === st) return;
+    capStream = st || null;
+    for (const fn of capListeners) { try { fn(capStream); } catch { /* ignore */ } }
+  }
   function capture(needAudio) {
     if (cap && needAudio && !capAudio) {       // upgrade a local-only video capture once a remote friend joins
       const old = cap; cap = null; capAudio = false;
@@ -4492,11 +4502,37 @@
       const late = new Promise((_r, no) => setTimeout(() => no(new Error('no answer')), 2500));       // it has been known not to answer at all
       got.then((st) => { if (cap !== mine || pageEl() !== el) st.getTracks().forEach((t) => t.stop()); }, () => {});
       const mine = cap = Promise.race([got, late])
-        .then((st) => (cap === mine && pageEl() === el ? st : null))
-        .catch((e) => { console.log('the page could not be captured: ' + e.message); if (cap === mine) { cap = null; capAudio = false; } return null; });
+        .then((st) => {
+          if (cap !== mine || pageEl() !== el) return null;
+          if (st) {
+            const vt = st.getVideoTracks()[0];
+            if (vt) vt.addEventListener('ended', () => { if (cap === mine) { cap = null; capAudio = false; notifyCap(null); } }, { once: true });
+            notifyCap(st);
+          }
+          return st;
+        })
+        .catch((e) => { console.log('the page could not be captured: ' + e.message); if (cap === mine) { cap = null; capAudio = false; notifyCap(null); } return null; });
     }
     return cap;
   }
+  // Shared capture handle for renderer/sys-shaders.js so live WebGL shaders reuse the same single
+  // getDisplayMedia stream as Surf mirroring instead of opening a duplicate 60 fps tab capture.
+  window.driftWebCapture = {
+    stream: () => capStream,
+    acquire: () => {
+      capHolders++;
+      return pageEl() ? capture(false) : Promise.resolve(null);
+    },
+    release: () => {
+      capHolders = Math.max(0, capHolders - 1);
+      if (!pcs.size && !asks.size && capHolders === 0) uncapture();
+    },
+    onChange: (fn) => {
+      if (typeof fn !== 'function') return () => {};
+      capListeners.add(fn);
+      return () => capListeners.delete(fn);
+    },
+  };
   // The order to offer video codecs in. Left alone, Chromium sends VP8, encoded on the processor, once for every friend. If
   // the graphics card can encode one of the H.264 kinds Chromium offers, that one goes first: on a PC with an NVIDIA card that
   // took a 1080p stream from about 0.7 of a processor core to about 0.45, at the same frame rate and size. Asked once; the
@@ -4514,8 +4550,8 @@
     })().catch(() => null);
     return codecOrder;
   }
-  function uncapture() { const c = cap; cap = null; capAudio = false; if (c) c.then((st) => { if (st) st.getTracks().forEach((t) => t.stop()); }); }
-  function dropPeer(id) { asks.delete(id); const pc = pcs.get(id); if (pc) { pcs.delete(id); pc.close(); } if (!pcs.size && !asks.size) uncapture(); }
+  function uncapture() { const c = cap; cap = null; capAudio = false; notifyCap(null); if (c) c.then((st) => { if (st) st.getTracks().forEach((t) => t.stop()); }); }
+  function dropPeer(id) { asks.delete(id); const pc = pcs.get(id); if (pc) { pcs.delete(id); pc.close(); } if (!pcs.size && !asks.size && capHolders <= 0) uncapture(); }
   function dropPeers() { for (const id of [...pcs.keys(), ...asks.keys()]) dropPeer(id); uncapture(); }
   async function rtcHost(id, d) {
     if (d.type === 'bye') { dropPeer(id); return; }
@@ -4535,7 +4571,7 @@
       const codecs = await videoCodecs();
       if (asks.get(id) !== my) return;
       asks.delete(id);
-      if (!st || pageEl() !== el) { if (!pcs.size && !asks.size) uncapture(); return; }
+      if (!st || pageEl() !== el) { if (!pcs.size && !asks.size && capHolders <= 0) uncapture(); return; }
       const stun = !local && !!(S.share || {}).internet, pc = new RTCPeerConnection(rtcConf(stun));
       pcs.set(id, pc); pc.early = [];
       for (const t of st.getTracks()) if (!local || t.kind !== 'audio') pc.addTrack(t, st);
@@ -5854,7 +5890,7 @@
     for (const b of $$('#scView button:not([data-v=pick])')) add('choose', b.textContent, 'Scenes', () => b.click(), b.dataset.v === 'sound' ? 'audio music' : '');
     for (const b of $$('.setNav button[data-cat]')) {
       const extra = b.dataset.cat === 'display' ? 'appearance theme style dashboard monitor icon pack fluent default sharp apex shark solid duo outline'
-        : b.dataset.cat === 'shaders' ? 'shader shaders pack filter post process bloom glow crt vhs retro cel night oled crisp matte paper golden film noir cyber neon pink synthwave gameboy pixel art pixelate dither 8-bit 16-bit motion pixelize mosaic halftone dots comic print sketch ink drawing oil paint painterly risograph duotone thermal infrared heat' : '';
+        : b.dataset.cat === 'shaders' ? 'shader shaders pack filter post process bloom glow crt vhs retro cel flat tones posterize minimalist night oled crisp matte paper golden film noir cyber neon pink synthwave gameboy pixel art low res lowres chunky pixelate dither 8-bit 16-bit motion pixelize censored mosaic blur broadcast halftone dots comic print sketch ink manga screentone black white superhot crimson red pop drawing oil paint painterly risograph duotone thermal infrared heat lsd acid trip psychedelic rainbow warp kaleidoscope trippy' : '';
       add('settings', $('span', b).textContent, 'Settings', () => b.click(), extra);
     }
     if (window.DriftSysShaders && jumpSearch.value.trim()) {
@@ -6016,7 +6052,10 @@
       b.className = 'shCard';
       b.dataset.shader = sh.id;
       b.setAttribute('aria-pressed', String((S.sysShader || 'off') === sh.id));
-      b.innerHTML = `<div class="shPrev" style="background:${sh.swatch}"><span class="shPrevTag">${sh.tag}</span></div>`
+      const optCount = Array.isArray(sh.opts) ? sh.opts.length : 0;
+      const optLabel = optCount === 1 ? '+1 option' : `+${optCount} options`;
+      const optPill = optCount ? `<span class="shPrevOpts" title="${optCount} extra ${optCount === 1 ? 'option' : 'options'} beyond strength">${optLabel}</span>` : '';
+      b.innerHTML = `<div class="shPrev" style="background:${sh.swatch}"><span class="shPrevTag">${sh.tag}</span>${optPill}</div>`
         + `<div class="shMeta"><b>${sh.name}</b><em>${sh.desc}</em></div>`;
       b.addEventListener('click', () => {
         const next = sh.id === (S.sysShader || 'off') && sh.id !== 'off' ? 'off' : sh.id;
@@ -6052,13 +6091,165 @@
     $('#sysShaderDot').style.background = sh.swatch;
     $('#sysShaderName').textContent = sh.name;
     $('#sysShaderTag').textContent = sh.tag;
+    const optBadge = $('#sysShaderOptBadge');
+    if (optBadge) {
+      const optCount = Array.isArray(sh.opts) ? sh.opts.length : 0;
+      optBadge.hidden = !optCount;
+      if (optCount) optBadge.textContent = optCount === 1 ? '+1 option' : `+${optCount} options`;
+    }
     $('#sysShaderDesc').textContent = sh.desc;
     $('#sysShaderOff').hidden = sh.id === 'off';
     setVal($('#sysShaderStrength'), str);
     $('#o-sysShaderStrength').textContent = Math.round(str * 100) + '%';
     for (const b of $$('#sysShaderScope button')) setPressed(b, b.dataset.v === sc);
     for (const b of $$('#sysShaderList .shCard')) setPressed(b, b.dataset.shader === sh.id);
+    renderSysShaderCustom(sh);
     syncShaderProjUI();
+  }
+  let sysShaderCustomId = '';
+  function fmtShaderOpt(d, v) {
+    if (d.unit === '%') return Math.round(v * 100) + '%';
+    if (d.unit === 'px') return (Number.isInteger(v) ? v : v.toFixed(1)) + 'px';
+    return Number.isInteger(v) ? String(v) : v.toFixed(2);
+  }
+  function setSysShaderOpt(shId, key, val) {
+    const all = S.sysShaderOpts && typeof S.sysShaderOpts === 'object' ? { ...S.sysShaderOpts } : {};
+    all[shId] = { ...(all[shId] || {}), [key]: val };
+    P({ sysShaderOpts: all });
+  }
+  function resetSysShaderOpts(shId) {
+    const all = S.sysShaderOpts && typeof S.sysShaderOpts === 'object' ? { ...S.sysShaderOpts } : {};
+    delete all[shId];
+    P({ sysShaderOpts: all });
+  }
+  function renderSysShaderCustom(sh) {
+    const host = $('#sysShaderCustom');
+    if (!host || !window.DriftSysShaders) return;
+    if (!sh || !Array.isArray(sh.opts) || !sh.opts.length) {
+      host.hidden = true;
+      sysShaderCustomId = '';
+      return;
+    }
+    const vals = window.DriftSysShaders.resolveOpts(sh.id, S.sysShaderOpts && S.sysShaderOpts[sh.id]);
+    const isDirty = sh.opts.some((d) => vals[d.key] !== d.def);
+    host.hidden = false;
+    if (sysShaderCustomId !== sh.id) {
+      sysShaderCustomId = sh.id;
+      host.replaceChildren();
+      const head = document.createElement('div');
+      head.className = 'shCustomHead';
+      const title = document.createElement('span');
+      title.className = 'shCustomTitle';
+      title.textContent = `Customize ${sh.name}`;
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'shCustomReset';
+      reset.textContent = 'Reset';
+      reset.addEventListener('click', () => resetSysShaderOpts(sh.id));
+      head.append(title, reset);
+      host.append(head);
+
+      for (const d of sh.opts) {
+        const row = document.createElement('div');
+        row.className = d.type === 'range' ? 'optRow slideRow' : 'optRow';
+        row.dataset.optKey = d.key;
+        const text = document.createElement('div');
+        text.className = 'optText';
+        const b = document.createElement('b');
+        b.textContent = d.label;
+        if (d.type === 'range') {
+          const out = document.createElement('output');
+          out.dataset.optOut = d.key;
+          b.append(out);
+        }
+        const em = document.createElement('em');
+        em.textContent = d.desc || '';
+        text.append(b, em);
+        row.append(text);
+
+        if (d.type === 'range') {
+          const inp = document.createElement('input');
+          inp.type = 'range';
+          inp.min = String(d.min);
+          inp.max = String(d.max);
+          inp.step = String(d.step);
+          inp.setAttribute('aria-label', d.label);
+          inp.dataset.optInp = d.key;
+          inp.addEventListener('input', () => {
+            const v = +inp.value;
+            const out = row.querySelector(`[data-opt-out="${d.key}"]`);
+            if (out) out.textContent = fmtShaderOpt(d, v);
+            setSysShaderOpt(sh.id, d.key, v);
+          });
+          row.append(inp);
+        } else if (d.type === 'color') {
+          const ctrl = document.createElement('div');
+          ctrl.className = 'shColorCtrl';
+          if (Array.isArray(d.presets) && d.presets.length) {
+            const sws = document.createElement('div');
+            sws.className = 'shSwatches';
+            for (const hex of d.presets) {
+              const sw = document.createElement('button');
+              sw.type = 'button';
+              sw.className = 'shSw';
+              sw.style.background = hex;
+              sw.title = hex.toUpperCase();
+              sw.dataset.optSw = d.key;
+              sw.dataset.hex = hex.toLowerCase();
+              sw.addEventListener('click', () => setSysShaderOpt(sh.id, d.key, hex.toLowerCase()));
+              sws.append(sw);
+            }
+            ctrl.append(sws);
+          }
+          const pick = document.createElement('input');
+          pick.type = 'color';
+          pick.className = 'shColorPick';
+          pick.title = `Pick custom ${d.label.toLowerCase()}`;
+          pick.setAttribute('aria-label', d.label);
+          pick.dataset.optInp = d.key;
+          pick.addEventListener('input', () => setSysShaderOpt(sh.id, d.key, pick.value.toLowerCase()));
+          ctrl.append(pick);
+          row.append(ctrl);
+        } else if (d.type === 'seg') {
+          const seg = document.createElement('div');
+          seg.className = 'seg';
+          seg.setAttribute('role', 'group');
+          seg.setAttribute('aria-label', d.label);
+          for (const o of d.options) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = o.label;
+            btn.dataset.optSeg = d.key;
+            btn.dataset.v = o.v;
+            btn.addEventListener('click', () => setSysShaderOpt(sh.id, d.key, o.v));
+            seg.append(btn);
+          }
+          row.append(seg);
+        }
+        host.append(row);
+      }
+    }
+    const resetBtn = host.querySelector('.shCustomReset');
+    if (resetBtn) resetBtn.hidden = !isDirty;
+    for (const d of sh.opts) {
+      const v = vals[d.key];
+      if (d.type === 'range') {
+        const inp = host.querySelector(`[data-opt-inp="${d.key}"]`);
+        if (inp) setVal(inp, v);
+        const out = host.querySelector(`[data-opt-out="${d.key}"]`);
+        if (out) out.textContent = fmtShaderOpt(d, v);
+      } else if (d.type === 'color') {
+        const pick = host.querySelector(`[data-opt-inp="${d.key}"]`);
+        if (pick && document.activeElement !== pick) pick.value = v;
+        for (const sw of host.querySelectorAll(`[data-opt-sw="${d.key}"]`)) {
+          setPressed(sw, sw.dataset.hex === v);
+        }
+      } else if (d.type === 'seg') {
+        for (const btn of host.querySelectorAll(`[data-opt-seg="${d.key}"]`)) {
+          setPressed(btn, btn.dataset.v === v);
+        }
+      }
+    }
   }
   let shProjLoading = false;
   function syncShaderProjUI() {
@@ -6085,6 +6276,7 @@
     } else {
       note.textContent = 'Send the active shader over another monitor or borderless/windowed game.';
     }
+    $('#shProjSnap').hidden = !live;
     $('#shProjStop').hidden = !active;
     $('#shProjPick').textContent = active ? 'Switch target' : 'Pick screen or game';
     for (const b of $$('#shProjFps button')) setPressed(b, +b.dataset.fps === fps);
@@ -6164,6 +6356,11 @@
         if (opening) loadShaderProjSources();
       });
       $('#shProjRefresh').addEventListener('click', () => loadShaderProjSources());
+      $('#shProjSnap').addEventListener('click', async () => {
+        const r = await window.drift.shaderOverlaySnap();
+        if (r && r.ok) toast('Shaded screenshot copied to clipboard', 1800);
+        else toast((r && r.error) || 'Could not copy screenshot', 2400);
+      });
       $('#shProjStop').addEventListener('click', async () => {
         await window.drift.shaderOverlayStop();
         toast('Shader overlay stopped', 1500);

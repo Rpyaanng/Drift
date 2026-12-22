@@ -17,6 +17,7 @@
   let capGen = 0;
   let curShader = 'off';
   let curStrength = 1;
+  let curOpts = {};
   let curFps = 60;
   let wantCapture = false;
   let liveSent = false;
@@ -30,8 +31,17 @@
     return out;
   }
 
+  function hexToRgb(hex, fb = [1, 0, 0]) {
+    if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) return fb;
+    return [
+      parseInt(hex.slice(1, 3), 16) / 255,
+      parseInt(hex.slice(3, 5), 16) / 255,
+      parseInt(hex.slice(5, 7), 16) / 255,
+    ];
+  }
+
   // Per-shader uniform values for strength t (0..1)
-  function getParams(id, t) {
+  function getParams(id, t, opts = {}) {
     const p = {
       id: (id === 'off' || t <= 0.005) ? 'off' : id,
       mat: new Float32Array(ID3),
@@ -46,6 +56,11 @@
       bloomCut: 0.0,
       bloomRadius: 0.0,
       bloomWide: false,
+      colA: new Float32Array([1, 0, 0]),
+      colB: new Float32Array([1, 1, 1]),
+      opt1: 0.0,
+      opt2: 0.0,
+      opt3: 1.0,
       strength: t,
     };
     if (p.id === 'off') return p;
@@ -170,20 +185,68 @@
         p.warp = 22.0 * t;
         break;
       }
-      case 'gameboy':
-        p.mat = mixArr(ID3, [0.22, 0.46, 0.09, 0.29, 0.60, 0.12, 0.06, 0.12, 0.04], t);
-        p.off = mixArr(ZERO3, [0.04, 0.08, 0.02], t);
+      case 'gameboy': {
+        const [tr, tg, tb] = hexToRgb(opts.tint, [0.608, 0.737, 0.059]);
+        const s = 1.25;
+        p.mat = mixArr(ID3, [
+          0.29 * tr * s, 0.59 * tr * s, 0.12 * tr * s,
+          0.29 * tg * s, 0.59 * tg * s, 0.12 * tg * s,
+          0.29 * tb * s, 0.59 * tb * s, 0.12 * tb * s,
+        ], t);
+        p.off = mixArr(ZERO3, [0.06 * tr, 0.06 * tg, 0.06 * tb], t);
         p.poster = 4.0;
         break;
+      }
       case 'pixel':
         p.sat = 1 + 0.14 * t;
+        p.opt1 = opts.size ?? 6.0;
+        p.opt2 = opts.dither ?? 0.52;
+        break;
+      case 'lowres':
+        p.opt1 = opts.size ?? 14.0;
+        p.opt2 = opts.levels ?? 7.0;
+        break;
+      case 'flat':
+        p.opt1 = opts.tones ?? 6.0;
+        p.opt2 = opts.vib ?? 1.28;
         break;
       case 'motionpixel':
+        p.opt1 = opts.size ?? 22.0;
+        break;
+      case 'censored':
+        p.opt1 = opts.size ?? 34.0;
+        p.opt2 = opts.target === 'skin' ? 1.0 : (opts.target === 'red' ? 2.0 : (opts.target === 'all' ? 3.0 : 0.0));
+        break;
       case 'halftone':
+        p.opt1 = opts.pitch ?? 7.5;
+        p.opt2 = opts.detail ?? 0.8;
+        p.opt3 = (opts.style === 'inverse' ? -1.0 : 1.0) * (opts.spread ?? 1.0);
+        break;
       case 'sketch':
-      case 'oil':
+        p.colA = new Float32Array(hexToRgb(opts.ink, [0.13, 0.11, 0.095]));
+        p.colB = new Float32Array(hexToRgb(opts.paper, [0.955, 0.932, 0.882]));
+        break;
+      case 'manga':
+        p.opt1 = opts.white ?? 0.43;
+        p.colA = new Float32Array(hexToRgb(opts.ink, [0, 0, 0]));
+        p.colB = new Float32Array(hexToRgb(opts.paper, [1, 1, 1]));
+        break;
+      case 'superhot':
+        p.colA = new Float32Array(hexToRgb(opts.color, [1.0, 0.071, 0.039]));
+        p.opt2 = opts.mode === 'hue' ? 1.0 : 0.0;
+        p.opt3 = opts.glow ?? 1.0;
+        break;
       case 'duotone':
+        p.colA = new Float32Array(hexToRgb(opts.dark, [0.071, 0.106, 0.290]));
+        p.colB = new Float32Array(hexToRgb(opts.mid, [1.000, 0.302, 0.427]));
+        break;
+      case 'oil':
       case 'thermal':
+        break;
+      case 'lsd':
+        p.opt1 = opts.warp ?? 0.65;
+        p.opt2 = opts.hue ?? 0.75;
+        p.opt3 = opts.speed ?? 1.0;
         break;
       default:
         p.id = 'off';
@@ -369,6 +432,8 @@
         uniform sampler2D u_tex;
         uniform vec2 u_res;
         uniform float u_sat;
+        uniform float u_opt1;
+        uniform float u_opt2;
         uniform float u_strength;
         varying vec2 v_uv;
 
@@ -388,12 +453,12 @@
 
         void main() {
           vec2 uv = v_uv;
-          float blockSize = mix(2.0, 6.0, u_strength);
+          float maxB = u_opt1 > 1.0 ? u_opt1 : 6.0;
+          float blockSize = mix(2.0, maxB, u_strength);
           vec2 grid = max(vec2(1.0), u_res / blockSize);
           vec2 cellId = floor(uv * grid);
           vec2 blockUv = (cellId + 0.5) / grid;
           vec2 q = 0.25 / grid;
-          // 4-tap sub-block average prevents harsh shimmer on thin lines and motion
           vec3 c = (
             texture2D(u_tex, clamp(blockUv + vec2(-q.x, -q.y), 0.0, 1.0)).rgb +
             texture2D(u_tex, clamp(blockUv + vec2( q.x, -q.y), 0.0, 1.0)).rgb +
@@ -404,14 +469,106 @@
           c = clamp(applySat(c, u_sat), 0.0, 1.0);
           float levels = 24.0;
           vec3 dithered = floor(clamp(c + bayer4(cellId) / levels, 0.0, 1.0) * levels + 0.5) / levels;
-          c = mix(c, dithered, 0.52 * u_strength);
+          c = mix(c, dithered, u_opt2 * u_strength);
 
-          // Whisper-light pixel micro-grid & soft framing vignette
           vec2 cell = fract(uv * grid);
           float edge = (1.0 - smoothstep(0.0, 0.14, min(cell.x, cell.y))) * 0.085 * u_strength;
           c = mix(c, c * 0.84, edge);
           float dist = length((uv - 0.5) * vec2(1.0, 1.05));
           c = mix(c, vec3(0.047, 0.031, 0.086), 0.18 * smoothstep(0.38, 0.76, dist) * u_strength);
+          gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        }
+      `;
+    }
+    if (id === 'lowres') {
+      return `
+        precision mediump float;
+        uniform sampler2D u_tex;
+        uniform vec2 u_res;
+        uniform float u_opt1;
+        uniform float u_opt2;
+        uniform float u_strength;
+        varying vec2 v_uv;
+
+        vec3 applySat(vec3 c, float s) {
+          float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+          return mix(vec3(l), c, s);
+        }
+
+        float bayer4(vec2 p) {
+          vec2 m = mod(floor(p), 4.0);
+          float b2 = mod(m.x, 2.0) * 2.0 + mod(m.y, 2.0);
+          float c2 = floor(m.x * 0.5) * 2.0 + floor(m.y * 0.5);
+          float q1 = mod(b2, 2.0) < 0.5 ? (b2 < 1.0 ? 0.0 : 2.0) : (b2 < 2.0 ? 3.0 : 1.0);
+          float q2 = mod(c2, 2.0) < 0.5 ? (c2 < 1.0 ? 0.0 : 2.0) : (c2 < 2.0 ? 3.0 : 1.0);
+          return (q1 * 4.0 + q2 + 0.5) / 16.0 - 0.5;
+        }
+
+        void main() {
+          vec2 uv = v_uv;
+          float maxB = u_opt1 > 2.0 ? u_opt1 : 14.0;
+          float blockSize = mix(4.0, maxB, u_strength);
+          vec2 grid = max(vec2(1.0), u_res / blockSize);
+          vec2 cellId = floor(uv * grid);
+          vec2 blockUv = (cellId + 0.5) / grid;
+          vec2 q = 0.25 / grid;
+          vec3 c = (
+            texture2D(u_tex, clamp(blockUv + vec2(-q.x, -q.y), 0.0, 1.0)).rgb +
+            texture2D(u_tex, clamp(blockUv + vec2( q.x, -q.y), 0.0, 1.0)).rgb +
+            texture2D(u_tex, clamp(blockUv + vec2(-q.x,  q.y), 0.0, 1.0)).rgb +
+            texture2D(u_tex, clamp(blockUv + vec2( q.x,  q.y), 0.0, 1.0)).rgb
+          ) * 0.25;
+
+          c = clamp(applySat(c, 1.0 + 0.18 * u_strength), 0.0, 1.0);
+          float levels = max(2.0, u_opt2);
+          vec3 dithered = floor(clamp(c + bayer4(cellId) / levels, 0.0, 1.0) * levels + 0.5) / levels;
+          c = mix(c, dithered, 0.78 * u_strength);
+
+          vec2 cell = fract(uv * grid);
+          float edge = (1.0 - smoothstep(0.0, 0.12, min(cell.x, cell.y))) * 0.14 * u_strength;
+          c = mix(c, c * 0.80, edge);
+          float dist = length((uv - 0.5) * vec2(1.0, 1.05));
+          c = mix(c, vec3(0.047, 0.031, 0.086), 0.16 * smoothstep(0.40, 0.78, dist) * u_strength);
+          gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        }
+      `;
+    }
+    if (id === 'flat') {
+      return `
+        precision mediump float;
+        uniform sampler2D u_tex;
+        uniform vec2 u_texel;
+        uniform float u_opt1;
+        uniform float u_opt2;
+        uniform float u_strength;
+        varying vec2 v_uv;
+
+        void main() {
+          vec2 uv = v_uv;
+          vec3 orig = texture2D(u_tex, uv).rgb;
+          vec2 stepUv = u_texel * mix(1.0, 2.6, u_strength);
+          vec3 acc = vec3(0.0);
+          float wSum = 0.0;
+          for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+              vec3 s = texture2D(u_tex, clamp(uv + vec2(float(x), float(y)) * stepUv, 0.0, 1.0)).rgb;
+              vec3 d = s - orig;
+              float w = exp(-dot(d, d) * 10.0);
+              acc += s * w;
+              wSum += w;
+            }
+          }
+          vec3 sm = acc / max(wSum, 0.0001);
+          float lum = dot(sm, vec3(0.2126, 0.7152, 0.0722));
+          float bands = max(2.0, u_opt1);
+          float qLum = floor(lum * bands + 0.5) / bands;
+          qLum = max(qLum, lum * 0.25);
+          float scale = lum > 0.002 ? clamp(qLum / lum, 0.0, 1.85) : 0.0;
+          vec3 toned = clamp(sm * scale, 0.0, 1.0);
+          float tLum = dot(toned, vec3(0.2126, 0.7152, 0.0722));
+          vec3 flatCol = clamp(mix(vec3(tLum), toned, u_opt2), 0.0, 1.0);
+          flatCol = clamp((flatCol - 0.5) * 1.18 + 0.5, 0.0, 1.0);
+          vec3 c = mix(orig, flatCol, u_strength);
           gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
         }
       `;
@@ -422,12 +579,14 @@
         uniform sampler2D u_tex;
         uniform sampler2D u_motion;
         uniform vec2 u_res;
+        uniform float u_opt1;
         uniform float u_strength;
         varying vec2 v_uv;
 
         void main() {
           vec2 uv = v_uv;
-          float blockSize = mix(4.0, 22.0, u_strength);
+          float maxB = u_opt1 > 1.0 ? u_opt1 : 22.0;
+          float blockSize = mix(4.0, maxB, u_strength);
           vec2 grid = max(vec2(1.0), u_res / blockSize);
           vec2 blockUv = (floor(uv * grid) + 0.5) / grid;
           float m = texture2D(u_motion, vec2(blockUv.x, 1.0 - blockUv.y)).r;
@@ -442,36 +601,212 @@
         }
       `;
     }
+    if (id === 'censored') {
+      return `
+        precision mediump float;
+        uniform sampler2D u_tex;
+        uniform vec2 u_res;
+        uniform float u_opt1;
+        uniform float u_opt2;
+        uniform float u_strength;
+        varying vec2 v_uv;
+
+        float censorScore(vec3 col, vec3 wb, float mode) {
+          if (mode > 2.5) return 1.0;
+          vec3 c = clamp(col * wb, 0.0, 1.0);
+          float y  = dot(c, vec3( 0.299,  0.587,  0.114));
+          float cb = dot(c, vec3(-0.168736, -0.331264,  0.500)) + 0.5;
+          float cr = dot(c, vec3( 0.500, -0.418688, -0.081312)) + 0.5;
+          float yellowRatio = max(0.0, c.g - c.b) / max(c.r - c.b, 0.001);
+          float notYellow = 1.0 - smoothstep(0.48, 0.66, yellowRatio);
+          float notPurple = smoothstep(-0.025, 0.005, c.g - c.b);
+          float rLead = smoothstep(0.020, 0.055, c.r - c.g);
+          float warmSkin = smoothstep(0.32, 0.36, cb) * (1.0 - smoothstep(0.48, 0.515, cb))
+                         * smoothstep(0.518, 0.542, cr) * (1.0 - smoothstep(0.66, 0.71, cr))
+                         * smoothstep(0.15, 0.25, y) * rLead * notYellow * notPurple;
+          if (mode > 0.5 && mode < 1.5) return warmSkin;
+          float oCr = dot(col, vec3( 0.500, -0.418688, -0.081312)) + 0.5;
+          float oCb = dot(col, vec3(-0.168736, -0.331264,  0.500)) + 0.5;
+          float oYel = max(0.0, col.g - col.b) / max(col.r - col.b, 0.001);
+          float blood = smoothstep(0.60, 0.66, oCr) * (1.0 - smoothstep(0.43, 0.48, oCb))
+                      * smoothstep(0.09, 0.17, col.r) * (1.0 - smoothstep(0.18, 0.30, oYel));
+          if (mode > 1.5) return blood;
+          return max(warmSkin, blood);
+        }
+
+        void main() {
+          vec2 uv = v_uv;
+          vec3 orig = texture2D(u_tex, uv).rgb;
+          vec3 avgCol = (
+            texture2D(u_tex, vec2(0.2, 0.2)).rgb + texture2D(u_tex, vec2(0.5, 0.2)).rgb + texture2D(u_tex, vec2(0.8, 0.2)).rgb +
+            texture2D(u_tex, vec2(0.2, 0.5)).rgb + texture2D(u_tex, vec2(0.5, 0.5)).rgb + texture2D(u_tex, vec2(0.8, 0.5)).rgb +
+            texture2D(u_tex, vec2(0.2, 0.8)).rgb + texture2D(u_tex, vec2(0.5, 0.8)).rgb + texture2D(u_tex, vec2(0.8, 0.8)).rgb
+          ) / 9.0;
+          float avgM = (avgCol.r + avgCol.g + avgCol.b) / 3.0;
+          vec3 wbRaw = clamp(vec3(avgM) / max(avgCol, vec3(0.03)), 0.78, 1.32);
+          vec3 wb = mix(vec3(1.0), wbRaw, 0.78);
+
+          float maxB = u_opt1 > 4.0 ? u_opt1 : 34.0;
+          float blockSize = mix(10.0, maxB, u_strength);
+          vec2 grid = max(vec2(1.0), u_res / blockSize);
+          vec2 cellId = floor(uv * grid);
+          vec2 blockUv = (cellId + 0.5) / grid;
+          vec2 stepB = 1.0 / grid;
+
+          vec2 q = 0.28 * stepB;
+          vec3 sc = texture2D(u_tex, clamp(blockUv, 0.0, 1.0)).rgb;
+          vec3 s0 = texture2D(u_tex, clamp(blockUv + vec2(-q.x, -q.y), 0.0, 1.0)).rgb;
+          vec3 s1 = texture2D(u_tex, clamp(blockUv + vec2( q.x, -q.y), 0.0, 1.0)).rgb;
+          vec3 s2 = texture2D(u_tex, clamp(blockUv + vec2(-q.x,  q.y), 0.0, 1.0)).rgb;
+          vec3 s3 = texture2D(u_tex, clamp(blockUv + vec2( q.x,  q.y), 0.0, 1.0)).rgb;
+          vec3 blockCol = (sc + s0 + s1 + s2 + s3) * 0.2;
+
+          float mSelf = (censorScore(sc, wb, u_opt2) + censorScore(s0, wb, u_opt2) + censorScore(s1, wb, u_opt2) + censorScore(s2, wb, u_opt2) + censorScore(s3, wb, u_opt2)) * 0.2;
+          float mask = smoothstep(0.18, 0.38, mSelf);
+
+          vec2 cell = fract(uv * grid);
+          float edge = (1.0 - smoothstep(0.0, 0.07, min(cell.x, cell.y))) * 0.11;
+          vec3 mosaic = mix(blockCol, blockCol * 0.82, edge);
+
+          float blend = smoothstep(0.0, 0.35, u_strength);
+          vec3 c = mix(orig, mosaic, mask * blend);
+          gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        }
+      `;
+    }
     if (id === 'halftone') {
       return `
         precision mediump float;
         uniform sampler2D u_tex;
         uniform vec2 u_res;
+        uniform vec2 u_texel;
+        uniform float u_opt1;
+        uniform float u_opt2;
+        uniform float u_opt3;
         uniform float u_strength;
         varying vec2 v_uv;
+
+        vec3 halftoneOctave(vec2 p, float gridPitch, mat2 invRot, float inv, float spread) {
+          vec2 baseCell = floor(p / gridPitch);
+          float aa = clamp(0.65 / gridPitch, 0.06, 0.22);
+
+          if (spread <= 0.95) {
+            vec2 cell = (baseCell + 0.5) * gridPitch;
+            vec2 sampleUv = clamp((invRot * cell) / u_res, 0.0, 1.0);
+            vec3 col = texture2D(u_tex, sampleUv).rgb;
+            float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+            vec3 ink = clamp(mix(vec3(lum), col, 1.42), 0.0, 1.0);
+            float dist = length((p - cell) / gridPitch);
+            if (inv > 0.5) {
+              float energy = max(lum, max(col.r, max(col.g, col.b)) * 0.75);
+              float dotRadius = sqrt(clamp(energy, 0.0, 1.0)) * 0.56 * spread;
+              float dotMask = 1.0 - smoothstep(dotRadius - aa, dotRadius + aa, dist);
+              vec3 bg = mix(vec3(0.045, 0.045, 0.06), ink * 0.10, 0.35);
+              vec3 dotCol = clamp(ink * 1.12 + vec3(0.03), 0.0, 1.0);
+              return mix(bg, dotCol, dotMask);
+            }
+            float dotRadius = sqrt(clamp(1.0 - lum, 0.0, 1.0)) * 0.54 * spread;
+            float dotMask = 1.0 - smoothstep(dotRadius - aa, dotRadius + aa, dist);
+            vec3 paper = mix(ink * vec3(1.04, 1.02, 0.94) + vec3(0.10, 0.09, 0.05), vec3(0.97, 0.94, 0.88), 0.28);
+            return mix(paper, ink * 0.24, dotMask * 0.82);
+          }
+
+          vec2 centerCell = (baseCell + 0.5) * gridPitch;
+          vec3 cCol = texture2D(u_tex, clamp((invRot * centerCell) / u_res, 0.0, 1.0)).rgb;
+          float cLum = dot(cCol, vec3(0.2126, 0.7152, 0.0722));
+          vec3 cInk = clamp(mix(vec3(cLum), cCol, 1.42), 0.0, 1.0);
+
+          vec3 colSum = vec3(0.0);
+          float wSum = 0.0;
+          float cov = 0.0;
+
+          for (int oy = -1; oy <= 1; oy++) {
+            for (int ox = -1; ox <= 1; ox++) {
+              vec2 nCell = (baseCell + vec2(float(ox), float(oy)) + 0.5) * gridPitch;
+              float dist = length((p - nCell) / gridPitch);
+              vec3 col = texture2D(u_tex, clamp((invRot * nCell) / u_res, 0.0, 1.0)).rgb;
+              float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+              vec3 ink = clamp(mix(vec3(lum), col, 1.42), 0.0, 1.0);
+              float r = inv > 0.5
+                ? sqrt(clamp(max(lum, max(col.r, max(col.g, col.b)) * 0.75), 0.0, 1.0)) * 0.56 * spread
+                : sqrt(clamp(1.0 - lum, 0.0, 1.0)) * 0.54 * spread;
+              float m = 1.0 - smoothstep(r - aa, r + aa, dist);
+              if (m > 0.001) {
+                colSum += ink * m;
+                wSum += m;
+                cov = inv > 0.5
+                  ? max(cov, m)
+                  : clamp(1.0 - (1.0 - cov) * (1.0 - m * 0.82), 0.0, 1.0);
+              }
+            }
+          }
+
+          vec3 blendInk = wSum > 0.001 ? colSum / wSum : cInk;
+          float overlap = clamp(wSum - 1.0, 0.0, 1.0);
+          if (inv > 0.5) {
+            vec3 bg = mix(vec3(0.045, 0.045, 0.06), cInk * 0.10, 0.35);
+            vec3 dotCol = clamp(blendInk * (1.12 + 0.16 * overlap) + vec3(0.03), 0.0, 1.0);
+            return mix(bg, dotCol, cov);
+          }
+          vec3 paper = mix(cInk * vec3(1.04, 1.02, 0.94) + vec3(0.10, 0.09, 0.05), vec3(0.97, 0.94, 0.88), 0.28);
+          vec3 inkCol = blendInk * mix(0.24, 0.14, overlap);
+          return mix(paper, inkCol, cov);
+        }
 
         void main() {
           vec2 uv = v_uv;
           vec3 orig = texture2D(u_tex, uv).rgb;
-          float pitch = mix(4.5, 7.5, u_strength);
-          // 30-degree rotated comic print screen
+          float maxP = u_opt1 > 2.0 ? u_opt1 : 7.5;
+          float pitch = mix(3.5, maxP, u_strength);
+          float adapt = clamp(u_opt2, 0.0, 1.0);
+          float inv = u_opt3 < 0.0 ? 1.0 : 0.0;
+          float spread = abs(u_opt3);
+          if (spread < 0.1) spread = 1.0;
           mat2 rot = mat2(0.8660254, -0.5, 0.5, 0.8660254);
           mat2 invRot = mat2(0.8660254, 0.5, -0.5, 0.8660254);
           vec2 p = rot * (uv * u_res);
-          vec2 cell = (floor(p / pitch) + 0.5) * pitch;
-          vec2 sampleUv = clamp((invRot * cell) / u_res, 0.0, 1.0);
-          vec3 col = texture2D(u_tex, sampleUv).rgb;
-          float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-          // Punchy comic ink saturation + warm paper highlight
-          vec3 ink = clamp(mix(vec3(lum), col, 1.42), 0.0, 1.0);
-          vec2 local = (p - cell) / pitch;
-          float dist = length(local);
-          float dotRadius = sqrt(clamp(1.0 - lum, 0.0, 1.0)) * 0.54;
-          float dotMask = 1.0 - smoothstep(dotRadius - 0.08, dotRadius + 0.08, dist);
-          vec3 paper = mix(ink * vec3(1.04, 1.02, 0.94) + vec3(0.10, 0.09, 0.05), vec3(0.97, 0.94, 0.88), 0.28);
-          vec3 printed = mix(paper, ink * 0.24, dotMask * 0.82);
+
+          vec3 printed;
+          if (adapt <= 0.01) {
+            printed = halftoneOctave(p, pitch, invRot, inv, spread);
+          } else {
+            vec2 tFine = u_texel * 1.4;
+            vec3 cL = texture2D(u_tex, clamp(uv - vec2(tFine.x, 0.0), 0.0, 1.0)).rgb;
+            vec3 cR = texture2D(u_tex, clamp(uv + vec2(tFine.x, 0.0), 0.0, 1.0)).rgb;
+            vec3 cU = texture2D(u_tex, clamp(uv - vec2(0.0, tFine.y), 0.0, 1.0)).rgb;
+            vec3 cD = texture2D(u_tex, clamp(uv + vec2(0.0, tFine.y), 0.0, 1.0)).rgb;
+            float fineC = length(cR - cL) + length(cD - cU);
+
+            vec2 tWide = u_texel * max(2.4, pitch * 0.42);
+            vec3 w1 = texture2D(u_tex, clamp(uv + vec2(-tWide.x, -tWide.y), 0.0, 1.0)).rgb;
+            vec3 w2 = texture2D(u_tex, clamp(uv + vec2( tWide.x, -tWide.y), 0.0, 1.0)).rgb;
+            vec3 w3 = texture2D(u_tex, clamp(uv + vec2(-tWide.x,  tWide.y), 0.0, 1.0)).rgb;
+            vec3 w4 = texture2D(u_tex, clamp(uv + vec2( tWide.x,  tWide.y), 0.0, 1.0)).rgb;
+            float wideC = length(w2 - w3) + length(w4 - w1);
+
+            float contrast = max(fineC * 1.35, wideC * 0.95);
+            float gain = mix(1.0, 3.2, adapt);
+            float level = clamp(smoothstep(0.05, 0.55, contrast * gain) * 2.0 * adapt, 0.0, 2.0);
+
+            float pCoarse = pitch;
+            float pMid = max(2.6, pitch * 0.5);
+            float pFine = max(1.85, pitch * 0.25);
+
+            if (level < 1.0) {
+              vec3 c0 = halftoneOctave(p, pCoarse, invRot, inv, spread);
+              vec3 c1 = halftoneOctave(p, pMid, invRot, inv, spread);
+              printed = mix(c0, c1, smoothstep(0.12, 0.88, level));
+            } else {
+              vec3 c1 = halftoneOctave(p, pMid, invRot, inv, spread);
+              vec3 c2 = halftoneOctave(p, pFine, invRot, inv, spread);
+              printed = mix(c1, c2, smoothstep(1.12, 1.88, level));
+            }
+          }
+
           float vig = smoothstep(0.38, 0.76, length((uv - 0.5) * vec2(1.0, 1.05)));
-          printed = mix(printed, vec3(0.14, 0.08, 0.05), 0.22 * vig);
+          printed = inv > 0.5
+            ? printed * (1.0 - 0.22 * vig)
+            : mix(printed, vec3(0.14, 0.08, 0.05), 0.22 * vig);
           vec3 c = mix(orig, printed, u_strength);
           gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
         }
@@ -483,6 +818,8 @@
         uniform sampler2D u_tex;
         uniform vec2 u_res;
         uniform vec2 u_texel;
+        uniform vec3 u_colA;
+        uniform vec3 u_colB;
         uniform float u_strength;
         varying vec2 v_uv;
 
@@ -507,20 +844,169 @@
           float gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
           float edge = clamp(length(vec2(gx, gy)) * 1.45, 0.0, 1.0);
 
-          // Diagonal graphite crosshatch in mid-dark shadows
           vec2 px = uv * u_res;
           float h1 = smoothstep(0.65, 0.95, abs(sin((px.x + px.y) * 0.72)));
           float h2 = smoothstep(0.68, 0.95, abs(sin((px.x - px.y) * 0.72)));
           float hatch = h1 * smoothstep(0.55, 0.18, mc) * 0.42 + h2 * smoothstep(0.28, 0.05, mc) * 0.36;
 
-          vec3 paper = vec3(0.955, 0.932, 0.882);
-          vec3 ink = vec3(0.13, 0.11, 0.095);
-          // Light watercolor hint of original hue
+          vec3 paper = u_colB;
+          vec3 ink = u_colA;
           vec3 wash = mix(paper, mix(vec3(mc), orig, 0.55), 0.24);
           vec3 drawn = mix(wash, ink, clamp(edge * 0.92 + hatch, 0.0, 1.0));
           float vig = smoothstep(0.40, 0.78, length((uv - 0.5) * vec2(1.0, 1.05)));
-          drawn = mix(drawn, vec3(0.18, 0.14, 0.10), 0.20 * vig);
+          drawn = mix(drawn, ink * 1.25, 0.20 * vig);
           vec3 c = mix(orig, drawn, u_strength);
+          gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        }
+      `;
+    }
+    if (id === 'manga') {
+      return `
+        precision mediump float;
+        uniform sampler2D u_tex;
+        uniform vec2 u_res;
+        uniform vec2 u_texel;
+        uniform vec3 u_colA;
+        uniform vec3 u_colB;
+        uniform float u_opt1;
+        uniform float u_strength;
+        varying vec2 v_uv;
+
+        float luma(vec2 uv) {
+          return dot(texture2D(u_tex, clamp(uv, 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
+        }
+
+        void main() {
+          vec2 uv = v_uv;
+          vec3 orig = texture2D(u_tex, uv).rgb;
+          vec2 t = u_texel * 1.15;
+          float tl = luma(uv + vec2(-t.x, -t.y));
+          float tc = luma(uv + vec2( 0.0, -t.y));
+          float tr = luma(uv + vec2( t.x, -t.y));
+          float ml = luma(uv + vec2(-t.x,  0.0));
+          float mc = luma(uv);
+          float mr = luma(uv + vec2( t.x,  0.0));
+          float bl = luma(uv + vec2(-t.x,  t.y));
+          float bc = luma(uv + vec2( 0.0,  t.y));
+          float br = luma(uv + vec2( t.x,  t.y));
+          float gx = -tl - 2.0 * ml - bl + tr + 2.0 * mr + br;
+          float gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
+          float edge = smoothstep(0.16, 0.40, length(vec2(gx, gy)) * 1.35);
+
+          float avgL = (tl + tc + tr + ml + mc * 2.0 + mr + bl + bc + br) * 0.1;
+          float lit = pow(max(avgL, 0.0), 0.60);
+          float wCut = u_opt1 > 0.1 ? u_opt1 : 0.43;
+
+          vec2 px = uv * u_res;
+          mat2 rot45 = mat2(0.70710678, -0.70710678, 0.70710678, 0.70710678);
+          vec2 sp = (rot45 * px) / 4.5;
+          float d = length(fract(sp) - 0.5);
+
+          float shade = 1.0;
+          float lightBand = smoothstep(wCut + 0.02, wCut - 0.025, lit);
+          float lightDot = 1.0 - smoothstep(0.16, 0.24, d);
+          shade = mix(shade, mix(0.84, 0.62, lightDot), lightBand);
+
+          float dCut = wCut - 0.085;
+          float darkBand = smoothstep(dCut + 0.02, dCut - 0.025, lit);
+          float darkDot = 1.0 - smoothstep(0.26, 0.34, d);
+          shade = mix(shade, mix(0.44, 0.18, darkDot), darkBand);
+
+          float bCut = wCut - 0.175;
+          float blackBand = smoothstep(bCut + 0.02, bCut - 0.025, lit);
+          shade = mix(shade, 0.0, blackBand);
+
+          shade = mix(shade, 0.0, edge);
+
+          vec3 manga = mix(u_colA, u_colB, shade);
+          vec3 base = mix(orig, vec3(mc), smoothstep(0.0, 0.35, u_strength));
+          vec3 c = mix(base, manga, u_strength);
+          gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        }
+      `;
+    }
+    if (id === 'superhot') {
+      return `
+        precision mediump float;
+        uniform sampler2D u_tex;
+        uniform vec2 u_res;
+        uniform vec2 u_texel;
+        uniform vec3 u_colA;
+        uniform float u_opt2;
+        uniform float u_opt3;
+        uniform float u_strength;
+        varying vec2 v_uv;
+
+        float matchScore(vec3 col) {
+          float maxC = max(col.r, max(col.g, col.b));
+          float minC = min(col.r, min(col.g, col.b));
+          float span = max(maxC - minC, 0.001);
+          float sat = (maxC - minC) / max(maxC, 0.001);
+          if (u_opt2 > 0.5) {
+            vec3 cNorm = normalize(col - vec3((col.r + col.g + col.b) / 3.0) + vec3(0.0001));
+            vec3 tNorm = normalize(u_colA - vec3((u_colA.r + u_colA.g + u_colA.b) / 3.0) + vec3(0.0001));
+            float align = dot(cNorm, tNorm);
+            return smoothstep(0.68, 0.90, align) * smoothstep(0.32, 0.56, sat) * smoothstep(0.06, 0.16, maxC);
+          }
+          float redDom = (col.r - max(col.g, col.b)) / max(col.r, 0.001);
+          float orangeHue = max(0.0, col.g - col.b) / span;
+          float notOrange = 1.0 - smoothstep(0.16, 0.28, orangeHue);
+          return smoothstep(0.56, 0.72, redDom) * smoothstep(0.45, 0.65, sat) * notOrange * smoothstep(0.06, 0.14, col.r);
+        }
+
+        void main() {
+          vec2 uv = v_uv;
+          vec3 orig = texture2D(u_tex, uv).rgb;
+          float lum = dot(orig, vec3(0.2126, 0.7152, 0.0722));
+
+          float lift = pow(max(lum, 0.0), 0.55);
+          float worldShade = mix(0.66, 0.99, lift);
+          float deepBlack = smoothstep(0.02, 0.13, lum);
+          worldShade = mix(0.05, worldShade, deepBlack);
+          vec3 world = vec3(worldShade * 0.96, worldShade * 0.985, worldShade);
+
+          vec2 t = u_texel * 1.25;
+          float lL = dot(texture2D(u_tex, clamp(uv + vec2(-t.x, 0.0), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
+          float lR = dot(texture2D(u_tex, clamp(uv + vec2( t.x, 0.0), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
+          float lU = dot(texture2D(u_tex, clamp(uv + vec2(0.0, -t.y), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
+          float lD = dot(texture2D(u_tex, clamp(uv + vec2(0.0,  t.y), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
+          float edge = clamp(length(vec2(lR - lL, lD - lU)) * 1.1, 0.0, 1.0);
+          world = mix(world, world * 0.80, edge * 0.45 * deepBlack);
+
+          float mMask = matchScore(orig);
+          vec2 g1 = u_texel * 3.0;
+          vec2 g2 = u_texel * 7.0;
+          float halo1 = (
+            matchScore(texture2D(u_tex, clamp(uv + vec2( g1.x,  0.0), 0.0, 1.0)).rgb) +
+            matchScore(texture2D(u_tex, clamp(uv + vec2(-g1.x,  0.0), 0.0, 1.0)).rgb) +
+            matchScore(texture2D(u_tex, clamp(uv + vec2( 0.0,  g1.y), 0.0, 1.0)).rgb) +
+            matchScore(texture2D(u_tex, clamp(uv + vec2( 0.0, -g1.y), 0.0, 1.0)).rgb)
+          ) * 0.25;
+          float halo2 = (
+            matchScore(texture2D(u_tex, clamp(uv + vec2( g2.x,  g2.y), 0.0, 1.0)).rgb) +
+            matchScore(texture2D(u_tex, clamp(uv + vec2(-g2.x,  g2.y), 0.0, 1.0)).rgb) +
+            matchScore(texture2D(u_tex, clamp(uv + vec2( g2.x, -g2.y), 0.0, 1.0)).rgb) +
+            matchScore(texture2D(u_tex, clamp(uv + vec2(-g2.x, -g2.y), 0.0, 1.0)).rgb)
+          ) * 0.25;
+          float glow = clamp(halo1 * 0.65 + halo2 * 0.45, 0.0, 1.0) * u_opt3;
+
+          float chMax = max(orig.r, max(orig.g, orig.b));
+          float rLift = pow(clamp(chMax, 0.0, 1.0), 0.55);
+          vec3 hiDark = u_colA * 0.72;
+          vec3 hiMid  = clamp(u_colA * 1.12, 0.0, 1.0);
+          vec3 hiHot  = mix(u_colA, vec3(1.0, 0.94, 0.78), 0.45);
+          vec3 hiCol = rLift < 0.65
+            ? mix(hiDark, hiMid, smoothstep(0.18, 0.65, rLift))
+            : mix(hiMid, hiHot, smoothstep(0.65, 0.98, rLift));
+
+          vec3 styled = mix(world, hiCol, mMask);
+          styled = mix(styled, mix(u_colA, vec3(1.0), 0.14), clamp(glow * (1.0 - mMask) * 0.42, 0.0, 0.75));
+          styled += u_colA * (mMask * 0.28 + glow * 0.26) * u_opt3;
+
+          float vig = smoothstep(0.44, 0.84, length((uv - 0.5) * vec2(1.0, 1.08)));
+          styled = mix(styled, vec3(0.58, 0.64, 0.68), 0.30 * vig * (1.0 - mMask * 0.7));
+
+          vec3 c = mix(orig, styled, u_strength);
           gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
         }
       `;
@@ -539,22 +1025,20 @@
           vec3 orig = texture2D(u_tex, uv).rgb;
           vec2 stepUv = u_texel * mix(1.0, 1.8, u_strength);
 
-          // 4-quadrant Kuwahara painterly filter (radius 2 in each quadrant)
+          // 4-quadrant Kuwahara painterly filter (25-tap shared 5x5 neighborhood)
           vec3 m0 = vec3(0.0), s0 = vec3(0.0);
           vec3 m1 = vec3(0.0), s1 = vec3(0.0);
           vec3 m2 = vec3(0.0), s2 = vec3(0.0);
           vec3 m3 = vec3(0.0), s3 = vec3(0.0);
 
-          for (int y = -2; y <= 0; y++) {
-            for (int x = -2; x <= 0; x++) {
-              vec3 c0 = texture2D(u_tex, clamp(uv + vec2(float(x), float(y)) * stepUv, 0.0, 1.0)).rgb;
-              m0 += c0; s0 += c0 * c0;
-              vec3 c1 = texture2D(u_tex, clamp(uv + vec2(float(x + 2), float(y)) * stepUv, 0.0, 1.0)).rgb;
-              m1 += c1; s1 += c1 * c1;
-              vec3 c2 = texture2D(u_tex, clamp(uv + vec2(float(x), float(y + 2)) * stepUv, 0.0, 1.0)).rgb;
-              m2 += c2; s2 += c2 * c2;
-              vec3 c3 = texture2D(u_tex, clamp(uv + vec2(float(x + 2), float(y + 2)) * stepUv, 0.0, 1.0)).rgb;
-              m3 += c3; s3 += c3 * c3;
+          for (int y = -2; y <= 2; y++) {
+            for (int x = -2; x <= 2; x++) {
+              vec3 c = texture2D(u_tex, clamp(uv + vec2(float(x), float(y)) * stepUv, 0.0, 1.0)).rgb;
+              vec3 c2 = c * c;
+              if (x <= 0 && y <= 0) { m0 += c; s0 += c2; }
+              if (x >= 0 && y <= 0) { m1 += c; s1 += c2; }
+              if (x <= 0 && y >= 0) { m2 += c; s2 += c2; }
+              if (x >= 0 && y >= 0) { m3 += c; s3 += c2; }
             }
           }
 
@@ -587,6 +1071,8 @@
         precision mediump float;
         uniform sampler2D u_tex;
         uniform vec2 u_res;
+        uniform vec3 u_colA;
+        uniform vec3 u_colB;
         uniform float u_strength;
         varying vec2 v_uv;
 
@@ -599,19 +1085,17 @@
         void main() {
           vec2 uv = v_uv;
           vec3 orig = texture2D(u_tex, uv).rgb;
-          // Slight 2px risograph plate misregistration between shadow & highlight inks
           vec2 off = vec2(2.0, -1.0) / u_res * u_strength;
           float lDark = dot(texture2D(u_tex, clamp(uv - off, 0.0, 1.0)).rgb, vec3(0.26, 0.62, 0.12));
           float lLite = dot(texture2D(u_tex, clamp(uv + off, 0.0, 1.0)).rgb, vec3(0.26, 0.62, 0.12));
           float lum = clamp(lDark * 0.5 + lLite * 0.5, 0.0, 1.0);
 
-          vec3 indigo = vec3(0.071, 0.106, 0.290);
-          vec3 coral  = vec3(1.000, 0.302, 0.427);
+          vec3 indigo = u_colA;
+          vec3 coral  = u_colB;
           vec3 paper  = vec3(1.000, 0.953, 0.875);
           vec3 riso = lum < 0.55
             ? mix(indigo, coral, smoothstep(0.05, 0.55, lum))
             : mix(coral, paper, smoothstep(0.55, 0.96, lum));
-          // Fine soy-ink stipple grain
           float n = hash12(floor(uv * u_res)) - 0.5;
           riso = clamp(riso + vec3(n * 0.08), 0.0, 1.0);
           float vig = smoothstep(0.38, 0.76, length((uv - 0.5) * vec2(1.0, 1.05)));
@@ -652,6 +1136,78 @@
           heat = mix(heat, vec3(0.03, 0.01, 0.10), 0.40 * vig);
           vec3 c = mix(orig, heat, u_strength);
           gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        }
+      `;
+    }
+    if (id === 'lsd') {
+      return `
+        precision mediump float;
+        uniform sampler2D u_tex;
+        uniform vec2 u_res;
+        uniform vec2 u_texel;
+        uniform float u_opt1;
+        uniform float u_opt2;
+        uniform float u_opt3;
+        uniform float u_time;
+        uniform float u_strength;
+        varying vec2 v_uv;
+
+        vec3 hueRotate(vec3 col, float angle) {
+          const vec3 k = vec3(0.57735, 0.57735, 0.57735);
+          float c = cos(angle);
+          return col * c + cross(k, col) * sin(angle) + k * dot(k, col) * (1.0 - c);
+        }
+
+        void main() {
+          vec2 uv = v_uv;
+          vec3 orig = texture2D(u_tex, uv).rgb;
+          float warpAmt = clamp(u_opt1, 0.0, 1.0) * u_strength;
+          float hueAmt = clamp(u_opt2, 0.0, 1.0) * u_strength;
+          float t = u_time * max(0.0, u_opt3);
+
+          vec2 aspect = vec2(u_res.x / max(1.0, u_res.y), 1.0);
+          vec2 centered = (uv - 0.5) * aspect;
+          float r = length(centered);
+          float ang = atan(centered.y, centered.x);
+
+          float w1x = sin(centered.y * 7.5 + t * 1.15 + sin(centered.x * 4.2 - t * 0.7));
+          float w1y = cos(centered.x * 7.2 - t * 1.05 + cos(centered.y * 4.5 + t * 0.8));
+          float w2x = sin(centered.y * 16.0 - t * 1.7 + centered.x * 9.0) * 0.35;
+          float w2y = cos(centered.x * 15.0 + t * 1.6 - centered.y * 9.5) * 0.35;
+          float breathe = sin(r * 11.0 - t * 1.6 + sin(ang * 5.0 + t * 0.6) * 0.5) * 0.0055;
+          vec2 flow = vec2(w1x + w2x, w1y + w2y) * 0.0115 + normalize(centered + vec2(0.0001)) * breathe;
+          vec2 wUv = clamp(uv + flow * warpAmt, 0.0, 1.0);
+
+          vec2 disp = (vec2(-flow.y, flow.x) * 0.85 + (uv - 0.5) * 0.012) * (0.35 + 0.85 * hueAmt) * u_strength;
+          float cR = texture2D(u_tex, clamp(wUv + disp, 0.0, 1.0)).r;
+          float cG = texture2D(u_tex, wUv).g;
+          float cB = texture2D(u_tex, clamp(wUv - disp, 0.0, 1.0)).b;
+          vec3 col = vec3(cR, cG, cB);
+          vec3 echo = texture2D(u_tex, clamp(wUv - flow * warpAmt * 1.9, 0.0, 1.0)).rgb;
+          col = mix(col, max(col, echo * 0.96), 0.24 * u_strength);
+
+          vec2 stepUv = u_texel * 2.0;
+          vec3 nR = texture2D(u_tex, clamp(wUv + vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb;
+          vec3 nL = texture2D(u_tex, clamp(wUv - vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb;
+          vec3 nD = texture2D(u_tex, clamp(wUv + vec2(0.0, stepUv.y), 0.0, 1.0)).rgb;
+          vec3 nU = texture2D(u_tex, clamp(wUv - vec2(0.0, stepUv.y), 0.0, 1.0)).rgb;
+          float edge = clamp((length(nR - nL) + length(nD - nU)) * 1.4, 0.0, 1.0);
+
+          float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          float wavePhase = sin(r * 8.0 - t * 1.2 + ang * 3.0) * 0.55 + sin(centered.x * 5.0 + centered.y * 5.0 + t * 0.9) * 0.45;
+          float hueAngle = (t * 0.85 + wavePhase * 1.35 + lum * 1.6) * hueAmt * 1.75;
+          vec3 shifted = hueRotate(col, hueAngle);
+          float sLum = dot(shifted, vec3(0.2126, 0.7152, 0.0722));
+          shifted = clamp(mix(vec3(sLum), shifted, 1.0 + 0.65 * hueAmt), 0.0, 1.0);
+
+          vec3 prism = 0.5 + 0.5 * cos(vec3(0.0, 2.094, 4.188) + t * 1.8 + r * 14.0 + ang * 6.0);
+          shifted = clamp(shifted + prism * edge * (0.32 * hueAmt), 0.0, 1.0);
+
+          float vig = smoothstep(0.45, 0.92, r);
+          shifted = mix(shifted, hueRotate(shifted * 0.75, 1.4), vig * 0.25 * u_strength);
+
+          vec3 outCol = mix(orig, shifted, u_strength);
+          gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), 1.0);
         }
       `;
     }
@@ -799,7 +1355,8 @@
     const prog = link(VERT_SRC, buildMainFrag(id));
     const names = [
       'u_tex', 'u_bloom', 'u_motion', 'u_res', 'u_texel', 'u_mat', 'u_off', 'u_sat',
-      'u_sharpen', 'u_poster', 'u_chroma', 'u_warp', 'u_strength',
+      'u_sharpen', 'u_poster', 'u_chroma', 'u_warp', 'u_colA', 'u_colB',
+      'u_opt1', 'u_opt2', 'u_opt3', 'u_time', 'u_strength',
     ];
     const loc = Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(prog, n)]));
     entry = { prog, loc };
@@ -959,13 +1516,38 @@
     return true;
   }
 
+  // Heavy multi-pass / kernel shaders cap their internal backing resolution to 1080p (1440px @ 0.75x for Oil Paint)
+  // so 1440p/4K games don't pay 2x-4x fragment shader cost; Windows DWM upscales the swapchain for free.
+  const HEAVY_SHADERS = new Set([
+    'crisp', 'vivid', 'bloom', 'golden', 'film', 'noir', 'crt',
+    'vhs', 'cel', 'flat', 'cyber', 'neonpink', 'halftone', 'sketch', 'manga', 'superhot', 'oil', 'lsd',
+  ]);
+
   function resizeCanvas() {
     if (!glOk) return;
     winW = Math.max(1, window.innerWidth || 1);
     winH = Math.max(1, window.innerHeight || 1);
     const dpr = window.devicePixelRatio || 1;
-    const w = Math.max(1, Math.round(winW * dpr));
-    const h = Math.max(1, Math.round(winH * dpr));
+    let w = Math.max(1, Math.round(winW * dpr));
+    let h = Math.max(1, Math.round(winH * dpr));
+    // Never shade above the captured source's own resolution
+    if (videoW > 1 && videoH > 1 && (w > videoW || h > videoH)) {
+      const s = Math.min(videoW / w, videoH / h);
+      w = Math.max(2, Math.round(w * s));
+      h = Math.max(2, Math.round(h * s));
+    }
+    const id = curParams.id;
+    if (id === 'oil') {
+      const s = Math.min(0.75, 1440 / Math.max(w, h));
+      if (s < 1) { w = Math.max(2, Math.round(w * s)); h = Math.max(2, Math.round(h * s)); }
+    } else if (HEAVY_SHADERS.has(id)) {
+      const maxLong = 1920;
+      if (Math.max(w, h) > maxLong) {
+        const s = maxLong / Math.max(w, h);
+        w = Math.max(2, Math.round(w * s));
+        h = Math.max(2, Math.round(h * s));
+      }
+    }
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
@@ -973,7 +1555,16 @@
   }
 
   function drawFrame(uploadVideo) {
-    if (!glOk || !video || video.readyState < 2) return false;
+    if (!glOk || document.hidden || !video || video.readyState < 2) return false;
+    if (uploadVideo) {
+      const vw = video.videoWidth || 0;
+      const vh = video.videoHeight || 0;
+      if (vw > 1 && vh > 1 && (vw !== videoW || vh !== videoH)) {
+        videoW = vw;
+        videoH = vh;
+        resizeCanvas();
+      }
+    }
     const cw = canvas.width, ch = canvas.height;
     if (cw < 1 || ch < 1) {
       resizeCanvas();
@@ -1136,6 +1727,11 @@
       if (loc.u_poster) gl.uniform1f(loc.u_poster, p.poster);
       if (loc.u_chroma) gl.uniform1f(loc.u_chroma, p.chroma);
       if (loc.u_warp) gl.uniform1f(loc.u_warp, p.warp);
+      if (loc.u_colA) gl.uniform3fv(loc.u_colA, p.colA);
+      if (loc.u_colB) gl.uniform3fv(loc.u_colB, p.colB);
+      if (loc.u_opt1) gl.uniform1f(loc.u_opt1, p.opt1);
+      if (loc.u_opt2) gl.uniform1f(loc.u_opt2, p.opt2);
+      if (loc.u_opt3) gl.uniform1f(loc.u_opt3, p.opt3);
       if (loc.u_strength) gl.uniform1f(loc.u_strength, p.strength);
     }
     if (progChanged || lastMainResW !== winW || lastMainResH !== winH) {
@@ -1148,6 +1744,7 @@
       lastMainVidH = videoH;
       if (loc.u_texel) gl.uniform2f(loc.u_texel, 1.0 / Math.max(1, videoW), 1.0 / Math.max(1, videoH));
     }
+    if (loc.u_time) gl.uniform1f(loc.u_time, performance.now() * 0.001);
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return true;
@@ -1223,12 +1820,13 @@
   function applyShader() {
     if (glOk) {
       const prevId = curParams.id;
-      curParams = getParams(curShader, Math.max(0, Math.min(1, curStrength)));
+      curParams = getParams(curShader, Math.max(0, Math.min(1, curStrength)), curOpts);
       if (curParams.id === 'motionpixel' && prevId !== 'motionpixel') resetMotionState();
+      if (curParams.id !== prevId) resizeCanvas();
       paramsRev++;
       if (hasFrame) drawFrame(false);
     } else if (window.DriftSysShaders) {
-      window.DriftSysShaders.apply(curShader, curStrength, 'all');
+      window.DriftSysShaders.apply(curShader, curStrength, 'all', curOpts);
     }
   }
 
@@ -1331,6 +1929,7 @@
     if (!m || typeof m !== 'object') return;
     if ('shader' in m) curShader = String(m.shader || 'off');
     if ('strength' in m) curStrength = Number.isFinite(+m.strength) ? +m.strength : 1;
+    if ('opts' in m) curOpts = (m.opts && typeof m.opts === 'object') ? m.opts : {};
     const fpsChanged = 'fps' in m && +m.fps !== curFps;
     if ('fps' in m) curFps = +m.fps || 60;
 

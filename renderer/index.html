@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="whatsnew.css">
 <link rel="stylesheet" href="wallpaper.css">
 <link rel="stylesheet" href="dashboard.css">
+<link rel="stylesheet" href="holidays.css">
 <link rel="stylesheet" href="player-card.css">
 <link rel="stylesheet" href="sys-shaders.css">
 </head>
@@ -279,6 +280,11 @@
   <div id="contentClip"><!-- eased from one height to the next by panel-motion.js -->
   <div id="content">
     <section data-tab="scenes">
+      <div id="holidayBanner" hidden>
+        <div><strong></strong><span role="timer" aria-label="Time until New Year" hidden></span></div>
+        <span class="ornaments" aria-hidden="true"></span>
+        <button type="button" title="Uses the Sounds volume in the mixer">♫ Play jingle</button>
+      </div>
       <div class="scHead">
         <div class="seg" id="scView" role="tablist" aria-label="Scenes"><button data-v="pick" role="tab">Scenes</button><button data-v="look" role="tab">Colour &amp; motion</button><button data-v="sound" role="tab">Sound</button></div>
         <button class="btn ghost" id="modeHint" title="Change how scenes and videos fill your monitors in Settings"></button>
@@ -852,6 +858,10 @@
           <header class="setHead"><h2>Display</h2><p>Where Drift shows up, and how sharp and smooth it draws.</p></header>
           <div class="optCard" data-k="theme style appearance look ui surf bar glass tinted graphite daylight aurora minimal">
             <h3>Appearance</h3>
+            <label class="chk optRow" data-k="holiday decorations seasonal">
+              <span class="optText"><b>Holiday decorations</b><em>Show seasonal surprises throughout the year.</em></span>
+              <input type="checkbox" id="holidayTheme"><i></i>
+            </label>
             <label class="chk optRow" data-k="dashboard navigation tabs sidebar share">
               <span class="optText"><b>Dashboard mode</b><em>Open Drift to switch views. Use Choose scene or Media library to browse. Press Ctrl+K to search.</em></span>
               <input type="checkbox" id="dashboardMode"><i></i>
@@ -917,13 +927,13 @@
         </div>
         <div class="setPane" data-cat="shaders">
           <header class="setHead"><h2>System shaders</h2><p>Change the look of Drift in real time — practical comfort modes and stylized visual packs. Press <kbd data-keyof="shader">G</kbd> to cycle.</p></header>
-          <div class="optCard solo" data-k="shader shaders pack filter post process bloom glow crt vhs retro cel shade night warm blue light oled contrast crisp sharpen matte paper e-ink golden hour film noir cyber prism neon pink magenta synthwave gameboy lcd pixel art pixelate dither 8-bit 16-bit motion pixelize mosaic halftone dots comic print sketch ink drawing crosshatch oil paint painterly kuwahara risograph duotone thermal infrared heat">
+          <div class="optCard solo" data-k="shader shaders pack filter post process bloom glow crt vhs retro cel shade flat tones posterize minimalist night warm blue light oled contrast crisp sharpen matte paper e-ink golden hour film noir cyber prism neon pink magenta synthwave gameboy lcd pixel art low res lowres chunky pixelate dither 8-bit 16-bit motion pixelize censored mosaic blur broadcast halftone dots comic print sketch ink manga screentone black white superhot crimson red pop drawing crosshatch oil paint painterly kuwahara risograph duotone thermal infrared heat lsd acid trip psychedelic rainbow warp kaleidoscope trippy">
             <h3>System shaders</h3>
             <div class="shBar" id="sysShaderBar">
               <div class="shBarInfo">
                 <span class="shBarDot" id="sysShaderDot"></span>
                 <div class="shBarText">
-                  <b><span id="sysShaderName">Off (Vanilla)</span><span class="shBadge" id="sysShaderTag">Default</span></b>
+                  <b><span id="sysShaderName">Off (Vanilla)</span><span class="shBadge" id="sysShaderTag">Default</span><span class="shBadge shOptsBadge" id="sysShaderOptBadge" hidden></span></b>
                   <em id="sysShaderDesc">Unfiltered Drift exactly as rendered.</em>
                 </div>
               </div>
@@ -940,6 +950,7 @@
                 <button type="button" data-v="content" title="Apply only to scenes, videos, music screen, and games">Content only</button>
               </div>
             </div>
+            <div class="shCustom" id="sysShaderCustom" hidden data-k="shader customize color colour picker size tones threshold glow"></div>
             <div class="shProj" id="shProj" data-k="shader overlay project monitor screen display game videogame window borderless capture">
               <div class="shProjHead">
                 <div class="shProjText">
@@ -953,6 +964,7 @@
                     <button type="button" data-fps="120" title="120 fps (high refresh monitors)">120 fps</button>
                   </div>
                   <button type="button" class="btn ghost" id="shProjPick">Pick screen or game</button>
+                  <button type="button" class="btn ghost" id="shProjSnap" hidden title="Copy the current shaded frame to your clipboard">Copy shot</button>
                   <button type="button" class="btn ghost" id="shProjStop" hidden>Stop</button>
                 </div>
               </div>
@@ -1240,6 +1252,8 @@
 <script src="panel-motion.js"></script>
 <script src="wallpaper.js"></script>
 <script src="rtc-cert.js"></script>
+<script src="holiday-art.js"></script>
+<script src="holidays.js"></script>
 <script src="app.js"></script>
 <script src="emoji.js"></script>
 <script src="mic.js"></script>

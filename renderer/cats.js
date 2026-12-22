@@ -37,7 +37,7 @@
     for (const n of COLOURS) { const i = document.createElement('i'); i.style.color = `var(--cat-${n})`; d.append(i); d._c[n] = i; }
     document.body.append(d); return d;
   };
-  const keyNow = () => [getComputedStyle(probes.awake).color, devicePixelRatio || 1, probes.awake.getBoundingClientRect().width].join('|');
+  const keyNow = () => [document.body.dataset.holiday, getComputedStyle(probes.awake).color, devicePixelRatio || 1, probes.awake.getBoundingClientRect().width].join('|');
 
   // the template, cut down to some of its pieces: keepOnly keeps those (with their parents, for their fill and filter, and
   // the <defs>); drop removes some
@@ -70,6 +70,8 @@
   const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
   async function render(piece, g, col) {
     const svg = piece(tpl.cloneNode(true));
+    const hat = window.HolidayArt?.hats[document.body.dataset.holiday];
+    if (hat && svg.querySelector('.catMouth')) svg.querySelector('.catBody').insertAdjacentHTML('beforeend', hat);
     svg.removeAttribute('id'); svg.removeAttribute('aria-hidden'); svg.removeAttribute('style');
     svg.setAttribute('viewBox', `${g.x0} ${g.y0} ${g.vw} ${g.vh}`); svg.setAttribute('preserveAspectRatio', 'none');
     svg.setAttribute('width', g.cw); svg.setAttribute('height', g.chFull);
@@ -123,7 +125,7 @@
   // the size and colours to draw at now
   function geometry() {
     const rectW = probes.awake.getBoundingClientRect().width, W = rectW || 33, k = (devicePixelRatio || 1) * HEAD;
-    const key = [getComputedStyle(probes.awake).color, devicePixelRatio || 1, rectW].join('|');
+    const key = keyNow();
     const u = VB.w / W, H = W * VB.h / VB.w, bw = W + 2 * PAD, bh = H * (1 - CUT) + PAD;
     // the canvas covers the cat and PAD around it, to the paw line; drawn PAD further down, so what's below the line still
     // casts its glow up, as it did before it was cut off

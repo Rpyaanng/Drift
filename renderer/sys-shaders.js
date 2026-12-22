@@ -61,6 +61,33 @@
     return el;
   }
 
+  function hexToRgb(hex, fb = [1, 0, 0]) {
+    if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) return fb;
+    return [
+      parseInt(hex.slice(1, 3), 16) / 255,
+      parseInt(hex.slice(3, 5), 16) / 255,
+      parseInt(hex.slice(5, 7), 16) / 255,
+    ];
+  }
+
+  function resolveOpts(sh, raw) {
+    const out = {};
+    if (!sh || !Array.isArray(sh.opts)) return out;
+    const bag = raw && typeof raw === 'object' ? raw : {};
+    for (const d of sh.opts) {
+      const v = bag[d.key];
+      if (d.type === 'range') {
+        const n = Number(v);
+        out[d.key] = Number.isFinite(n) ? Math.max(d.min, Math.min(d.max, n)) : d.def;
+      } else if (d.type === 'color') {
+        out[d.key] = typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : d.def;
+      } else if (d.type === 'seg') {
+        out[d.key] = d.options.some((o) => o.v === v) ? v : d.def;
+      }
+    }
+    return out;
+  }
+
   // Generate a reusable 128x128 barrel-distortion displacement map (R = dx, G = dy) for CRT tube warping.
   let crtWarpUrl = null;
   function getCrtWarpUrl() {
@@ -467,6 +494,48 @@
       },
     },
     {
+      id: 'flat',
+      name: 'Flat Tones',
+      group: 'cool',
+      tag: 'Flat',
+      desc: 'Minimal posterized colour bands with smoothed shading for a clean flat-art look.',
+      swatch: 'linear-gradient(135deg, #24305e 0%, #376e6f 48%, #f76c6c 100%)',
+      accent: '#f76c6c',
+      overlay: false,
+      opts: [
+        { key: 'tones', type: 'range', label: 'Tone bands', desc: 'Fewer bands look flatter; more bands keep softer shading.', min: 2, max: 12, step: 1, def: 6 },
+        { key: 'vib', type: 'range', label: 'Vibrancy', desc: 'Boost or calm colour saturation.', min: 0.6, max: 1.8, step: 0.05, def: 1.28, unit: '%' },
+      ],
+      build(f, t, opts = {}) {
+        const tones = Math.round(opts.tones ?? 6);
+        const vib = opts.vib ?? 1.28;
+        f.appendChild(svgEl('feGaussianBlur', {
+          in: 'SourceGraphic',
+          stdDeviation: (1.1 * t).toFixed(2),
+          result: 'sm',
+        }));
+        const tbl = posterTable(Math.max(3, tones + 3), t * 0.78);
+        const ct = svgEl('feComponentTransfer', { in: 'sm', result: 'q' });
+        for (const ch of ['feFuncR', 'feFuncG', 'feFuncB']) {
+          ct.appendChild(svgEl(ch, { type: 'table', tableValues: tbl }));
+        }
+        f.appendChild(ct);
+        f.appendChild(svgEl('feColorMatrix', {
+          in: 'q',
+          type: 'saturate',
+          values: (1 + (vib - 1) * t).toFixed(3),
+          result: 'vib',
+        }));
+        const m = [
+          1.16, 0,    0,    0, -0.08,
+          0,    1.16, 0,    0, -0.08,
+          0,    0,    1.16, 0, -0.08,
+          0,    0,    0,    1,  0,
+        ];
+        f.appendChild(svgEl('feColorMatrix', { in: 'vib', type: 'matrix', values: mixMatrix(m, t) }));
+      },
+    },
+    {
       id: 'cyber',
       name: 'Cyber Prism',
       group: 'cool',
@@ -609,13 +678,17 @@
       swatch: 'linear-gradient(135deg, #0f380f 0%, #306230 48%, #9bbc0f 100%)',
       accent: '#9bbc0f',
       overlay: true,
-      build(f, t) {
-        // Olive-green LCD matrix
+      opts: [
+        { key: 'tint', type: 'color', label: 'Screen colour', desc: 'Tint the retro LCD matrix palette.', def: '#9bbc0f', presets: ['#9bbc0f', '#a8d8ff', '#ff9ecd', '#ffd269', '#d8dce6'] },
+      ],
+      build(f, t, opts = {}) {
+        const [tr, tg, tb] = hexToRgb(opts.tint, [0.608, 0.737, 0.059]);
+        const s = 1.25;
         const m = [
-          0.22, 0.46, 0.09, 0, 0.04,
-          0.29, 0.60, 0.12, 0, 0.08,
-          0.06, 0.12, 0.04, 0, 0.02,
-          0,    0,    0,    1, 0,
+          0.29 * tr * s, 0.59 * tr * s, 0.12 * tr * s, 0, 0.06 * tr,
+          0.29 * tg * s, 0.59 * tg * s, 0.12 * tg * s, 0, 0.06 * tg,
+          0.29 * tb * s, 0.59 * tb * s, 0.12 * tb * s, 0, 0.06 * tb,
+          0,             0,             0,             1, 0,
         ];
         f.appendChild(svgEl('feColorMatrix', { type: 'matrix', values: mixMatrix(m, t), result: 'gb' }));
         const tbl = posterTable(5, t);
@@ -636,6 +709,26 @@
       accent: '#f59e6c',
       overlay: true,
       liveGl: true,
+      opts: [
+        { key: 'size', type: 'range', label: 'Pixel size', desc: 'Size of each pixel block at full strength.', min: 2, max: 14, step: 1, def: 6, unit: 'px' },
+        { key: 'dither', type: 'range', label: 'Dithering', desc: 'Ordered retro Bayer dither intensity.', min: 0, max: 1, step: 0.05, def: 0.52, unit: '%' },
+      ],
+      build: null,
+    },
+    {
+      id: 'lowres',
+      name: 'Low-Res Pixel',
+      group: 'cool',
+      tag: '8-Bit',
+      desc: 'Chunky ultra-low-res pixel blocks with crisp retro dithering and bold 8-bit colour.',
+      swatch: 'linear-gradient(135deg, #1b1138 0%, #c83e6b 48%, #ffcf56 100%)',
+      accent: '#ffcf56',
+      overlay: true,
+      liveGl: true,
+      opts: [
+        { key: 'size', type: 'range', label: 'Pixel size', desc: 'Chunkiness of the 8-bit pixel grid.', min: 6, max: 28, step: 1, def: 14, unit: 'px' },
+        { key: 'levels', type: 'range', label: 'Palette steps', desc: 'Colour levels per channel.', min: 3, max: 16, step: 1, def: 7 },
+      ],
       build: null,
     },
     {
@@ -648,6 +741,30 @@
       accent: '#38f2af',
       overlay: true,
       liveGl: true,
+      opts: [
+        { key: 'size', type: 'range', label: 'Block size', desc: 'Size of the pixel blocks over moving areas.', min: 6, max: 40, step: 2, def: 22, unit: 'px' },
+      ],
+      build: null,
+    },
+    {
+      id: 'censored',
+      name: 'Censored',
+      group: 'cool',
+      tag: 'Mosaic',
+      desc: 'TV broadcast mosaic that pixelizes skin tones and gore while keeping scenes sharp.',
+      swatch: 'linear-gradient(135deg, #1b1c22 0%, #c98a6b 52%, #e8c4a8 100%)',
+      accent: '#e0a080',
+      overlay: true,
+      liveGl: true,
+      opts: [
+        { key: 'size', type: 'range', label: 'Mosaic size', desc: 'Chunkiness of the broadcast censor tiles.', min: 12, max: 60, step: 2, def: 34, unit: 'px' },
+        { key: 'target', type: 'seg', label: 'Censor', desc: 'Choose what gets mosaic-censored.', def: 'both', options: [
+          { v: 'both', label: 'Skin & red' },
+          { v: 'skin', label: 'Skin only' },
+          { v: 'red', label: 'Red only' },
+          { v: 'all', label: 'Whole screen' },
+        ] },
+      ],
       build: null,
     },
     {
@@ -660,6 +777,15 @@
       accent: '#ff6b7a',
       overlay: true,
       liveGl: true,
+      opts: [
+        { key: 'pitch', type: 'range', label: 'Dot size', desc: 'Base spacing of the comic halftone screen in smooth areas.', min: 3.5, max: 14, step: 0.5, def: 7.5, unit: 'px' },
+        { key: 'spread', type: 'range', label: 'Dot scale', desc: 'Over 100% makes dots oversized so they overlap and intersect neighbors.', min: 0.5, max: 1.85, step: 0.05, def: 1.0, unit: '%' },
+        { key: 'detail', type: 'range', label: 'Contrast detail', desc: 'Shrinks dots around edges and fine detail for sharper clarity.', min: 0, max: 1, step: 0.05, def: 0.8, unit: '%' },
+        { key: 'style', type: 'seg', label: 'Dot style', desc: 'Classic dark ink on paper, or inverted coloured dots on a dark backdrop.', def: 'classic', options: [
+          { v: 'classic', label: 'Paper' },
+          { v: 'inverse', label: 'Colour dots' },
+        ] },
+      ],
       build: null,
     },
     {
@@ -672,6 +798,47 @@
       accent: '#e6dcc8',
       overlay: true,
       liveGl: true,
+      opts: [
+        { key: 'ink', type: 'color', label: 'Ink colour', desc: 'Linework and crosshatch ink.', def: '#211c18', presets: ['#211c18', '#0f172a', '#3b1518', '#143322', '#2b1a40'] },
+        { key: 'paper', type: 'color', label: 'Paper colour', desc: 'Sketchbook page tint.', def: '#f4eee1', presets: ['#f4eee1', '#ffffff', '#e8edf2', '#f2e4d0'] },
+      ],
+      build: null,
+    },
+    {
+      id: 'manga',
+      name: 'Manga Ink',
+      group: 'cool',
+      tag: 'Manga',
+      desc: 'Stark black-and-white G-pen ink outlines with classic manga screentone grey shading.',
+      swatch: 'linear-gradient(135deg, #09090b 0%, #7a7d85 48%, #f8f8fa 100%)',
+      accent: '#f0f2f7',
+      overlay: true,
+      liveGl: true,
+      opts: [
+        { key: 'white', type: 'range', label: 'White balance', desc: 'Lower = more pure white; higher = deeper shadows.', min: 0.28, max: 0.65, step: 0.02, def: 0.43 },
+        { key: 'ink', type: 'color', label: 'Ink colour', desc: 'Outlines and solid shadow fills.', def: '#000000', presets: ['#000000', '#161b33', '#2b1218', '#0d261e', '#241438'] },
+        { key: 'paper', type: 'color', label: 'Paper colour', desc: 'Highlight page colour.', def: '#ffffff', presets: ['#ffffff', '#f5efe2', '#eef4fa', '#fceef2'] },
+      ],
+      build: null,
+    },
+    {
+      id: 'superhot',
+      name: 'Superhot',
+      group: 'cool',
+      tag: 'Red Pop',
+      desc: 'Stark whited-out minimalist world where reds blaze in crystalline crimson.',
+      swatch: 'linear-gradient(135deg, #e8eff2 0%, #ffffff 52%, #e61610 100%)',
+      accent: '#ff2a1f',
+      overlay: true,
+      liveGl: true,
+      opts: [
+        { key: 'color', type: 'color', label: 'Highlight colour', desc: 'Pick the glowing crystalline accent colour.', def: '#ff120a', presets: ['#ff120a', '#0a7cff', '#00e068', '#ffb800', '#c026ff', '#ff2ea6'] },
+        { key: 'mode', type: 'seg', label: 'Match', desc: 'Recolour reds in the scene, or isolate the chosen hue itself.', def: 'recolor', options: [
+          { v: 'recolor', label: 'Recolour reds' },
+          { v: 'hue', label: 'Isolate colour' },
+        ] },
+        { key: 'glow', type: 'range', label: 'Glow', desc: 'Intensity of the glowing colour halo.', min: 0, max: 2, step: 0.1, def: 1, unit: '%' },
+      ],
       build: null,
     },
     {
@@ -695,7 +862,11 @@
       swatch: 'linear-gradient(135deg, #121b4a 0%, #ff4d6d 55%, #fff3df 100%)',
       accent: '#ff4d6d',
       overlay: true,
-      build(f, t) {
+      opts: [
+        { key: 'dark', type: 'color', label: 'Shadow ink', desc: 'Deep ink colour for shadows.', def: '#121b4a', presets: ['#121b4a', '#1b1138', '#0c2e28', '#380e1c', '#18181b'] },
+        { key: 'mid', type: 'color', label: 'Accent ink', desc: 'Vibrant midtone risograph ink.', def: '#ff4d6d', presets: ['#ff4d6d', '#00c2ff', '#ff9f1c', '#22c55e', '#a855f7'] },
+      ],
+      build(f, t, opts = {}) {
         const lum = [
           0.26, 0.62, 0.12, 0, 0,
           0.26, 0.62, 0.12, 0, 0,
@@ -703,11 +874,13 @@
           0,    0,    0,    1, 0,
         ];
         f.appendChild(svgEl('feColorMatrix', { type: 'matrix', values: mixMatrix(lum, t), result: 'mono' }));
-        // 3-stop risograph ramp: deep indigo (#121b4a) -> vibrant coral (#ff4d6d) -> warm paper (#fff3df)
+        const d = hexToRgb(opts.dark, [0.071, 0.106, 0.290]);
+        const m = hexToRgb(opts.mid, [1.000, 0.302, 0.427]);
+        const p = [1.000, 0.953, 0.875];
         const ct = svgEl('feComponentTransfer', { in: 'mono' });
-        ct.appendChild(svgEl('feFuncR', { type: 'table', tableValues: rampTable([0.07, 0.48, 0.98, 1.00], t) }));
-        ct.appendChild(svgEl('feFuncG', { type: 'table', tableValues: rampTable([0.11, 0.19, 0.36, 0.95], t) }));
-        ct.appendChild(svgEl('feFuncB', { type: 'table', tableValues: rampTable([0.29, 0.44, 0.46, 0.87], t) }));
+        ct.appendChild(svgEl('feFuncR', { type: 'table', tableValues: rampTable([d[0], (d[0] + m[0]) * 0.5, m[0], p[0]], t) }));
+        ct.appendChild(svgEl('feFuncG', { type: 'table', tableValues: rampTable([d[1], (d[1] + m[1]) * 0.5, m[1], p[1]], t) }));
+        ct.appendChild(svgEl('feFuncB', { type: 'table', tableValues: rampTable([d[2], (d[2] + m[2]) * 0.5, m[2], p[2]], t) }));
         f.appendChild(ct);
       },
     },
@@ -736,16 +909,283 @@
         f.appendChild(ct);
       },
     },
+    {
+      id: 'lsd',
+      name: 'LSD Trip',
+      group: 'cool',
+      tag: 'Psychedelic',
+      desc: 'Breathing liquid distortion, iridescent hue cycling, chromatic dispersion, and kaleidoscopic edge tracers.',
+      swatch: 'linear-gradient(135deg, #3b0a7a 0%, #ff1e9c 32%, #00f5d4 66%, #ffe600 100%)',
+      accent: '#ff3dc8',
+      overlay: true,
+      liveGl: true,
+      opts: [
+        { key: 'warp', type: 'range', label: 'Melt & breathe', desc: 'Organic liquid warping and radial breathing waves.', min: 0, max: 1, step: 0.05, def: 0.65, unit: '%' },
+        { key: 'hue', type: 'range', label: 'Colour shift', desc: 'Iridescent hue cycling, prism split, and rainbow edge tracers.', min: 0, max: 1, step: 0.05, def: 0.75, unit: '%' },
+        { key: 'speed', type: 'range', label: 'Trip speed', desc: 'Flow speed of the breathing waves and colour cycle (0% freezes).', min: 0, max: 2, step: 0.1, def: 1.0, unit: '%' },
+      ],
+      build: null,
+    },
   ];
 
-  // ---- In-app GPU motion-pixelization overlay (for Drift's live scenes & video) ----
+  // ---- In-app GPU WebGL shader engine (Live GL shaders + fast WebGL path for Surf & Media video) ----
+  // Renders all shaders with lazy-compiled branch-free GLSL, 1/8-res separable bloom, frame deduplication
+  // (requestVideoFrameCallback / preload onGpuFrame), shared <webview> capture, and source-capped resolution.
   const motionEngine = (() => {
+    const ID3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const ZERO3 = [0, 0, 0];
+    const LIVE_GL_IDS = new Set(['pixel', 'lowres', 'motionpixel', 'censored', 'halftone', 'sketch', 'manga', 'superhot', 'oil', 'lsd']);
+
+    function mixArr(a, b, t) {
+      const out = new Float32Array(a.length);
+      for (let i = 0; i < a.length; i++) out[i] = a[i] + (b[i] - a[i]) * t;
+      return out;
+    }
+
+    function getGlParams(id, t, opts = {}) {
+      const p = {
+        id: (!id || id === 'off' || t <= 0.005) ? 'off' : id,
+        mat: new Float32Array(ID3),
+        off: new Float32Array(ZERO3),
+        sat: 1.0,
+        satBeforeMat: false,
+        sharpen: 0.0,
+        poster: 0.0,
+        chroma: 0.0,
+        warp: 0.0,
+        bloomGain: new Float32Array(ZERO3),
+        bloomCut: 0.0,
+        bloomRadius: 0.0,
+        bloomWide: false,
+        colA: new Float32Array([1, 0, 0]),
+        colB: new Float32Array([1, 1, 1]),
+        opt1: 0.0,
+        opt2: 0.0,
+        opt3: 1.0,
+        strength: t,
+      };
+      if (p.id === 'off') return p;
+      switch (p.id) {
+        case 'night':
+          p.mat = mixArr(ID3, [1.05, 0.04, 0.00, 0.02, 0.94, 0.00, 0.00, 0.00, 0.66], t);
+          p.off = mixArr(ZERO3, [0.01, 0.00, -0.01], t);
+          break;
+        case 'crisp': {
+          const c = 1 + 0.08 * t, off = -0.04 * t;
+          p.sharpen = 0.35 * t;
+          p.mat = new Float32Array([c, 0, 0, 0, c, 0, 0, 0, c]);
+          p.off = new Float32Array([off, off, off]);
+          break;
+        }
+        case 'oled': {
+          const s = 1 + 0.24 * t, b = -0.095 * t;
+          p.mat = new Float32Array([s, 0, 0, 0, s, 0, 0, 0, s]);
+          p.off = new Float32Array([b, b, b]);
+          p.sat = 1 + 0.14 * t;
+          break;
+        }
+        case 'matte':
+          p.mat = mixArr(ID3, [0.88, 0.03, 0.02, 0.02, 0.88, 0.03, 0.02, 0.03, 0.86], t);
+          p.off = mixArr(ZERO3, [0.045, 0.045, 0.050], t);
+          p.sat = 1 - 0.18 * t;
+          break;
+        case 'vivid': {
+          const c = 1 + 0.10 * t, off = -0.035 * t;
+          p.sat = 1 + 0.36 * t;
+          p.satBeforeMat = true;
+          p.mat = new Float32Array([c, 0, 0, 0, c, 0, 0, 0, c]);
+          p.off = new Float32Array([off, off, off]);
+          if (t > 0.05) {
+            const g = 0.28 * t;
+            p.bloomGain = new Float32Array([g, g, g]);
+            p.bloomCut = 0.14;
+            p.bloomRadius = 3.2 * t;
+          }
+          break;
+        }
+        case 'paper':
+          p.mat = mixArr(ID3, [0.35, 0.61, 0.12, 0.32, 0.58, 0.11, 0.26, 0.49, 0.10], t);
+          p.off = mixArr(ZERO3, [0.03, 0.02, 0.00], t);
+          break;
+        case 'bloom': {
+          const g = 0.72 * t;
+          p.bloomGain = new Float32Array([g, g, g]);
+          p.bloomCut = 0.24 * t;
+          p.bloomRadius = 7.5 * t;
+          p.sat = 1 + 0.18 * t;
+          break;
+        }
+        case 'golden': {
+          p.mat = mixArr(ID3, [1.14, 0.08, 0.00, 0.03, 1.00, 0.02, 0.02, 0.00, 0.80], t);
+          p.off = mixArr(ZERO3, [0.025, 0.005, 0.045], t);
+          const g = 0.45 * t;
+          p.bloomGain = new Float32Array([g * 1.15, g * 0.90, g * 0.55]);
+          p.bloomCut = 0.18;
+          p.bloomRadius = 6.0 * t;
+          break;
+        }
+        case 'film': {
+          p.mat = mixArr(ID3, [1.08, 0.04, -0.04, 0.00, 1.02, 0.03, -0.02, 0.06, 0.96], t);
+          p.off = mixArr(ZERO3, [0.015, 0.012, 0.028], t);
+          const g = 0.36 * t;
+          p.bloomGain = new Float32Array([g * 1.20, g * 0.65, g * 0.40]);
+          p.bloomCut = 0.22;
+          p.bloomRadius = 4.5 * t;
+          break;
+        }
+        case 'noir': {
+          p.mat = mixArr(ID3, [0.36, 0.74, 0.14, 0.36, 0.74, 0.14, 0.36, 0.74, 0.16], t);
+          p.off = mixArr(ZERO3, [-0.10, -0.10, -0.09], t);
+          const g = 0.34 * t;
+          p.bloomGain = new Float32Array([g, g, g]);
+          p.bloomCut = 0.18;
+          p.bloomRadius = 4.0 * t;
+          break;
+        }
+        case 'crt': {
+          p.mat = mixArr(ID3, [1.08, 0.00, 0.02, 0.00, 1.10, 0.00, 0.02, 0.02, 1.10], t);
+          p.off = mixArr(ZERO3, [-0.02, -0.015, -0.02], t);
+          const g = 0.42 * t;
+          p.bloomGain = new Float32Array([g, g, g]);
+          p.bloomCut = 0.16;
+          p.bloomRadius = 3.6 * t;
+          break;
+        }
+        case 'vhs':
+          p.chroma = -2.2 * t;
+          p.mat = mixArr(ID3, [1.04, 0.04, 0.00, 0.02, 0.96, 0.04, 0.04, 0.00, 0.94], t);
+          p.off = mixArr(ZERO3, [0.03, 0.02, 0.04], t);
+          break;
+        case 'cel':
+          p.poster = 6.0;
+          p.sat = 1 + 0.42 * t;
+          p.sharpen = 0.35 * t * 0.85;
+          break;
+        case 'cyber': {
+          p.chroma = 1.6 * t;
+          p.mat = mixArr(ID3, [1.12, 0.00, 0.14, 0.00, 0.96, 0.12, 0.12, 0.10, 1.24], t);
+          p.off = mixArr(ZERO3, [-0.02, -0.01, 0.03], t);
+          const g = 0.45 * t;
+          p.bloomGain = new Float32Array([g, g, g * 1.25]);
+          p.bloomCut = 0.18;
+          p.bloomRadius = 5.0 * t;
+          break;
+        }
+        case 'neonpink': {
+          p.chroma = 1.6 * t;
+          p.sat = 1 + 0.85 * t;
+          p.satBeforeMat = true;
+          p.mat = mixArr(ID3, [1.13, 0.02, 0.03, 0.01, 0.96, 0.01, 0.05, 0.01, 1.07], t);
+          p.off = mixArr(ZERO3, [0.012, -0.006, 0.008], t);
+          const g1 = 0.78 * t;
+          p.bloomGain = new Float32Array([g1 * 1.12, g1 * 0.94, g1 * 1.06]);
+          p.bloomCut = 0.18 * t;
+          p.bloomRadius = 7.2 * t;
+          p.bloomWide = true;
+          p.warp = 22.0 * t;
+          break;
+        }
+        case 'gameboy': {
+          const [tr, tg, tb] = hexToRgb(opts.tint, [0.608, 0.737, 0.059]);
+          const s = 1.25;
+          p.mat = mixArr(ID3, [
+            0.29 * tr * s, 0.59 * tr * s, 0.12 * tr * s,
+            0.29 * tg * s, 0.59 * tg * s, 0.12 * tg * s,
+            0.29 * tb * s, 0.59 * tb * s, 0.12 * tb * s,
+          ], t);
+          p.off = mixArr(ZERO3, [0.06 * tr, 0.06 * tg, 0.06 * tb], t);
+          p.poster = 4.0;
+          break;
+        }
+        case 'pixel':
+          p.sat = 1 + 0.14 * t;
+          p.opt1 = opts.size ?? 6.0;
+          p.opt2 = opts.dither ?? 0.52;
+          break;
+        case 'lowres':
+          p.opt1 = opts.size ?? 14.0;
+          p.opt2 = opts.levels ?? 7.0;
+          break;
+        case 'flat':
+          p.opt1 = opts.tones ?? 6.0;
+          p.opt2 = opts.vib ?? 1.28;
+          break;
+        case 'motionpixel':
+          p.opt1 = opts.size ?? 22.0;
+          break;
+        case 'censored':
+          p.opt1 = opts.size ?? 34.0;
+          p.opt2 = opts.target === 'skin' ? 1.0 : (opts.target === 'red' ? 2.0 : (opts.target === 'all' ? 3.0 : 0.0));
+          break;
+        case 'halftone':
+          p.opt1 = opts.pitch ?? 7.5;
+          p.opt2 = opts.detail ?? 0.8;
+          p.opt3 = (opts.style === 'inverse' ? -1.0 : 1.0) * (opts.spread ?? 1.0);
+          break;
+        case 'sketch':
+          p.colA = new Float32Array(hexToRgb(opts.ink, [0.13, 0.11, 0.095]));
+          p.colB = new Float32Array(hexToRgb(opts.paper, [0.955, 0.932, 0.882]));
+          break;
+        case 'manga':
+          p.opt1 = opts.white ?? 0.43;
+          p.colA = new Float32Array(hexToRgb(opts.ink, [0, 0, 0]));
+          p.colB = new Float32Array(hexToRgb(opts.paper, [1, 1, 1]));
+          break;
+        case 'superhot':
+          p.colA = new Float32Array(hexToRgb(opts.color, [1.0, 0.071, 0.039]));
+          p.opt2 = opts.mode === 'hue' ? 1.0 : 0.0;
+          p.opt3 = opts.glow ?? 1.0;
+          break;
+        case 'duotone':
+          p.colA = new Float32Array(hexToRgb(opts.dark, [0.071, 0.106, 0.290]));
+          p.colB = new Float32Array(hexToRgb(opts.mid, [1.000, 0.302, 0.427]));
+          break;
+        case 'oil':
+        case 'thermal':
+          break;
+        case 'lsd':
+          p.opt1 = opts.warp ?? 0.65;
+          p.opt2 = opts.hue ?? 0.75;
+          p.opt3 = opts.speed ?? 1.0;
+          break;
+        default:
+          p.id = 'off';
+          break;
+      }
+      return p;
+    }
+
     const VERT = `
       attribute vec2 a_pos;
       varying vec2 v_uv;
       void main() {
         v_uv = vec2(a_pos.x * 0.5 + 0.5, 0.5 - a_pos.y * 0.5);
         gl_Position = vec4(a_pos, 0.0, 1.0);
+      }
+    `;
+    const BLOOM_EXTRACT = `
+      precision mediump float;
+      uniform sampler2D u_tex;
+      uniform mat3 u_mat;
+      uniform vec3 u_off;
+      uniform float u_sat;
+      uniform float u_satBeforeMat;
+      uniform vec3 u_bloomGain;
+      uniform float u_bloomCut;
+      varying vec2 v_uv;
+
+      vec3 applySat(vec3 c, float s) {
+        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        return mix(vec3(l), c, s);
+      }
+
+      void main() {
+        vec3 c = texture2D(u_tex, v_uv).rgb;
+        if (u_satBeforeMat > 0.5) {
+          c = clamp(applySat(c, u_sat), 0.0, 1.0);
+        }
+        c = clamp(c * u_mat + u_off, 0.0, 1.0);
+        gl_FragColor = vec4(max(c * u_bloomGain - vec3(u_bloomCut), 0.0), 1.0);
       }
     `;
     const DETECT = `
@@ -797,11 +1237,13 @@
       uniform sampler2D u_tex;
       uniform sampler2D u_motion;
       uniform vec2 u_res;
+      uniform float u_opt1;
       uniform float u_strength;
       varying vec2 v_uv;
       void main() {
         vec2 uv = v_uv;
-        float blockSize = mix(4.0, 22.0, u_strength);
+        float maxB = u_opt1 > 1.0 ? u_opt1 : 22.0;
+        float blockSize = mix(4.0, maxB, u_strength);
         vec2 grid = max(vec2(1.0), u_res / blockSize);
         vec2 blockUv = (floor(uv * grid) + 0.5) / grid;
         float m = texture2D(u_motion, vec2(blockUv.x, 1.0 - blockUv.y)).r;
@@ -818,11 +1260,91 @@
       }
     `;
 
+    const FX_SNIPPET = {
+      night: `
+        float dist = length((v_uv - 0.5) * vec2(1.0, 1.05));
+        float vig = smoothstep(0.0, 0.72, dist);
+        c = mix(c, vec3(1.0, 0.65, 0.27), 0.03 * (1.0 - vig) * u_strength);
+        c = mix(c, vec3(0.07, 0.035, 0.008), 0.22 * vig * u_strength);`,
+      oled: `
+        float dist = length((v_uv - 0.5) * vec2(1.0, 1.05));
+        c = mix(c, vec3(0.0), 0.38 * smoothstep(0.36, 0.74, dist) * u_strength);`,
+      paper: `
+        vec2 px = v_uv * u_res;
+        c = overlayBlend(c, hash12(floor(px)), 0.075 * u_strength);
+        float dist = length((v_uv - 0.5) * vec2(1.0, 1.05));
+        c = mix(c, vec3(0.11, 0.094, 0.07), 0.22 * smoothstep(0.40, 0.78, dist) * u_strength);`,
+      bloom: `
+        float dist = length((v_uv - 0.5) * vec2(1.0, 1.05));
+        c = mix(c, vec3(1.0, 0.957, 1.0), 0.04 * (1.0 - smoothstep(0.0, 0.38, dist)) * u_strength);
+        c = mix(c, vec3(0.047, 0.031, 0.11), 0.28 * smoothstep(0.35, 0.72, dist) * u_strength);`,
+      golden: `
+        float sunDist = length((v_uv - vec2(0.14, 0.08)) * vec2(1.0, 1.15));
+        float sun = 1.0 - smoothstep(0.0, 0.62, sunDist);
+        c = mix(c, vec3(1.0, 0.808, 0.47), 0.18 * sun * sun * u_strength);
+        float dist = length((v_uv - 0.5) * vec2(1.0, 1.05));
+        c = mix(c, vec3(0.11, 0.047, 0.094), 0.34 * smoothstep(0.34, 0.74, dist) * u_strength);`,
+      film: `
+        vec2 px = v_uv * u_res;
+        c = overlayBlend(c, hash12(floor(px)), 0.09 * u_strength);
+        float dist = length((v_uv - 0.5) * vec2(1.0, 1.05));
+        c = mix(c, vec3(0.024, 0.039, 0.055), 0.44 * smoothstep(0.32, 0.72, dist) * u_strength);`,
+      noir: `
+        vec2 px = v_uv * u_res;
+        c = overlayBlend(c, hash12(floor(px)), 0.10 * u_strength);
+        float dist = length((v_uv - 0.5) * vec2(1.0, 1.05));
+        c = mix(c, vec3(0.0), 0.58 * smoothstep(0.26, 0.70, dist) * u_strength);`,
+      crt: `
+        vec2 px = v_uv * u_res;
+        c *= 1.0 - 0.26 * step(2.0, mod(px.y, 4.0)) * u_strength;
+        float gx = mod(floor(px.x), 3.0);
+        vec3 grille = gx < 0.5 ? vec3(1.0, 0.235, 0.235) : (gx < 1.5 ? vec3(0.235, 1.0, 0.43) : vec3(0.235, 0.51, 1.0));
+        c = mix(c, grille, 0.04 * u_strength);
+        float dist = length((v_uv - 0.5) * vec2(1.0, 1.05));
+        c = mix(c, vec3(0.0), 0.56 * smoothstep(0.33, 0.68, dist) * u_strength);`,
+      vhs: `
+        vec2 px = v_uv * u_res;
+        float sy = mod(px.y, 3.0);
+        c = mix(c, vec3(1.0), 0.025 * (1.0 - step(1.0, sy)) * u_strength);
+        c *= 1.0 - 0.18 * step(2.0, sy) * u_strength;
+        c = overlayBlend(c, hash12(floor(px)), 0.11 * u_strength);
+        float dist = length((v_uv - 0.5) * vec2(1.0, 1.05));
+        c = mix(c, vec3(0.063, 0.016, 0.094), 0.44 * smoothstep(0.31, 0.72, dist) * u_strength);`,
+      cyber: `
+        vec2 px = v_uv * u_res;
+        float sy = mod(px.y, 4.0);
+        c = mix(c, vec3(0.0, 0.94, 1.0), 0.02 * (1.0 - step(1.5, sy)) * u_strength);
+        c = mix(c, vec3(0.608, 0.173, 1.0), 0.025 * step(2.5, sy) * u_strength);
+        float dist = length((v_uv - 0.5) * vec2(1.0, 1.05));
+        c += vec3(0.18, 0.16, 0.30) * 0.22 * smoothstep(0.34, 0.72, dist) * u_strength;`,
+      neonpink: `
+        vec2 px = v_uv * u_res;
+        float sy = mod(px.y, 4.0);
+        float scan = step(2.0, sy);
+        c = mix(c, vec3(1.0, 0.647, 0.831), 0.016 * (1.0 - scan) * u_strength);
+        c *= 1.0 - 0.25 * scan * u_strength;
+        float gx = mod(floor(px.x), 3.0);
+        vec3 grille = gx < 0.5 ? vec3(1.0, 0.57, 0.78) : (gx < 1.5 ? vec3(1.0, 0.78, 0.89) : vec3(0.725, 0.608, 1.0));
+        c = mix(c, grille, 0.028 * u_strength);
+        float dist = length((v_uv - 0.5) * vec2(1.0, 1.05));
+        float vig = smoothstep(0.32, 0.69, dist);
+        c = mix(c, vec3(0.086, 0.031, 0.086), 0.48 * vig * u_strength);
+        c += vec3(1.0, 0.61, 0.80) * 0.08 * vig * u_strength;`,
+      gameboy: `
+        vec2 px = v_uv * u_res;
+        float grid = max(1.0 - step(1.0, mod(px.x, 3.0)), 1.0 - step(1.0, mod(px.y, 3.0)));
+        c = mix(c, vec3(0.059, 0.22, 0.059), 0.18 * grid * u_strength);
+        float dist = length((v_uv - 0.5) * vec2(1.0, 1.05));
+        c = mix(c, vec3(0.039, 0.125, 0.039), 0.42 * smoothstep(0.38, 0.74, dist) * u_strength);`,
+    };
+
     const SINGLE_FRAGS = {
       pixel: `
         precision mediump float;
         uniform sampler2D u_tex;
         uniform vec2 u_res;
+        uniform float u_opt1;
+        uniform float u_opt2;
         uniform float u_strength;
         varying vec2 v_uv;
 
@@ -842,7 +1364,8 @@
 
         void main() {
           vec2 uv = v_uv;
-          float blockSize = mix(2.0, 6.0, u_strength);
+          float maxB = u_opt1 > 1.0 ? u_opt1 : 6.0;
+          float blockSize = mix(2.0, maxB, u_strength);
           vec2 grid = max(vec2(1.0), u_res / blockSize);
           vec2 cellId = floor(uv * grid);
           vec2 blockUv = (cellId + 0.5) / grid;
@@ -856,7 +1379,7 @@
           c = clamp(applySat(c, 1.0 + 0.14 * u_strength), 0.0, 1.0);
           float levels = 24.0;
           vec3 dithered = floor(clamp(c + bayer4(cellId) / levels, 0.0, 1.0) * levels + 0.5) / levels;
-          c = mix(c, dithered, 0.52 * u_strength);
+          c = mix(c, dithered, u_opt2 * u_strength);
           vec2 cell = fract(uv * grid);
           float edge = (1.0 - smoothstep(0.0, 0.14, min(cell.x, cell.y))) * 0.085 * u_strength;
           c = mix(c, c * 0.84, edge);
@@ -865,32 +1388,297 @@
           gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
         }
       `,
-      halftone: `
+      lowres: `
         precision mediump float;
         uniform sampler2D u_tex;
         uniform vec2 u_res;
+        uniform float u_opt1;
+        uniform float u_opt2;
+        uniform float u_strength;
+        varying vec2 v_uv;
+
+        vec3 applySat(vec3 c, float s) {
+          float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+          return mix(vec3(l), c, s);
+        }
+
+        float bayer4(vec2 p) {
+          vec2 m = mod(floor(p), 4.0);
+          float b2 = mod(m.x, 2.0) * 2.0 + mod(m.y, 2.0);
+          float c2 = floor(m.x * 0.5) * 2.0 + floor(m.y * 0.5);
+          float q1 = mod(b2, 2.0) < 0.5 ? (b2 < 1.0 ? 0.0 : 2.0) : (b2 < 2.0 ? 3.0 : 1.0);
+          float q2 = mod(c2, 2.0) < 0.5 ? (c2 < 1.0 ? 0.0 : 2.0) : (c2 < 2.0 ? 3.0 : 1.0);
+          return (q1 * 4.0 + q2 + 0.5) / 16.0 - 0.5;
+        }
+
+        void main() {
+          vec2 uv = v_uv;
+          float maxB = u_opt1 > 2.0 ? u_opt1 : 14.0;
+          float blockSize = mix(4.0, maxB, u_strength);
+          vec2 grid = max(vec2(1.0), u_res / blockSize);
+          vec2 cellId = floor(uv * grid);
+          vec2 blockUv = (cellId + 0.5) / grid;
+          vec2 q = 0.25 / grid;
+          vec3 c = (
+            texture2D(u_tex, clamp(blockUv + vec2(-q.x, -q.y), 0.0, 1.0)).rgb +
+            texture2D(u_tex, clamp(blockUv + vec2( q.x, -q.y), 0.0, 1.0)).rgb +
+            texture2D(u_tex, clamp(blockUv + vec2(-q.x,  q.y), 0.0, 1.0)).rgb +
+            texture2D(u_tex, clamp(blockUv + vec2( q.x,  q.y), 0.0, 1.0)).rgb
+          ) * 0.25;
+          c = clamp(applySat(c, 1.0 + 0.18 * u_strength), 0.0, 1.0);
+          float levels = max(2.0, u_opt2);
+          vec3 dithered = floor(clamp(c + bayer4(cellId) / levels, 0.0, 1.0) * levels + 0.5) / levels;
+          c = mix(c, dithered, 0.78 * u_strength);
+          vec2 cell = fract(uv * grid);
+          float edge = (1.0 - smoothstep(0.0, 0.12, min(cell.x, cell.y))) * 0.14 * u_strength;
+          c = mix(c, c * 0.80, edge);
+          float dist = length((uv - 0.5) * vec2(1.0, 1.05));
+          c = mix(c, vec3(0.047, 0.031, 0.086), 0.16 * smoothstep(0.40, 0.78, dist) * u_strength);
+          gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        }
+      `,
+      flat: `
+        precision mediump float;
+        uniform sampler2D u_tex;
+        uniform vec2 u_texel;
+        uniform float u_opt1;
+        uniform float u_opt2;
         uniform float u_strength;
         varying vec2 v_uv;
 
         void main() {
           vec2 uv = v_uv;
           vec3 orig = texture2D(u_tex, uv).rgb;
-          float pitch = mix(4.5, 7.5, u_strength);
+          vec2 stepUv = u_texel * mix(1.0, 2.6, u_strength);
+          vec3 acc = vec3(0.0);
+          float wSum = 0.0;
+          for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+              vec3 s = texture2D(u_tex, clamp(uv + vec2(float(x), float(y)) * stepUv, 0.0, 1.0)).rgb;
+              vec3 d = s - orig;
+              float w = exp(-dot(d, d) * 10.0);
+              acc += s * w;
+              wSum += w;
+            }
+          }
+          vec3 sm = acc / max(wSum, 0.0001);
+          float lum = dot(sm, vec3(0.2126, 0.7152, 0.0722));
+          float bands = max(2.0, u_opt1);
+          float qLum = floor(lum * bands + 0.5) / bands;
+          qLum = max(qLum, lum * 0.25);
+          float scale = lum > 0.002 ? clamp(qLum / lum, 0.0, 1.85) : 0.0;
+          vec3 toned = clamp(sm * scale, 0.0, 1.0);
+          float tLum = dot(toned, vec3(0.2126, 0.7152, 0.0722));
+          vec3 flatCol = clamp(mix(vec3(tLum), toned, u_opt2), 0.0, 1.0);
+          flatCol = clamp((flatCol - 0.5) * 1.18 + 0.5, 0.0, 1.0);
+          vec3 c = mix(orig, flatCol, u_strength);
+          gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        }
+      `,
+      censored: `
+        precision mediump float;
+        uniform sampler2D u_tex;
+        uniform vec2 u_res;
+        uniform float u_opt1;
+        uniform float u_opt2;
+        uniform float u_strength;
+        varying vec2 v_uv;
+
+        float censorScore(vec3 col, vec3 wb, float mode) {
+          if (mode > 2.5) return 1.0;
+          vec3 c = clamp(col * wb, 0.0, 1.0);
+          float y  = dot(c, vec3( 0.299,  0.587,  0.114));
+          float cb = dot(c, vec3(-0.168736, -0.331264,  0.500)) + 0.5;
+          float cr = dot(c, vec3( 0.500, -0.418688, -0.081312)) + 0.5;
+          float yellowRatio = max(0.0, c.g - c.b) / max(c.r - c.b, 0.001);
+          float notYellow = 1.0 - smoothstep(0.48, 0.66, yellowRatio);
+          float notPurple = smoothstep(-0.025, 0.005, c.g - c.b);
+          float rLead = smoothstep(0.020, 0.055, c.r - c.g);
+          float warmSkin = smoothstep(0.32, 0.36, cb) * (1.0 - smoothstep(0.48, 0.515, cb))
+                         * smoothstep(0.518, 0.542, cr) * (1.0 - smoothstep(0.66, 0.71, cr))
+                         * smoothstep(0.15, 0.25, y) * rLead * notYellow * notPurple;
+          if (mode > 0.5 && mode < 1.5) return warmSkin;
+          float oCr = dot(col, vec3( 0.500, -0.418688, -0.081312)) + 0.5;
+          float oCb = dot(col, vec3(-0.168736, -0.331264,  0.500)) + 0.5;
+          float oYel = max(0.0, col.g - col.b) / max(col.r - col.b, 0.001);
+          float blood = smoothstep(0.60, 0.66, oCr) * (1.0 - smoothstep(0.43, 0.48, oCb))
+                      * smoothstep(0.09, 0.17, col.r) * (1.0 - smoothstep(0.18, 0.30, oYel));
+          if (mode > 1.5) return blood;
+          return max(warmSkin, blood);
+        }
+
+        void main() {
+          vec2 uv = v_uv;
+          vec3 orig = texture2D(u_tex, uv).rgb;
+          vec3 avgCol = (
+            texture2D(u_tex, vec2(0.2, 0.2)).rgb + texture2D(u_tex, vec2(0.5, 0.2)).rgb + texture2D(u_tex, vec2(0.8, 0.2)).rgb +
+            texture2D(u_tex, vec2(0.2, 0.5)).rgb + texture2D(u_tex, vec2(0.5, 0.5)).rgb + texture2D(u_tex, vec2(0.8, 0.5)).rgb +
+            texture2D(u_tex, vec2(0.2, 0.8)).rgb + texture2D(u_tex, vec2(0.5, 0.8)).rgb + texture2D(u_tex, vec2(0.8, 0.8)).rgb
+          ) / 9.0;
+          float avgM = (avgCol.r + avgCol.g + avgCol.b) / 3.0;
+          vec3 wbRaw = clamp(vec3(avgM) / max(avgCol, vec3(0.03)), 0.78, 1.32);
+          vec3 wb = mix(vec3(1.0), wbRaw, 0.78);
+
+          float maxB = u_opt1 > 4.0 ? u_opt1 : 34.0;
+          float blockSize = mix(10.0, maxB, u_strength);
+          vec2 grid = max(vec2(1.0), u_res / blockSize);
+          vec2 cellId = floor(uv * grid);
+          vec2 blockUv = (cellId + 0.5) / grid;
+          vec2 stepB = 1.0 / grid;
+
+          vec2 q = 0.28 * stepB;
+          vec3 sc = texture2D(u_tex, clamp(blockUv, 0.0, 1.0)).rgb;
+          vec3 s0 = texture2D(u_tex, clamp(blockUv + vec2(-q.x, -q.y), 0.0, 1.0)).rgb;
+          vec3 s1 = texture2D(u_tex, clamp(blockUv + vec2( q.x, -q.y), 0.0, 1.0)).rgb;
+          vec3 s2 = texture2D(u_tex, clamp(blockUv + vec2(-q.x,  q.y), 0.0, 1.0)).rgb;
+          vec3 s3 = texture2D(u_tex, clamp(blockUv + vec2( q.x,  q.y), 0.0, 1.0)).rgb;
+          vec3 blockCol = (sc + s0 + s1 + s2 + s3) * 0.2;
+
+          float mSelf = (censorScore(sc, wb, u_opt2) + censorScore(s0, wb, u_opt2) + censorScore(s1, wb, u_opt2) + censorScore(s2, wb, u_opt2) + censorScore(s3, wb, u_opt2)) * 0.2;
+          float mask = smoothstep(0.18, 0.38, mSelf);
+
+          vec2 cell = fract(uv * grid);
+          float edge = (1.0 - smoothstep(0.0, 0.07, min(cell.x, cell.y))) * 0.11;
+          vec3 mosaic = mix(blockCol, blockCol * 0.82, edge);
+
+          float blend = smoothstep(0.0, 0.35, u_strength);
+          vec3 c = mix(orig, mosaic, mask * blend);
+          gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        }
+      `,
+      halftone: `
+        precision mediump float;
+        uniform sampler2D u_tex;
+        uniform vec2 u_res;
+        uniform vec2 u_texel;
+        uniform float u_opt1;
+        uniform float u_opt2;
+        uniform float u_opt3;
+        uniform float u_strength;
+        varying vec2 v_uv;
+
+        vec3 halftoneOctave(vec2 p, float gridPitch, mat2 invRot, float inv, float spread) {
+          vec2 baseCell = floor(p / gridPitch);
+          float aa = clamp(0.65 / gridPitch, 0.06, 0.22);
+
+          if (spread <= 0.95) {
+            vec2 cell = (baseCell + 0.5) * gridPitch;
+            vec2 sampleUv = clamp((invRot * cell) / u_res, 0.0, 1.0);
+            vec3 col = texture2D(u_tex, sampleUv).rgb;
+            float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+            vec3 ink = clamp(mix(vec3(lum), col, 1.42), 0.0, 1.0);
+            float dist = length((p - cell) / gridPitch);
+            if (inv > 0.5) {
+              float energy = max(lum, max(col.r, max(col.g, col.b)) * 0.75);
+              float dotRadius = sqrt(clamp(energy, 0.0, 1.0)) * 0.56 * spread;
+              float dotMask = 1.0 - smoothstep(dotRadius - aa, dotRadius + aa, dist);
+              vec3 bg = mix(vec3(0.045, 0.045, 0.06), ink * 0.10, 0.35);
+              vec3 dotCol = clamp(ink * 1.12 + vec3(0.03), 0.0, 1.0);
+              return mix(bg, dotCol, dotMask);
+            }
+            float dotRadius = sqrt(clamp(1.0 - lum, 0.0, 1.0)) * 0.54 * spread;
+            float dotMask = 1.0 - smoothstep(dotRadius - aa, dotRadius + aa, dist);
+            vec3 paper = mix(ink * vec3(1.04, 1.02, 0.94) + vec3(0.10, 0.09, 0.05), vec3(0.97, 0.94, 0.88), 0.28);
+            return mix(paper, ink * 0.24, dotMask * 0.82);
+          }
+
+          // 3x3 cell neighborhood so oversized dots stay round and intersect neighbors cleanly
+          vec2 centerCell = (baseCell + 0.5) * gridPitch;
+          vec3 cCol = texture2D(u_tex, clamp((invRot * centerCell) / u_res, 0.0, 1.0)).rgb;
+          float cLum = dot(cCol, vec3(0.2126, 0.7152, 0.0722));
+          vec3 cInk = clamp(mix(vec3(cLum), cCol, 1.42), 0.0, 1.0);
+
+          vec3 colSum = vec3(0.0);
+          float wSum = 0.0;
+          float cov = 0.0;
+
+          for (int oy = -1; oy <= 1; oy++) {
+            for (int ox = -1; ox <= 1; ox++) {
+              vec2 nCell = (baseCell + vec2(float(ox), float(oy)) + 0.5) * gridPitch;
+              float dist = length((p - nCell) / gridPitch);
+              vec3 col = texture2D(u_tex, clamp((invRot * nCell) / u_res, 0.0, 1.0)).rgb;
+              float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+              vec3 ink = clamp(mix(vec3(lum), col, 1.42), 0.0, 1.0);
+              float r = inv > 0.5
+                ? sqrt(clamp(max(lum, max(col.r, max(col.g, col.b)) * 0.75), 0.0, 1.0)) * 0.56 * spread
+                : sqrt(clamp(1.0 - lum, 0.0, 1.0)) * 0.54 * spread;
+              float m = 1.0 - smoothstep(r - aa, r + aa, dist);
+              if (m > 0.001) {
+                colSum += ink * m;
+                wSum += m;
+                cov = inv > 0.5
+                  ? max(cov, m)
+                  : clamp(1.0 - (1.0 - cov) * (1.0 - m * 0.82), 0.0, 1.0);
+              }
+            }
+          }
+
+          vec3 blendInk = wSum > 0.001 ? colSum / wSum : cInk;
+          float overlap = clamp(wSum - 1.0, 0.0, 1.0);
+          if (inv > 0.5) {
+            vec3 bg = mix(vec3(0.045, 0.045, 0.06), cInk * 0.10, 0.35);
+            vec3 dotCol = clamp(blendInk * (1.12 + 0.16 * overlap) + vec3(0.03), 0.0, 1.0);
+            return mix(bg, dotCol, cov);
+          }
+          vec3 paper = mix(cInk * vec3(1.04, 1.02, 0.94) + vec3(0.10, 0.09, 0.05), vec3(0.97, 0.94, 0.88), 0.28);
+          vec3 inkCol = blendInk * mix(0.24, 0.14, overlap);
+          return mix(paper, inkCol, cov);
+        }
+
+        void main() {
+          vec2 uv = v_uv;
+          vec3 orig = texture2D(u_tex, uv).rgb;
+          float maxP = u_opt1 > 2.0 ? u_opt1 : 7.5;
+          float pitch = mix(3.5, maxP, u_strength);
+          float adapt = clamp(u_opt2, 0.0, 1.0);
+          float inv = u_opt3 < 0.0 ? 1.0 : 0.0;
+          float spread = abs(u_opt3);
+          if (spread < 0.1) spread = 1.0;
           mat2 rot = mat2(0.8660254, -0.5, 0.5, 0.8660254);
           mat2 invRot = mat2(0.8660254, 0.5, -0.5, 0.8660254);
           vec2 p = rot * (uv * u_res);
-          vec2 cell = (floor(p / pitch) + 0.5) * pitch;
-          vec2 sampleUv = clamp((invRot * cell) / u_res, 0.0, 1.0);
-          vec3 col = texture2D(u_tex, sampleUv).rgb;
-          float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-          vec3 ink = clamp(mix(vec3(lum), col, 1.42), 0.0, 1.0);
-          float dist = length((p - cell) / pitch);
-          float dotRadius = sqrt(clamp(1.0 - lum, 0.0, 1.0)) * 0.54;
-          float dotMask = 1.0 - smoothstep(dotRadius - 0.08, dotRadius + 0.08, dist);
-          vec3 paper = mix(ink * vec3(1.04, 1.02, 0.94) + vec3(0.10, 0.09, 0.05), vec3(0.97, 0.94, 0.88), 0.28);
-          vec3 printed = mix(paper, ink * 0.24, dotMask * 0.82);
+
+          vec3 printed;
+          if (adapt <= 0.01) {
+            printed = halftoneOctave(p, pitch, invRot, inv, spread);
+          } else {
+            vec2 tFine = u_texel * 1.4;
+            vec3 cL = texture2D(u_tex, clamp(uv - vec2(tFine.x, 0.0), 0.0, 1.0)).rgb;
+            vec3 cR = texture2D(u_tex, clamp(uv + vec2(tFine.x, 0.0), 0.0, 1.0)).rgb;
+            vec3 cU = texture2D(u_tex, clamp(uv - vec2(0.0, tFine.y), 0.0, 1.0)).rgb;
+            vec3 cD = texture2D(u_tex, clamp(uv + vec2(0.0, tFine.y), 0.0, 1.0)).rgb;
+            float fineC = length(cR - cL) + length(cD - cU);
+
+            vec2 tWide = u_texel * max(2.4, pitch * 0.42);
+            vec3 w1 = texture2D(u_tex, clamp(uv + vec2(-tWide.x, -tWide.y), 0.0, 1.0)).rgb;
+            vec3 w2 = texture2D(u_tex, clamp(uv + vec2( tWide.x, -tWide.y), 0.0, 1.0)).rgb;
+            vec3 w3 = texture2D(u_tex, clamp(uv + vec2(-tWide.x,  tWide.y), 0.0, 1.0)).rgb;
+            vec3 w4 = texture2D(u_tex, clamp(uv + vec2( tWide.x,  tWide.y), 0.0, 1.0)).rgb;
+            float wideC = length(w2 - w3) + length(w4 - w1);
+
+            float contrast = max(fineC * 1.35, wideC * 0.95);
+            float gain = mix(1.0, 3.2, adapt);
+            float level = clamp(smoothstep(0.05, 0.55, contrast * gain) * 2.0 * adapt, 0.0, 2.0);
+
+            float pCoarse = pitch;
+            float pMid = max(2.6, pitch * 0.5);
+            float pFine = max(1.85, pitch * 0.25);
+
+            if (level < 1.0) {
+              vec3 c0 = halftoneOctave(p, pCoarse, invRot, inv, spread);
+              vec3 c1 = halftoneOctave(p, pMid, invRot, inv, spread);
+              printed = mix(c0, c1, smoothstep(0.12, 0.88, level));
+            } else {
+              vec3 c1 = halftoneOctave(p, pMid, invRot, inv, spread);
+              vec3 c2 = halftoneOctave(p, pFine, invRot, inv, spread);
+              printed = mix(c1, c2, smoothstep(1.12, 1.88, level));
+            }
+          }
+
           float vig = smoothstep(0.38, 0.76, length((uv - 0.5) * vec2(1.0, 1.05)));
-          printed = mix(printed, vec3(0.14, 0.08, 0.05), 0.22 * vig);
+          printed = inv > 0.5
+            ? printed * (1.0 - 0.22 * vig)
+            : mix(printed, vec3(0.14, 0.08, 0.05), 0.22 * vig);
           vec3 c = mix(orig, printed, u_strength);
           gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
         }
@@ -900,6 +1688,8 @@
         uniform sampler2D u_tex;
         uniform vec2 u_res;
         uniform vec2 u_texel;
+        uniform vec3 u_colA;
+        uniform vec3 u_colB;
         uniform float u_strength;
         varying vec2 v_uv;
 
@@ -927,16 +1717,164 @@
           float h1 = smoothstep(0.65, 0.95, abs(sin((px.x + px.y) * 0.72)));
           float h2 = smoothstep(0.68, 0.95, abs(sin((px.x - px.y) * 0.72)));
           float hatch = h1 * smoothstep(0.55, 0.18, mc) * 0.42 + h2 * smoothstep(0.28, 0.05, mc) * 0.36;
-          vec3 paper = vec3(0.955, 0.932, 0.882);
-          vec3 ink = vec3(0.13, 0.11, 0.095);
+          vec3 paper = u_colB;
+          vec3 ink = u_colA;
           vec3 wash = mix(paper, mix(vec3(mc), orig, 0.55), 0.24);
           vec3 drawn = mix(wash, ink, clamp(edge * 0.92 + hatch, 0.0, 1.0));
           float vig = smoothstep(0.40, 0.78, length((uv - 0.5) * vec2(1.0, 1.05)));
-          drawn = mix(drawn, vec3(0.18, 0.14, 0.10), 0.20 * vig);
+          drawn = mix(drawn, ink * 1.25, 0.20 * vig);
           vec3 c = mix(orig, drawn, u_strength);
           gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
         }
       `,
+      manga: `
+        precision mediump float;
+        uniform sampler2D u_tex;
+        uniform vec2 u_res;
+        uniform vec2 u_texel;
+        uniform vec3 u_colA;
+        uniform vec3 u_colB;
+        uniform float u_opt1;
+        uniform float u_strength;
+        varying vec2 v_uv;
+
+        float luma(vec2 uv) {
+          return dot(texture2D(u_tex, clamp(uv, 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
+        }
+
+        void main() {
+          vec2 uv = v_uv;
+          vec3 orig = texture2D(u_tex, uv).rgb;
+          vec2 t = u_texel * 1.15;
+          float tl = luma(uv + vec2(-t.x, -t.y));
+          float tc = luma(uv + vec2( 0.0, -t.y));
+          float tr = luma(uv + vec2( t.x, -t.y));
+          float ml = luma(uv + vec2(-t.x,  0.0));
+          float mc = luma(uv);
+          float mr = luma(uv + vec2( t.x,  0.0));
+          float bl = luma(uv + vec2(-t.x,  t.y));
+          float bc = luma(uv + vec2( 0.0,  t.y));
+          float br = luma(uv + vec2( t.x,  t.y));
+          float gx = -tl - 2.0 * ml - bl + tr + 2.0 * mr + br;
+          float gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
+          float edge = smoothstep(0.16, 0.40, length(vec2(gx, gy)) * 1.35);
+
+          float avgL = (tl + tc + tr + ml + mc * 2.0 + mr + bl + bc + br) * 0.1;
+          float lit = pow(max(avgL, 0.0), 0.60);
+          float wCut = u_opt1 > 0.1 ? u_opt1 : 0.43;
+
+          vec2 px = uv * u_res;
+          mat2 rot45 = mat2(0.70710678, -0.70710678, 0.70710678, 0.70710678);
+          vec2 sp = (rot45 * px) / 4.5;
+          float d = length(fract(sp) - 0.5);
+
+          float shade = 1.0;
+          float lightBand = smoothstep(wCut + 0.02, wCut - 0.025, lit);
+          float lightDot = 1.0 - smoothstep(0.16, 0.24, d);
+          shade = mix(shade, mix(0.84, 0.62, lightDot), lightBand);
+
+          float dCut = wCut - 0.085;
+          float darkBand = smoothstep(dCut + 0.02, dCut - 0.025, lit);
+          float darkDot = 1.0 - smoothstep(0.26, 0.34, d);
+          shade = mix(shade, mix(0.44, 0.18, darkDot), darkBand);
+
+          float bCut = wCut - 0.175;
+          float blackBand = smoothstep(bCut + 0.02, bCut - 0.025, lit);
+          shade = mix(shade, 0.0, blackBand);
+
+          shade = mix(shade, 0.0, edge);
+
+          vec3 manga = mix(u_colA, u_colB, shade);
+          vec3 base = mix(orig, vec3(mc), smoothstep(0.0, 0.35, u_strength));
+          vec3 c = mix(base, manga, u_strength);
+          gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        }
+      `,
+      superhot: `
+        precision mediump float;
+        uniform sampler2D u_tex;
+        uniform vec2 u_res;
+        uniform vec2 u_texel;
+        uniform vec3 u_colA;
+        uniform float u_opt2;
+        uniform float u_opt3;
+        uniform float u_strength;
+        varying vec2 v_uv;
+
+        float matchScore(vec3 col) {
+          float maxC = max(col.r, max(col.g, col.b));
+          float minC = min(col.r, min(col.g, col.b));
+          float span = max(maxC - minC, 0.001);
+          float sat = (maxC - minC) / max(maxC, 0.001);
+          if (u_opt2 > 0.5) {
+            vec3 cNorm = normalize(col - vec3((col.r + col.g + col.b) / 3.0) + vec3(0.0001));
+            vec3 tNorm = normalize(u_colA - vec3((u_colA.r + u_colA.g + u_colA.b) / 3.0) + vec3(0.0001));
+            float align = dot(cNorm, tNorm);
+            return smoothstep(0.68, 0.90, align) * smoothstep(0.32, 0.56, sat) * smoothstep(0.06, 0.16, maxC);
+          }
+          float redDom = (col.r - max(col.g, col.b)) / max(col.r, 0.001);
+          float orangeHue = max(0.0, col.g - col.b) / span;
+          float notOrange = 1.0 - smoothstep(0.16, 0.28, orangeHue);
+          return smoothstep(0.56, 0.72, redDom) * smoothstep(0.45, 0.65, sat) * notOrange * smoothstep(0.06, 0.14, col.r);
+        }
+
+        void main() {
+          vec2 uv = v_uv;
+          vec3 orig = texture2D(u_tex, uv).rgb;
+          float lum = dot(orig, vec3(0.2126, 0.7152, 0.0722));
+
+          float lift = pow(max(lum, 0.0), 0.55);
+          float worldShade = mix(0.66, 0.99, lift);
+          float deepBlack = smoothstep(0.02, 0.13, lum);
+          worldShade = mix(0.05, worldShade, deepBlack);
+          vec3 world = vec3(worldShade * 0.96, worldShade * 0.985, worldShade);
+
+          vec2 t = u_texel * 1.25;
+          float lL = dot(texture2D(u_tex, clamp(uv + vec2(-t.x, 0.0), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
+          float lR = dot(texture2D(u_tex, clamp(uv + vec2( t.x, 0.0), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
+          float lU = dot(texture2D(u_tex, clamp(uv + vec2(0.0, -t.y), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
+          float lD = dot(texture2D(u_tex, clamp(uv + vec2(0.0,  t.y), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
+          float edge = clamp(length(vec2(lR - lL, lD - lU)) * 1.1, 0.0, 1.0);
+          world = mix(world, world * 0.80, edge * 0.45 * deepBlack);
+
+          float mMask = matchScore(orig);
+          vec2 g1 = u_texel * 3.0;
+          vec2 g2 = u_texel * 7.0;
+          float halo1 = (
+            matchScore(texture2D(u_tex, clamp(uv + vec2( g1.x,  0.0), 0.0, 1.0)).rgb) +
+            matchScore(texture2D(u_tex, clamp(uv + vec2(-g1.x,  0.0), 0.0, 1.0)).rgb) +
+            matchScore(texture2D(u_tex, clamp(uv + vec2( 0.0,  g1.y), 0.0, 1.0)).rgb) +
+            matchScore(texture2D(u_tex, clamp(uv + vec2( 0.0, -g1.y), 0.0, 1.0)).rgb)
+          ) * 0.25;
+          float halo2 = (
+            matchScore(texture2D(u_tex, clamp(uv + vec2( g2.x,  g2.y), 0.0, 1.0)).rgb) +
+            matchScore(texture2D(u_tex, clamp(uv + vec2(-g2.x,  g2.y), 0.0, 1.0)).rgb) +
+            matchScore(texture2D(u_tex, clamp(uv + vec2( g2.x, -g2.y), 0.0, 1.0)).rgb) +
+            matchScore(texture2D(u_tex, clamp(uv + vec2(-g2.x, -g2.y), 0.0, 1.0)).rgb)
+          ) * 0.25;
+          float glow = clamp(halo1 * 0.65 + halo2 * 0.45, 0.0, 1.0) * u_opt3;
+
+          float chMax = max(orig.r, max(orig.g, orig.b));
+          float rLift = pow(clamp(chMax, 0.0, 1.0), 0.55);
+          vec3 hiDark = u_colA * 0.72;
+          vec3 hiMid  = clamp(u_colA * 1.12, 0.0, 1.0);
+          vec3 hiHot  = mix(u_colA, vec3(1.0, 0.94, 0.78), 0.45);
+          vec3 hiCol = rLift < 0.65
+            ? mix(hiDark, hiMid, smoothstep(0.18, 0.65, rLift))
+            : mix(hiMid, hiHot, smoothstep(0.65, 0.98, rLift));
+
+          vec3 styled = mix(world, hiCol, mMask);
+          styled = mix(styled, mix(u_colA, vec3(1.0), 0.14), clamp(glow * (1.0 - mMask) * 0.42, 0.0, 0.75));
+          styled += u_colA * (mMask * 0.28 + glow * 0.26) * u_opt3;
+
+          float vig = smoothstep(0.44, 0.84, length((uv - 0.5) * vec2(1.0, 1.08)));
+          styled = mix(styled, vec3(0.58, 0.64, 0.68), 0.30 * vig * (1.0 - mMask * 0.7));
+
+          vec3 c = mix(orig, styled, u_strength);
+          gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        }
+      `,
+      // Optimized 25-tap Kuwahara filter (each pixel in the 5x5 neighborhood is sampled once instead of 36 taps)
       oil: `
         precision mediump float;
         uniform sampler2D u_tex;
@@ -953,16 +1891,14 @@
           vec3 m1 = vec3(0.0), s1 = vec3(0.0);
           vec3 m2 = vec3(0.0), s2 = vec3(0.0);
           vec3 m3 = vec3(0.0), s3 = vec3(0.0);
-          for (int y = -2; y <= 0; y++) {
-            for (int x = -2; x <= 0; x++) {
-              vec3 c0 = texture2D(u_tex, clamp(uv + vec2(float(x), float(y)) * stepUv, 0.0, 1.0)).rgb;
-              m0 += c0; s0 += c0 * c0;
-              vec3 c1 = texture2D(u_tex, clamp(uv + vec2(float(x + 2), float(y)) * stepUv, 0.0, 1.0)).rgb;
-              m1 += c1; s1 += c1 * c1;
-              vec3 c2 = texture2D(u_tex, clamp(uv + vec2(float(x), float(y + 2)) * stepUv, 0.0, 1.0)).rgb;
-              m2 += c2; s2 += c2 * c2;
-              vec3 c3 = texture2D(u_tex, clamp(uv + vec2(float(x + 2), float(y + 2)) * stepUv, 0.0, 1.0)).rgb;
-              m3 += c3; s3 += c3 * c3;
+          for (int y = -2; y <= 2; y++) {
+            for (int x = -2; x <= 2; x++) {
+              vec3 c = texture2D(u_tex, clamp(uv + vec2(float(x), float(y)) * stepUv, 0.0, 1.0)).rgb;
+              vec3 c2 = c * c;
+              if (x <= 0 && y <= 0) { m0 += c; s0 += c2; }
+              if (x >= 0 && y <= 0) { m1 += c; s1 += c2; }
+              if (x <= 0 && y >= 0) { m2 += c; s2 += c2; }
+              if (x >= 0 && y >= 0) { m3 += c; s3 += c2; }
             }
           }
           float invN = 1.0 / 9.0;
@@ -985,15 +1921,245 @@
           gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
         }
       `,
+      duotone: `
+        precision mediump float;
+        uniform sampler2D u_tex;
+        uniform vec2 u_res;
+        uniform vec3 u_colA;
+        uniform vec3 u_colB;
+        uniform float u_strength;
+        varying vec2 v_uv;
+
+        float hash12(vec2 p) {
+          vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.x + p3.y) * p3.z);
+        }
+
+        void main() {
+          vec2 uv = v_uv;
+          vec3 orig = texture2D(u_tex, uv).rgb;
+          vec2 off = vec2(2.0, -1.0) / u_res * u_strength;
+          float lDark = dot(texture2D(u_tex, clamp(uv - off, 0.0, 1.0)).rgb, vec3(0.26, 0.62, 0.12));
+          float lLite = dot(texture2D(u_tex, clamp(uv + off, 0.0, 1.0)).rgb, vec3(0.26, 0.62, 0.12));
+          float lum = clamp(lDark * 0.5 + lLite * 0.5, 0.0, 1.0);
+          vec3 indigo = u_colA;
+          vec3 coral  = u_colB;
+          vec3 paper  = vec3(1.000, 0.953, 0.875);
+          vec3 riso = lum < 0.55
+            ? mix(indigo, coral, smoothstep(0.05, 0.55, lum))
+            : mix(coral, paper, smoothstep(0.55, 0.96, lum));
+          float n = hash12(floor(uv * u_res)) - 0.5;
+          riso = clamp(riso + vec3(n * 0.08), 0.0, 1.0);
+          float vig = smoothstep(0.38, 0.76, length((uv - 0.5) * vec2(1.0, 1.05)));
+          riso = mix(riso, indigo, 0.24 * vig);
+          vec3 c = mix(orig, riso, u_strength);
+          gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        }
+      `,
+      thermal: `
+        precision mediump float;
+        uniform sampler2D u_tex;
+        uniform vec2 u_res;
+        uniform float u_strength;
+        varying vec2 v_uv;
+
+        vec3 ironbow(float x) {
+          vec3 c0 = vec3(0.04, 0.02, 0.22);
+          vec3 c1 = vec3(0.42, 0.05, 0.58);
+          vec3 c2 = vec3(0.90, 0.18, 0.26);
+          vec3 c3 = vec3(1.00, 0.70, 0.08);
+          vec3 c4 = vec3(1.00, 0.98, 0.86);
+          if (x < 0.25) return mix(c0, c1, x * 4.0);
+          if (x < 0.50) return mix(c1, c2, (x - 0.25) * 4.0);
+          if (x < 0.78) return mix(c2, c3, (x - 0.50) / 0.28);
+          return mix(c3, c4, (x - 0.78) / 0.22);
+        }
+
+        void main() {
+          vec2 uv = v_uv;
+          vec3 orig = texture2D(u_tex, uv).rgb;
+          float lum = clamp(dot(orig, vec3(0.25, 0.65, 0.10)), 0.0, 1.0);
+          vec3 heat = ironbow(lum);
+          vec2 px = uv * u_res;
+          heat *= 1.0 - 0.12 * step(2.0, mod(px.y, 3.0));
+          float vig = smoothstep(0.34, 0.74, length((uv - 0.5) * vec2(1.0, 1.05)));
+          heat = mix(heat, vec3(0.03, 0.01, 0.10), 0.40 * vig);
+          vec3 c = mix(orig, heat, u_strength);
+          gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        }
+      `,
+      lsd: `
+        precision mediump float;
+        uniform sampler2D u_tex;
+        uniform vec2 u_res;
+        uniform vec2 u_texel;
+        uniform float u_opt1;
+        uniform float u_opt2;
+        uniform float u_opt3;
+        uniform float u_time;
+        uniform float u_strength;
+        varying vec2 v_uv;
+
+        vec3 hueRotate(vec3 col, float angle) {
+          const vec3 k = vec3(0.57735, 0.57735, 0.57735);
+          float c = cos(angle);
+          return col * c + cross(k, col) * sin(angle) + k * dot(k, col) * (1.0 - c);
+        }
+
+        void main() {
+          vec2 uv = v_uv;
+          vec3 orig = texture2D(u_tex, uv).rgb;
+          float warpAmt = clamp(u_opt1, 0.0, 1.0) * u_strength;
+          float hueAmt = clamp(u_opt2, 0.0, 1.0) * u_strength;
+          float t = u_time * max(0.0, u_opt3);
+
+          vec2 aspect = vec2(u_res.x / max(1.0, u_res.y), 1.0);
+          vec2 centered = (uv - 0.5) * aspect;
+          float r = length(centered);
+          float ang = atan(centered.y, centered.x);
+
+          // 1. Two-octave organic liquid domain warp + gentle radial breathing
+          float w1x = sin(centered.y * 7.5 + t * 1.15 + sin(centered.x * 4.2 - t * 0.7));
+          float w1y = cos(centered.x * 7.2 - t * 1.05 + cos(centered.y * 4.5 + t * 0.8));
+          float w2x = sin(centered.y * 16.0 - t * 1.7 + centered.x * 9.0) * 0.35;
+          float w2y = cos(centered.x * 15.0 + t * 1.6 - centered.y * 9.5) * 0.35;
+          float breathe = sin(r * 11.0 - t * 1.6 + sin(ang * 5.0 + t * 0.6) * 0.5) * 0.0055;
+          vec2 flow = vec2(w1x + w2x, w1y + w2y) * 0.0115 + normalize(centered + vec2(0.0001)) * breathe;
+          vec2 wUv = clamp(uv + flow * warpAmt, 0.0, 1.0);
+
+          // 2. Swirling prismatic RGB dispersion + soft trailing echo
+          vec2 disp = (vec2(-flow.y, flow.x) * 0.85 + (uv - 0.5) * 0.012) * (0.35 + 0.85 * hueAmt) * u_strength;
+          float cR = texture2D(u_tex, clamp(wUv + disp, 0.0, 1.0)).r;
+          float cG = texture2D(u_tex, wUv).g;
+          float cB = texture2D(u_tex, clamp(wUv - disp, 0.0, 1.0)).b;
+          vec3 col = vec3(cR, cG, cB);
+          vec3 echo = texture2D(u_tex, clamp(wUv - flow * warpAmt * 1.9, 0.0, 1.0)).rgb;
+          col = mix(col, max(col, echo * 0.96), 0.24 * u_strength);
+
+          // 3. Edge-reactive kaleidoscopic rainbow shimmer
+          vec2 stepUv = u_texel * 2.0;
+          vec3 nR = texture2D(u_tex, clamp(wUv + vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb;
+          vec3 nL = texture2D(u_tex, clamp(wUv - vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb;
+          vec3 nD = texture2D(u_tex, clamp(wUv + vec2(0.0, stepUv.y), 0.0, 1.0)).rgb;
+          vec3 nU = texture2D(u_tex, clamp(wUv - vec2(0.0, stepUv.y), 0.0, 1.0)).rgb;
+          float edge = clamp((length(nR - nL) + length(nD - nU)) * 1.4, 0.0, 1.0);
+
+          // 4. Spatial + temporal iridescent hue rotation & electric saturation
+          float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          float wavePhase = sin(r * 8.0 - t * 1.2 + ang * 3.0) * 0.55 + sin(centered.x * 5.0 + centered.y * 5.0 + t * 0.9) * 0.45;
+          float hueAngle = (t * 0.85 + wavePhase * 1.35 + lum * 1.6) * hueAmt * 1.75;
+          vec3 shifted = hueRotate(col, hueAngle);
+          float sLum = dot(shifted, vec3(0.2126, 0.7152, 0.0722));
+          shifted = clamp(mix(vec3(sLum), shifted, 1.0 + 0.65 * hueAmt), 0.0, 1.0);
+
+          vec3 prism = 0.5 + 0.5 * cos(vec3(0.0, 2.094, 4.188) + t * 1.8 + r * 14.0 + ang * 6.0);
+          shifted = clamp(shifted + prism * edge * (0.32 * hueAmt), 0.0, 1.0);
+
+          float vig = smoothstep(0.45, 0.92, r);
+          shifted = mix(shifted, hueRotate(shifted * 0.75, 1.4), vig * 0.25 * u_strength);
+
+          vec3 outCol = mix(orig, shifted, u_strength);
+          gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), 1.0);
+        }
+      `,
     };
+
+    function buildMainFrag(id) {
+      if (SINGLE_FRAGS[id]) return SINGLE_FRAGS[id];
+      const hasWarp = id === 'neonpink';
+      const hasChroma = id === 'vhs' || id === 'cyber' || id === 'neonpink';
+      const hasSharpen = id === 'crisp' || id === 'cel';
+      const hasPoster = id === 'cel' || id === 'gameboy';
+      const hasSat = id === 'oled' || id === 'matte' || id === 'vivid' || id === 'bloom' || id === 'cel' || id === 'neonpink';
+      const satBeforeMat = id === 'vivid' || id === 'neonpink';
+      const satAfterBloom = id === 'bloom';
+      const hasBloom = id === 'vivid' || id === 'bloom' || id === 'golden' || id === 'film' || id === 'noir' || id === 'crt' || id === 'cyber' || id === 'neonpink';
+      const hasWideBloom = id === 'neonpink';
+      const hasGrain = id === 'paper' || id === 'film' || id === 'noir' || id === 'vhs';
+      const hasMat = id !== 'bloom' && id !== 'cel';
+      const fx = FX_SNIPPET[id] || '';
+      return `
+        precision mediump float;
+        uniform sampler2D u_tex;
+        ${hasBloom ? 'uniform sampler2D u_bloom;' : ''}
+        uniform vec2 u_res;
+        ${hasSharpen ? 'uniform vec2 u_texel;' : ''}
+        ${hasMat ? 'uniform mat3 u_mat; uniform vec3 u_off;' : ''}
+        ${hasSat ? 'uniform float u_sat;' : ''}
+        ${hasSharpen ? 'uniform float u_sharpen;' : ''}
+        ${hasPoster ? 'uniform float u_poster;' : ''}
+        ${hasChroma ? 'uniform float u_chroma;' : ''}
+        ${hasWarp ? 'uniform float u_warp;' : ''}
+        uniform float u_strength;
+        varying vec2 v_uv;
+
+        ${hasSat ? 'vec3 applySat(vec3 c, float s) { float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); return mix(vec3(l), c, s); }' : ''}
+        ${hasBloom ? 'vec3 screenBlend(vec3 a, vec3 b) { return 1.0 - (1.0 - a) * (1.0 - b); }' : ''}
+        ${hasGrain ? `
+        vec3 overlayBlend(vec3 base, float n, float alpha) {
+          vec3 ov = mix(2.0 * base * n, 1.0 - 2.0 * (1.0 - base) * (1.0 - n), step(0.5, base));
+          return mix(base, ov, alpha);
+        }
+        float hash12(vec2 p) {
+          vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.x + p3.y) * p3.z);
+        }` : ''}
+
+        void main() {
+          vec2 uv = v_uv;
+          ${hasWarp ? `
+          vec2 wp = uv * 2.0 - 1.0;
+          uv = clamp(uv + wp * dot(wp, wp) * 0.25 * (u_warp / u_res), 0.0, 1.0);` : ''}
+
+          ${hasChroma ? `
+          float dx = u_chroma / u_res.x;
+          vec3 c = vec3(
+            texture2D(u_tex, vec2(clamp(uv.x - dx, 0.0, 1.0), uv.y)).r,
+            texture2D(u_tex, uv).g,
+            texture2D(u_tex, vec2(clamp(uv.x + dx, 0.0, 1.0), uv.y)).b
+          );` : 'vec3 c = texture2D(u_tex, uv).rgb;'}
+
+          ${hasSharpen ? `
+          vec3 sn = texture2D(u_tex, uv + vec2(0.0, -u_texel.y)).rgb;
+          vec3 ss = texture2D(u_tex, uv + vec2(0.0,  u_texel.y)).rgb;
+          vec3 se = texture2D(u_tex, uv + vec2( u_texel.x, 0.0)).rgb;
+          vec3 sw = texture2D(u_tex, uv + vec2(-u_texel.x, 0.0)).rgb;
+          c = clamp(c * (1.0 + 4.0 * u_sharpen) - (sn + ss + se + sw) * u_sharpen, 0.0, 1.0);` : ''}
+
+          ${hasSat && satBeforeMat ? 'c = clamp(applySat(c, u_sat), 0.0, 1.0);' : ''}
+          ${hasMat ? 'c = clamp(c * u_mat + u_off, 0.0, 1.0);' : ''}
+          ${hasPoster ? 'c = mix(c, floor(c * u_poster + 0.5) / u_poster, u_strength);' : ''}
+          ${hasSat && !satBeforeMat && !satAfterBloom ? 'c = clamp(applySat(c, u_sat), 0.0, 1.0);' : ''}
+
+          ${hasBloom ? `
+          vec3 bl = texture2D(u_bloom, vec2(uv.x, 1.0 - uv.y)).rgb;
+          c = screenBlend(c, bl);
+          ${hasWideBloom ? 'c = screenBlend(c, bl * 0.55);' : ''}` : ''}
+          ${hasSat && satAfterBloom ? 'c = clamp(applySat(c, u_sat), 0.0, 1.0);' : ''}
+
+          ${fx}
+
+          gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        }
+      `;
+    }
 
     let active = false;
     let mode = '';
+    let isLiveGl = false;
+    let baseOverlay = false;
+    let curScope = 'all';
+    let glEngaged = false;
     let strength = 1;
+    let curParams = getGlParams('off', 1);
+    let paramsRev = 1;
+    let paramsDirty = false;
     let canvas = null;
     let gl = null;
-    let progDetect = null, progBlur = null, progComp = null;
-    let locD = null, locB = null, locC = null;
+    let progDetect = null, progBlur = null, progComp = null, progExtract = null;
+    let locD = null, locB = null, locC = null, locE = null;
     const singleProgs = new Map();
     let curTex = null, prevTex = null;
     let curW = 0, curH = 0, prevW = 0, prevH = 0;
@@ -1001,29 +2167,103 @@
     let fbo0 = null, tex0 = null, fbo1 = null, tex1 = null;
     let fboTmp = null, texTmp = null, fboOut = null, texOut = null;
     let mw = 0, mh = 0, ping = 0;
+    let bloomFboA = null, bloomTexA = null, bloomFboB = null, bloomTexB = null;
+    let bloomW = 0, bloomH = 0;
+    let lastExtractRev = -1;
     let lastSource = null;
     let lastFrameAt = 0;
     let lastDecayAt = 0;
     let rafId = 0;
     let rectL = 0, rectT = 0, rectW = 0, rectH = 0;
 
-    // Live capture for local Surf <webview class="web on"> tabs (via main.js setDisplayMediaRequestHandler)
+    // Frame deduplication state
+    let gpuFrameSeq = 0;
+    let lastGpuFrameSeq = -1;
+    let lastVidSeq = -1;
+    const vidWatch = new WeakMap(); // HTMLVideoElement -> { seq, active, lastT, lastF }
+
+    if (window.drift && typeof window.drift.onGpuFrame === 'function') {
+      window.drift.onGpuFrame(() => { gpuFrameSeq++; });
+    }
+
+    function watchVideo(el) {
+      if (!el) return null;
+      let m = vidWatch.get(el);
+      if (!m) {
+        m = { seq: 0, active: false, lastT: -1, lastF: -1 };
+        vidWatch.set(el, m);
+      }
+      if (typeof el.requestVideoFrameCallback === 'function') {
+        if (!m.active) {
+          m.active = true;
+          const onF = () => {
+            m.seq++;
+            if (active && el.isConnected && (el.srcObject || !el.paused)) {
+              el.requestVideoFrameCallback(onF);
+            } else {
+              m.active = false;
+            }
+          };
+          el.requestVideoFrameCallback(onF);
+        }
+      } else {
+        const q = typeof el.getVideoPlaybackQuality === 'function' ? el.getVideoPlaybackQuality() : null;
+        const f = q ? q.totalVideoFrames : -1;
+        const t = el.currentTime || 0;
+        if (f !== m.lastF || t !== m.lastT) {
+          m.lastF = f;
+          m.lastT = t;
+          m.seq++;
+        }
+      }
+      return m;
+    }
+
+    // Live capture for local Surf <webview class="web on"> tabs.
+    // Reuses window.driftWebCapture (shared with Surf mirroring in app.js) so there is never a duplicate capture.
     let wvTarget = null;
     let wvStream = null;
+    let wvOwnedStream = null;
     let wvVid = null;
     let wvBusy = false;
+    let wvHeld = false;
+    let wvUnsub = null;
     let wvGen = 0;
     let wvRetryAt = 0;
+
+    function attachWvStream(st) {
+      wvStream = st || null;
+      if (!wvStream) {
+        if (wvVid) wvVid.srcObject = null;
+        return;
+      }
+      if (!wvVid) {
+        wvVid = document.createElement('video');
+        wvVid.muted = true;
+        wvVid.playsInline = true;
+        wvVid.autoplay = true;
+      }
+      if (wvVid.srcObject !== wvStream) {
+        wvVid.srcObject = wvStream;
+        wvVid.play().catch(() => {});
+      }
+    }
 
     function stopWvCapture() {
       wvGen++;
       wvTarget = null;
       wvBusy = false;
       wvRetryAt = 0;
-      if (wvStream) {
-        for (const t of wvStream.getTracks()) { try { t.stop(); } catch {} }
-        wvStream = null;
+      if (wvUnsub) { wvUnsub(); wvUnsub = null; }
+      if (wvHeld && window.driftWebCapture) {
+        wvHeld = false;
+        window.driftWebCapture.release();
       }
+      if (wvOwnedStream) {
+        for (const t of wvOwnedStream.getTracks()) { try { t.stop(); } catch {} }
+        wvOwnedStream = null;
+      }
+      wvStream = null;
       if (wvVid) wvVid.srcObject = null;
     }
 
@@ -1035,11 +2275,54 @@
       }
       const now = performance.now();
       if (wvBusy || now < wvRetryAt) return;
+      if (window.driftWebCapture) {
+        if (!wvUnsub) {
+          wvUnsub = window.driftWebCapture.onChange((st) => {
+            if (!active || wvTarget !== wv) return;
+            attachWvStream(st);
+            if (!st) {
+              if (wvHeld) { wvHeld = false; window.driftWebCapture.release(); }
+              wvRetryAt = performance.now() + 250;
+            }
+          });
+        }
+        const existing = window.driftWebCapture.stream();
+        if (existing) {
+          if (!wvHeld) {
+            wvHeld = true;
+            window.driftWebCapture.acquire();
+          }
+          attachWvStream(existing);
+          return;
+        }
+        if (!wvHeld) {
+          wvHeld = true;
+          wvBusy = true;
+          const g = ++wvGen;
+          window.driftWebCapture.acquire().then((st) => {
+            if (!active || g !== wvGen || wvTarget !== wv) return;
+            wvBusy = false;
+            if (st) {
+              attachWvStream(st);
+            } else {
+              if (wvHeld) { wvHeld = false; window.driftWebCapture.release(); }
+              wvRetryAt = performance.now() + 350;
+            }
+          }).catch(() => {
+            if (g === wvGen) {
+              wvBusy = false;
+              if (wvHeld) { wvHeld = false; window.driftWebCapture.release(); }
+              wvRetryAt = performance.now() + 350;
+            }
+          });
+        }
+        return;
+      }
       if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') return;
       wvBusy = true;
       const g = ++wvGen;
       navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 60, max: 60 } },
+        video: { frameRate: { ideal: 30, max: 60 } },
         audio: false,
       }).then((st) => {
         if (!active || g !== wvGen || wvTarget !== wv) {
@@ -1047,25 +2330,18 @@
           return;
         }
         wvBusy = false;
-        wvStream = st;
+        wvOwnedStream = st;
         const track = st.getVideoTracks()[0];
         if (track) {
           track.contentHint = 'motion';
           track.addEventListener('ended', () => {
             if (g !== wvGen) return;
-            wvStream = null;
-            if (wvVid) wvVid.srcObject = null;
+            wvOwnedStream = null;
+            attachWvStream(null);
             wvRetryAt = performance.now() + 250;
           });
         }
-        if (!wvVid) {
-          wvVid = document.createElement('video');
-          wvVid.muted = true;
-          wvVid.playsInline = true;
-          wvVid.autoplay = true;
-        }
-        wvVid.srcObject = st;
-        wvVid.play().catch(() => {});
+        attachWvStream(st);
       }).catch(() => {
         if (g === wvGen) {
           wvBusy = false;
@@ -1074,12 +2350,32 @@
       });
     }
 
-    // Compute exact rendered content box for object-fit: contain videos (e.g. #webStream, #webMirror)
-    function containRect(el) {
+    function setGlEngaged(on) {
+      const want = !!(active && on);
+      if (want === glEngaged) return;
+      glEngaged = want;
+      const root = document.documentElement;
+      const fx = document.getElementById('sysShaderFx');
+      root.dataset.sysShaderGl = want ? '1' : '0';
+      if (canvas) canvas.hidden = !want;
+      if (fx && !isLiveGl && active) {
+        if (want) {
+          fx.className = `sh-fx sh-${mode} sh-live-gl sh-scope-${curScope}`;
+          fx.hidden = false;
+        } else {
+          fx.className = baseOverlay ? `sh-fx sh-${mode} sh-scope-${curScope}` : '';
+          fx.hidden = !baseOverlay;
+        }
+      }
+    }
+
+    // Match the centered picture, including any part cropped by object-fit: cover.
+    function videoRect(el) {
       const r = el.getBoundingClientRect();
+      const fit = el.style.objectFit || 'contain'; // Surf streams use contain via CSS.
       const vw = el.videoWidth || 0, vh = el.videoHeight || 0;
-      if (!vw || !vh || r.width < 2 || r.height < 2) return r;
-      const k = Math.min(r.width / vw, r.height / vh);
+      if (fit === 'fill' || !vw || !vh || r.width < 2 || r.height < 2) return r;
+      const k = (fit === 'cover' ? Math.max : Math.min)(r.width / vw, r.height / vh);
       const w = vw * k, h = vh * k;
       return {
         left: r.left + (r.width - w) * 0.5,
@@ -1111,7 +2407,7 @@
       gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
         gl.deleteShader(s);
-        throw new Error('Motion shader compile failed');
+        throw new Error('Shader compile failed');
       }
       return s;
     }
@@ -1128,7 +2424,7 @@
       gl.deleteShader(s2);
       if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
         gl.deleteProgram(p);
-        throw new Error('Motion program link failed');
+        throw new Error('Program link failed');
       }
       return p;
     }
@@ -1155,6 +2451,8 @@
       hasCur = false;
       hasPrev = false;
       lastSource = null;
+      lastGpuFrameSeq = -1;
+      lastVidSeq = -1;
       lastFrameAt = 0;
       lastDecayAt = 0;
       ping = 0;
@@ -1186,6 +2484,7 @@
         progDetect = link(VERT, DETECT);
         progBlur = link(VERT, BLUR);
         progComp = link(VERT, COMP);
+        progExtract = link(VERT, BLOOM_EXTRACT);
       } catch {
         gl = null;
         return false;
@@ -1193,7 +2492,8 @@
       const u = (p, ks) => Object.fromEntries(ks.map((k) => [k, gl.getUniformLocation(p, k)]));
       locD = u(progDetect, ['u_tex', 'u_prevTex', 'u_prevMask', 'u_step', 'u_decay', 'u_hasDiff']);
       locB = u(progBlur, ['u_tex', 'u_step']);
-      locC = u(progComp, ['u_tex', 'u_motion', 'u_res', 'u_strength']);
+      locC = u(progComp, ['u_tex', 'u_motion', 'u_res', 'u_opt1', 'u_strength']);
+      locE = u(progExtract, ['u_tex', 'u_mat', 'u_off', 'u_sat', 'u_satBeforeMat', 'u_bloomGain', 'u_bloomCut']);
 
       const buf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -1209,50 +2509,91 @@
       return true;
     }
 
-    function ensureSize(targetRect) {
+    function ensureBloomBuffers(cw, ch) {
+      let bw = Math.max(2, Math.round(cw * 0.125));
+      let bh = Math.max(2, Math.round(ch * 0.125));
+      const maxDim = 320;
+      if (bw > maxDim || bh > maxDim) {
+        const s = maxDim / Math.max(bw, bh);
+        bw = Math.max(2, Math.round(bw * s));
+        bh = Math.max(2, Math.round(bh * s));
+      }
+      if (bw === bloomW && bh === bloomH && bloomFboA && bloomFboB) return;
+      bloomW = bw;
+      bloomH = bh;
+      if (!bloomTexA) bloomTexA = makeTex();
+      if (!bloomTexB) bloomTexB = makeTex();
+      if (!bloomFboA) bloomFboA = gl.createFramebuffer();
+      if (!bloomFboB) bloomFboB = gl.createFramebuffer();
+      for (const [f, t] of [[bloomFboA, bloomTexA], [bloomFboB, bloomTexB]]) {
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, bw, bh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
+    function ensureSize(targetRect, srcW, srcH) {
       const { winW, winH } = applyCanvasRect(targetRect);
       const dpr = window.devicePixelRatio || 1;
-      const w = Math.max(1, Math.round(winW * dpr));
-      const h = Math.max(1, Math.round(winH * dpr));
+      let w = Math.max(1, Math.round(winW * dpr));
+      let h = Math.max(1, Math.round(winH * dpr));
+      // Never shade above the source texture's own resolution (GPU compositor scales to screen for free)
+      if (srcW > 1 && srcH > 1 && (w > srcW || h > srcH)) {
+        const s = Math.min(srcW / w, srcH / h);
+        w = Math.max(2, Math.round(w * s));
+        h = Math.max(2, Math.round(h * s));
+      }
+      // Oil Paint (Kuwahara) is painterly: 0.75x capped to 1440px looks identical and cuts GPU fragment work ~44%
+      if (mode === 'oil') {
+        const oilScale = Math.min(0.75, 1440 / Math.max(w, h));
+        if (oilScale < 1) {
+          w = Math.max(2, Math.round(w * oilScale));
+          h = Math.max(2, Math.round(h * oilScale));
+        }
+      }
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
       }
-      let nmw = Math.max(2, Math.round(w * 0.125));
-      let nmh = Math.max(2, Math.round(h * 0.125));
-      const maxDim = 240;
-      if (nmw > maxDim || nmh > maxDim) {
-        const s = maxDim / Math.max(nmw, nmh);
-        nmw = Math.max(2, Math.round(nmw * s));
-        nmh = Math.max(2, Math.round(nmh * s));
-      }
-      if (nmw !== mw || nmh !== mh || !fbo0) {
-        mw = nmw;
-        mh = nmh;
-        if (!tex0) tex0 = makeTex();
-        if (!tex1) tex1 = makeTex();
-        if (!texTmp) texTmp = makeTex();
-        if (!texOut) texOut = makeTex();
-        if (!fbo0) fbo0 = gl.createFramebuffer();
-        if (!fbo1) fbo1 = gl.createFramebuffer();
-        if (!fboTmp) fboTmp = gl.createFramebuffer();
-        if (!fboOut) fboOut = gl.createFramebuffer();
-        for (const [f, t] of [[fbo0, tex0], [fbo1, tex1], [fboTmp, texTmp], [fboOut, texOut]]) {
-          gl.bindTexture(gl.TEXTURE_2D, t);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, mw, mh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-          gl.bindFramebuffer(gl.FRAMEBUFFER, f);
-          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
-          gl.viewport(0, 0, mw, mh);
-          gl.clearColor(0, 0, 0, 1);
-          gl.clear(gl.COLOR_BUFFER_BIT);
+      if (mode === 'motionpixel') {
+        let nmw = Math.max(2, Math.round(w * 0.125));
+        let nmh = Math.max(2, Math.round(h * 0.125));
+        const maxDim = 240;
+        if (nmw > maxDim || nmh > maxDim) {
+          const s = maxDim / Math.max(nmw, nmh);
+          nmw = Math.max(2, Math.round(nmw * s));
+          nmh = Math.max(2, Math.round(nmh * s));
         }
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        if (nmw !== mw || nmh !== mh || !fbo0) {
+          mw = nmw;
+          mh = nmh;
+          if (!tex0) tex0 = makeTex();
+          if (!tex1) tex1 = makeTex();
+          if (!texTmp) texTmp = makeTex();
+          if (!texOut) texOut = makeTex();
+          if (!fbo0) fbo0 = gl.createFramebuffer();
+          if (!fbo1) fbo1 = gl.createFramebuffer();
+          if (!fboTmp) fboTmp = gl.createFramebuffer();
+          if (!fboOut) fboOut = gl.createFramebuffer();
+          for (const [f, t] of [[fbo0, tex0], [fbo1, tex1], [fboTmp, texTmp], [fboOut, texOut]]) {
+            gl.bindTexture(gl.TEXTURE_2D, t);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, mw, mh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+            gl.viewport(0, 0, mw, mh);
+            gl.clearColor(0, 0, 0, 1);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+          }
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        }
       }
       return { winW, winH, w, h };
     }
 
     function runPasses(hasDiff, dt, targetRect) {
-      const { winW, winH, w, h } = ensureSize(targetRect);
+      const { winW, winH, w, h } = ensureSize(targetRect, curW, curH);
       const decay = Math.pow(0.01, dt / 0.35);
 
       const prevMaskTex = ping === 0 ? tex0 : tex1;
@@ -1300,41 +2641,104 @@
       gl.uniform1i(locC.u_tex, 0);
       gl.uniform1i(locC.u_motion, 1);
       gl.uniform2f(locC.u_res, winW, winH);
+      if (locC.u_opt1) gl.uniform1f(locC.u_opt1, curParams.opt1);
       gl.uniform1f(locC.u_strength, strength);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 
+    function getMainEntry(id) {
+      let entry = singleProgs.get(id);
+      if (entry) return entry;
+      const frag = buildMainFrag(id);
+      if (!frag) return null;
+      const prog = link(VERT, frag);
+      const names = [
+        'u_tex', 'u_bloom', 'u_res', 'u_texel', 'u_mat', 'u_off', 'u_sat',
+        'u_sharpen', 'u_poster', 'u_chroma', 'u_warp', 'u_colA', 'u_colB',
+        'u_opt1', 'u_opt2', 'u_opt3', 'u_time', 'u_strength',
+      ];
+      entry = { prog, loc: Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(prog, n)])) };
+      singleProgs.set(id, entry);
+      return entry;
+    }
+
     function runSinglePass(targetRect) {
-      const { winW, winH, w, h } = ensureSize(targetRect);
-      let entry = singleProgs.get(mode);
-      if (!entry) {
-        const frag = SINGLE_FRAGS[mode];
-        if (!frag) return;
-        const prog = link(VERT, frag);
-        entry = {
-          prog,
-          loc: {
-            u_tex: gl.getUniformLocation(prog, 'u_tex'),
-            u_res: gl.getUniformLocation(prog, 'u_res'),
-            u_texel: gl.getUniformLocation(prog, 'u_texel'),
-            u_strength: gl.getUniformLocation(prog, 'u_strength'),
-          },
-        };
-        singleProgs.set(mode, entry);
+      const { winW, winH, w, h } = ensureSize(targetRect, curW, curH);
+      const p = curParams;
+      const useBloom = p.bloomRadius > 0.05 && (p.bloomGain[0] > 0.001 || p.bloomGain[1] > 0.001 || p.bloomGain[2] > 0.001);
+
+      if (useBloom) {
+        ensureBloomBuffers(w, h);
+        gl.viewport(0, 0, bloomW, bloomH);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, bloomFboA);
+        gl.useProgram(progExtract);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, curTex);
+        if (lastExtractRev !== paramsRev) {
+          lastExtractRev = paramsRev;
+          gl.uniform1i(locE.u_tex, 0);
+          gl.uniformMatrix3fv(locE.u_mat, false, p.mat);
+          gl.uniform3fv(locE.u_off, p.off);
+          gl.uniform1f(locE.u_sat, p.sat);
+          gl.uniform1f(locE.u_satBeforeMat, p.satBeforeMat ? 1.0 : 0.0);
+          gl.uniform3fv(locE.u_bloomGain, p.bloomGain);
+          gl.uniform1f(locE.u_bloomCut, p.bloomCut);
+        }
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        const scaleX = bloomW / winW;
+        const scaleY = bloomH / winH;
+        const stepScale = Math.max(0.55, p.bloomRadius * 0.42);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, bloomFboB);
+        gl.useProgram(progBlur);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, bloomTexA);
+        gl.uniform1i(locB.u_tex, 0);
+        gl.uniform2f(locB.u_step, (stepScale * scaleX) / bloomW, 0.0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, bloomFboA);
+        gl.bindTexture(gl.TEXTURE_2D, bloomTexB);
+        gl.uniform2f(locB.u_step, 0.0, (stepScale * scaleY) / bloomH);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
+
+      const entry = getMainEntry(mode);
+      if (!entry) return;
+      const { prog, loc } = entry;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, w, h);
-      gl.useProgram(entry.prog);
+      gl.useProgram(prog);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, curTex);
-      gl.uniform1i(entry.loc.u_tex, 0);
-      if (entry.loc.u_res) gl.uniform2f(entry.loc.u_res, winW, winH);
-      if (entry.loc.u_texel) gl.uniform2f(entry.loc.u_texel, 1.0 / Math.max(1, curW), 1.0 / Math.max(1, curH));
-      if (entry.loc.u_strength) gl.uniform1f(entry.loc.u_strength, strength);
+      if (loc.u_bloom) {
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, useBloom ? bloomTexA : curTex);
+        gl.uniform1i(loc.u_bloom, 1);
+      }
+      gl.uniform1i(loc.u_tex, 0);
+      if (loc.u_res) gl.uniform2f(loc.u_res, winW, winH);
+      if (loc.u_texel) gl.uniform2f(loc.u_texel, 1.0 / Math.max(1, curW), 1.0 / Math.max(1, curH));
+      if (loc.u_mat) gl.uniformMatrix3fv(loc.u_mat, false, p.mat);
+      if (loc.u_off) gl.uniform3fv(loc.u_off, p.off);
+      if (loc.u_sat) gl.uniform1f(loc.u_sat, p.sat);
+      if (loc.u_sharpen) gl.uniform1f(loc.u_sharpen, p.sharpen);
+      if (loc.u_poster) gl.uniform1f(loc.u_poster, p.poster);
+      if (loc.u_chroma) gl.uniform1f(loc.u_chroma, p.chroma);
+      if (loc.u_warp) gl.uniform1f(loc.u_warp, p.warp);
+      if (loc.u_colA) gl.uniform3fv(loc.u_colA, p.colA);
+      if (loc.u_colB) gl.uniform3fv(loc.u_colB, p.colB);
+      if (loc.u_opt1) gl.uniform1f(loc.u_opt1, p.opt1);
+      if (loc.u_opt2) gl.uniform1f(loc.u_opt2, p.opt2);
+      if (loc.u_opt3) gl.uniform1f(loc.u_opt3, p.opt3);
+      if (loc.u_time) gl.uniform1f(loc.u_time, performance.now() * 0.001);
+      if (loc.u_strength) gl.uniform1f(loc.u_strength, p.strength);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 
-    function pushSource(src, targetRect) {
+    function pushSource(src, targetRect, upload = true) {
       if (!active || !src) return;
       const fx = document.getElementById('sysShaderFx');
       if (!ensureInit(fx)) return;
@@ -1344,68 +2748,98 @@
       if (lastSource !== src) {
         resetHistory();
         lastSource = src;
+        upload = true;
       }
-      if (mode === 'motionpixel' && hasCur) {
-        const t = prevTex; prevTex = curTex; curTex = t;
-        const tw = prevW, th = prevH; prevW = curW; prevH = curH; curW = tw; curH = th;
-        hasPrev = true;
-      }
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, curTex);
-      try {
-        if (sw === curW && sh === curH) {
-          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
-        } else {
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
-          curW = sw;
-          curH = sh;
+      if (upload) {
+        if (mode === 'motionpixel' && hasCur) {
+          const t = prevTex; prevTex = curTex; curTex = t;
+          const tw = prevW, th = prevH; prevW = curW; prevH = curH; curW = tw; curH = th;
+          hasPrev = true;
         }
-      } catch {
-        return;
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, curTex);
+        try {
+          if (sw === curW && sh === curH) {
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
+          } else {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+            curW = sw;
+            curH = sh;
+          }
+        } catch {
+          return;
+        }
+        hasCur = true;
       }
-      hasCur = true;
+      if (!hasCur) return;
+      paramsDirty = false;
+      setGlEngaged(true);
       const now = performance.now();
       const dt = lastFrameAt > 0 ? Math.max(0.004, Math.min(0.1, (now - lastFrameAt) / 1000)) : 1 / 60;
-      lastFrameAt = now;
-      lastDecayAt = now;
+      if (upload) {
+        lastFrameAt = now;
+        lastDecayAt = now;
+      }
       if (mode === 'motionpixel') {
-        runPasses(hasPrev && curW === prevW && curH === prevH, dt, targetRect);
+        runPasses(upload && hasPrev && curW === prevW && curH === prevH, dt, targetRect);
       } else {
         runSinglePass(targetRect);
       }
+    }
+
+    function pushVideo(el, rect) {
+      const m = watchVideo(el);
+      const isNewSource = lastSource !== el;
+      const hasNewFrame = !m || m.seq !== lastVidSeq || isNewSource;
+      if (!hasNewFrame && !paramsDirty) {
+        applyCanvasRect(rect);
+        return;
+      }
+      if (m) lastVidSeq = m.seq;
+      pushSource(el, rect, hasNewFrame);
     }
 
     function tick() {
       rafId = 0;
       if (!active) return;
       rafId = requestAnimationFrame(tick);
+      if (document.hidden) return;
 
       // 1. Surf views (hub stream, local mirror, GPU offscreen canvas, or active <webview>)
       const webStream = document.getElementById('webStream');
       if (webStream && !webStream.classList.contains('parked') && webStream.readyState >= 2 && webStream.videoWidth > 0) {
         if (wvStream || wvTarget) stopWvCapture();
-        pushSource(webStream, containRect(webStream));
+        pushVideo(webStream, videoRect(webStream));
         return;
       }
       const webMirror = document.getElementById('webMirror');
       if (webMirror && webMirror.readyState >= 2 && webMirror.videoWidth > 0) {
         if (wvStream || wvTarget) stopWvCapture();
-        pushSource(webMirror, containRect(webMirror));
+        pushVideo(webMirror, videoRect(webMirror));
         return;
       }
       const webGpu = document.getElementById('webGpu');
       if (webGpu && webGpu.width > 1 && webGpu.height > 1) {
         if (wvStream || wvTarget) stopWvCapture();
-        pushSource(webGpu, webGpu.getBoundingClientRect());
+        const rect = webGpu.getBoundingClientRect();
+        const isNewSource = lastSource !== webGpu;
+        const hasNewFrame = isNewSource || gpuFrameSeq !== lastGpuFrameSeq;
+        if (hasNewFrame || paramsDirty || mode === 'lsd') {
+          lastGpuFrameSeq = gpuFrameSeq;
+          pushSource(webGpu, rect, hasNewFrame);
+        } else {
+          applyCanvasRect(rect);
+        }
         return;
       }
       const wv = document.querySelector('webview.web.on');
       if (wv) {
         ensureWvCapture(wv);
         if (wvVid && wvStream && wvVid.readyState >= 2 && wvVid.videoWidth > 0) {
-          pushSource(wvVid, wv.getBoundingClientRect());
+          pushVideo(wvVid, wv.getBoundingClientRect());
           return;
         }
+        return;
       } else if (wvStream || wvTarget) {
         stopWvCapture();
       }
@@ -1414,7 +2848,16 @@
       const v = document.getElementById('v');
       const vidVisible = !!(v && !v.hidden && v.style.display !== 'none' && v.readyState >= 2 && v.videoWidth > 0);
       if (vidVisible && (!v.paused || mode !== 'motionpixel')) {
-        pushSource(v, null);
+        pushVideo(v, videoRect(v));
+        return;
+      }
+
+      // No Surf or Media video active: non-liveGl shaders hand back to the SVG+CSS pipeline
+      if (!isLiveGl) {
+        if (glEngaged) {
+          setGlEngaged(false);
+          resetHistory();
+        }
         return;
       }
 
@@ -1441,39 +2884,54 @@
             gl.clear(gl.COLOR_BUFFER_BIT);
           }
         }
+      } else if (mode === 'lsd' && hasCur && glEngaged) {
+        runSinglePass(rectW > 0 ? { left: rectL, top: rectT, width: rectW, height: rectH } : null);
       }
     }
 
     return {
-      set(shaderId, amt, fx) {
+      set(shaderId, amt, fx, opts = {}) {
         const nextMode = shaderId || '';
         const on = !!nextMode;
         const modeChanged = nextMode !== mode;
         mode = nextMode;
+        isLiveGl = !!opts.liveGl;
+        baseOverlay = !!opts.overlay;
+        curScope = opts.scope || 'all';
         strength = amt;
+        curParams = getGlParams(mode, strength, opts.opts || {});
+        paramsRev++;
+        paramsDirty = true;
+
         if (on && !active) {
           active = true;
           ensureInit(fx);
-          if (canvas) canvas.hidden = false;
           resetHistory();
+          setGlEngaged(isLiveGl);
           if (!rafId) rafId = requestAnimationFrame(tick);
         } else if (on && active) {
           ensureInit(fx);
-          if (canvas) canvas.hidden = false;
           if (modeChanged && mode === 'motionpixel') resetHistory();
-          else if (hasCur && mode !== 'motionpixel') {
+          if (isLiveGl) setGlEngaged(true);
+          if (glEngaged && fx) {
+            fx.className = `sh-fx sh-${mode} sh-live-gl sh-scope-${curScope}`;
+            fx.hidden = false;
+          }
+          if (hasCur && glEngaged && mode !== 'motionpixel') {
+            paramsDirty = false;
             runSinglePass(rectW > 0 ? { left: rectL, top: rectT, width: rectW, height: rectH } : null);
           }
         } else if (!on && active) {
           active = false;
           if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
           stopWvCapture();
+          setGlEngaged(false);
           resetHistory();
           if (canvas) canvas.hidden = true;
         }
       },
       onSceneFrame(src) {
-        if (active && !document.body.classList.contains('web')) pushSource(src, null);
+        if (active && isLiveGl && !document.body.classList.contains('web')) pushSource(src, null, true);
       },
     };
   })();
@@ -1500,12 +2958,15 @@
     return document.getElementById('driftSysShaderFilter');
   }
 
-  function apply(id, strength = 1, scope = 'all') {
+  function apply(id, strength = 1, scope = 'all', allOpts = null) {
     const sh = BY_ID[id] || BY_ID.off;
     const amt = Math.max(0, Math.min(1, Number.isFinite(+strength) ? +strength : 1));
     const sc = scope === 'content' ? 'content' : 'all';
     const active = sh.id !== 'off' && amt > 0.005;
-    const key = `${sh.id}|${amt.toFixed(3)}|${sc}|${active ? 1 : 0}`;
+    const rawOpts = allOpts && typeof allOpts === 'object' ? (allOpts[sh.id] || allOpts) : null;
+    const opts = resolveOpts(sh, rawOpts);
+    const optKey = Object.keys(opts).length ? JSON.stringify(opts) : '';
+    const key = `${sh.id}|${amt.toFixed(3)}|${sc}|${active ? 1 : 0}|${optKey}`;
     if (key === lastKey) return sh;
     lastKey = key;
 
@@ -1516,6 +2977,7 @@
       root.removeAttribute('data-sys-shader');
       root.removeAttribute('data-sys-shader-scope');
       root.removeAttribute('data-sys-shader-filter');
+      root.removeAttribute('data-sys-shader-gl');
       root.style.removeProperty('--sh-amt');
       motionEngine.set('', 0, fx);
       if (fx) { fx.className = ''; fx.hidden = true; }
@@ -1526,7 +2988,7 @@
     filterEl.replaceChildren();
     let hasFilter = false;
     if (typeof sh.build === 'function') {
-      sh.build(filterEl, amt);
+      sh.build(filterEl, amt, opts);
       hasFilter = filterEl.childNodes.length > 0;
     }
 
@@ -1539,7 +3001,7 @@
       fx.className = sh.overlay ? `sh-fx sh-${sh.id}${sh.liveGl ? ' sh-live-gl' : ''} sh-scope-${sc}` : '';
       fx.hidden = !sh.overlay;
     }
-    motionEngine.set(sh.liveGl ? sh.id : '', amt, fx);
+    motionEngine.set(sh.id, amt, fx, { liveGl: !!sh.liveGl, overlay: !!sh.overlay, scope: sc, opts });
     return sh;
   }
 
@@ -1547,6 +3009,7 @@
     list: SYS_SHADERS,
     ids: IDS,
     get: (id) => BY_ID[id] || BY_ID.off,
+    resolveOpts: (id, raw) => resolveOpts(BY_ID[id] || BY_ID.off, raw),
     apply,
     onSceneFrame: (src) => motionEngine.onSceneFrame(src),
   };

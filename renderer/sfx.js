@@ -237,7 +237,19 @@
     noise(a, d, t, { f: 2450, q: 3, dur: 0.035, level: 0.23 });
     mallet(a, d, t + 0.052, N.G4, 0.1, 0.09);
   }
+  // Holiday miniatures. Each pair is a beat offset and a pitch in Hz.
+  function jingle(instrument, beat, notes) {
+    return (a, d, t) => {
+      mallet(a, d, t, N.C4, .18, 1.4);
+      for (const [offset, pitch] of notes) instrument(a, d, t + offset * beat, pitch, .22, .86);
+    };
+  }
   const SOUNDS = {
+    holiday_newYear: jingle(bell, .19, [[0,N.G4],[1,N.C5],[2,E5],[3,N.G5],[5,N.D5],[6,N.G5],[7,N.C6],[7,N.C5]]),
+    holiday_hearts: jingle(mallet, .24, [[0,E4],[1,N.G4],[2,N.C5],[4,E5],[5,N.D5],[6,N.C5],[6,E4]]),
+    holiday_clover: jingle(mallet, .16, [[0,N.G4],[1,N.C5],[2,N.D5],[3,E5],[5,N.C5],[6,N.G5],[7,E5],[8,N.D5],[9,N.C5]]),
+    holiday_spooky: jingle(bell, .23, [[0,N.C5],[1,622.25],[2,N.G4],[4,369.99],[5,N.G4],[6,N.C4]]),
+    holiday_snow: jingle(bell, .20, [[0,E5],[1,E5],[2,N.G5],[4,N.C5],[5,N.D5],[6,E5],[7,N.C5],[7,N.G4]]),
     // the breathing guide (main.js breathSchedule): a low tone rising C to G as you breathe in, sinking back as you breathe out, and a
     // faint glass note at each hold. Slow to start and dark, so they sit under the ambient music, not over it
     brIn: (a, d, t) => { voice(a, d, t, { f: N.C4, f2: N.G4, glide: 2.2, dur: 3.2, atk: 0.6, level: 0.2, cut: 1400, partials: [[2, 0.06, 0.5]] });
@@ -490,7 +502,9 @@
   // How loud each is against the others (measured, then by ear): your own actions peak around -7 dBFS at full volume, other
   // people's news a few dB under, the clinks lowest because they sit where the ear is keenest, and a dropped connection a
   // little over, so it isn't missed. Peaks at volume 1 in the comments.
-  const LEVEL = { join: 0.85 /* .43 */, leave: 0.85 /* .40 */, connect: 0.9 /* .42 */, disconnect: 1.05 /* .37 */, shareOn: 1.1 /* .37 */, shareOff: 1.2 /* .34 */,
+  const LEVEL = {
+    holiday_newYear: 1, holiday_hearts: 1.2, holiday_clover: 1.2, holiday_spooky: 1, holiday_snow: 1,
+    join: 0.85 /* .43 */, leave: 0.85 /* .40 */, connect: 0.9 /* .42 */, disconnect: 1.05 /* .37 */, shareOn: 1.1 /* .37 */, shareOff: 1.2 /* .34 */,
     mute: 1.15 /* .27 */, unmute: 1.15 /* .27 */, peerJoin: 1.1 /* .25 */, peerLeave: 1.15 /* .23 */, lost: 1.25 /* .33 */,
     liveOn: 1.2 /* .40 */, liveOff: 2 /* .28 */, viewerJoin: 1.8 /* .15 */, viewerLeave: 2 /* .12 */, bcStart: 1.3 /* .30 */, message: 1.1 /* .27 */,
     // the tables (a spectator sport): cards, chips and shuffles low, a texture (~.2); your turn a nudge like a friend arriving;

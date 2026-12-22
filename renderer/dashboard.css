@@ -682,8 +682,8 @@ body.surfing.dashboard:not(.windowed, .surf-pinned) #surfBar { border-radius: 14
 #dashStyles button:hover { background: var(--surface-hi); border-color: color-mix(in srgb, var(--ink) 22%, transparent); }
 #dashStyles button.active { background: var(--wash); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 #dashStyles button.active::after {
-  content: 'âœ“'; position: absolute; top: 10px; right: 10px; border-radius: 50%; background: var(--accent);
-  color: #08141a; font: bold 11px/17px var(--font-ui); width: 17px; height: 17px;
+  content: '\2713'; position: absolute; top: 10px; right: 10px; border-radius: 50%; background: var(--accent);
+  color: #08141a; font: bold 11px/1 var(--font-ui); width: 17px; height: 17px; display: grid; place-items: center;
 }
 
 /* ---------- Folder list & collapsible playback options ---------- */
