@@ -1936,20 +1936,207 @@
   // Surf's tab without its browser (that monitor went off and the browser moved) falls back to Scenes.
   const settingsDialog = $('#settingsDialog');
   const settingsPage = $('section[data-tab="settings"]');
+  const SETTINGS_MIN_W = 580, SETTINGS_MIN_H = 380, SETTINGS_STORE = 'drift.settingsBox';
+  let settingsBox = null, settingsDragAt = 0;
+  try {
+    const raw = JSON.parse(localStorage.getItem(SETTINGS_STORE) || 'null');
+    if (raw && [raw.x, raw.y, raw.w, raw.h].every(Number.isFinite)) settingsBox = raw;
+  } catch {}
+  const settingsTopMin = () => (document.body.classList.contains('windowed') ? 44 : 8);
+  function clampSettingsBox(b) {
+    const pad = 8, topMin = settingsTopMin();
+    const maxW = Math.max(320, innerWidth - pad * 2);
+    const maxH = Math.max(260, innerHeight - topMin - pad);
+    const minW = Math.min(SETTINGS_MIN_W, maxW);
+    const minH = Math.min(SETTINGS_MIN_H, maxH);
+    const w = Math.round(Math.min(maxW, Math.max(minW, b.w)));
+    const h = Math.round(Math.min(maxH, Math.max(minH, b.h)));
+    const x = Math.round(Math.min(Math.max(pad, innerWidth - w - pad), Math.max(pad, b.x)));
+    const y = Math.round(Math.min(Math.max(topMin, innerHeight - h - pad), Math.max(topMin, b.y)));
+    return { x, y, w, h };
+  }
+  function applySettingsBox(b, save) {
+    const c = clampSettingsBox(b);
+    settingsDialog.classList.add('placed');
+    settingsDialog.style.left = c.x + 'px';
+    settingsDialog.style.top = c.y + 'px';
+    settingsDialog.style.width = c.w + 'px';
+    settingsDialog.style.height = c.h + 'px';
+    settingsBox = c;
+    if (save) try { localStorage.setItem(SETTINGS_STORE, JSON.stringify(c)); } catch {}
+    return c;
+  }
+  function resetSettingsBox() {
+    settingsBox = null;
+    settingsDialog.classList.remove('placed', 'moving', 'resizing');
+    settingsDialog.style.left = settingsDialog.style.top = settingsDialog.style.width = settingsDialog.style.height = '';
+    try { localStorage.removeItem(SETTINGS_STORE); } catch {}
+  }
   function openSettings() {
     if (settingsDialog.open) return;
     showPanel();
     clearTimeout(hideTimer);
+    if (settingsBox) applySettingsBox(settingsBox, false);
     settingsDialog.showModal();
   }
   $('#settingsClose').onclick = () => settingsDialog.close();
   settingsDialog.onclick = e => {
+    if (performance.now() - settingsDragAt < 250) return;
     if (e.target === settingsDialog) {
       const r = settingsDialog.getBoundingClientRect();
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) settingsDialog.close();
     }
   };
   settingsDialog.onclose = armHide;
+  {
+    const hdr = $('#settingsDialog > header');
+    hdr.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button, input, select, a')) return;
+      resetSettingsBox();
+    });
+    hdr.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.closest('button, input, select, a')) return;
+      const start = settingsDialog.getBoundingClientRect();
+      const sx = e.clientX, sy = e.clientY;
+      let moved = false;
+      hdr.setPointerCapture(e.pointerId);
+      const onMove = (ev) => {
+        if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 3) return;
+        if (!moved) { moved = true; settingsDialog.classList.add('moving'); }
+        applySettingsBox({ x: start.left + (ev.clientX - sx), y: start.top + (ev.clientY - sy), w: start.width, h: start.height }, false);
+      };
+      const onEnd = () => {
+        hdr.removeEventListener('pointermove', onMove);
+        hdr.removeEventListener('pointerup', onEnd);
+        hdr.removeEventListener('pointercancel', onEnd);
+        settingsDialog.classList.remove('moving');
+        if (moved) {
+          settingsDragAt = performance.now();
+          if (settingsBox) applySettingsBox(settingsBox, true);
+        }
+      };
+      hdr.addEventListener('pointermove', onMove);
+      hdr.addEventListener('pointerup', onEnd);
+      hdr.addEventListener('pointercancel', onEnd);
+    });
+    for (const h of $$('#settingsDialog .dlgResize')) {
+      h.addEventListener('dblclick', (e) => { e.stopPropagation(); resetSettingsBox(); });
+      h.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault(); e.stopPropagation();
+        const dir = h.dataset.dir, start = settingsDialog.getBoundingClientRect();
+        const sx = e.clientX, sy = e.clientY;
+        h.setPointerCapture(e.pointerId);
+        settingsDialog.classList.add('resizing');
+        const onMove = (ev) => {
+          const dx = ev.clientX - sx, dy = ev.clientY - sy;
+          const pad = 8, topMin = settingsTopMin();
+          const maxW = Math.max(320, innerWidth - pad * 2);
+          const maxH = Math.max(260, innerHeight - topMin - pad);
+          const minW = Math.min(SETTINGS_MIN_W, maxW);
+          const minH = Math.min(SETTINGS_MIN_H, maxH);
+          let left = start.left, top = start.top, w = start.width, hh = start.height;
+          if (dir.includes('e')) w = Math.min(innerWidth - pad - start.left, Math.max(minW, start.width + dx));
+          if (dir.includes('w')) { w = Math.min(start.right - pad, Math.max(minW, start.width - dx)); left = start.right - w; }
+          if (dir.includes('s')) hh = Math.min(innerHeight - pad - start.top, Math.max(minH, start.height + dy));
+          if (dir.includes('n')) { hh = Math.min(start.bottom - topMin, Math.max(minH, start.height - dy)); top = start.bottom - hh; }
+          applySettingsBox({ x: left, y: top, w, h: hh }, false);
+        };
+        const onEnd = () => {
+          h.removeEventListener('pointermove', onMove);
+          h.removeEventListener('pointerup', onEnd);
+          h.removeEventListener('pointercancel', onEnd);
+          settingsDialog.classList.remove('resizing');
+          settingsDragAt = performance.now();
+          if (settingsBox) applySettingsBox(settingsBox, true);
+        };
+        h.addEventListener('pointermove', onMove);
+        h.addEventListener('pointerup', onEnd);
+        h.addEventListener('pointercancel', onEnd);
+      });
+    }
+    addEventListener('resize', () => {
+      if (settingsDialog.open && settingsBox) applySettingsBox(settingsBox, false);
+    });
+  }
+  const PANEL_MIN_W = 640, PANEL_MIN_H = 300, PANEL_STORE = 'drift.panelSize';
+  let panelSize = null;
+  try {
+    const raw = JSON.parse(localStorage.getItem(PANEL_STORE) || localStorage.getItem('drift.mediaSize') || 'null');
+    if (raw && Number.isFinite(raw.w) && Number.isFinite(raw.h)) panelSize = raw;
+  } catch {}
+  function panelBounds() {
+    const bar = $('#bar');
+    let barNeed = 0;
+    if (bar) {
+      for (const ch of bar.children) if (ch.offsetWidth) barNeed += ch.offsetWidth;
+      barNeed += 36;
+    }
+    const maxW = Math.max(360, innerWidth - 24);
+    const minW = Math.min(Math.max(PANEL_MIN_W, barNeed), maxW);
+    const contentEl = $('#content');
+    const chromeH = Math.max(60, panel.offsetHeight - (contentEl ? contentEl.offsetHeight : 0));
+    const topClear = document.body.classList.contains('windowed') ? 46 : 16;
+    const maxH = Math.max(220, innerHeight - chromeH - 28 - topClear);
+    const minH = Math.min(PANEL_MIN_H, maxH);
+    return { minW, maxW, minH, maxH };
+  }
+  function applyPanelSize(s, save) {
+    const b = panelBounds();
+    const w = Math.round(Math.min(b.maxW, Math.max(b.minW, s.w)));
+    const h = Math.round(Math.min(b.maxH, Math.max(b.minH, s.h)));
+    panel.style.setProperty('--panel-w', w + 'px');
+    panel.style.setProperty('--panel-h', h + 'px');
+    panel.classList.add('panelSized');
+    panelSize = { w, h };
+    if (save) try { localStorage.setItem(PANEL_STORE, JSON.stringify(panelSize)); } catch {}
+    return panelSize;
+  }
+  function resetPanelSize() {
+    panelSize = null;
+    panel.classList.remove('panelSized', 'resizing');
+    panel.style.removeProperty('--panel-w');
+    panel.style.removeProperty('--panel-h');
+    try { localStorage.removeItem(PANEL_STORE); localStorage.removeItem('drift.mediaSize'); } catch {}
+  }
+  if (panelSize) applyPanelSize(panelSize, false);
+  for (const h of $$('#panel .panelResize')) {
+    h.addEventListener('dblclick', (e) => { e.stopPropagation(); resetPanelSize(); placeInk(true); });
+    h.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || S.dashboard || !panel.classList.contains('open') || panel.classList.contains('notab')) return;
+      e.preventDefault(); e.stopPropagation();
+      const dir = h.dataset.dir;
+      const sw = panel.getBoundingClientRect().width;
+      const sh = $('#content').getBoundingClientRect().height;
+      const sx = e.clientX, sy = e.clientY;
+      h.setPointerCapture(e.pointerId);
+      panel.classList.add('resizing');
+      clearTimeout(hideTimer);
+      const onMove = (ev) => {
+        let w = sw, hh = sh;
+        if (dir.includes('e')) w = sw + (ev.clientX - sx) * 2;
+        if (dir.includes('w')) w = sw - (ev.clientX - sx) * 2;
+        if (dir.includes('n')) hh = sh - (ev.clientY - sy);
+        applyPanelSize({ w, h: hh }, false);
+        placeInk(true);
+      };
+      const onEnd = () => {
+        h.removeEventListener('pointermove', onMove);
+        h.removeEventListener('pointerup', onEnd);
+        h.removeEventListener('pointercancel', onEnd);
+        panel.classList.remove('resizing');
+        if (panelSize) applyPanelSize(panelSize, true);
+        placeInk(true);
+        armHide();
+      };
+      h.addEventListener('pointermove', onMove);
+      h.addEventListener('pointerup', onEnd);
+      h.addEventListener('pointercancel', onEnd);
+    });
+  }
+  addEventListener('resize', () => {
+    if (panelSize && !S.dashboard) applyPanelSize(panelSize, false);
+  });
   const TAB_IDS = ['scenes', 'media', 'surf', 'hub', 'broadcast'];
   const webHere = () => { const w = S.web || {}; return !!w.open && w.key === me.key; };
   let tab = webHere() ? 'surf' : TAB_IDS.includes(init.tab) && init.tab !== 'surf' ? init.tab : 'scenes';
@@ -2227,8 +2414,10 @@
     videos.title = videos.ariaLabel = libraryOpen ? 'Back to video' : 'Browse videos in Media';
     const label = libraryOpen ? 'Back to video' : 'Videos';
     if (videos.querySelector('span').textContent !== label) videos.querySelector('span').textContent = label;
+    const dashWas = document.body.classList.contains('dash-open');
     document.body.classList.toggle('dashboard', on);
     document.body.classList.toggle('dash-open', dashOpen);
+    if (dashOpen !== dashWas && window.DriftSysShaders && window.DriftSysShaders.onGameState) window.DriftSysShaders.onGameState();
     if (!on || document.body.classList.contains('bcfull')) closeDrawer();
     else if (drawer.open) syncDrawerCurrent();
   }
@@ -2352,7 +2541,7 @@
   function armHide() {
     clearTimeout(hideTimer);
     if (settingsDialog.open || jumpDialog.open || drawer.open || (S.dashboard && panelOpen() && tab !== 'surf')) return;
-    hideTimer = setTimeout(() => { if (overPanel || !$('#meCrop').hidden || kbIn(document.activeElement) || window.WallpaperStudio?.isHovering() || window.driftMenu?.isOpen() || isTextEntry(document.activeElement)) armHide(); else hidePanel(); }, 3500);       // (not while choosing from a list or typing a message)
+    hideTimer = setTimeout(() => { if (overPanel || panel.classList.contains('resizing') || !$('#meCrop').hidden || kbIn(document.activeElement) || window.WallpaperStudio?.isHovering() || window.driftMenu?.isOpen() || isTextEntry(document.activeElement)) armHide(); else hidePanel(); }, 3500);       // (not while choosing from a list or typing a message)
   }
   const dashboardScroll = new Map();
   function setTab(t, toggle, openPage) {
@@ -2370,6 +2559,7 @@
     }
     // Surf has no page of its own in the panel: the browser is it. Broadcast's grid is its scene, so picking it shows the grid;
     // picking it again (the grid already here) opens its page (Go live, how it's going) over it.
+    if (t !== 'surf' && panelSize && !S.dashboard) applyPanelSize(panelSize, false);
     panel.classList.toggle('open', t !== 'surf' && (openPage ?? (t === 'broadcast' ? bcWas && !same : !(toggle && same))));
     syncUI(!!S.dashboard);
     if (panelDirty && panel.classList.contains('open')) syncPanelUI();
@@ -2955,7 +3145,7 @@
     const whereNow = screenTab === 'scenes' && (bjOn || gmOn || slUp) ? (bjOn ? 'blackjack' : gmOn || 'slots') : screenTab;       // (at a table: friends who click you sit down next to you)
     if (whereNow !== whereSent) { whereSent = whereNow; api.chat('where', whereNow).catch(() => {}); }       // friends' hub bars jump here when they click you (chat.js drawCall)
     const on = screenTab === 'media' && !videoOn() && !surfUp && !bcHere();
-    if (on !== mbOn) { mbOn = on; mbEl.classList.toggle('on', on); syncCanvas(); if (on) { requestAnimationFrame(measureMbLean); wakeFrame(); } }
+    if (on !== mbOn) { mbOn = on; mbEl.classList.toggle('on', on); syncCanvas(); if (window.DriftSysShaders && window.DriftSysShaders.onGameState) window.DriftSysShaders.onGameState(); if (on) { requestAnimationFrame(measureMbLean); wakeFrame(); } }
     if (!on) { clearLiveBack(); return; }
     if (mbRole() !== mbRoleWas) { mbRoleWas = mbRole(); mbPan(mbScene); }       // (into Span or out of it: this monitor's own scene, or the arrows back)
     mbEl.classList.remove('rest');       // frame() already eases to S.sceneFps (30 fps) when sharing the GPU with a video, so Media animations stay smooth instead of freezing
@@ -3901,7 +4091,7 @@
       if (vk !== slViewKey) { slViewKey = vk; t.view({ tokens: S.tokens || 0, locked, unlocked: S.unlocked || [], total: Object.keys(SCENE_NAMES).length, stats: S.stats || null }); }
     }
   }
-  function syncGames() { bjSync(); gmSync(); slSync(); }
+  function syncGames() { bjSync(); gmSync(); slSync(); if (window.DriftSysShaders && window.DriftSysShaders.onGameState) window.DriftSysShaders.onGameState(); }
 
   // ---------- the browser's bar: tabs, back and forward, home and the address. It floats at the top and keeps out of the way ----------
   function surfPinned() { return S.web?.hub ? !!S.web.surfPin : !!S.surfPin; }
@@ -5938,7 +6128,7 @@
     for (const b of $$('#scView button:not([data-v=pick])')) add('choose', b.textContent, 'Scenes', () => b.click(), b.dataset.v === 'sound' ? 'audio music' : '');
     for (const b of $$('.setNav button[data-cat]')) {
       const extra = b.dataset.cat === 'display' ? 'appearance theme style dashboard monitor icon pack fluent default sharp apex shark solid duo outline'
-        : b.dataset.cat === 'shaders' ? 'shader shaders pack filter post process bloom glow crt vhs retro cel flat tones posterize minimalist night oled crisp matte paper golden film noir cyber neon pink synthwave gameboy pixel art low res lowres chunky pixelate dither 8-bit 16-bit motion pixelize censored mosaic blur broadcast halftone dots comic print sketch ink manga screentone black white superhot crimson red pop drawing oil paint painterly risograph duotone thermal infrared heat lsd acid trip psychedelic rainbow warp kaleidoscope trippy' : '';
+        : b.dataset.cat === 'shaders' ? 'shader shaders pack filter post process custom studio universal stack bloom glow crt vhs retro cel flat tones posterize minimalist night oled crisp matte paper golden film noir cyber neon pink synthwave gameboy pixel art low res lowres chunky pixelate dither 8-bit 16-bit motion pixelize censored mosaic blur broadcast halftone dots comic print sketch ink manga screentone black white superhot crimson red pop drawing oil paint painterly risograph duotone thermal infrared heat lsd acid trip psychedelic rainbow warp kaleidoscope trippy' : '';
       add('settings', $('span', b).textContent, 'Settings', () => b.click(), extra);
     }
     if (window.DriftSysShaders && jumpSearch.value.trim()) {
@@ -6165,6 +6355,11 @@
     all[shId] = { ...(all[shId] || {}), [key]: val };
     P({ sysShaderOpts: all });
   }
+  function setSysShaderOptsBag(shId, vals) {
+    const all = S.sysShaderOpts && typeof S.sysShaderOpts === 'object' ? { ...S.sysShaderOpts } : {};
+    all[shId] = { ...vals };
+    P({ sysShaderOpts: all });
+  }
   function resetSysShaderOpts(shId) {
     const all = S.sysShaderOpts && typeof S.sysShaderOpts === 'object' ? { ...S.sysShaderOpts } : {};
     delete all[shId];
@@ -6196,6 +6391,24 @@
       reset.addEventListener('click', () => resetSysShaderOpts(sh.id));
       head.append(title, reset);
       host.append(head);
+
+      if (Array.isArray(sh.presets) && sh.presets.length) {
+        const bar = document.createElement('div');
+        bar.className = 'shPresets';
+        bar.setAttribute('role', 'group');
+        bar.setAttribute('aria-label', `${sh.name} presets`);
+        for (let i = 0; i < sh.presets.length; i++) {
+          const pr = sh.presets[i];
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'shPresetBtn';
+          btn.textContent = pr.label;
+          btn.dataset.presetIdx = String(i);
+          btn.addEventListener('click', () => setSysShaderOptsBag(sh.id, pr.vals));
+          bar.append(btn);
+        }
+        host.append(bar);
+      }
 
       for (const d of sh.opts) {
         const row = document.createElement('div');
@@ -6279,6 +6492,13 @@
     }
     const resetBtn = host.querySelector('.shCustomReset');
     if (resetBtn) resetBtn.hidden = !isDirty;
+    if (Array.isArray(sh.presets) && sh.presets.length) {
+      for (const btn of host.querySelectorAll('.shPresetBtn')) {
+        const pr = sh.presets[+btn.dataset.presetIdx];
+        const match = !!(pr && Object.entries(pr.vals).every(([k, pv]) => Math.abs((vals[k] ?? 0) - pv) < 1e-4));
+        setPressed(btn, match);
+      }
+    }
     for (const d of sh.opts) {
       const v = vals[d.key];
       if (d.type === 'range') {
@@ -6422,7 +6642,7 @@
     $('#sysShaderStrength').addEventListener('input', (e) => {
       const v = +e.target.value;
       $('#o-sysShaderStrength').textContent = Math.round(v * 100) + '%';
-      window.DriftSysShaders.apply(S.sysShader || 'off', v, S.sysShaderScope || 'all');
+      window.DriftSysShaders.apply(S.sysShader || 'off', v, S.sysShaderScope || 'all', S.sysShaderOpts || {});
       clearTimeout(shStrTimer);
       shStrTimer = setTimeout(() => P({ sysShaderStrength: v }), 50);
     });

@@ -38,6 +38,8 @@ contextBridge.exposeInMainWorld('drift', {
   shaderOverlayStop: () => ipcRenderer.invoke('shader-overlay-stop'),
   shaderOverlayFps: (fps) => ipcRenderer.invoke('shader-overlay-fps', fps),
   shaderOverlaySnap: () => ipcRenderer.invoke('shader-overlay-snap'),
+  gameShaderOverlay: (on) => ipcRenderer.send('game-shader-overlay', !!on),
+  onGameShaderOverlay: (fn) => { if (typeof fn === 'function') ipcRenderer.on('game-shader-overlay-live', (_e, on) => fn(!!on)); },
   onGpuFrame: (fn) => { gpuFrameCb = typeof fn === 'function' ? fn : null; },
   pathOf: (file) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },       // where a dropped or picked file is on this PC ('' for one pasted from memory)
 });

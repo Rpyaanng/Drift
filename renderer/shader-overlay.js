@@ -77,6 +77,38 @@
         p.off = new Float32Array([off, off, off]);
         break;
       }
+      case 'custom': {
+        const sat = 1 + ((opts.sat ?? 1.45) - 1) * t;
+        const contrast = 1 + ((opts.contrast ?? 1.28) - 1) * t;
+        const blacks = (opts.blacks ?? 0.10) * t;
+        const w = (opts.warmth ?? 0) * t;
+        const sharp = (opts.sharpen ?? 0) * 0.45 * t;
+        const bl = (opts.bloom ?? 0.35) * t;
+        const offBase = 0.35 * (1 - contrast) - blacks * 0.5;
+        const rS = contrast * (w >= 0 ? 1 + 0.10 * w : 1 + 0.14 * w);
+        const gS = contrast * (w >= 0 ? 1 - 0.03 * w : 1 + 0.02 * w);
+        const bS = contrast * (w >= 0 ? 1 - 0.26 * w : 1 - 0.14 * w);
+        const rO = offBase + (w >= 0 ? 0.01 * w : -0.005 * w);
+        const gO = offBase;
+        const bO = offBase + (w >= 0 ? -0.01 * w : 0.012 * w);
+        p.sat = Math.max(0, sat);
+        p.satBeforeMat = true;
+        p.mat = new Float32Array([rS, 0, 0, 0, gS, 0, 0, 0, bS]);
+        p.off = new Float32Array([rO, gO, bO]);
+        p.sharpen = sharp;
+        if (bl > 0.01) {
+          const g = bl * 0.72;
+          p.bloomGain = new Float32Array([g, g, g]);
+          p.bloomCut = 0.14 + 0.10 * bl;
+          p.bloomRadius = 2.0 + 5.5 * bl;
+          p.opt3 = 1.0;
+        } else {
+          p.opt3 = 0.0;
+        }
+        p.opt1 = (opts.vignette ?? 0.35) * t;
+        p.opt2 = (opts.grain ?? 0) * t;
+        break;
+      }
       case 'oled': {
         const s = 1 + 0.24 * t, b = -0.095 * t;
         p.mat = new Float32Array([s, 0, 0, 0, s, 0, 0, 0, s]);
@@ -339,6 +371,15 @@
 
   // Per-shader FX snippets (compiled directly into each shader's specialized program — zero branching)
   const FX_SNIPPET = {
+    custom: `
+      if (u_opt2 > 0.005) {
+        vec2 px = v_uv * u_res;
+        c = overlayBlend(c, hash12(floor(px)), 0.12 * u_opt2);
+      }
+      if (u_opt1 > 0.005) {
+        float dist = length((v_uv - 0.5) * vec2(1.0, 1.05));
+        c = mix(c, vec3(0.0), 0.65 * u_opt1 * smoothstep(0.32, 0.74, dist));
+      }`,
     night: `
       float dist = length((v_uv - 0.5) * vec2(1.0, 1.05));
       float vig = smoothstep(0.0, 0.72, dist);
@@ -1143,7 +1184,6 @@
         precision mediump float;
         uniform sampler2D u_tex;
         uniform vec2 u_res;
-        uniform vec2 u_texel;
         uniform float u_opt1;
         uniform float u_opt2;
         uniform float u_opt3;
@@ -1152,75 +1192,76 @@
         varying vec2 v_uv;
 
         vec3 hueRotate(vec3 col, float angle) {
-          const vec3 k = vec3(0.57735, 0.57735, 0.57735);
+          const vec3 k = vec3(0.57735);
           float c = cos(angle);
           return col * c + cross(k, col) * sin(angle) + k * dot(k, col) * (1.0 - c);
         }
 
         void main() {
           vec2 uv = v_uv;
-          vec3 orig = texture2D(u_tex, uv).rgb;
           float warpAmt = clamp(u_opt1, 0.0, 1.0) * u_strength;
           float hueAmt = clamp(u_opt2, 0.0, 1.0) * u_strength;
           float t = u_time * max(0.0, u_opt3);
 
-          vec2 aspect = vec2(u_res.x / max(1.0, u_res.y), 1.0);
-          vec2 centered = (uv - 0.5) * aspect;
-          float r = length(centered);
-          float ang = atan(centered.y, centered.x);
+          vec2 centered = (uv - 0.5) * vec2(u_res.x / max(1.0, u_res.y), 1.0);
+          float r2 = dot(centered, centered);
+          float r = sqrt(r2);
+          vec2 dir = centered / max(r, 0.0001);
 
-          float w1x = sin(centered.y * 7.5 + t * 1.15 + sin(centered.x * 4.2 - t * 0.7));
-          float w1y = cos(centered.x * 7.2 - t * 1.05 + cos(centered.y * 4.5 + t * 0.8));
-          float w2x = sin(centered.y * 16.0 - t * 1.7 + centered.x * 9.0) * 0.35;
-          float w2y = cos(centered.x * 15.0 + t * 1.6 - centered.y * 9.5) * 0.35;
-          float breathe = sin(r * 11.0 - t * 1.6 + sin(ang * 5.0 + t * 0.6) * 0.5) * 0.0055;
-          vec2 flow = vec2(w1x + w2x, w1y + w2y) * 0.0115 + normalize(centered + vec2(0.0001)) * breathe;
+          vec2 p1 = centered.yx * vec2(7.5, 7.2) + vec2(t * 1.15, -t * 1.05);
+          vec2 p2 = centered * vec2(4.2, 4.5) + vec2(-t * 0.7, t * 0.8);
+          vec2 w1 = vec2(sin(p1.x + sin(p2.x)), cos(p1.y + cos(p2.y)));
+          vec2 w2 = vec2(sin(centered.y * 16.0 - t * 1.7 + centered.x * 9.0),
+                         cos(centered.x * 15.0 + t * 1.6 - centered.y * 9.5)) * 0.35;
+          float petal = dir.x * dir.y * 2.0;
+          float breathe = sin(r * 11.0 - t * 1.6 + petal * 1.2) * 0.0055;
+          vec2 flow = (w1 + w2) * 0.0115 + dir * breathe;
           vec2 wUv = clamp(uv + flow * warpAmt, 0.0, 1.0);
 
           vec2 disp = (vec2(-flow.y, flow.x) * 0.85 + (uv - 0.5) * 0.012) * (0.35 + 0.85 * hueAmt) * u_strength;
-          float cR = texture2D(u_tex, clamp(wUv + disp, 0.0, 1.0)).r;
-          float cG = texture2D(u_tex, wUv).g;
-          float cB = texture2D(u_tex, clamp(wUv - disp, 0.0, 1.0)).b;
-          vec3 col = vec3(cR, cG, cB);
-          vec3 echo = texture2D(u_tex, clamp(wUv - flow * warpAmt * 1.9, 0.0, 1.0)).rgb;
-          col = mix(col, max(col, echo * 0.96), 0.24 * u_strength);
-
-          vec2 stepUv = u_texel * 2.0;
-          vec3 nR = texture2D(u_tex, clamp(wUv + vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb;
-          vec3 nL = texture2D(u_tex, clamp(wUv - vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb;
-          vec3 nD = texture2D(u_tex, clamp(wUv + vec2(0.0, stepUv.y), 0.0, 1.0)).rgb;
-          vec3 nU = texture2D(u_tex, clamp(wUv - vec2(0.0, stepUv.y), 0.0, 1.0)).rgb;
-          float edge = clamp((length(nR - nL) + length(nD - nU)) * 1.4, 0.0, 1.0);
+          vec3 sR = texture2D(u_tex, clamp(wUv + disp, 0.0, 1.0)).rgb;
+          vec3 sG = texture2D(u_tex, wUv).rgb;
+          vec3 sB = texture2D(u_tex, clamp(wUv - disp, 0.0, 1.0)).rgb;
+          vec3 col = vec3(sR.r, sG.g, sB.b);
+          col = mix(col, max(col, (sR + sB) * 0.48), 0.24 * u_strength);
 
           float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-          float wavePhase = sin(r * 8.0 - t * 1.2 + ang * 3.0) * 0.55 + sin(centered.x * 5.0 + centered.y * 5.0 + t * 0.9) * 0.45;
-          float hueAngle = (t * 0.85 + wavePhase * 1.35 + lum * 1.6) * hueAmt * 1.75;
-          vec3 shifted = hueRotate(col, hueAngle);
-          float sLum = dot(shifted, vec3(0.2126, 0.7152, 0.0722));
-          shifted = clamp(mix(vec3(sLum), shifted, 1.0 + 0.65 * hueAmt), 0.0, 1.0);
+          vec3 shifted = col;
+          if (hueAmt > 0.005) {
+            float wavePhase = sin(r * 8.0 - t * 1.2 + petal * 1.5) * 0.55
+                            + sin((centered.x + centered.y) * 5.0 + t * 0.9) * 0.45;
+            float hueAngle = (t * 0.85 + wavePhase * 1.35 + lum * 1.6) * hueAmt * 1.75;
+            shifted = hueRotate(col, hueAngle);
+            float sLum = dot(shifted, vec3(0.2126, 0.7152, 0.0722));
+            shifted = clamp(mix(vec3(sLum), shifted, 1.0 + 0.65 * hueAmt), 0.0, 1.0);
 
-          vec3 prism = 0.5 + 0.5 * cos(vec3(0.0, 2.094, 4.188) + t * 1.8 + r * 14.0 + ang * 6.0);
-          shifted = clamp(shifted + prism * edge * (0.32 * hueAmt), 0.0, 1.0);
+            float edge = clamp((length(sR - sG) + length(sB - sG)) * 1.55, 0.0, 1.0);
+            vec3 prism = 0.5 + 0.5 * cos(vec3(0.0, 2.094, 4.188) + t * 1.8 + r * 14.0 + petal * 2.5);
+            shifted = clamp(shifted + prism * edge * (0.30 * hueAmt), 0.0, 1.0);
+          }
 
-          float vig = smoothstep(0.45, 0.92, r);
-          shifted = mix(shifted, hueRotate(shifted * 0.75, 1.4), vig * 0.25 * u_strength);
+          float vig = smoothstep(0.20, 0.85, r2);
+          shifted *= 1.0 - vig * 0.20 * u_strength;
 
-          vec3 outCol = mix(orig, shifted, u_strength);
+          vec3 outCol = u_strength < 0.995
+            ? mix(texture2D(u_tex, uv).rgb, shifted, u_strength)
+            : shifted;
           gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), 1.0);
         }
       `;
     }
     const hasWarp = id === 'neonpink';
     const hasChroma = id === 'vhs' || id === 'cyber' || id === 'neonpink';
-    const hasSharpen = id === 'crisp' || id === 'cel';
+    const hasSharpen = id === 'crisp' || id === 'cel' || id === 'custom';
     const hasPoster = id === 'cel' || id === 'gameboy';
-    const hasSat = id === 'oled' || id === 'matte' || id === 'vivid' || id === 'bloom' || id === 'cel' || id === 'neonpink';
-    const satBeforeMat = id === 'vivid' || id === 'neonpink';
+    const hasSat = id === 'oled' || id === 'matte' || id === 'vivid' || id === 'bloom' || id === 'cel' || id === 'neonpink' || id === 'custom';
+    const satBeforeMat = id === 'vivid' || id === 'neonpink' || id === 'custom';
     const satAfterBloom = id === 'bloom';
-    const hasBloom = id === 'vivid' || id === 'bloom' || id === 'golden' || id === 'film' || id === 'noir' || id === 'crt' || id === 'cyber' || id === 'neonpink';
+    const hasBloom = id === 'vivid' || id === 'bloom' || id === 'golden' || id === 'film' || id === 'noir' || id === 'crt' || id === 'cyber' || id === 'neonpink' || id === 'custom';
     const hasWideBloom = id === 'neonpink';
-    const hasGrain = id === 'paper' || id === 'film' || id === 'noir' || id === 'vhs';
+    const hasGrain = id === 'paper' || id === 'film' || id === 'noir' || id === 'vhs' || id === 'custom';
     const hasMat = id !== 'bloom' && id !== 'cel';
+    const isCustom = id === 'custom';
     const fx = FX_SNIPPET[id] || '';
 
     return `
@@ -1235,6 +1276,7 @@
       ${hasPoster ? 'uniform float u_poster;' : ''}
       ${hasChroma ? 'uniform float u_chroma;' : ''}
       ${hasWarp ? 'uniform float u_warp;' : ''}
+      ${isCustom ? 'uniform float u_opt1; uniform float u_opt2; uniform float u_opt3;' : ''}
       uniform float u_strength;
       varying vec2 v_uv;
 
@@ -1265,22 +1307,33 @@
           texture2D(u_tex, vec2(clamp(uv.x + dx, 0.0, 1.0), uv.y)).b
         );` : 'vec3 c = texture2D(u_tex, uv).rgb;'}
 
-        ${hasSharpen ? `
+        ${hasSharpen ? (isCustom ? `
+        if (u_sharpen > 0.001) {
+          vec3 sn = texture2D(u_tex, uv + vec2(0.0, -u_texel.y)).rgb;
+          vec3 ss = texture2D(u_tex, uv + vec2(0.0,  u_texel.y)).rgb;
+          vec3 se = texture2D(u_tex, uv + vec2( u_texel.x, 0.0)).rgb;
+          vec3 sw = texture2D(u_tex, uv + vec2(-u_texel.x, 0.0)).rgb;
+          c = clamp(c * (1.0 + 4.0 * u_sharpen) - (sn + ss + se + sw) * u_sharpen, 0.0, 1.0);
+        }` : `
         vec3 sn = texture2D(u_tex, uv + vec2(0.0, -u_texel.y)).rgb;
         vec3 ss = texture2D(u_tex, uv + vec2(0.0,  u_texel.y)).rgb;
         vec3 se = texture2D(u_tex, uv + vec2( u_texel.x, 0.0)).rgb;
         vec3 sw = texture2D(u_tex, uv + vec2(-u_texel.x, 0.0)).rgb;
-        c = clamp(c * (1.0 + 4.0 * u_sharpen) - (sn + ss + se + sw) * u_sharpen, 0.0, 1.0);` : ''}
+        c = clamp(c * (1.0 + 4.0 * u_sharpen) - (sn + ss + se + sw) * u_sharpen, 0.0, 1.0);`) : ''}
 
         ${hasSat && satBeforeMat ? 'c = clamp(applySat(c, u_sat), 0.0, 1.0);' : ''}
         ${hasMat ? 'c = clamp(c * u_mat + u_off, 0.0, 1.0);' : ''}
         ${hasPoster ? 'c = mix(c, floor(c * u_poster + 0.5) / u_poster, u_strength);' : ''}
         ${hasSat && !satBeforeMat && !satAfterBloom ? 'c = clamp(applySat(c, u_sat), 0.0, 1.0);' : ''}
 
-        ${hasBloom ? `
+        ${hasBloom ? (isCustom ? `
+        if (u_opt3 > 0.5) {
+          vec3 bl = texture2D(u_bloom, vec2(uv.x, 1.0 - uv.y)).rgb;
+          c = screenBlend(c, bl);
+        }` : `
         vec3 bl = texture2D(u_bloom, vec2(uv.x, 1.0 - uv.y)).rgb;
         c = screenBlend(c, bl);
-        ${hasWideBloom ? 'c = screenBlend(c, bl * 0.55);' : ''}` : ''}
+        ${hasWideBloom ? 'c = screenBlend(c, bl * 0.55);' : ''}`) : ''}
         ${hasSat && satAfterBloom ? 'c = clamp(applySat(c, u_sat), 0.0, 1.0);' : ''}
 
         ${fx}
@@ -1312,6 +1365,8 @@
   let lastPresentedFrames = -1;
   let vfcHandle = 0;
   let rafHandle = 0;
+  let animRafHandle = 0;
+  let lastUploadAt = 0;
   let videoW = 0, videoH = 0;
   let winW = 1, winH = 1;
   let paramsRev = 1;
@@ -1756,6 +1811,26 @@
     vfcHandle = 0;
     if (rafHandle) cancelAnimationFrame(rafHandle);
     rafHandle = 0;
+    if (animRafHandle) cancelAnimationFrame(animRafHandle);
+    animRafHandle = 0;
+  }
+
+  function syncAnimLoop(g) {
+    const needAnim = !!(glOk && wantCapture && stream && curParams.id === 'lsd' && curParams.opt3 > 0.001);
+    if (!needAnim) {
+      if (animRafHandle) { cancelAnimationFrame(animRafHandle); animRafHandle = 0; }
+      return;
+    }
+    if (animRafHandle) return;
+    const step = () => {
+      animRafHandle = 0;
+      if (g !== capGen || !wantCapture || !glOk || curParams.id !== 'lsd' || curParams.opt3 <= 0.001) return;
+      if (hasFrame && !document.hidden && performance.now() - lastUploadAt > 14) {
+        drawFrame(false);
+      }
+      animRafHandle = requestAnimationFrame(step);
+    };
+    animRafHandle = requestAnimationFrame(step);
   }
 
   function startLoop(g) {
@@ -1770,6 +1845,7 @@
         if (pf < 0 || pf !== lastPresentedFrames) {
           lastPresentedFrames = pf;
           const drew = drawFrame(true);
+          if (drew) lastUploadAt = performance.now();
           if (drew && !liveSent) {
             liveSent = true;
             api.status({ state: 'live' });
@@ -1782,6 +1858,7 @@
       const tick = () => {
         if (g !== capGen) return;
         const drew = drawFrame(true);
+        if (drew) lastUploadAt = performance.now();
         if (drew && !liveSent) {
           liveSent = true;
           api.status({ state: 'live' });
@@ -1790,6 +1867,7 @@
       };
       rafHandle = requestAnimationFrame(tick);
     }
+    syncAnimLoop(g);
   }
 
   function stopStream() {
@@ -1824,6 +1902,7 @@
       if (curParams.id !== prevId) resizeCanvas();
       paramsRev++;
       if (hasFrame) drawFrame(false);
+      syncAnimLoop(capGen);
     } else if (window.DriftSysShaders) {
       window.DriftSysShaders.apply(curShader, curStrength, 'all', curOpts);
     }
@@ -1922,6 +2001,13 @@
   window.addEventListener('resize', () => {
     resizeCanvas();
     if (glOk && hasFrame) drawFrame(false);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && glOk && wantCapture && stream) {
+      resizeCanvas();
+      drawFrame(true);
+      lastUploadAt = performance.now();
+    }
   });
   let dprMql = null;
   function watchDpr() {

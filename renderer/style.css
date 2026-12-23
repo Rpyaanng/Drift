@@ -4073,17 +4073,84 @@ body.theme-day #winBar .wbBtn svg { filter: none; }
   background: #151820; border: 1px solid var(--line); border-radius: 20px;
   box-shadow: 0 16px 48px rgba(0,0,0,.3); pointer-events: auto;
 }
+#settingsDialog.placed { margin: 0; inset: auto; }
+#settingsDialog.moving, #settingsDialog.resizing { animation: none; user-select: none; }
 body.theme-day #settingsDialog { background: #f3f6fb; }
 body.dashboard #settingsDialog { background: var(--light), var(--canvas); }
 #settingsDialog[open] { display: flex; flex-direction: column; animation: popIn var(--t-pop) var(--ease); }
+#settingsDialog[open].moving, #settingsDialog[open].resizing { animation: none; }
 #settingsDialog::backdrop { background: rgba(4,6,12,.22); }
-#settingsDialog > header { display: flex; align-items: center; gap: 10px; padding: 12px 16px 12px 22px; border-bottom: 1px solid var(--line); }
+#settingsDialog > header { display: flex; align-items: center; gap: 10px; padding: 12px 16px 12px 22px; border-bottom: 1px solid var(--line); cursor: grab; touch-action: none; }
+#settingsDialog.moving > header { cursor: grabbing; }
+#settingsDialog > header button { cursor: pointer; }
 #settingsTitle { flex: 1; margin: 0; font: inherit; font-size: 17px; font-weight: 650; }
 #settingsDialog > section { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; container-type: size; --gutter: 22px; }
 #panel:not(.dashboardMode) #settingsDialog > section { padding: 20px; }
 #panel:not(.dashboardMode) #settingsDialog .setPanes { max-width: none; }
 @media (min-width: 761px) {
   #panel:not(.dashboardMode) #settingsDialog .setNav { max-height: 100cqh; overflow-y: auto; }
+}
+#settingsDialog .dlgResize { position: absolute; z-index: 4; touch-action: none; }
+#settingsDialog .dlgResize[data-dir="n"]  { top: 0; left: 12px; right: 12px; height: 6px; cursor: ns-resize; }
+#settingsDialog .dlgResize[data-dir="s"]  { bottom: 0; left: 12px; right: 12px; height: 6px; cursor: ns-resize; }
+#settingsDialog .dlgResize[data-dir="e"]  { right: 0; top: 12px; bottom: 12px; width: 6px; cursor: ew-resize; }
+#settingsDialog .dlgResize[data-dir="w"]  { left: 0; top: 12px; bottom: 12px; width: 6px; cursor: ew-resize; }
+#settingsDialog .dlgResize[data-dir="nw"] { left: 0; top: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+#settingsDialog .dlgResize[data-dir="ne"] { right: 0; top: 0; width: 14px; height: 14px; cursor: nesw-resize; }
+#settingsDialog .dlgResize[data-dir="sw"] { left: 0; bottom: 0; width: 14px; height: 14px; cursor: nesw-resize; }
+#settingsDialog .dlgResize[data-dir="se"] { right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; }
+#settingsDialog .dlgResize[data-dir="se"]::after {
+  content: ""; position: absolute; right: 5px; bottom: 5px; width: 8px; height: 8px;
+  border-right: 2px solid rgba(255,255,255,.22); border-bottom: 2px solid rgba(255,255,255,.22);
+  border-bottom-right-radius: 3px; transition: border-color var(--t-quick);
+}
+#settingsDialog .dlgResize[data-dir="se"]:hover::after,
+#settingsDialog.resizing .dlgResize[data-dir="se"]::after { border-color: var(--accent); }
+body.theme-day #settingsDialog .dlgResize[data-dir="se"]::after { border-color: rgba(0,0,0,.22); }
+body.theme-day #settingsDialog .dlgResize[data-dir="se"]:hover::after,
+body.theme-day #settingsDialog.resizing .dlgResize[data-dir="se"]::after { border-color: var(--accent); }
+
+/* Resizable floating navigation pane (#panel across all open tabs) */
+#panel .panelResize { display: none; position: absolute; z-index: 6; touch-action: none; }
+#panel:not(.dashboardMode).open:not(.notab) .panelResize { display: block; }
+#panel .panelResize[data-dir="n"]  { top: -4px; left: 16px; right: 16px; height: 10px; cursor: ns-resize; }
+#panel .panelResize[data-dir="w"]  { left: -4px; top: 16px; bottom: 16px; width: 10px; cursor: ew-resize; }
+#panel .panelResize[data-dir="e"]  { right: -4px; top: 16px; bottom: 16px; width: 10px; cursor: ew-resize; }
+#panel .panelResize[data-dir="nw"] { left: -4px; top: -4px; width: 16px; height: 16px; cursor: nwse-resize; }
+#panel .panelResize[data-dir="ne"] { right: -4px; top: -4px; width: 16px; height: 16px; cursor: nesw-resize; }
+#panel .panelResize[data-dir="n"]::after {
+  content: ""; position: absolute; left: 50%; top: 5px; width: 42px; height: 3px; transform: translateX(-50%);
+  border-radius: 999px; background: rgba(255,255,255,.16); transition: background var(--t-quick), width var(--t-quick);
+}
+#panel .panelResize[data-dir="n"]:hover::after,
+#panel.resizing .panelResize[data-dir="n"]::after { background: var(--accent); width: 58px; }
+body.theme-day #panel .panelResize[data-dir="n"]::after { background: rgba(0,0,0,.18); }
+body.theme-day #panel .panelResize[data-dir="n"]:hover::after,
+body.theme-day #panel.resizing .panelResize[data-dir="n"]::after { background: var(--accent); }
+#panel.panelSized:not(.dashboardMode) {
+  width: var(--panel-w);
+}
+#panel.panelSized:not(.dashboardMode).open:not(.notab):has(section.active) {
+  width: var(--panel-w);
+  --page-max-h: var(--panel-h);
+  --page-min-h: var(--panel-h);
+}
+#panel.panelSized:not(.dashboardMode).open:not(.notab):has(section.active) #content {
+  height: var(--panel-h);
+  min-height: var(--panel-h);
+  max-height: var(--panel-h);
+}
+#panel.resizing { user-select: none; }
+#panel:not(.dashboardMode) #mediaLibrary { container-type: inline-size; }
+@container (max-width: 820px) {
+  #panel:not(.dashboardMode) #mediaLibrary .vlib { grid-template-columns: 184px minmax(0, 1fr); gap: 10px; }
+  #panel:not(.dashboardMode) #mediaLibrary .vlib :is(.optCard, .vmain) { padding-inline: 10px; }
+  #panel:not(.dashboardMode) #mediaLibrary .libBar #vcrumb:not(:empty) { flex-basis: 100%; }
+  #panel:not(.dashboardMode) #mediaLibrary .libBar #vsearch { flex: 1 1 132px; }
+}
+@container (max-width: 680px) {
+  #panel:not(.dashboardMode) #settingsDialog .setWrap { grid-template-columns: 164px minmax(0, 1fr); gap: 18px; }
+  #panel:not(.dashboardMode) #settingsDialog .setNav { padding-right: 12px; }
 }
 
 /* 4K @ 100% scaling: raise fixed px ceilings without affecting 1080p or 4K @ 200% */

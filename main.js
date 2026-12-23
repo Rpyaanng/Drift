@@ -5710,6 +5710,26 @@ ipcMain.handle('shader-overlay-snap', async () => {
   }
 });
 ipcMain.on('shader-overlay-status', (e, m) => {
+  if (m) {
+    for (const [targetWin, entry] of gameShOvs) {
+      if (entry.ov && !entry.ov.isDestroyed() && e.sender === entry.ov.webContents) {
+        if (m.state === 'live') {
+          entry.live = true;
+          if (!process.env.DRIFT_HIDDEN && !targetWin.isDestroyed() && targetWin.isVisible() && !targetWin.isMinimized()) {
+            setBoundsSafe(entry.ov, targetWin.getContentBounds());
+            if (!entry.ov.isVisible()) entry.ov.showInactive();
+          }
+          if (winLive(targetWin)) targetWin.webContents.send('game-shader-overlay-live', true);
+        } else if (m.state === 'ended' || m.state === 'error') {
+          entry.live = false;
+          entry.capturing = false;
+          if (entry.ov.isVisible()) entry.ov.hide();
+          if (winLive(targetWin)) targetWin.webContents.send('game-shader-overlay-live', false);
+        }
+        return;
+      }
+    }
+  }
   if (!shOv || shOv.isDestroyed() || e.sender !== shOv.webContents || !m) return;
   if (m.state === 'live') {
     shOvState = 'live';
@@ -5725,6 +5745,130 @@ ipcMain.on('shader-overlay-status', (e, m) => {
     if (shOv && !shOv.isDestroyed() && shOv.isVisible()) shOv.hide();
     pushState();
   }
+});
+
+// ---- built-in game WebGL shader overlay (renders full liveGl shaders over DOM+canvas Drift games with zero feedback) ----
+const LIVE_GL_SHADERS = new Set(['pixel', 'lowres', 'motionpixel', 'censored', 'halftone', 'sketch', 'manga', 'superhot', 'oil', 'lsd']);
+const gameShOvs = new Map(); // BrowserWindow -> { ov, up, capturing, live, wanted, unbind }
+function gameShOvDrop(targetWin) {
+  const entry = gameShOvs.get(targetWin);
+  if (!entry) return;
+  gameShOvs.delete(targetWin);
+  if (entry.unbind) entry.unbind();
+  if (entry.ov && !entry.ov.isDestroyed()) { try { entry.ov.destroy(); } catch { /* gone */ } }
+  if (winLive(targetWin)) targetWin.webContents.send('game-shader-overlay-live', false);
+}
+function gameShOvSync(targetWin) {
+  const entry = gameShOvs.get(targetWin);
+  if (!entry) return;
+  if (targetWin.isDestroyed()) { gameShOvDrop(targetWin); return; }
+  const shaderOn = !!(LIVE_GL_SHADERS.has(state.sysShader) && (state.sysShaderStrength ?? 1) > 0.005);
+  const want = !!(entry.wanted && shaderOn && !process.env.DRIFT_HIDDEN && targetWin.isVisible() && !targetWin.isMinimized());
+  if (!want) {
+    if (entry.ov && !entry.ov.isDestroyed()) {
+      if (entry.ov.isVisible()) entry.ov.hide();
+      if (entry.up && winLive(entry.ov) && entry.capturing) {
+        entry.capturing = false;
+        entry.ov.webContents.send('shader-overlay', { cmd: 'stop', shader: state.sysShader || 'off', strength: state.sysShaderStrength ?? 1, opts: (state.sysShaderOpts && state.sysShaderOpts[state.sysShader]) || {}, fps: 60 });
+      }
+    }
+    if (entry.live) {
+      entry.live = false;
+      if (winLive(targetWin)) targetWin.webContents.send('game-shader-overlay-live', false);
+    }
+    return;
+  }
+  const r = targetWin.getContentBounds();
+  if (!(r.width > 1 && r.height > 1)) return;
+  if (!entry.ov || entry.ov.isDestroyed()) {
+    entry.up = false;
+    entry.capturing = false;
+    entry.live = false;
+    const w = entry.ov = new BrowserWindow({
+      parent: targetWin, show: false, transparent: false, backgroundColor: '#000000',
+      frame: false, focusable: false, skipTaskbar: true, resizable: false, hasShadow: false,
+      title: 'Drift game shader overlay',
+      webPreferences: {
+        preload: path.join(__dirname, 'shader-overlay-preload.js'),
+        sandbox: true, contextIsolation: true, backgroundThrottling: false,
+      },
+    });
+    w.setIgnoreMouseEvents(true);
+    // Captures targetWin.webContents.mainFrame directly inside Chromium (no OS screen capture),
+    // so content protection stays off and Windows Snipping Tool / OBS / Discord can capture the shaded view.
+    w.setContentProtection(false);
+    w.webContents.setAudioMuted(true);
+    w.on('closed', () => {
+      if (entry.ov === w) {
+        entry.ov = null; entry.up = false; entry.capturing = false; entry.live = false;
+        if (winLive(targetWin)) targetWin.webContents.send('game-shader-overlay-live', false);
+      }
+    });
+    w.webContents.once('did-finish-load', () => { if (entry.ov === w) { entry.up = true; gameShOvSync(targetWin); } });
+    w.loadFile(path.join(__dirname, 'renderer', 'shader-overlay.html')).catch(() => {});
+  }
+  setBoundsSafe(entry.ov, r);
+  if (entry.up && winLive(entry.ov)) {
+    const sendCmd = !entry.capturing ? 'start' : '';
+    if (sendCmd === 'start') entry.capturing = true;
+    entry.ov.webContents.send('shader-overlay', {
+      cmd: sendCmd,
+      shader: state.sysShader || 'off',
+      strength: state.sysShaderStrength ?? 1,
+      opts: (state.sysShaderOpts && state.sysShaderOpts[state.sysShader]) || {},
+      fps: 60,
+    });
+  }
+  if (entry.live && !entry.ov.isVisible()) entry.ov.showInactive();
+}
+function gameShOvSyncAll() {
+  for (const targetWin of [...gameShOvs.keys()]) gameShOvSync(targetWin);
+}
+function gameShOvDestroyAll() {
+  for (const targetWin of [...gameShOvs.keys()]) gameShOvDrop(targetWin);
+}
+ipcMain.on('game-shader-overlay', (e, on) => {
+  const targetWin = BrowserWindow.fromWebContents(e.sender);
+  if (!targetWin || targetWin.isDestroyed()) return;
+  let entry = gameShOvs.get(targetWin);
+  if (!on) {
+    if (entry) { entry.wanted = false; gameShOvSync(targetWin); }
+    return;
+  }
+  if (!entry) {
+    const syncBounds = () => {
+      if (targetWin.isDestroyed()) { gameShOvDrop(targetWin); return; }
+      const en = gameShOvs.get(targetWin);
+      if (en && en.ov && !en.ov.isDestroyed() && en.wanted && targetWin.isVisible() && !targetWin.isMinimized()) {
+        setBoundsSafe(en.ov, targetWin.getContentBounds());
+      }
+    };
+    const resync = () => gameShOvSync(targetWin);
+    const onClosed = () => gameShOvDrop(targetWin);
+    targetWin.on('move', syncBounds);
+    targetWin.on('resize', syncBounds);
+    targetWin.on('minimize', resync);
+    targetWin.on('restore', resync);
+    targetWin.on('hide', resync);
+    targetWin.on('show', resync);
+    targetWin.on('closed', onClosed);
+    entry = {
+      ov: null, up: false, capturing: false, live: false, wanted: true,
+      unbind: () => {
+        if (targetWin.isDestroyed()) return;
+        targetWin.removeListener('move', syncBounds);
+        targetWin.removeListener('resize', syncBounds);
+        targetWin.removeListener('minimize', resync);
+        targetWin.removeListener('restore', resync);
+        targetWin.removeListener('hide', resync);
+        targetWin.removeListener('show', resync);
+        targetWin.removeListener('closed', onClosed);
+      },
+    };
+    gameShOvs.set(targetWin, entry);
+  }
+  entry.wanted = true;
+  gameShOvSync(targetWin);
 });
 
 // ---- broadcast: watching (§5, §6; changed 2026-11-23). The Broadcast scene: picking the Share tab on a monitor turns it
@@ -6889,7 +7033,7 @@ function patch(p, soon = false) {
     else if (k === 'surfGpu') state.surfGpu = !!p[k];
     else if (k === 'surfPin') state.surfPin = !!p[k];
     else if (k === 'iconPack') { if (['fluent', 'solid', 'outline', 'duo', 'apex'].includes(p[k])) state.iconPack = p[k]; }
-    else if (k === 'sysShader') { if (['off', 'night', 'crisp', 'oled', 'matte', 'vivid', 'paper', 'bloom', 'golden', 'film', 'noir', 'crt', 'vhs', 'cel', 'flat', 'cyber', 'neonpink', 'gameboy', 'pixel', 'lowres', 'motionpixel', 'censored', 'halftone', 'sketch', 'manga', 'superhot', 'oil', 'duotone', 'thermal', 'lsd'].includes(p[k])) state.sysShader = p[k]; }
+    else if (k === 'sysShader') { if (['off', 'custom', 'night', 'crisp', 'oled', 'matte', 'vivid', 'paper', 'bloom', 'golden', 'film', 'noir', 'crt', 'vhs', 'cel', 'flat', 'cyber', 'neonpink', 'gameboy', 'pixel', 'lowres', 'motionpixel', 'censored', 'halftone', 'sketch', 'manga', 'superhot', 'oil', 'duotone', 'thermal', 'lsd'].includes(p[k])) state.sysShader = p[k]; }
     else if (k === 'sysShaderStrength') state.sysShaderStrength = Math.max(0, Math.min(1, Number.isFinite(+p[k]) ? +p[k] : 1));
     else if (k === 'sysShaderScope') { if (['all', 'content'].includes(p[k])) state.sysShaderScope = p[k]; }
     else if (k === 'sysShaderOpts') {
@@ -6901,7 +7045,7 @@ function patch(p, soon = false) {
           const out = {};
           let nKey = 0;
           for (const [ok, ov] of Object.entries(bag)) {
-            if (++nKey > 8 || !/^[a-zA-Z0-9_]{1,20}$/.test(ok)) continue;
+            if (++nKey > 16 || !/^[a-zA-Z0-9_]{1,20}$/.test(ok)) continue;
             if (typeof ov === 'number' && Number.isFinite(ov)) out[ok] = ov;
             else if (typeof ov === 'string' && (/^#[0-9a-fA-F]{6}$/.test(ov) || /^[a-z0-9_-]{1,20}$/i.test(ov))) out[ok] = ov;
             else if (typeof ov === 'boolean') out[ok] = ov;
@@ -6942,7 +7086,10 @@ function patch(p, soon = false) {
   // Settings' Mirror layout takes a page open in our own Surf along with it: Mirror shows it on every monitor, Span and Mix put it back on its own one
   if (prev.mode !== state.mode && !('surfMirror' in p) && !remote && web.info().open) state.surfMirror = state.mode === 'mirror';
   applySideEffects(prev);
-  if (shOvSource && (prev.sysShader !== state.sysShader || prev.sysShaderStrength !== state.sysShaderStrength || JSON.stringify(prev.sysShaderOpts) !== JSON.stringify(state.sysShaderOpts))) shOvSync();
+  if (prev.sysShader !== state.sysShader || prev.sysShaderStrength !== state.sysShaderStrength || JSON.stringify(prev.sysShaderOpts) !== JSON.stringify(state.sysShaderOpts)) {
+    if (shOvSource) shOvSync();
+    if (gameShOvs.size) gameShOvSyncAll();
+  }
   if (JSON.stringify(prev.mixer) !== JSON.stringify(state.mixer)) { web.gainChanged(); hubSound(); toVoice({ t: 'master', v: mixGain().master }); }       // (a voice room not open yet takes it as it starts)
   if (prev.surfGpu !== state.surfGpu) web.gpuChanged();       // the browser goes up again the other way
   else if (prev.surfMirror !== state.surfMirror || prev.surfFit !== state.surfFit || prev.surfPin !== state.surfPin) {
@@ -7851,6 +7998,14 @@ else {
         desktopCapturer.getSources({ types: [shOvSource.kind], thumbnailSize: { width: 0, height: 0 } }).then((src) => { const x = src.find((y) => y.id === shOvSource.id); cb(x ? { video: x } : {}); }).catch(() => cb({}));
         return;
       }
+      if (from && gameShOvs.size) {       // built-in game WebGL shader overlay: capture its parent Drift window's own frame directly
+        for (const [targetWin, entry] of gameShOvs) {
+          if (entry.ov && !entry.ov.isDestroyed() && from === entry.ov.webContents) {
+            cb(!targetWin.isDestroyed() && targetWin.webContents.mainFrame ? { video: targetWin.webContents.mainFrame } : {});
+            return;
+          }
+        }
+      }
       if (from && bcPreviewFor && bcPreviewFor.wc === from && Date.now() < bcPreviewFor.until) {       // Preview in your Broadcast tile (bcPreview): what you're sending, without its sound
         bcPreviewFor = null;
         if (!bcSource) { cb({}); return; }
@@ -7948,6 +8103,7 @@ else {
     if (bcFollowProc) { try { bcFollowProc.kill(); } catch { /* gone */ } bcFollowProc = null; }
     if (shOvFollowProc) { try { shOvFollowProc.kill(); } catch { /* gone */ } shOvFollowProc = null; }
     if (shOv && !shOv.isDestroyed()) { try { shOv.destroy(); } catch { /* gone */ } shOv = null; }
+    gameShOvDestroyAll();
     winHelperStop();
     if (bcSnd) { try { bcSnd.h.stop(); } catch { /* gone */ } bcSnd = null; }
     xcoder.stopAll(); for (const k of audioKids) { try { k.kill(); } catch { /* gone */ } } noteProgress(); saveNow(); });

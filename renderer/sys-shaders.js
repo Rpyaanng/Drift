@@ -61,6 +61,44 @@
     return el;
   }
 
+  // Crisp square-block SVG pixelation (odd block size guarantees zero overlap and zero gaps).
+  function appendPixelate(f, blockPx, srcIn, resName) {
+    const b = Math.max(3, Math.min(29, Math.round(blockPx) | 1));
+    const r = (b - 1) >> 1;
+    f.appendChild(svgEl('feFlood', { x: 0, y: 0, width: 1, height: 1, 'flood-color': '#000', 'flood-opacity': 1, result: 'pxDot' }));
+    f.appendChild(svgEl('feComposite', { in: 'pxDot', in2: 'pxDot', operator: 'over', x: 0, y: 0, width: b, height: b, result: 'pxCell' }));
+    f.appendChild(svgEl('feTile', { in: 'pxCell', result: 'pxGrid' }));
+    f.appendChild(svgEl('feComposite', { in: srcIn, in2: 'pxGrid', operator: 'in', result: 'pxSample' }));
+    f.appendChild(svgEl('feMorphology', { in: 'pxSample', operator: 'dilate', radius: r, result: resName }));
+  }
+
+  const DOM_STAGE_SEL = '#mediaBack.on, #bjTable.on, #rlTable.on, #pkTable.on, #skTable.on, #paTable.on, #crTable.on, #cpTable.on, #stTable.on, #scTable.on, #dyTable.on, #mnTable.on, #plTable.on, #slTable.on';
+  function isDomStageActive() {
+    if (typeof document === 'undefined' || !document.querySelector) return false;
+    if (document.body && document.body.classList.contains('dash-open')) return false;
+    return !!document.querySelector(DOM_STAGE_SEL);
+  }
+
+  let gameOvWanted = false;
+  function setGameOverlayWanted(on) {
+    const want = !!on;
+    if (want === gameOvWanted) return;
+    gameOvWanted = want;
+    if (window.drift && typeof window.drift.gameShaderOverlay === 'function') {
+      window.drift.gameShaderOverlay(want);
+    }
+    if (!want && typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.removeAttribute('data-sys-shader-game-ov');
+    }
+  }
+  if (typeof window !== 'undefined' && window.drift && typeof window.drift.onGameShaderOverlay === 'function') {
+    window.drift.onGameShaderOverlay((live) => {
+      if (typeof document === 'undefined' || !document.documentElement) return;
+      if (live && gameOvWanted) document.documentElement.dataset.sysShaderGameOv = '1';
+      else document.documentElement.removeAttribute('data-sys-shader-game-ov');
+    });
+  }
+
   function hexToRgb(hex, fb = [1, 0, 0]) {
     if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) return fb;
     return [
@@ -136,6 +174,104 @@
     },
 
     // ---- Practical ----
+    {
+      id: 'custom',
+      name: 'Custom Studio',
+      group: 'practical',
+      tag: 'Universal',
+      desc: 'Combine OLED blacks, vibrancy, bloom, sharpness, warmth, vignette & grain in one fast pass.',
+      swatch: 'linear-gradient(135deg, #02050d 0%, #165e7a 44%, #22d3a8 76%, #ffd166 100%)',
+      accent: '#22d3a8',
+      overlay: true,
+      presets: [
+        { label: 'OLED + Vibrant', vals: { sat: 1.45, contrast: 1.28, blacks: 0.10, warmth: 0, sharpen: 0, bloom: 0.35, vignette: 0.35, grain: 0 } },
+        { label: 'OLED Crisp',     vals: { sat: 1.15, contrast: 1.24, blacks: 0.10, warmth: 0, sharpen: 0.55, bloom: 0, vignette: 0.38, grain: 0 } },
+        { label: 'Vibrant Glow',   vals: { sat: 1.40, contrast: 1.12, blacks: 0.04, warmth: 0.05, sharpen: 0, bloom: 0.70, vignette: 0.15, grain: 0 } },
+        { label: 'Warm Cinema',    vals: { sat: 1.10, contrast: 1.14, blacks: 0.05, warmth: 0.40, sharpen: 0, bloom: 0.40, vignette: 0.42, grain: 0.55 } },
+        { label: 'Neutral',        vals: { sat: 1.00, contrast: 1.00, blacks: 0, warmth: 0, sharpen: 0, bloom: 0, vignette: 0, grain: 0 } },
+      ],
+      opts: [
+        { key: 'sat',      type: 'range', label: 'Saturation',  desc: 'Colour vibrancy (100% is neutral).',                     min: 0,    max: 2.0,  step: 0.05, def: 1.45, unit: '%' },
+        { key: 'contrast', type: 'range', label: 'Contrast',    desc: 'Punch and highlight pop (100% is neutral).',             min: 0.7,  max: 1.6,  step: 0.02, def: 1.28, unit: '%' },
+        { key: 'blacks',   type: 'range', label: 'Black crush', desc: 'Positive crushes greys to OLED black; negative lifts.',  min: -0.1, max: 0.2,  step: 0.01, def: 0.10, unit: '%' },
+        { key: 'warmth',   type: 'range', label: 'Temperature', desc: 'Negative cools to crisp blue; positive warms to amber.', min: -1,   max: 1,    step: 0.05, def: 0,    unit: '%' },
+        { key: 'sharpen',  type: 'range', label: 'Sharpness',   desc: 'Subtle GPU unsharp mask for fine detail.',               min: 0,    max: 1,    step: 0.05, def: 0,    unit: '%' },
+        { key: 'bloom',    type: 'range', label: 'Bloom glow',  desc: 'Soft highlight halo (0% skips bloom for max speed).',    min: 0,    max: 1,    step: 0.05, def: 0.35, unit: '%' },
+        { key: 'vignette', type: 'range', label: 'Vignette',    desc: 'Dark corner framing around the screen edges.',           min: 0,    max: 1,    step: 0.05, def: 0.35, unit: '%' },
+        { key: 'grain',    type: 'range', label: 'Film grain',  desc: 'Fine analog texture overlay.',                           min: 0,    max: 1,    step: 0.05, def: 0,    unit: '%' },
+      ],
+      build(f, t, opts = {}) {
+        const sat = 1 + ((opts.sat ?? 1.45) - 1) * t;
+        const contrast = 1 + ((opts.contrast ?? 1.28) - 1) * t;
+        const blacks = (opts.blacks ?? 0.10) * t;
+        const w = (opts.warmth ?? 0) * t;
+        const sharp = (opts.sharpen ?? 0) * t;
+        const bl = (opts.bloom ?? 0.35) * t;
+
+        let cur = 'SourceGraphic';
+        if (sharp > 0.005) {
+          const k = [0, -0.45, 0, -0.45, 2.8, -0.45, 0, -0.45, 0];
+          f.appendChild(svgEl('feConvolveMatrix', {
+            in: cur,
+            order: '3',
+            kernelMatrix: mixKernel3(k, sharp),
+            preserveAlpha: 'true',
+            result: 'cSharp',
+          }));
+          cur = 'cSharp';
+        }
+        if (Math.abs(sat - 1) > 0.005) {
+          f.appendChild(svgEl('feColorMatrix', {
+            in: cur,
+            type: 'saturate',
+            values: Math.max(0, sat).toFixed(3),
+            result: 'cSat',
+          }));
+          cur = 'cSat';
+        }
+        const offBase = 0.35 * (1 - contrast) - blacks * 0.5;
+        const rS = contrast * (w >= 0 ? 1 + 0.10 * w : 1 + 0.14 * w);
+        const gS = contrast * (w >= 0 ? 1 - 0.03 * w : 1 + 0.02 * w);
+        const bS = contrast * (w >= 0 ? 1 - 0.26 * w : 1 - 0.14 * w);
+        const rO = offBase + (w >= 0 ? 0.01 * w : -0.005 * w);
+        const gO = offBase;
+        const bO = offBase + (w >= 0 ? -0.01 * w : 0.012 * w);
+        if (
+          Math.abs(rS - 1) > 0.002 || Math.abs(gS - 1) > 0.002 || Math.abs(bS - 1) > 0.002 ||
+          Math.abs(rO) > 0.002 || Math.abs(gO) > 0.002 || Math.abs(bO) > 0.002
+        ) {
+          const m = [
+            rS, 0,  0,  0, rO,
+            0,  gS, 0,  0, gO,
+            0,  0,  bS, 0, bO,
+            0,  0,  0,  1, 0,
+          ];
+          f.appendChild(svgEl('feColorMatrix', {
+            in: cur,
+            type: 'matrix',
+            values: m.map((n) => n.toFixed(4)).join(' '),
+            result: 'cGrade',
+          }));
+          cur = 'cGrade';
+        }
+        if (bl > 0.01) {
+          const g = bl * 0.72;
+          const cut = (-(0.14 + 0.10 * bl)).toFixed(4);
+          f.appendChild(svgEl('feColorMatrix', {
+            in: cur,
+            type: 'matrix',
+            values: `${g.toFixed(4)} 0 0 0 ${cut}  0 ${g.toFixed(4)} 0 0 ${cut}  0 0 ${g.toFixed(4)} 0 ${cut}  0 0 0 1 0`,
+            result: 'cHi',
+          }));
+          f.appendChild(svgEl('feGaussianBlur', {
+            in: 'cHi',
+            stdDeviation: (2.0 + 5.5 * bl).toFixed(2),
+            result: 'cBlur',
+          }));
+          f.appendChild(svgEl('feBlend', { in: cur, in2: 'cBlur', mode: 'screen' }));
+        }
+      },
+    },
     {
       id: 'night',
       name: 'Warm Night',
@@ -713,7 +849,22 @@
         { key: 'size', type: 'range', label: 'Pixel size', desc: 'Size of each pixel block at full strength.', min: 2, max: 14, step: 1, def: 6, unit: 'px' },
         { key: 'dither', type: 'range', label: 'Dithering', desc: 'Ordered retro Bayer dither intensity.', min: 0, max: 1, step: 0.05, def: 0.52, unit: '%' },
       ],
-      build: null,
+      build(f, t, opts = {}) {
+        const rawB = 2 + ((opts.size ?? 6) - 2) * t;
+        let cur = 'SourceGraphic';
+        if (rawB >= 2.2) {
+          appendPixelate(f, rawB, cur, 'pix');
+          cur = 'pix';
+        }
+        f.appendChild(svgEl('feColorMatrix', { in: cur, type: 'saturate', values: (1 + 0.14 * t).toFixed(3), result: 'sat' }));
+        const dither = opts.dither ?? 0.52;
+        if (dither > 0.05) {
+          const tbl = posterTable(18, t * dither * 0.9);
+          const ct = svgEl('feComponentTransfer', { in: 'sat' });
+          for (const ch of ['feFuncR', 'feFuncG', 'feFuncB']) ct.appendChild(svgEl(ch, { type: 'table', tableValues: tbl }));
+          f.appendChild(ct);
+        }
+      },
     },
     {
       id: 'lowres',
@@ -729,7 +880,15 @@
         { key: 'size', type: 'range', label: 'Pixel size', desc: 'Chunkiness of the 8-bit pixel grid.', min: 6, max: 28, step: 1, def: 14, unit: 'px' },
         { key: 'levels', type: 'range', label: 'Palette steps', desc: 'Colour levels per channel.', min: 3, max: 16, step: 1, def: 7 },
       ],
-      build: null,
+      build(f, t, opts = {}) {
+        const rawB = 4 + ((opts.size ?? 14) - 4) * t;
+        appendPixelate(f, rawB, 'SourceGraphic', 'pix');
+        f.appendChild(svgEl('feColorMatrix', { in: 'pix', type: 'saturate', values: (1 + 0.18 * t).toFixed(3), result: 'sat' }));
+        const tbl = posterTable(Math.max(3, Math.round(opts.levels ?? 7)), t * 0.85);
+        const ct = svgEl('feComponentTransfer', { in: 'sat' });
+        for (const ch of ['feFuncR', 'feFuncG', 'feFuncB']) ct.appendChild(svgEl(ch, { type: 'table', tableValues: tbl }));
+        f.appendChild(ct);
+      },
     },
     {
       id: 'motionpixel',
@@ -744,7 +903,10 @@
       opts: [
         { key: 'size', type: 'range', label: 'Block size', desc: 'Size of the pixel blocks over moving areas.', min: 6, max: 40, step: 2, def: 22, unit: 'px' },
       ],
-      build: null,
+      build(f, t, opts = {}) {
+        const rawB = 3 + Math.min(10, (opts.size ?? 22) * 0.35) * t;
+        appendPixelate(f, rawB, 'SourceGraphic', 'pix');
+      },
     },
     {
       id: 'censored',
@@ -765,7 +927,17 @@
           { v: 'all', label: 'Whole screen' },
         ] },
       ],
-      build: null,
+      build(f, t, opts = {}) {
+        const rawB = 9 + ((opts.size ?? 34) - 9) * t;
+        appendPixelate(f, rawB, 'SourceGraphic', 'pix');
+        if (opts.target === 'all') return;
+        const maskVals = opts.target === 'red'
+          ? '0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  3.6 -1.9 -1.9 0 -0.35'
+          : '0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  2.8 -0.9 -1.9 0 -0.25';
+        f.appendChild(svgEl('feColorMatrix', { in: 'SourceGraphic', type: 'matrix', values: maskVals, result: 'cMask' }));
+        f.appendChild(svgEl('feComposite', { in: 'pix', in2: 'cMask', operator: 'in', result: 'cMasked' }));
+        f.appendChild(svgEl('feComposite', { in: 'cMasked', in2: 'SourceGraphic', operator: 'over' }));
+      },
     },
     {
       id: 'halftone',
@@ -786,7 +958,18 @@
           { v: 'inverse', label: 'Colour dots' },
         ] },
       ],
-      build: null,
+      build(f, t, opts = {}) {
+        f.appendChild(svgEl('feColorMatrix', { type: 'saturate', values: (1 + 0.42 * t).toFixed(3), result: 'sat' }));
+        const inv = opts.style === 'inverse';
+        const m = inv
+          ? [1.18, 0, 0, 0, -0.09, 0, 1.18, 0, 0, -0.09, 0, 0, 1.18, 0, -0.08, 0, 0, 0, 1, 0]
+          : [1.04, 0.03, 0, 0, 0.04, 0.02, 1.02, 0, 0, 0.035, 0, 0.01, 0.94, 0, 0.02, 0, 0, 0, 1, 0];
+        f.appendChild(svgEl('feColorMatrix', { in: 'sat', type: 'matrix', values: mixMatrix(m, t), result: 'graded' }));
+        const tbl = posterTable(10, t * 0.45);
+        const ct = svgEl('feComponentTransfer', { in: 'graded' });
+        for (const ch of ['feFuncR', 'feFuncG', 'feFuncB']) ct.appendChild(svgEl(ch, { type: 'table', tableValues: tbl }));
+        f.appendChild(ct);
+      },
     },
     {
       id: 'sketch',
@@ -802,7 +985,42 @@
         { key: 'ink', type: 'color', label: 'Ink colour', desc: 'Linework and crosshatch ink.', def: '#211c18', presets: ['#211c18', '#0f172a', '#3b1518', '#143322', '#2b1a40'] },
         { key: 'paper', type: 'color', label: 'Paper colour', desc: 'Sketchbook page tint.', def: '#f4eee1', presets: ['#f4eee1', '#ffffff', '#e8edf2', '#f2e4d0'] },
       ],
-      build: null,
+      build(f, t, opts = {}) {
+        const ink = hexToRgb(opts.ink, [0.13, 0.11, 0.095]);
+        const pap = hexToRgb(opts.paper, [0.955, 0.932, 0.882]);
+        const lum = [
+          0.26, 0.62, 0.12, 0, 0,
+          0.26, 0.62, 0.12, 0, 0,
+          0.26, 0.62, 0.12, 0, 0,
+          0,    0,    0,    1, 0,
+        ];
+        f.appendChild(svgEl('feColorMatrix', { type: 'matrix', values: mixMatrix(lum, t), result: 'lum' }));
+        f.appendChild(svgEl('feConvolveMatrix', {
+          in: 'lum', order: '3',
+          kernelMatrix: '-1 -1 -1 -1 8 -1 -1 -1 -1',
+          preserveAlpha: 'true', result: 'edge',
+        }));
+        const invM = [
+          -1.45, 0, 0, 0, 1,
+          0, -1.45, 0, 0, 1,
+          0, 0, -1.45, 0, 1,
+          0, 0, 0, 1, 0,
+        ];
+        f.appendChild(svgEl('feColorMatrix', { in: 'edge', type: 'matrix', values: invM.join(' '), result: 'invEdge' }));
+        const liftM = [
+          0.55, 0, 0, 0, 0.45,
+          0, 0.55, 0, 0, 0.45,
+          0, 0, 0.55, 0, 0.45,
+          0, 0, 0, 1, 0,
+        ];
+        f.appendChild(svgEl('feColorMatrix', { in: 'lum', type: 'matrix', values: mixMatrix(liftM, t), result: 'lifted' }));
+        f.appendChild(svgEl('feBlend', { in: 'lifted', in2: 'invEdge', mode: 'multiply', result: 'sk' }));
+        const ct = svgEl('feComponentTransfer', { in: 'sk' });
+        ct.appendChild(svgEl('feFuncR', { type: 'table', tableValues: rampTable([ink[0], (ink[0] + pap[0]) * 0.55, pap[0]], t) }));
+        ct.appendChild(svgEl('feFuncG', { type: 'table', tableValues: rampTable([ink[1], (ink[1] + pap[1]) * 0.55, pap[1]], t) }));
+        ct.appendChild(svgEl('feFuncB', { type: 'table', tableValues: rampTable([ink[2], (ink[2] + pap[2]) * 0.55, pap[2]], t) }));
+        f.appendChild(ct);
+      },
     },
     {
       id: 'manga',
@@ -819,7 +1037,45 @@
         { key: 'ink', type: 'color', label: 'Ink colour', desc: 'Outlines and solid shadow fills.', def: '#000000', presets: ['#000000', '#161b33', '#2b1218', '#0d261e', '#241438'] },
         { key: 'paper', type: 'color', label: 'Paper colour', desc: 'Highlight page colour.', def: '#ffffff', presets: ['#ffffff', '#f5efe2', '#eef4fa', '#fceef2'] },
       ],
-      build: null,
+      build(f, t, opts = {}) {
+        const ink = hexToRgb(opts.ink, [0, 0, 0]);
+        const pap = hexToRgb(opts.paper, [1, 1, 1]);
+        const wBal = opts.white ?? 0.43;
+        const lum = [
+          0.26, 0.62, 0.12, 0, 0,
+          0.26, 0.62, 0.12, 0, 0,
+          0.26, 0.62, 0.12, 0, 0,
+          0,    0,    0,    1, 0,
+        ];
+        f.appendChild(svgEl('feColorMatrix', { type: 'matrix', values: mixMatrix(lum, t), result: 'lum' }));
+        f.appendChild(svgEl('feConvolveMatrix', {
+          in: 'lum', order: '3',
+          kernelMatrix: '-1.2 -1.2 -1.2 -1.2 9.6 -1.2 -1.2 -1.2 -1.2',
+          preserveAlpha: 'true', result: 'edge',
+        }));
+        const invM = [
+          -1.8, 0, 0, 0, 1,
+          0, -1.8, 0, 0, 1,
+          0, 0, -1.8, 0, 1,
+          0, 0, 0, 1, 0,
+        ];
+        f.appendChild(svgEl('feColorMatrix', { in: 'edge', type: 'matrix', values: invM.join(' '), result: 'invEdge' }));
+        const gain = 1.65;
+        const off = 0.5 - wBal * gain;
+        const hiM = [
+          gain, 0, 0, 0, off,
+          0, gain, 0, 0, off,
+          0, 0, gain, 0, off,
+          0, 0, 0, 1, 0,
+        ];
+        f.appendChild(svgEl('feColorMatrix', { in: 'lum', type: 'matrix', values: mixMatrix(hiM, t), result: 'hi' }));
+        f.appendChild(svgEl('feBlend', { in: 'hi', in2: 'invEdge', mode: 'multiply', result: 'mg' }));
+        const ct = svgEl('feComponentTransfer', { in: 'mg' });
+        ct.appendChild(svgEl('feFuncR', { type: 'table', tableValues: rampTable([ink[0], ink[0], (ink[0] + pap[0]) * 0.55, pap[0], pap[0]], t) }));
+        ct.appendChild(svgEl('feFuncG', { type: 'table', tableValues: rampTable([ink[1], ink[1], (ink[1] + pap[1]) * 0.55, pap[1], pap[1]], t) }));
+        ct.appendChild(svgEl('feFuncB', { type: 'table', tableValues: rampTable([ink[2], ink[2], (ink[2] + pap[2]) * 0.55, pap[2], pap[2]], t) }));
+        f.appendChild(ct);
+      },
     },
     {
       id: 'superhot',
@@ -839,7 +1095,36 @@
         ] },
         { key: 'glow', type: 'range', label: 'Glow', desc: 'Intensity of the glowing colour halo.', min: 0, max: 2, step: 0.1, def: 1, unit: '%' },
       ],
-      build: null,
+      build(f, t, opts = {}) {
+        const [hr, hg, hb] = hexToRgb(opts.color, [1.0, 0.071, 0.039]);
+        const glow = opts.glow ?? 1.0;
+        const baseM = [
+          0.18, 0.42, 0.08, 0, 0.30,
+          0.18, 0.42, 0.08, 0, 0.31,
+          0.18, 0.42, 0.08, 0, 0.33,
+          0,    0,    0,    1, 0,
+        ];
+        f.appendChild(svgEl('feColorMatrix', { type: 'matrix', values: mixMatrix(baseM, t), result: 'base' }));
+        let wr = 3.8, wg = -2.0, wb = -2.0;
+        if (opts.mode === 'hue') {
+          const avg = (hr + hg + hb) / 3;
+          const dr = hr - avg, dg = hg - avg, db = hb - avg;
+          const len = Math.hypot(dr, dg, db);
+          if (len > 0.05) {
+            const k = 4.6 / len;
+            wr = dr * k; wg = dg * k; wb = db * k;
+          }
+        }
+        const maskVals = `0 0 0 0 ${hr.toFixed(4)}  0 0 0 0 ${hg.toFixed(4)}  0 0 0 0 ${hb.toFixed(4)}  ${(wr * t).toFixed(4)} ${(wg * t).toFixed(4)} ${(wb * t).toFixed(4)} 0 ${(-0.35 * t).toFixed(4)}`;
+        f.appendChild(svgEl('feColorMatrix', { in: 'SourceGraphic', type: 'matrix', values: maskVals, result: 'rMask' }));
+        if (glow > 0.05) {
+          f.appendChild(svgEl('feGaussianBlur', { in: 'rMask', stdDeviation: (4.5 * glow * t).toFixed(2), result: 'rGlow' }));
+          f.appendChild(svgEl('feComposite', { in: 'rGlow', in2: 'base', operator: 'over', result: 'baseGlow' }));
+          f.appendChild(svgEl('feComposite', { in: 'rMask', in2: 'baseGlow', operator: 'over' }));
+        } else {
+          f.appendChild(svgEl('feComposite', { in: 'rMask', in2: 'base', operator: 'over' }));
+        }
+      },
     },
     {
       id: 'oil',
@@ -851,7 +1136,21 @@
       accent: '#f2c97d',
       overlay: true,
       liveGl: true,
-      build: null,
+      build(f, t) {
+        f.appendChild(svgEl('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: (1.35 * t).toFixed(2), result: 'sm' }));
+        const tbl = posterTable(9, t * 0.65);
+        const ct = svgEl('feComponentTransfer', { in: 'sm', result: 'q' });
+        for (const ch of ['feFuncR', 'feFuncG', 'feFuncB']) ct.appendChild(svgEl(ch, { type: 'table', tableValues: tbl }));
+        f.appendChild(ct);
+        f.appendChild(svgEl('feColorMatrix', { in: 'q', type: 'saturate', values: (1 + 0.45 * t).toFixed(3), result: 'sat' }));
+        const m = [
+          1.12, 0.02, 0,    0, -0.04,
+          0.01, 1.10, 0,    0, -0.04,
+          0,    0.01, 1.06, 0, -0.03,
+          0,    0,    0,    1,  0,
+        ];
+        f.appendChild(svgEl('feColorMatrix', { in: 'sat', type: 'matrix', values: mixMatrix(m, t) }));
+      },
     },
     {
       id: 'duotone',
@@ -924,7 +1223,32 @@
         { key: 'hue', type: 'range', label: 'Colour shift', desc: 'Iridescent hue cycling, prism split, and rainbow edge tracers.', min: 0, max: 1, step: 0.05, def: 0.75, unit: '%' },
         { key: 'speed', type: 'range', label: 'Trip speed', desc: 'Flow speed of the breathing waves and colour cycle (0% freezes).', min: 0, max: 2, step: 0.1, def: 1.0, unit: '%' },
       ],
-      build: null,
+      build(f, t, opts = {}) {
+        const warp = (opts.warp ?? 0.65) * t;
+        const hue = (opts.hue ?? 0.75) * t;
+        // Prismatic RGB chromatic dispersion (safe GPU primitives — no feTurbulence / feDisplacementMap)
+        const dx = ((1.8 + 2.8 * warp) * (0.4 + 0.6 * hue) * t).toFixed(2);
+        const dy = ((0.8 + 1.4 * warp) * (0.4 + 0.6 * hue) * t).toFixed(2);
+        f.appendChild(svgEl('feColorMatrix', { in: 'SourceGraphic', type: 'matrix', values: '1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0', result: 'r' }));
+        f.appendChild(svgEl('feOffset', { in: 'r', dx, dy, result: 'rOff' }));
+        f.appendChild(svgEl('feColorMatrix', { in: 'SourceGraphic', type: 'matrix', values: '0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0', result: 'g' }));
+        f.appendChild(svgEl('feColorMatrix', { in: 'SourceGraphic', type: 'matrix', values: '0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0', result: 'b' }));
+        f.appendChild(svgEl('feOffset', { in: 'b', dx: '-' + dx, dy: '-' + dy, result: 'bOff' }));
+        f.appendChild(svgEl('feBlend', { in: 'rOff', in2: 'g', mode: 'screen', result: 'rg' }));
+        f.appendChild(svgEl('feBlend', { in: 'rg', in2: 'bOff', mode: 'screen', result: 'rgb' }));
+        if (hue > 0.005) {
+          f.appendChild(svgEl('feColorMatrix', { in: 'rgb', type: 'hueRotate', values: (hue * 65).toFixed(1), result: 'hued' }));
+          f.appendChild(svgEl('feColorMatrix', { in: 'hued', type: 'saturate', values: (1 + 0.85 * hue).toFixed(3), result: 'sat' }));
+          const g = 0.38 * hue;
+          f.appendChild(svgEl('feColorMatrix', {
+            in: 'sat', type: 'matrix',
+            values: `${(g * 1.15).toFixed(4)} 0 0 0 -0.18  0 ${(g * 0.95).toFixed(4)} 0 0 -0.18  0 0 ${(g * 1.25).toFixed(4)} 0 -0.18  0 0 0 1 0`,
+            result: 'hi',
+          }));
+          f.appendChild(svgEl('feGaussianBlur', { in: 'hi', stdDeviation: (4.2 * t).toFixed(2), result: 'gl' }));
+          f.appendChild(svgEl('feBlend', { in: 'sat', in2: 'gl', mode: 'screen' }));
+        }
+      },
     },
   ];
 
@@ -975,6 +1299,38 @@
           p.sharpen = 0.35 * t;
           p.mat = new Float32Array([c, 0, 0, 0, c, 0, 0, 0, c]);
           p.off = new Float32Array([off, off, off]);
+          break;
+        }
+        case 'custom': {
+          const sat = 1 + ((opts.sat ?? 1.45) - 1) * t;
+          const contrast = 1 + ((opts.contrast ?? 1.28) - 1) * t;
+          const blacks = (opts.blacks ?? 0.10) * t;
+          const w = (opts.warmth ?? 0) * t;
+          const sharp = (opts.sharpen ?? 0) * 0.45 * t;
+          const bl = (opts.bloom ?? 0.35) * t;
+          const offBase = 0.35 * (1 - contrast) - blacks * 0.5;
+          const rS = contrast * (w >= 0 ? 1 + 0.10 * w : 1 + 0.14 * w);
+          const gS = contrast * (w >= 0 ? 1 - 0.03 * w : 1 + 0.02 * w);
+          const bS = contrast * (w >= 0 ? 1 - 0.26 * w : 1 - 0.14 * w);
+          const rO = offBase + (w >= 0 ? 0.01 * w : -0.005 * w);
+          const gO = offBase;
+          const bO = offBase + (w >= 0 ? -0.01 * w : 0.012 * w);
+          p.sat = Math.max(0, sat);
+          p.satBeforeMat = true;
+          p.mat = new Float32Array([rS, 0, 0, 0, gS, 0, 0, 0, bS]);
+          p.off = new Float32Array([rO, gO, bO]);
+          p.sharpen = sharp;
+          if (bl > 0.01) {
+            const g = bl * 0.72;
+            p.bloomGain = new Float32Array([g, g, g]);
+            p.bloomCut = 0.14 + 0.10 * bl;
+            p.bloomRadius = 2.0 + 5.5 * bl;
+            p.opt3 = 1.0;
+          } else {
+            p.opt3 = 0.0;
+          }
+          p.opt1 = (opts.vignette ?? 0.35) * t;
+          p.opt2 = (opts.grain ?? 0) * t;
           break;
         }
         case 'oled': {
@@ -1261,6 +1617,15 @@
     `;
 
     const FX_SNIPPET = {
+      custom: `
+        if (u_opt2 > 0.005) {
+          vec2 px = v_uv * u_res;
+          c = overlayBlend(c, hash12(floor(px)), 0.12 * u_opt2);
+        }
+        if (u_opt1 > 0.005) {
+          float dist = length((v_uv - 0.5) * vec2(1.0, 1.05));
+          c = mix(c, vec3(0.0), 0.65 * u_opt1 * smoothstep(0.32, 0.74, dist));
+        }`,
       night: `
         float dist = length((v_uv - 0.5) * vec2(1.0, 1.05));
         float vig = smoothstep(0.0, 0.72, dist);
@@ -1992,7 +2357,6 @@
         precision mediump float;
         uniform sampler2D u_tex;
         uniform vec2 u_res;
-        uniform vec2 u_texel;
         uniform float u_opt1;
         uniform float u_opt2;
         uniform float u_opt3;
@@ -2001,64 +2365,63 @@
         varying vec2 v_uv;
 
         vec3 hueRotate(vec3 col, float angle) {
-          const vec3 k = vec3(0.57735, 0.57735, 0.57735);
+          const vec3 k = vec3(0.57735);
           float c = cos(angle);
           return col * c + cross(k, col) * sin(angle) + k * dot(k, col) * (1.0 - c);
         }
 
         void main() {
           vec2 uv = v_uv;
-          vec3 orig = texture2D(u_tex, uv).rgb;
           float warpAmt = clamp(u_opt1, 0.0, 1.0) * u_strength;
           float hueAmt = clamp(u_opt2, 0.0, 1.0) * u_strength;
           float t = u_time * max(0.0, u_opt3);
 
-          vec2 aspect = vec2(u_res.x / max(1.0, u_res.y), 1.0);
-          vec2 centered = (uv - 0.5) * aspect;
-          float r = length(centered);
-          float ang = atan(centered.y, centered.x);
+          vec2 centered = (uv - 0.5) * vec2(u_res.x / max(1.0, u_res.y), 1.0);
+          float r2 = dot(centered, centered);
+          float r = sqrt(r2);
+          vec2 dir = centered / max(r, 0.0001);
 
-          // 1. Two-octave organic liquid domain warp + gentle radial breathing
-          float w1x = sin(centered.y * 7.5 + t * 1.15 + sin(centered.x * 4.2 - t * 0.7));
-          float w1y = cos(centered.x * 7.2 - t * 1.05 + cos(centered.y * 4.5 + t * 0.8));
-          float w2x = sin(centered.y * 16.0 - t * 1.7 + centered.x * 9.0) * 0.35;
-          float w2y = cos(centered.x * 15.0 + t * 1.6 - centered.y * 9.5) * 0.35;
-          float breathe = sin(r * 11.0 - t * 1.6 + sin(ang * 5.0 + t * 0.6) * 0.5) * 0.0055;
-          vec2 flow = vec2(w1x + w2x, w1y + w2y) * 0.0115 + normalize(centered + vec2(0.0001)) * breathe;
+          // 1. Fast vectorized organic liquid warp + radial breathing (no atan)
+          vec2 p1 = centered.yx * vec2(7.5, 7.2) + vec2(t * 1.15, -t * 1.05);
+          vec2 p2 = centered * vec2(4.2, 4.5) + vec2(-t * 0.7, t * 0.8);
+          vec2 w1 = vec2(sin(p1.x + sin(p2.x)), cos(p1.y + cos(p2.y)));
+          vec2 w2 = vec2(sin(centered.y * 16.0 - t * 1.7 + centered.x * 9.0),
+                         cos(centered.x * 15.0 + t * 1.6 - centered.y * 9.5)) * 0.35;
+          float petal = dir.x * dir.y * 2.0;
+          float breathe = sin(r * 11.0 - t * 1.6 + petal * 1.2) * 0.0055;
+          vec2 flow = (w1 + w2) * 0.0115 + dir * breathe;
           vec2 wUv = clamp(uv + flow * warpAmt, 0.0, 1.0);
 
-          // 2. Swirling prismatic RGB dispersion + soft trailing echo
+          // 2. 3 texture taps total: prismatic RGB split + reused echo & edge contrast
           vec2 disp = (vec2(-flow.y, flow.x) * 0.85 + (uv - 0.5) * 0.012) * (0.35 + 0.85 * hueAmt) * u_strength;
-          float cR = texture2D(u_tex, clamp(wUv + disp, 0.0, 1.0)).r;
-          float cG = texture2D(u_tex, wUv).g;
-          float cB = texture2D(u_tex, clamp(wUv - disp, 0.0, 1.0)).b;
-          vec3 col = vec3(cR, cG, cB);
-          vec3 echo = texture2D(u_tex, clamp(wUv - flow * warpAmt * 1.9, 0.0, 1.0)).rgb;
-          col = mix(col, max(col, echo * 0.96), 0.24 * u_strength);
+          vec3 sR = texture2D(u_tex, clamp(wUv + disp, 0.0, 1.0)).rgb;
+          vec3 sG = texture2D(u_tex, wUv).rgb;
+          vec3 sB = texture2D(u_tex, clamp(wUv - disp, 0.0, 1.0)).rgb;
+          vec3 col = vec3(sR.r, sG.g, sB.b);
+          col = mix(col, max(col, (sR + sB) * 0.48), 0.24 * u_strength);
 
-          // 3. Edge-reactive kaleidoscopic rainbow shimmer
-          vec2 stepUv = u_texel * 2.0;
-          vec3 nR = texture2D(u_tex, clamp(wUv + vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb;
-          vec3 nL = texture2D(u_tex, clamp(wUv - vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb;
-          vec3 nD = texture2D(u_tex, clamp(wUv + vec2(0.0, stepUv.y), 0.0, 1.0)).rgb;
-          vec3 nU = texture2D(u_tex, clamp(wUv - vec2(0.0, stepUv.y), 0.0, 1.0)).rgb;
-          float edge = clamp((length(nR - nL) + length(nD - nU)) * 1.4, 0.0, 1.0);
-
-          // 4. Spatial + temporal iridescent hue rotation & electric saturation
+          // 3. Iridescent hue rotation & edge-reactive rainbow shimmer
           float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-          float wavePhase = sin(r * 8.0 - t * 1.2 + ang * 3.0) * 0.55 + sin(centered.x * 5.0 + centered.y * 5.0 + t * 0.9) * 0.45;
-          float hueAngle = (t * 0.85 + wavePhase * 1.35 + lum * 1.6) * hueAmt * 1.75;
-          vec3 shifted = hueRotate(col, hueAngle);
-          float sLum = dot(shifted, vec3(0.2126, 0.7152, 0.0722));
-          shifted = clamp(mix(vec3(sLum), shifted, 1.0 + 0.65 * hueAmt), 0.0, 1.0);
+          vec3 shifted = col;
+          if (hueAmt > 0.005) {
+            float wavePhase = sin(r * 8.0 - t * 1.2 + petal * 1.5) * 0.55
+                            + sin((centered.x + centered.y) * 5.0 + t * 0.9) * 0.45;
+            float hueAngle = (t * 0.85 + wavePhase * 1.35 + lum * 1.6) * hueAmt * 1.75;
+            shifted = hueRotate(col, hueAngle);
+            float sLum = dot(shifted, vec3(0.2126, 0.7152, 0.0722));
+            shifted = clamp(mix(vec3(sLum), shifted, 1.0 + 0.65 * hueAmt), 0.0, 1.0);
 
-          vec3 prism = 0.5 + 0.5 * cos(vec3(0.0, 2.094, 4.188) + t * 1.8 + r * 14.0 + ang * 6.0);
-          shifted = clamp(shifted + prism * edge * (0.32 * hueAmt), 0.0, 1.0);
+            float edge = clamp((length(sR - sG) + length(sB - sG)) * 1.55, 0.0, 1.0);
+            vec3 prism = 0.5 + 0.5 * cos(vec3(0.0, 2.094, 4.188) + t * 1.8 + r * 14.0 + petal * 2.5);
+            shifted = clamp(shifted + prism * edge * (0.30 * hueAmt), 0.0, 1.0);
+          }
 
-          float vig = smoothstep(0.45, 0.92, r);
-          shifted = mix(shifted, hueRotate(shifted * 0.75, 1.4), vig * 0.25 * u_strength);
+          float vig = smoothstep(0.20, 0.85, r2);
+          shifted *= 1.0 - vig * 0.20 * u_strength;
 
-          vec3 outCol = mix(orig, shifted, u_strength);
+          vec3 outCol = u_strength < 0.995
+            ? mix(texture2D(u_tex, uv).rgb, shifted, u_strength)
+            : shifted;
           gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), 1.0);
         }
       `,
@@ -2068,15 +2431,16 @@
       if (SINGLE_FRAGS[id]) return SINGLE_FRAGS[id];
       const hasWarp = id === 'neonpink';
       const hasChroma = id === 'vhs' || id === 'cyber' || id === 'neonpink';
-      const hasSharpen = id === 'crisp' || id === 'cel';
+      const hasSharpen = id === 'crisp' || id === 'cel' || id === 'custom';
       const hasPoster = id === 'cel' || id === 'gameboy';
-      const hasSat = id === 'oled' || id === 'matte' || id === 'vivid' || id === 'bloom' || id === 'cel' || id === 'neonpink';
-      const satBeforeMat = id === 'vivid' || id === 'neonpink';
+      const hasSat = id === 'oled' || id === 'matte' || id === 'vivid' || id === 'bloom' || id === 'cel' || id === 'neonpink' || id === 'custom';
+      const satBeforeMat = id === 'vivid' || id === 'neonpink' || id === 'custom';
       const satAfterBloom = id === 'bloom';
-      const hasBloom = id === 'vivid' || id === 'bloom' || id === 'golden' || id === 'film' || id === 'noir' || id === 'crt' || id === 'cyber' || id === 'neonpink';
+      const hasBloom = id === 'vivid' || id === 'bloom' || id === 'golden' || id === 'film' || id === 'noir' || id === 'crt' || id === 'cyber' || id === 'neonpink' || id === 'custom';
       const hasWideBloom = id === 'neonpink';
-      const hasGrain = id === 'paper' || id === 'film' || id === 'noir' || id === 'vhs';
+      const hasGrain = id === 'paper' || id === 'film' || id === 'noir' || id === 'vhs' || id === 'custom';
       const hasMat = id !== 'bloom' && id !== 'cel';
+      const isCustom = id === 'custom';
       const fx = FX_SNIPPET[id] || '';
       return `
         precision mediump float;
@@ -2090,6 +2454,7 @@
         ${hasPoster ? 'uniform float u_poster;' : ''}
         ${hasChroma ? 'uniform float u_chroma;' : ''}
         ${hasWarp ? 'uniform float u_warp;' : ''}
+        ${isCustom ? 'uniform float u_opt1; uniform float u_opt2; uniform float u_opt3;' : ''}
         uniform float u_strength;
         varying vec2 v_uv;
 
@@ -2120,22 +2485,33 @@
             texture2D(u_tex, vec2(clamp(uv.x + dx, 0.0, 1.0), uv.y)).b
           );` : 'vec3 c = texture2D(u_tex, uv).rgb;'}
 
-          ${hasSharpen ? `
+          ${hasSharpen ? (isCustom ? `
+          if (u_sharpen > 0.001) {
+            vec3 sn = texture2D(u_tex, uv + vec2(0.0, -u_texel.y)).rgb;
+            vec3 ss = texture2D(u_tex, uv + vec2(0.0,  u_texel.y)).rgb;
+            vec3 se = texture2D(u_tex, uv + vec2( u_texel.x, 0.0)).rgb;
+            vec3 sw = texture2D(u_tex, uv + vec2(-u_texel.x, 0.0)).rgb;
+            c = clamp(c * (1.0 + 4.0 * u_sharpen) - (sn + ss + se + sw) * u_sharpen, 0.0, 1.0);
+          }` : `
           vec3 sn = texture2D(u_tex, uv + vec2(0.0, -u_texel.y)).rgb;
           vec3 ss = texture2D(u_tex, uv + vec2(0.0,  u_texel.y)).rgb;
           vec3 se = texture2D(u_tex, uv + vec2( u_texel.x, 0.0)).rgb;
           vec3 sw = texture2D(u_tex, uv + vec2(-u_texel.x, 0.0)).rgb;
-          c = clamp(c * (1.0 + 4.0 * u_sharpen) - (sn + ss + se + sw) * u_sharpen, 0.0, 1.0);` : ''}
+          c = clamp(c * (1.0 + 4.0 * u_sharpen) - (sn + ss + se + sw) * u_sharpen, 0.0, 1.0);`) : ''}
 
           ${hasSat && satBeforeMat ? 'c = clamp(applySat(c, u_sat), 0.0, 1.0);' : ''}
           ${hasMat ? 'c = clamp(c * u_mat + u_off, 0.0, 1.0);' : ''}
           ${hasPoster ? 'c = mix(c, floor(c * u_poster + 0.5) / u_poster, u_strength);' : ''}
           ${hasSat && !satBeforeMat && !satAfterBloom ? 'c = clamp(applySat(c, u_sat), 0.0, 1.0);' : ''}
 
-          ${hasBloom ? `
+          ${hasBloom ? (isCustom ? `
+          if (u_opt3 > 0.5) {
+            vec3 bl = texture2D(u_bloom, vec2(uv.x, 1.0 - uv.y)).rgb;
+            c = screenBlend(c, bl);
+          }` : `
           vec3 bl = texture2D(u_bloom, vec2(uv.x, 1.0 - uv.y)).rgb;
           c = screenBlend(c, bl);
-          ${hasWideBloom ? 'c = screenBlend(c, bl * 0.55);' : ''}` : ''}
+          ${hasWideBloom ? 'c = screenBlend(c, bl * 0.55);' : ''}`) : ''}
           ${hasSat && satAfterBloom ? 'c = clamp(applySat(c, u_sat), 0.0, 1.0);' : ''}
 
           ${fx}
@@ -2357,7 +2733,7 @@
       const fx = document.getElementById('sysShaderFx');
       root.dataset.sysShaderGl = want ? '1' : '0';
       if (canvas) canvas.hidden = !want;
-      if (fx && !isLiveGl && active) {
+      if (fx && active) {
         if (want) {
           fx.className = `sh-fx sh-${mode} sh-live-gl sh-scope-${curScope}`;
           fx.hidden = false;
@@ -2455,24 +2831,54 @@
       lastFrameAt = 0;
       lastDecayAt = 0;
       ping = 0;
-      if (gl && mw > 0 && mh > 0) {
-        clearFbo(fbo0, mw, mh);
-        clearFbo(fbo1, mw, mh);
-        clearFbo(fboTmp, mw, mh);
-        clearFbo(fboOut, mw, mh);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, canvas.width, canvas.height);
-        gl.clearColor(0, 0, 0, 0);
-        gl.clear(gl.COLOR_BUFFER_BIT);
+      if (gl && !gl.isContextLost()) {
+        if (mw > 0 && mh > 0) {
+          clearFbo(fbo0, mw, mh);
+          clearFbo(fbo1, mw, mh);
+          clearFbo(fboTmp, mw, mh);
+          clearFbo(fboOut, mw, mh);
+        }
+        if (canvas && canvas.width > 0 && canvas.height > 0) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.viewport(0, 0, canvas.width, canvas.height);
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+        }
       }
     }
 
+    function dropGlState() {
+      gl = null;
+      progDetect = progBlur = progComp = progExtract = null;
+      locD = locB = locC = locE = null;
+      singleProgs.clear();
+      curTex = prevTex = null;
+      tex0 = tex1 = texTmp = texOut = null;
+      fbo0 = fbo1 = fboTmp = fboOut = null;
+      bloomFboA = bloomFboB = bloomTexA = bloomTexB = null;
+      bloomW = bloomH = mw = mh = curW = curH = prevW = prevH = 0;
+      lastExtractRev = -1;
+      hasCur = hasPrev = false;
+      lastSource = null;
+    }
+
     function ensureInit(fx) {
-      if (gl && canvas && canvas.parentNode === fx) return true;
+      if (gl && !gl.isContextLost() && canvas && canvas.parentNode === fx) return true;
+      if (gl && gl.isContextLost()) dropGlState();
       if (!fx) return false;
       if (!canvas) {
         canvas = document.getElementById('sysShaderMotion') || document.createElement('canvas');
         canvas.id = 'sysShaderMotion';
+        canvas.hidden = !glEngaged;
+        canvas.addEventListener('webglcontextlost', (e) => {
+          e.preventDefault();
+          dropGlState();
+          setGlEngaged(false);
+        });
+        canvas.addEventListener('webglcontextrestored', () => {
+          dropGlState();
+          paramsDirty = true;
+        });
       }
       if (canvas.parentNode !== fx) fx.appendChild(canvas);
       if (gl) return true;
@@ -2551,6 +2957,10 @@
           w = Math.max(2, Math.round(w * oilScale));
           h = Math.max(2, Math.round(h * oilScale));
         }
+      } else if (mode === 'lsd' && Math.max(w, h) > 1920) {
+        const s = 1920 / Math.max(w, h);
+        w = Math.max(2, Math.round(w * s));
+        h = Math.max(2, Math.round(h * s));
       }
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
@@ -2652,7 +3062,12 @@
       if (entry) return entry;
       const frag = buildMainFrag(id);
       if (!frag) return null;
-      const prog = link(VERT, frag);
+      let prog;
+      try {
+        prog = link(VERT, frag);
+      } catch {
+        return null;
+      }
       const names = [
         'u_tex', 'u_bloom', 'u_res', 'u_texel', 'u_mat', 'u_off', 'u_sat',
         'u_sharpen', 'u_poster', 'u_chroma', 'u_warp', 'u_colA', 'u_colB',
@@ -2664,6 +3079,7 @@
     }
 
     function runSinglePass(targetRect) {
+      if (!gl || gl.isContextLost()) return;
       const { winW, winH, w, h } = ensureSize(targetRect, curW, curH);
       const p = curParams;
       const refH = 1080;
@@ -2794,7 +3210,11 @@
       const isNewSource = lastSource !== el;
       const hasNewFrame = !m || m.seq !== lastVidSeq || isNewSource;
       if (!hasNewFrame && !paramsDirty) {
-        applyCanvasRect(rect);
+        if (mode === 'lsd' && curParams.opt3 > 0.001 && hasCur && glEngaged) {
+          runSinglePass(rect);
+        } else {
+          applyCanvasRect(rect);
+        }
         return;
       }
       if (m) lastVidSeq = m.seq;
@@ -2810,23 +3230,26 @@
       // 1. Surf views (hub stream, local mirror, GPU offscreen canvas, or active <webview>)
       const webStream = document.getElementById('webStream');
       if (webStream && !webStream.classList.contains('parked') && webStream.readyState >= 2 && webStream.videoWidth > 0) {
+        if (gameOvWanted) setGameOverlayWanted(false);
         if (wvStream || wvTarget) stopWvCapture();
         pushVideo(webStream, videoRect(webStream));
         return;
       }
       const webMirror = document.getElementById('webMirror');
       if (webMirror && webMirror.readyState >= 2 && webMirror.videoWidth > 0) {
+        if (gameOvWanted) setGameOverlayWanted(false);
         if (wvStream || wvTarget) stopWvCapture();
         pushVideo(webMirror, videoRect(webMirror));
         return;
       }
       const webGpu = document.getElementById('webGpu');
       if (webGpu && webGpu.width > 1 && webGpu.height > 1) {
+        if (gameOvWanted) setGameOverlayWanted(false);
         if (wvStream || wvTarget) stopWvCapture();
         const rect = webGpu.getBoundingClientRect();
         const isNewSource = lastSource !== webGpu;
         const hasNewFrame = isNewSource || gpuFrameSeq !== lastGpuFrameSeq;
-        if (hasNewFrame || paramsDirty || mode === 'lsd') {
+        if (hasNewFrame || paramsDirty || (mode === 'lsd' && curParams.opt3 > 0.001)) {
           lastGpuFrameSeq = gpuFrameSeq;
           pushSource(webGpu, rect, hasNewFrame);
         } else {
@@ -2836,6 +3259,7 @@
       }
       const wv = document.querySelector('webview.web.on');
       if (wv) {
+        if (gameOvWanted) setGameOverlayWanted(false);
         ensureWvCapture(wv);
         if (wvVid && wvStream && wvVid.readyState >= 2 && wvVid.videoWidth > 0) {
           pushVideo(wvVid, wv.getBoundingClientRect());
@@ -2850,9 +3274,29 @@
       const v = document.getElementById('v');
       const vidVisible = !!(v && !v.hidden && v.style.display !== 'none' && v.readyState >= 2 && v.videoWidth > 0);
       if (vidVisible && (!v.paused || mode !== 'motionpixel')) {
+        if (gameOvWanted) setGameOverlayWanted(false);
         pushVideo(v, videoRect(v));
         return;
       }
+
+      // No Surf or Media video active: drop any stale Surf/video frame left on #sysShaderMotion
+      // (e.g. switching from Surf to Media with Dashboard open or a paused video).
+      if (lastSource && lastSource.id !== 'c') {
+        if (glEngaged) setGlEngaged(false);
+        resetHistory();
+      }
+
+      // No Surf or Media video active: built-in games and Media music/artwork screens use the
+      // child WebGL shader overlay (with SVG+CSS fallback) so #sysShaderMotion never covers them.
+      if (isDomStageActive()) {
+        if (glEngaged) {
+          setGlEngaged(false);
+          resetHistory();
+        }
+        setGameOverlayWanted(isLiveGl);
+        return;
+      }
+      if (gameOvWanted) setGameOverlayWanted(false);
 
       // No Surf or Media video active: non-liveGl shaders hand back to the SVG+CSS pipeline
       if (!isLiveGl) {
@@ -2860,13 +3304,6 @@
           setGlEngaged(false);
           resetHistory();
         }
-        return;
-      }
-
-      // Clear overlay if Media music screen covers the stage
-      const mb = document.getElementById('mediaBack');
-      if (mb && mb.classList.contains('on')) {
-        if (gl && canvas && hasCur) resetHistory();
         return;
       }
 
@@ -2886,7 +3323,7 @@
             gl.clear(gl.COLOR_BUFFER_BIT);
           }
         }
-      } else if (mode === 'lsd' && hasCur && glEngaged) {
+      } else if (mode === 'lsd' && curParams.opt3 > 0.001 && hasCur && glEngaged && !document.body.classList.contains('dash-open') && performance.now() - lastFrameAt > 28) {
         runSinglePass(rectW > 0 ? { left: rectL, top: rectT, width: rectW, height: rectH } : null);
       }
     }
@@ -2905,16 +3342,18 @@
         paramsRev++;
         paramsDirty = true;
 
+        const gameUp = isDomStageActive();
+        setGameOverlayWanted(on && isLiveGl && gameUp);
         if (on && !active) {
           active = true;
           ensureInit(fx);
           resetHistory();
-          setGlEngaged(isLiveGl);
+          setGlEngaged(isLiveGl && !gameUp);
           if (!rafId) rafId = requestAnimationFrame(tick);
         } else if (on && active) {
           ensureInit(fx);
           if (modeChanged && mode === 'motionpixel') resetHistory();
-          if (isLiveGl) setGlEngaged(true);
+          if (isLiveGl) setGlEngaged(!gameUp);
           if (glEngaged && fx) {
             fx.className = `sh-fx sh-${mode} sh-live-gl sh-scope-${curScope}`;
             fx.hidden = false;
@@ -2933,7 +3372,29 @@
         }
       },
       onSceneFrame(src) {
-        if (active && isLiveGl && !document.body.classList.contains('web')) pushSource(src, null, true);
+        if (!active || !isLiveGl || document.body.classList.contains('web')) return;
+        if (isDomStageActive()) {
+          if (glEngaged) {
+            setGlEngaged(false);
+            resetHistory();
+          }
+          setGameOverlayWanted(true);
+          return;
+        }
+        if (gameOvWanted) setGameOverlayWanted(false);
+        pushSource(src, null, true);
+      },
+      onGameState() {
+        if (!active) return;
+        const gameUp = isDomStageActive();
+        setGameOverlayWanted(isLiveGl && gameUp);
+        if (gameUp) {
+          if (wvStream || wvTarget) stopWvCapture();
+          if (glEngaged) {
+            setGlEngaged(false);
+            resetHistory();
+          }
+        }
       },
     };
   })();
@@ -2981,6 +3442,11 @@
       root.removeAttribute('data-sys-shader-filter');
       root.removeAttribute('data-sys-shader-gl');
       root.style.removeProperty('--sh-amt');
+      root.style.removeProperty('--sh-lsd-hue');
+      root.style.removeProperty('--sh-lsd-dur');
+      root.style.removeProperty('--sh-lsd-play');
+      root.style.removeProperty('--sh-custom-vig');
+      root.style.removeProperty('--sh-custom-grain');
       motionEngine.set('', 0, fx);
       if (fx) { fx.className = ''; fx.hidden = true; }
       return sh;
@@ -2998,9 +3464,30 @@
     root.dataset.sysShaderScope = sc;
     root.dataset.sysShaderFilter = hasFilter ? '1' : '0';
     root.style.setProperty('--sh-amt', amt.toFixed(3));
+    if (sh.id === 'lsd') {
+      const spd = opts.speed ?? 1.0;
+      const hue = (opts.hue ?? 0.75) * amt;
+      root.style.setProperty('--sh-lsd-hue', hue.toFixed(3));
+      root.style.setProperty('--sh-lsd-dur', spd > 0.01 ? (7.5 / spd).toFixed(2) + 's' : '0s');
+      root.style.setProperty('--sh-lsd-play', spd > 0.01 && hue > 0.01 ? 'running' : 'paused');
+    } else {
+      root.style.removeProperty('--sh-lsd-hue');
+      root.style.removeProperty('--sh-lsd-dur');
+      root.style.removeProperty('--sh-lsd-play');
+    }
+    if (sh.id === 'custom') {
+      const vig = Math.max(0, Math.min(1, (opts.vignette ?? 0.35) * amt));
+      const gr = Math.max(0, Math.min(1, (opts.grain ?? 0) * amt));
+      root.style.setProperty('--sh-custom-vig', vig.toFixed(3));
+      root.style.setProperty('--sh-custom-grain', gr.toFixed(3));
+    } else {
+      root.style.removeProperty('--sh-custom-vig');
+      root.style.removeProperty('--sh-custom-grain');
+    }
 
     if (fx) {
-      fx.className = sh.overlay ? `sh-fx sh-${sh.id}${sh.liveGl ? ' sh-live-gl' : ''} sh-scope-${sc}` : '';
+      const useGlNow = !!(sh.liveGl && !isDomStageActive());
+      fx.className = sh.overlay ? `sh-fx sh-${sh.id}${useGlNow ? ' sh-live-gl' : ''} sh-scope-${sc}` : '';
       fx.hidden = !sh.overlay;
     }
     motionEngine.set(sh.id, amt, fx, { liveGl: !!sh.liveGl, overlay: !!sh.overlay, scope: sc, opts });
@@ -3014,5 +3501,6 @@
     resolveOpts: (id, raw) => resolveOpts(BY_ID[id] || BY_ID.off, raw),
     apply,
     onSceneFrame: (src) => motionEngine.onSceneFrame(src),
+    onGameState: () => motionEngine.onGameState(),
   };
 })();

@@ -276,6 +276,11 @@
   <div id="jumpResults"></div>
 </dialog>
 <div id="panel" role="region" aria-label="Drift controls">
+  <i class="panelResize" data-dir="n" title="Drag to resize · double-click to reset" aria-hidden="true"></i>
+  <i class="panelResize" data-dir="w" title="Drag to resize · double-click to reset" aria-hidden="true"></i>
+  <i class="panelResize" data-dir="e" title="Drag to resize · double-click to reset" aria-hidden="true"></i>
+  <i class="panelResize" data-dir="nw" title="Drag to resize · double-click to reset" aria-hidden="true"></i>
+  <i class="panelResize" data-dir="ne" title="Drag to resize · double-click to reset" aria-hidden="true"></i>
   <header id="dashHeader"><div id="dashGlyph" aria-hidden="true"></div><h1></h1><button id="dashConnection" hidden></button><button class="btn" id="dashBack" title="Return to screen (Esc)"><svg data-icon="screen" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg>Back to screen <kbd>Esc</kbd></button></header>
   <div id="contentClip"><!-- eased from one height to the next by panel-motion.js -->
   <div id="content">
@@ -832,7 +837,7 @@
   </div>
 
   <dialog id="settingsDialog" aria-labelledby="settingsTitle">
-    <header>
+    <header title="Drag to move · double-click to reset">
       <svg data-icon="settings" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg>
       <h2 id="settingsTitle">Settings</h2>
       <button class="icon" id="settingsClose" aria-label="Close settings" title="Close settings (Esc)"><svg data-icon="close" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg></button>
@@ -927,7 +932,7 @@
         </div>
         <div class="setPane" data-cat="shaders">
           <header class="setHead"><h2>System shaders</h2><p>Change the look of Drift in real time — practical comfort modes and stylized visual packs. Press <kbd data-keyof="shader">G</kbd> to cycle.</p></header>
-          <div class="optCard solo" data-k="shader shaders pack filter post process bloom glow crt vhs retro cel shade flat tones posterize minimalist night warm blue light oled contrast crisp sharpen matte paper e-ink golden hour film noir cyber prism neon pink magenta synthwave gameboy lcd pixel art low res lowres chunky pixelate dither 8-bit 16-bit motion pixelize censored mosaic blur broadcast halftone dots comic print sketch ink manga screentone black white superhot crimson red pop drawing crosshatch oil paint painterly kuwahara risograph duotone thermal infrared heat lsd acid trip psychedelic rainbow warp kaleidoscope trippy">
+          <div class="optCard solo" data-k="shader shaders pack filter post process custom studio universal stack bloom glow crt vhs retro cel shade flat tones posterize minimalist night warm blue light oled contrast crisp sharpen matte paper e-ink golden hour film noir cyber prism neon pink magenta synthwave gameboy lcd pixel art low res lowres chunky pixelate dither 8-bit 16-bit motion pixelize censored mosaic blur broadcast halftone dots comic print sketch ink manga screentone black white superhot crimson red pop drawing crosshatch oil paint painterly kuwahara risograph duotone thermal infrared heat lsd acid trip psychedelic rainbow warp kaleidoscope trippy">
             <h3>System shaders</h3>
             <div class="shBar" id="sysShaderBar">
               <div class="shBarInfo">
@@ -1131,6 +1136,14 @@
         </div>
       </div>
     </section>
+    <i class="dlgResize" data-dir="n" aria-hidden="true"></i>
+    <i class="dlgResize" data-dir="s" aria-hidden="true"></i>
+    <i class="dlgResize" data-dir="e" aria-hidden="true"></i>
+    <i class="dlgResize" data-dir="w" aria-hidden="true"></i>
+    <i class="dlgResize" data-dir="nw" aria-hidden="true"></i>
+    <i class="dlgResize" data-dir="ne" aria-hidden="true"></i>
+    <i class="dlgResize" data-dir="sw" aria-hidden="true"></i>
+    <i class="dlgResize" data-dir="se" title="Drag to resize · double-click to reset" aria-hidden="true"></i>
   </dialog>
 
   <div id="vbar">
