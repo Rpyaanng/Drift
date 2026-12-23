@@ -88,12 +88,12 @@
     return out;
   }
 
-  // Generate a reusable 128x128 barrel-distortion displacement map (R = dx, G = dy) for CRT tube warping.
+  // Generate a reusable 256x256 barrel-distortion displacement map (R = dx, G = dy) for CRT tube warping.
   let crtWarpUrl = null;
   function getCrtWarpUrl() {
     if (crtWarpUrl) return crtWarpUrl;
     if (typeof document === 'undefined' || !document.createElement) return '';
-    const N = 128;
+    const N = 256;
     const c = document.createElement('canvas');
     c.width = N;
     c.height = N;
@@ -1511,10 +1511,9 @@
           vec2 uv = v_uv;
           vec3 orig = texture2D(u_tex, uv).rgb;
           vec3 avgCol = (
-            texture2D(u_tex, vec2(0.2, 0.2)).rgb + texture2D(u_tex, vec2(0.5, 0.2)).rgb + texture2D(u_tex, vec2(0.8, 0.2)).rgb +
-            texture2D(u_tex, vec2(0.2, 0.5)).rgb + texture2D(u_tex, vec2(0.5, 0.5)).rgb + texture2D(u_tex, vec2(0.8, 0.5)).rgb +
-            texture2D(u_tex, vec2(0.2, 0.8)).rgb + texture2D(u_tex, vec2(0.5, 0.8)).rgb + texture2D(u_tex, vec2(0.8, 0.8)).rgb
-          ) / 9.0;
+            texture2D(u_tex, vec2(0.25, 0.25)).rgb + texture2D(u_tex, vec2(0.75, 0.25)).rgb +
+            texture2D(u_tex, vec2(0.25, 0.75)).rgb + texture2D(u_tex, vec2(0.75, 0.75)).rgb
+          ) * 0.25;
           float avgM = (avgCol.r + avgCol.g + avgCol.b) / 3.0;
           vec3 wbRaw = clamp(vec3(avgM) / max(avgCol, vec3(0.03)), 0.78, 1.32);
           vec3 wb = mix(vec3(1.0), wbRaw, 0.78);
@@ -1561,7 +1560,7 @@
           vec2 baseCell = floor(p / gridPitch);
           float aa = clamp(0.65 / gridPitch, 0.06, 0.22);
 
-          if (spread <= 0.95) {
+          if (spread <= 1.02) {
             vec2 cell = (baseCell + 0.5) * gridPitch;
             vec2 sampleUv = clamp((invRot * cell) / u_res, 0.0, 1.0);
             vec3 col = texture2D(u_tex, sampleUv).rgb;
@@ -2512,7 +2511,7 @@
     function ensureBloomBuffers(cw, ch) {
       let bw = Math.max(2, Math.round(cw * 0.125));
       let bh = Math.max(2, Math.round(ch * 0.125));
-      const maxDim = 320;
+      const maxDim = 480;
       if (bw > maxDim || bh > maxDim) {
         const s = maxDim / Math.max(bw, bh);
         bw = Math.max(2, Math.round(bw * s));
@@ -2545,9 +2544,9 @@
         w = Math.max(2, Math.round(w * s));
         h = Math.max(2, Math.round(h * s));
       }
-      // Oil Paint (Kuwahara) is painterly: 0.75x capped to 1440px looks identical and cuts GPU fragment work ~44%
+      // Oil Paint (Kuwahara) is painterly: 0.75x capped to 1920px stays sharp at 4K while cutting GPU fragment work ~44%
       if (mode === 'oil') {
-        const oilScale = Math.min(0.75, 1440 / Math.max(w, h));
+        const oilScale = Math.min(0.75, 1920 / Math.max(w, h));
         if (oilScale < 1) {
           w = Math.max(2, Math.round(w * oilScale));
           h = Math.max(2, Math.round(h * oilScale));
@@ -2560,7 +2559,7 @@
       if (mode === 'motionpixel') {
         let nmw = Math.max(2, Math.round(w * 0.125));
         let nmh = Math.max(2, Math.round(h * 0.125));
-        const maxDim = 240;
+        const maxDim = 360;
         if (nmw > maxDim || nmh > maxDim) {
           const s = maxDim / Math.max(nmw, nmh);
           nmw = Math.max(2, Math.round(nmw * s));
@@ -2640,7 +2639,9 @@
       gl.bindTexture(gl.TEXTURE_2D, texOut);
       gl.uniform1i(locC.u_tex, 0);
       gl.uniform1i(locC.u_motion, 1);
-      gl.uniform2f(locC.u_res, winW, winH);
+      const refH = 1080;
+      const refW = Math.max(1, refH * (winW / Math.max(1, winH)));
+      gl.uniform2f(locC.u_res, refW, refH);
       if (locC.u_opt1) gl.uniform1f(locC.u_opt1, curParams.opt1);
       gl.uniform1f(locC.u_strength, strength);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -2665,6 +2666,8 @@
     function runSinglePass(targetRect) {
       const { winW, winH, w, h } = ensureSize(targetRect, curW, curH);
       const p = curParams;
+      const refH = 1080;
+      const refW = Math.max(1, refH * (winW / Math.max(1, winH)));
       const useBloom = p.bloomRadius > 0.05 && (p.bloomGain[0] > 0.001 || p.bloomGain[1] > 0.001 || p.bloomGain[2] > 0.001);
 
       if (useBloom) {
@@ -2687,8 +2690,6 @@
         }
         gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-        const scaleX = bloomW / winW;
-        const scaleY = bloomH / winH;
         const stepScale = Math.max(0.55, p.bloomRadius * 0.42);
 
         gl.bindFramebuffer(gl.FRAMEBUFFER, bloomFboB);
@@ -2696,12 +2697,12 @@
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, bloomTexA);
         gl.uniform1i(locB.u_tex, 0);
-        gl.uniform2f(locB.u_step, (stepScale * scaleX) / bloomW, 0.0);
+        gl.uniform2f(locB.u_step, stepScale / refW, 0.0);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
 
         gl.bindFramebuffer(gl.FRAMEBUFFER, bloomFboA);
         gl.bindTexture(gl.TEXTURE_2D, bloomTexB);
-        gl.uniform2f(locB.u_step, 0.0, (stepScale * scaleY) / bloomH);
+        gl.uniform2f(locB.u_step, 0.0, stepScale / refH);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
 
@@ -2719,8 +2720,9 @@
         gl.uniform1i(loc.u_bloom, 1);
       }
       gl.uniform1i(loc.u_tex, 0);
-      if (loc.u_res) gl.uniform2f(loc.u_res, winW, winH);
-      if (loc.u_texel) gl.uniform2f(loc.u_texel, 1.0 / Math.max(1, curW), 1.0 / Math.max(1, curH));
+      if (loc.u_res) gl.uniform2f(loc.u_res, refW, refH);
+      const texelScale = Math.max(1, curH / 1080);
+      if (loc.u_texel) gl.uniform2f(loc.u_texel, texelScale / Math.max(1, curW), texelScale / Math.max(1, curH));
       if (loc.u_mat) gl.uniformMatrix3fv(loc.u_mat, false, p.mat);
       if (loc.u_off) gl.uniform3fv(loc.u_off, p.off);
       if (loc.u_sat) gl.uniform1f(loc.u_sat, p.sat);

@@ -160,7 +160,8 @@ float ovPill(vec2 q, float hw, float hh){ return length(vec2(max(abs(q.x) - hw +
 float ovEnergy(float a, float b){ return (ovSpec(a) + ovSpec(mix(a, b, 0.33)) + ovSpec(mix(a, b, 0.66)) + ovSpec(b)) * 0.25; }
 
 vec3 overlay(vec3 col, vec2 uv, vec2 p){
-  float px = uView.w / uRes.y;                           // one pixel, in scene units
+  float px = uView.w / uRes.y;                           // one pixel, in scene units (for AA)
+  float refPx = uView.w / 1080.0;                        // 1080p-reference pixel (for consistent physical widths)
   float W = uAspect * 0.5, glowB = 1.0 + 0.6 * uBeat;
   if (uOverlay < 1.5){
     // Spectrum: the same skyline as Media's own screen (style.css #mediaBack .mbBars): 64 bars rising from the bottom edge,
@@ -170,10 +171,10 @@ vec3 overlay(vec3 col, vec2 uv, vec2 p){
     float m = abs(p.x) / padW;
     if (m < 1.0 && uv.y < H){
       float bi = floor(m * N), cellW = padW / N;
-      float lx = (fract(m * N) - 0.5) * cellW, hw = max(cellW * 0.5 - px * 1.5, px * 0.5);       // a 3px gap between bars
+      float lx = (fract(m * N) - 0.5) * cellW, hw = max(cellW * 0.5 - refPx * 1.5, px * 0.5);    // a 3px-equiv gap between bars
       float v = clamp((ovSpec(2.0 * bi / 63.0) + ovSpec((2.0 * bi + 1.0) / 63.0)) * 0.5, 0.0, 1.0);   // two bands to a bar
       float h = (0.02 + 0.98 * v) * H, ly = uv.y;
-      float r = min(px * 3.0, hw);                                                   // rounded top corners
+      float r = min(refPx * 3.0, hw);                                                // rounded top corners
       vec2 q = vec2(abs(lx), abs(ly - (h - r) * 0.5)) - vec2(hw, (h + r) * 0.5) + r;  // a box from y=-r to h
       float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
       float am = max(max(uC2.r, uC2.g), max(uC2.b, 0.001));
@@ -196,7 +197,7 @@ vec3 overlay(vec3 col, vec2 uv, vec2 p){
       float d = abs(uv.y - y) / sqrt(1.0 + slope * slope);
       vec3 lc = pal(mix(0.5, 0.95, uv.x) - fk * 0.12) * (k == 0 ? 1.25 : 0.8);
       float w = k == 0 ? 2.0 : 0.9;
-      col += lc * fade * (smoothstep(px * (w + 1.0), px * w * 0.3, d) * (k == 0 ? 1.0 : 0.6) + exp(-d * (k == 0 ? 35.0 : 70.0)) * 0.45 * glowB);
+      col += lc * fade * (smoothstep(refPx * w + px, refPx * w * 0.3, d) * (k == 0 ? 1.0 : 0.6) + exp(-d * (k == 0 ? 35.0 : 70.0)) * 0.45 * glowB);
       if (k == 0){
         float o = uv.y - 0.5, s = y - 0.5;
         col += lc * fade * step(0.0, o * s) * step(abs(o), abs(s)) * (0.05 + 0.1 * abs(o) / max(abs(s), 1e-3));
@@ -213,12 +214,12 @@ vec3 overlay(vec3 col, vec2 uv, vec2 p){
     vec3 bc = pal(0.4 + 0.55 * clamp(rad / 0.15, 0.0, 1.0)) * (0.9 + 0.8 * v);
     col *= mix(0.72, 1.0, smoothstep(R0 * 0.2, R0 * 1.4, r));                        // a darker lens inside the ring
     col += pal(0.5) * exp(-r * r * 30.0) * (0.08 + 0.4 * bass) * glowB;                // light inside
-    col += pal(0.7) * smoothstep(px * 1.5, 0.0, abs(r - R0 + 0.012)) * 0.6;          // the inner rim
+    col += pal(0.7) * smoothstep(refPx * 1.5, 0.0, abs(r - R0 + 0.012)) * 0.6;       // the inner rim
     col += pal(0.7) * exp(-abs(r - R0 + 0.012) * 60.0) * 0.15 * glowB;
     float d = ovCapsule(vec2(lat, rad), hw, len), a = smoothstep(px, -px, d);
     col = mix(col, bc, a * 0.9);
     col += bc * exp(-max(d, 0.0) * 80.0) * 0.25 * (0.3 + v) * glowB;
-    float dc = ovPill(vec2(lat, rad - (0.006 + pk * 0.15 + 0.008)), hw * 1.1, max(px * 1.2, 0.0015));
+    float dc = ovPill(vec2(lat, rad - (0.006 + pk * 0.15 + 0.008)), hw * 1.1, max(refPx * 1.2, 0.0015));
     col = mix(col, pal(0.95) * 1.2, smoothstep(px, -px, dc) * smoothstep(0.03, 0.1, pk) * 0.85);
     for (int i = 0; i < 4; i++){                                                     // beat ripples
       float t = uBeatAge[i], rr = R0 + 0.02 + t * 0.32;
@@ -530,7 +531,8 @@ vec3 scene(vec2 uv, vec2 p){
   vec4 d = texture2D(uData, (cell + 0.5) / n);
   vec4 soft = texture2D(uData, uv);
   vec3 col = pal(0.03 + 0.06 * uv.y);
-  float sq = smoothstep(0.5, 0.34, max(abs(f.x), abs(f.y)));
+  float aa = clamp((uView.w / uRes.y) * n.y * 0.75, 0.01, 0.16);
+  float sq = smoothstep(0.42 + aa, 0.42 - aa, max(abs(f.x), abs(f.y)));
   col += pal(0.25 + 0.3 * d.g) * d.g * 0.3 * sq;
   col += pal(0.62 + 0.36 * d.b) * d.r * sq * (0.85 + 1.0 * uAudio.x + 0.8 * spec(uv.x));
   col += pal(0.8) * soft.r * 0.3 * (1.0 + 1.6 * uAudio.y);
@@ -566,7 +568,7 @@ vec3 scene(vec2 uv, vec2 p){
     z = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
     float r2 = dot(z, z);
     if (r2 > 256.0) break;
-    trap = min(trap, abs(sqrt(r2) - 0.6));
+    trap = min(trap, abs(r2 - 0.36));
     it += 1.0;
   }
   if (it > 119.0) return pal(0.38 + 0.5 * (0.5 + 0.5 * cos(trap * 18.0 - uTime * 0.4))) * (0.5 + 0.25 * exp(-trap * 4.0) + 0.7 * uAudio.y);   // inside: contour bands
@@ -760,7 +762,8 @@ vec3 scene(vec2 uv, vec2 p){
       float rad = length(hp), fa = fract(atan(dot(hp, e2), dot(hp, e1)) / 6.28318 + uTime * 0.012);
       float nb = 72.0, fb = fract(fa * nb), s = spec(abs(fract(floor(fa * nb) / nb + 0.5) * 2.0 - 1.0) * 0.9);
       float r0 = R * 1.35, r1 = r0 + 0.03 + s * 0.3;
-      float bar = step(r0, rad) * step(rad, r1) * step(0.2, fb) * step(fb, 0.8);
+      float aaR = max(0.003, (uView.w / uRes.y) * 2.0);
+      float bar = smoothstep(r0 - aaR, r0 + aaR, rad) * smoothstep(r1 + aaR, r1 - aaR, rad) * smoothstep(0.16, 0.24, fb) * smoothstep(0.84, 0.76, fb);
       float hidden = (h > 0.0 && t > tFront && rad < R) ? 0.0 : (h > 0.0 && t > tFront ? 0.4 : 1.0);
       col += pal(0.5 + 0.45 * (rad - r0) / 0.33) * bar * hidden * (0.8 + s);
     }
@@ -1700,7 +1703,7 @@ vec3 stScene(vec2 p, float t, float flash, vec2 sp, float bolt, float bx, float 
 // many. A layer whose columns are finer than a pixel fades out rather than shimmer.
 float stRain(vec2 p, float cw, float lc, float sl, float v, float wpx, float dens, float seed){
   vec2 q = rot(0.13) * p;
-  float px = uView.w / uRes.y, cx = floor(q.x / cw), w = wpx * px;
+  float px = uView.w / uRes.y, refPx = uView.w / 1080.0, cx = floor(q.x / cw), w = max(wpx * refPx, px * 0.9);
   float y = (q.y + uTime * v) / lc + hash21(vec2(cx, seed)) * 9.0, iy = floor(y), fy = fract(y);
   float on = smoothstep(1.0 - dens - 0.03, 1.0 - dens + 0.03, hash21(vec2(cx, iy + seed)));
   float xo = (hash21(vec2(cx, iy + seed + 3.0)) - 0.5) * max(1.0 - 2.5 * w / cw, 0.0);   // (kept a little in from the column's edges)
@@ -1949,7 +1952,7 @@ vec3 snCabin(vec2 q, float aa, float t, float lampE, out float a, out float win)
   return col;
 }
 vec3 scene(vec2 uv, vec2 p){
-  float t = uTime, px = uView.w / uRes.y;
+  float t = uTime, px = uView.w / uRes.y, refPx = uView.w / 1080.0;
   vec3 rd = normalize(vec3(p.x, p.y - SN_Y0, 1.0));
   vec3 L = snLight(), W = snWarm(), M = snMoon(), night = snNight(), haze = snHaze();
   float T = rd.y < 0.0 ? SN_EYE / -rd.y : 40.0;
@@ -1972,7 +1975,7 @@ vec3 scene(vec2 uv, vec2 p){
       Ew += max(dot(n, wl / dw), 0.0) / d2 * smoothstep(0.0, 0.5, wl.z / dw);
     }
     col += L * E * 1.2 + W * Ew * 0.22;
-    vec2 gc = floor(p / (px * 3.0));                 // glitter: crystals catching the light, a few pixels each
+    vec2 gc = floor(p / (refPx * 3.0));              // glitter: crystals catching the light, consistent physical size
     float gh = hash21(gc);
     if (gh > 0.995 && T < 9.0){
       float gl = smoothstep(0.995, 0.9965, gh) * pow(0.5 + 0.5 * sin(t * (0.7 + 2.0 * hash21(gc + 1.0)) + hash21(gc + 2.0) * 40.0), 6.0);
@@ -2166,7 +2169,7 @@ float fgFog(vec2 p, float za, float zb, float t){
   return 1.0 - exp(-tau * 2.2);
 }
 vec3 scene(vec2 uv, vec2 p){
-  float t = uTime * 0.01, px = uView.w / uRes.y;
+  float t = uTime * 0.01, px = uView.w / uRes.y, refPx = uView.w / 1080.0;
   vec2 sv = p - fgSun();
   vec3 sky = fgSky(p);
   vec3 fogc = pal(0.75) * 0.5 + vec3(0.32) + fgSunCol() * exp(-length(sv) * 3.0) * 0.5;   // the fog, lit by the sun, brightest towards it
@@ -2212,8 +2215,8 @@ vec3 scene(vec2 uv, vec2 p){
     float face = exp(-max(dd, 0.0) * 9.0);           // the slope's light near the crest, spreading and fading down the face
     vec3 rc = mix(pal(0.3), pal(0.1) * 0.7, near) * (0.85 + clamp(-sw * 0.5, -0.25, 0.3) * face);
     rc *= 0.9 + 0.2 * noise(vec2(x * 2.0, p.y * z * 5.0));   // gullies and spurs down the face
-    if (fi < 2.5) rc *= 0.8 + 0.25 * noise(vec2(x * 45.0, p.y * z * 45.0)) * smoothstep(px * 3.0, px * 8.0, max(dd, 0.0)) + 0.1 * smoothstep(px * 8.0, px * 3.0, max(dd, 0.0));
-    rc += fgSunCol() * exp(-max(din, 0.0) / px * 0.35) * exp(-length(sv) * 2.5) * 0.35 * (1.0 - near * 0.3);   // backlit: the sun catching every edge
+    if (fi < 2.5) rc *= 0.8 + 0.25 * noise(vec2(x * 45.0, p.y * z * 45.0)) * smoothstep(refPx * 3.0, refPx * 8.0, max(dd, 0.0)) + 0.1 * smoothstep(refPx * 8.0, refPx * 3.0, max(dd, 0.0));
+    rc += fgSunCol() * exp(-max(din, 0.0) / refPx * 0.35) * exp(-length(sv) * 2.5) * 0.35 * (1.0 - near * 0.3);   // backlit: the sun catching every edge
     rc = mix(rc, sky, 1.0 - exp(-z * 0.075));        // far off, the air's own colour
     col = mix(col, rc, cov);
   }
@@ -2273,7 +2276,7 @@ vec3 wpBackdrop(vec2 uv, vec2 p, float t){
   float w1 = -0.10 + 0.055 * sin(p.x * 2.6 + t * 0.09) + 0.025 * cos(p.x * 5.3 - t * 0.06);
   float w2 = -0.21 + 0.048 * sin(p.x * 3.4 - t * 0.11 + 1.4) + 0.02 * sin(p.x * 6.8);
   float w3 = -0.32 + 0.036 * sin(p.x * 2.2 + t * 0.07 + 2.8) + 0.015 * cos(p.x * 4.9);
-  float px = max(uView.w / max(uRes.y, 1.0), 0.0015);
+  float px = max(uView.w / max(uRes.y, 1.0), 0.0001);
   float m1 = smoothstep(px * 2.0, -px * 2.0, p.y - w1);
   float m2 = smoothstep(px * 2.0, -px * 2.0, p.y - w2);
   float m3 = smoothstep(px * 2.0, -px * 2.0, p.y - w3);
@@ -2644,8 +2647,8 @@ vec3 scene(vec2 uv, vec2 p){
 
   // 12. CRT scanlines & phosphor mask
   if (crt > 0.005){
-    float scan = 0.5 + 0.5 * sin(suv.y * uRes.y * 1.5);
-    float grille = 0.5 + 0.5 * sin(gl_FragCoord.x * 3.14159);
+    float scan = 0.5 + 0.5 * sin(suv.y * 1080.0 * 1.5);
+    float grille = 0.5 + 0.5 * sin(suv.x * uAspect * 540.0 * 3.14159);
     col *= 1.0 - crt * (0.28 * scan + 0.08 * grille);
     col *= 1.0 + crt * 0.14;
     col *= crtMask;
@@ -2653,7 +2656,7 @@ vec3 scene(vec2 uv, vec2 p){
 
   // 13. Film grain
   if (grain > 0.005){
-    float gn = hash21(gl_FragCoord.xy + fract(t * 37.0) * 193.0) - 0.5;
+    float gn = hash21(floor(uv * vec2(uAspect, 1.0) * 1080.0) + fract(t * 37.0) * 193.0) - 0.5;
     col += gn * grain * 0.18;
   }
 

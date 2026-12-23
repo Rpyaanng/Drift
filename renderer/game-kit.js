@@ -17,10 +17,30 @@
   function hexRgb(h) { h = String(h || '#000').trim().replace('#', ''); if (h.length === 3) h = h.split('').map((c) => c + c).join(''); const n = parseInt(h.slice(0, 6), 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
   function mix(a, b, t) { const x = hexRgb(a), y = hexRgb(b); return '#' + x.map((v0, i) => Math.round(v0 + (y[i] - v0) * t).toString(16).padStart(2, '0')).join(''); }
   function hexA(h, a) { const [r, g, b] = hexRgb(h); return `rgba(${r},${g},${b},${a})`; }
+  // fires when the window moves between monitors with different DPI scales (or zoom changes)
+  function onDprChange(fn) {
+    if (!window.matchMedia) return () => {};
+    let mql = null, dead = false;
+    const arm = () => {
+      if (dead) return;
+      mql = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+      mql.addEventListener('change', onChange, { once: true });
+    };
+    const onChange = () => {
+      if (dead) return;
+      arm();
+      fn();
+    };
+    arm();
+    return () => {
+      dead = true;
+      if (mql) mql.removeEventListener('change', onChange);
+    };
+  }
   // the cabinets' ink (outlines, the cats' faces), their lettering, and their party colours (confetti, shouts)
   const INK = '#1a1230';
   const FONT = '"Segoe UI Variable Display", "Segoe UI", system-ui';
   const PARTY = ['#ff4f8b', '#ffd84a', '#6fe8ff', '#b98cff', '#7dff9a', '#ff9a3c'];
 
-  window.driftKit = Object.freeze({ el, fmt, btn, typing, hexRgb, mix, hexA, INK, FONT, PARTY });
+  window.driftKit = Object.freeze({ el, fmt, btn, typing, hexRgb, mix, hexA, onDprChange, INK, FONT, PARTY });
 })();

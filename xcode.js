@@ -30,6 +30,8 @@ const AUTO = ['h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_videotoolbox', 'libx26
 const TONES = { hable: 'hable', mobius: 'mobius', reinhard: 'reinhard' };
 const REPLAY = 48e6;      // a stream can be joined from its start until this much has gone out
 const AHEAD = 6e6;        // ffmpeg is held back once it is this far ahead of the slowest viewer
+const REPLAY_4K = 96e6;   // larger replay/headroom window for 4K VBR bursts
+const AHEAD_4K = 16e6;
 
 module.exports = function createXcoder(ffmpegPath, opts = {}) {
   let caps = null, detecting = null;
@@ -160,7 +162,7 @@ module.exports = function createXcoder(ffmpegPath, opts = {}) {
     if (!s.clients.size) { s.kid?.stdout.pause(); return; }
     let keep = Infinity, sent = Infinity;
     for (const c of s.clients) { keep = Math.min(keep, c.at); sent = Math.min(sent, c.sent); }
-    if (s.total > REPLAY) {      // too much to keep: drop what everyone has already had
+    if (s.total > s.replay) {      // too much to keep: drop what everyone has already had
       if (keep > s.base) {
         for (let i = s.base; i < keep; i++) s.chunks[i - s.offset] = null;
         s.base = keep; s.intact = false;
@@ -168,7 +170,7 @@ module.exports = function createXcoder(ffmpegPath, opts = {}) {
       }
     }
     const behind = s.total - sent;
-    if (s.kid && !s.done) { if (behind > AHEAD) s.kid.stdout.pause(); else s.kid.stdout.resume(); }
+    if (s.kid && !s.done) { if (behind > s.ahead) s.kid.stdout.pause(); else s.kid.stdout.resume(); }
   }
   function start(s) {
     const plan = s.plans[s.plan], kid = spawn(ffmpegPath(), args(s.spec, plan), { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -204,7 +206,9 @@ module.exports = function createXcoder(ffmpegPath, opts = {}) {
     let s = [...sessions].find((x) => x.spec.key === spec.key && x.intact);
     if (!s) {
       if (sessions.size >= 12) drop([...sessions].find((x) => !x.clients.size) || sessions.values().next().value);
-      s = { spec, plans: plans(spec), plan: 0, chunks: [], base: 0, offset: 0, total: 0, clients: new Set(), kid: null, done: false, dead: false, intact: true, idle: null };
+      const info = spec.info || {}, sz = size(info, spec.height), h = (sz ? sz.h : info.h) || 1080;
+      const is4k = h > 1440;
+      s = { spec, plans: plans(spec), plan: 0, chunks: [], base: 0, offset: 0, total: 0, clients: new Set(), kid: null, done: false, dead: false, intact: true, idle: null, replay: is4k ? REPLAY_4K : REPLAY, ahead: is4k ? AHEAD_4K : AHEAD };
       sessions.add(s); start(s);
     }
     const c = { res, at: 0, sent: 0, waiting: false, head: false };

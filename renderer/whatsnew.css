@@ -8,8 +8,8 @@
 }
 body.wnOpen #panel, body.wnOpen #callBar { pointer-events: none; }
 .wnBack {
-  position: absolute; inset: 0; background: radial-gradient(120% 90% at 50% 40%, rgba(8,10,20,.42), rgba(4,5,12,.82));
-  backdrop-filter: blur(18px) saturate(1.25); opacity: 0; transition: opacity var(--t-move) var(--ease);
+  position: absolute; inset: 0; background: rgba(6, 8, 14, .84);
+  opacity: 0; transition: opacity var(--t-move) var(--ease);
 }
 .wn.in .wnBack { opacity: 1; }
 

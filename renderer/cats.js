@@ -188,7 +188,9 @@
     hold.remove();
     pivots = { tail: [tb.x + tb.width * .13, tb.y + tb.height * .91], eyes: [eb.x + eb.width / 2, eb.y + eb.height / 2] };
     let resizeTimer = 0;
-    addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => sync(false), 150); }, { passive: true });
+    const onResize = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => sync(false), 150); };
+    addEventListener('resize', onResize, { passive: true });
+    if (window.driftKit && window.driftKit.onDprChange) window.driftKit.onDprChange(onResize);
     return true;
   }
 

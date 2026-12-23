@@ -638,10 +638,9 @@
           vec2 uv = v_uv;
           vec3 orig = texture2D(u_tex, uv).rgb;
           vec3 avgCol = (
-            texture2D(u_tex, vec2(0.2, 0.2)).rgb + texture2D(u_tex, vec2(0.5, 0.2)).rgb + texture2D(u_tex, vec2(0.8, 0.2)).rgb +
-            texture2D(u_tex, vec2(0.2, 0.5)).rgb + texture2D(u_tex, vec2(0.5, 0.5)).rgb + texture2D(u_tex, vec2(0.8, 0.5)).rgb +
-            texture2D(u_tex, vec2(0.2, 0.8)).rgb + texture2D(u_tex, vec2(0.5, 0.8)).rgb + texture2D(u_tex, vec2(0.8, 0.8)).rgb
-          ) / 9.0;
+            texture2D(u_tex, vec2(0.25, 0.25)).rgb + texture2D(u_tex, vec2(0.75, 0.25)).rgb +
+            texture2D(u_tex, vec2(0.25, 0.75)).rgb + texture2D(u_tex, vec2(0.75, 0.75)).rgb
+          ) * 0.25;
           float avgM = (avgCol.r + avgCol.g + avgCol.b) / 3.0;
           vec3 wbRaw = clamp(vec3(avgM) / max(avgCol, vec3(0.03)), 0.78, 1.32);
           vec3 wb = mix(vec3(1.0), wbRaw, 0.78);
@@ -690,7 +689,7 @@
           vec2 baseCell = floor(p / gridPitch);
           float aa = clamp(0.65 / gridPitch, 0.06, 0.22);
 
-          if (spread <= 0.95) {
+          if (spread <= 1.02) {
             vec2 cell = (baseCell + 0.5) * gridPitch;
             vec2 sampleUv = clamp((invRot * cell) / u_res, 0.0, 1.0);
             vec3 col = texture2D(u_tex, sampleUv).rgb;
@@ -1375,10 +1374,10 @@
   }
 
   function ensureBloomBuffers(cw, ch) {
-    // 1/8-res bloom capped to 320px on the long side -> 64x fewer pixels than full-res
+    // 1/8-res bloom capped to 480px on the long side -> crisp 4K glow with low fill cost
     let bw = Math.max(2, Math.round(cw * 0.125));
     let bh = Math.max(2, Math.round(ch * 0.125));
-    const maxDim = 320;
+    const maxDim = 480;
     if (bw > maxDim || bh > maxDim) {
       const s = maxDim / Math.max(bw, bh);
       bw = Math.max(2, Math.round(bw * s));
@@ -1429,7 +1428,7 @@
   function ensureMotionBuffers(cw, ch) {
     let mw = Math.max(2, Math.round(cw * 0.125));
     let mh = Math.max(2, Math.round(ch * 0.125));
-    const maxDim = 320;
+    const maxDim = 480;
     if (mw > maxDim || mh > maxDim) {
       const s = maxDim / Math.max(mw, mh);
       mw = Math.max(2, Math.round(mw * s));
@@ -1516,11 +1515,10 @@
     return true;
   }
 
-  // Heavy multi-pass / kernel shaders cap their internal backing resolution to 1080p (1440px @ 0.75x for Oil Paint)
-  // so 1440p/4K games don't pay 2x-4x fragment shader cost; Windows DWM upscales the swapchain for free.
+  // Heavy multi-tap / kernel shaders cap their internal backing resolution to 2560px (1920px @ 0.75x for Oil Paint)
+  // so 4K games stay sharp while avoiding extreme multi-tap fragment shader cost; lightweight shaders run at native res.
   const HEAVY_SHADERS = new Set([
-    'crisp', 'vivid', 'bloom', 'golden', 'film', 'noir', 'crt',
-    'vhs', 'cel', 'flat', 'cyber', 'neonpink', 'halftone', 'sketch', 'manga', 'superhot', 'oil', 'lsd',
+    'oil', 'halftone', 'flat', 'sketch', 'manga', 'superhot', 'lsd',
   ]);
 
   function resizeCanvas() {
@@ -1538,10 +1536,10 @@
     }
     const id = curParams.id;
     if (id === 'oil') {
-      const s = Math.min(0.75, 1440 / Math.max(w, h));
+      const s = Math.min(0.75, 1920 / Math.max(w, h));
       if (s < 1) { w = Math.max(2, Math.round(w * s)); h = Math.max(2, Math.round(h * s)); }
     } else if (HEAVY_SHADERS.has(id)) {
-      const maxLong = 1920;
+      const maxLong = 2560;
       if (Math.max(w, h) > maxLong) {
         const s = maxLong / Math.max(w, h);
         w = Math.max(2, Math.round(w * s));
@@ -1651,6 +1649,8 @@
       }
     }
 
+    const refH = 1080;
+    const refW = Math.max(1, refH * (winW / Math.max(1, winH)));
     const useBloom = p.bloomRadius > 0.05 && (p.bloomGain[0] > 0.001 || p.bloomGain[1] > 0.001 || p.bloomGain[2] > 0.001);
 
     if (useBloom) {
@@ -1674,9 +1674,7 @@
       }
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-      // Scale blur step to match CSS pixel radius in 1/8-res space
-      const scaleX = bloomW / winW;
-      const scaleY = bloomH / winH;
+      // Normalize blur step to 1080p-reference space so bloom radius stays consistent across 1080p/1440p/4K & DPI scales
       const stepScale = Math.max(0.55, p.bloomRadius * 0.42);
 
       // 2. Horizontal blur fboA -> fboB
@@ -1685,13 +1683,13 @@
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, texA);
       gl.uniform1i(locBlur.u_tex, 0);
-      gl.uniform2f(locBlur.u_step, (stepScale * scaleX) / bloomW, 0.0);
+      gl.uniform2f(locBlur.u_step, stepScale / refW, 0.0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
       // 3. Vertical blur fboB -> fboA
       gl.bindFramebuffer(gl.FRAMEBUFFER, fboA);
       gl.bindTexture(gl.TEXTURE_2D, texB);
-      gl.uniform2f(locBlur.u_step, 0.0, (stepScale * scaleY) / bloomH);
+      gl.uniform2f(locBlur.u_step, 0.0, stepScale / refH);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 
@@ -1734,15 +1732,16 @@
       if (loc.u_opt3) gl.uniform1f(loc.u_opt3, p.opt3);
       if (loc.u_strength) gl.uniform1f(loc.u_strength, p.strength);
     }
-    if (progChanged || lastMainResW !== winW || lastMainResH !== winH) {
-      lastMainResW = winW;
-      lastMainResH = winH;
-      if (loc.u_res) gl.uniform2f(loc.u_res, winW, winH);
+    if (progChanged || lastMainResW !== refW || lastMainResH !== refH) {
+      lastMainResW = refW;
+      lastMainResH = refH;
+      if (loc.u_res) gl.uniform2f(loc.u_res, refW, refH);
     }
     if (progChanged || lastMainVidW !== videoW || lastMainVidH !== videoH) {
       lastMainVidW = videoW;
       lastMainVidH = videoH;
-      if (loc.u_texel) gl.uniform2f(loc.u_texel, 1.0 / Math.max(1, videoW), 1.0 / Math.max(1, videoH));
+      const texelScale = Math.max(1, videoH / 1080);
+      if (loc.u_texel) gl.uniform2f(loc.u_texel, texelScale / Math.max(1, videoW), texelScale / Math.max(1, videoH));
     }
     if (loc.u_time) gl.uniform1f(loc.u_time, performance.now() * 0.001);
 
@@ -1924,6 +1923,18 @@
     resizeCanvas();
     if (glOk && hasFrame) drawFrame(false);
   });
+  let dprMql = null;
+  function watchDpr() {
+    if (dprMql) dprMql.removeEventListener('change', onDprChange);
+    dprMql = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    dprMql.addEventListener('change', onDprChange);
+  }
+  function onDprChange() {
+    watchDpr();
+    resizeCanvas();
+    if (glOk && hasFrame) drawFrame(false);
+  }
+  watchDpr();
 
   api.on((m) => {
     if (!m || typeof m !== 'object') return;

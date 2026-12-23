@@ -139,7 +139,10 @@
         const c2 = document.createElement('canvas');
         c2.width = Math.max(1, Math.round(w * sc));
         c2.height = Math.max(1, Math.round(h * sc));
-        c2.getContext('2d').drawImage(img, 0, 0, c2.width, c2.height);
+        const c2Ctx = c2.getContext('2d');
+        c2Ctx.imageSmoothingEnabled = true;
+        c2Ctx.imageSmoothingQuality = 'high';
+        c2Ctx.drawImage(img, 0, 0, c2.width, c2.height);
         src = c2;
       }
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
@@ -235,6 +238,22 @@
   const wpCompCtx = wpComp.getContext('2d');
   const wpMouse = [0, 0], wpMouseTarget = [0, 0];
   let wpLiveLayers = null;       // non-null while actively dragging/resizing/rotating a layer for 60 fps feedback
+  let wpPreviewRaf = 0;
+
+  function makeWpThumb(img) {
+    try {
+      const iw = img.naturalWidth || img.width || 1, ih = img.naturalHeight || img.height || 1;
+      const sc = Math.min(1, 160 / Math.max(iw, ih));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(iw * sc));
+      c.height = Math.max(1, Math.round(ih * sc));
+      const tctx = c.getContext('2d');
+      tctx.imageSmoothingEnabled = true;
+      tctx.imageSmoothingQuality = 'high';
+      tctx.drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL('image/webp', 0.82);
+    } catch { return ''; }
+  }
 
   function wpLayerBaseFrac(img, fit, canAsp) {
     const imgAsp = (img.naturalWidth || img.width || 1) / Math.max(1, img.naturalHeight || img.height || 1);
@@ -261,12 +280,20 @@
       return false;
     }
     const vw = Math.max(1, innerWidth), vh = Math.max(1, innerHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    const targetW = forceW || Math.min(2048, Math.max(640, Math.round(vw * dpr)));
-    const targetH = forceH || Math.max(360, Math.round(targetW * vh / vw));
+    const dpr = window.devicePixelRatio || 1;
+    const maxTex = Math.min(4096, (R && R.gl && R.gl.getParameter(R.gl.MAX_TEXTURE_SIZE)) || 4096);
+    let targetW = forceW || Math.max(640, Math.round(vw * dpr));
+    let targetH = forceH || Math.max(360, Math.round(targetW * vh / vw));
+    if (!forceW && !forceH && (targetW > maxTex || targetH > maxTex)) {
+      const sc = maxTex / Math.max(targetW, targetH);
+      targetW = Math.max(2, Math.round(targetW * sc));
+      targetH = Math.max(2, Math.round(targetH * sc));
+    }
     if (wpComp.width !== targetW || wpComp.height !== targetH) { wpComp.width = targetW; wpComp.height = targetH; }
     const ctx = wpCompCtx;
     ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
@@ -305,7 +332,7 @@
     if (!window.WallpaperStudio) return;
     const map = {};
     for (const [file, rec] of wpCache.entries()) {
-      if (rec && rec.img) map[file] = { url: rec.url, name: rec.name, w: rec.w, h: rec.h };
+      if (rec && rec.img) map[file] = { url: rec.url, thumbUrl: rec.thumbUrl || rec.url, name: rec.name, w: rec.w, h: rec.h };
     }
     window.WallpaperStudio.setLayerMedia(map);
   }
@@ -323,7 +350,7 @@
       }
     }
     if (evicted) pushWpThumbs();
-    const layersHash = JSON.stringify(layers) + '|' + (wp.imageRev || 0) + '|' + innerWidth + 'x' + innerHeight;
+    const layersHash = JSON.stringify(layers) + '|' + (wp.imageRev || 0) + '|' + innerWidth + 'x' + innerHeight + '|' + (window.devicePixelRatio || 1);
     if (!layers.length) {
       wpLayersHash = '';
       wpCompKey = '';
@@ -345,7 +372,7 @@
           img.src = url;
           await img.decode();
           if (!wpCache.has(file)) { URL.revokeObjectURL(url); return; }
-          wpCache.set(file, { img, url, name: r.name || '', w: img.naturalWidth || img.width || 1, h: img.naturalHeight || img.height || 1, loading: false });
+          wpCache.set(file, { img, url, thumbUrl: makeWpThumb(img), name: r.name || '', w: img.naturalWidth || img.width || 1, h: img.naturalHeight || img.height || 1, loading: false });
         } catch {
           wpCache.delete(file);
         }
@@ -368,8 +395,14 @@
   async function exportWallpaperPng() {
     if (!R) return { ok: false, error: 'WebGL renderer unavailable.' };
     const dpr = window.devicePixelRatio || 1;
-    const fullW = Math.max(2, Math.round(innerWidth * dpr)), fullH = Math.max(2, Math.round(innerHeight * dpr));
-    if (S.wallpaper && (S.wallpaper.layers || []).length) composeWallpaper(null, Math.min(3840, fullW), Math.min(2160, fullH));
+    const maxTex = Math.min(4096, (R.gl && R.gl.getParameter(R.gl.MAX_TEXTURE_SIZE)) || 4096);
+    let fullW = Math.max(2, Math.round(innerWidth * dpr)), fullH = Math.max(2, Math.round(innerHeight * dpr));
+    if (fullW > maxTex || fullH > maxTex) {
+      const sc = maxTex / Math.max(fullW, fullH);
+      fullW = Math.max(2, Math.round(fullW * sc));
+      fullH = Math.max(2, Math.round(fullH * sc));
+    }
+    if (S.wallpaper && (S.wallpaper.layers || []).length) composeWallpaper(null, fullW, fullH);
     const prevW = canvas.width, prevH = canvas.height;
     canvas.width = fullW; canvas.height = fullH;
     const vp = viewParams(), t = sceneTime();
@@ -540,6 +573,18 @@
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; stillKey = ''; }
   }
   addEventListener('resize', resize);
+  let dprMql = null;
+  function watchDpr() {
+    if (dprMql) dprMql.removeEventListener('change', onDprChange);
+    dprMql = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    dprMql.addEventListener('change', onDprChange);
+  }
+  function onDprChange() {
+    watchDpr();
+    resize();
+    if (S.wallpaper && (S.wallpaper.layers || []).length) { wpLayersHash = ''; composeWallpaper(); }
+  }
+  watchDpr();
 
   const sceneTime = () => init.freeze ? 47 : S.frozen ? S.time.base : S.time.base + ((Date.now() - S.time.ref) / 1000) * S.speed;
   const OVERLAY_NUM = { none: 0, bars: 1, wave: 2, halo: 3 };
@@ -758,7 +803,10 @@
   }
   function keepStill() {
     if (video.readyState < 2 || !video.videoWidth || !still.hidden) return;
-    const k = Math.min(1, 1920 / video.videoWidth, 1080 / video.videoHeight);
+    const dpr = window.devicePixelRatio || 1;
+    const maxW = Math.min(3840, Math.max(1920, Math.round(innerWidth * dpr)));
+    const maxH = Math.min(2160, Math.max(1080, Math.round(innerHeight * dpr)));
+    const k = Math.min(1, maxW / video.videoWidth, maxH / video.videoHeight);
     still.width = Math.round(video.videoWidth * k); still.height = Math.round(video.videoHeight * k);
     try {
       still.getContext('2d').drawImage(video, 0, 0, still.width, still.height);
@@ -7276,6 +7324,7 @@
       onExport: exportWallpaperPng,
       onPreviewLayers: (localLayers, committed) => {
         if (committed) {
+          if (wpPreviewRaf) { cancelAnimationFrame(wpPreviewRaf); wpPreviewRaf = 0; }
           wpLiveLayers = null;
           if (localLayers) {
             S.wallpaper = { ...(S.wallpaper || {}), layers: localLayers };
@@ -7285,8 +7334,28 @@
           return;
         }
         wpLiveLayers = localLayers || null;
-        if (localLayers) composeWallpaper(localLayers);
-        else { wpLayersHash = ''; composeWallpaper(); }
+        if (localLayers) {
+          if (!wpPreviewRaf) {
+            wpPreviewRaf = requestAnimationFrame(() => {
+              wpPreviewRaf = 0;
+              if (!wpLiveLayers) return;
+              const vw = Math.max(1, innerWidth), vh = Math.max(1, innerHeight);
+              const dpr = window.devicePixelRatio || 1;
+              let dw = Math.max(640, Math.round(vw * dpr));
+              let dh = Math.max(360, Math.round(vh * dpr));
+              if (dw > 1920 || dh > 1920) {
+                const sc = 1920 / Math.max(dw, dh);
+                dw = Math.max(2, Math.round(dw * sc));
+                dh = Math.max(2, Math.round(dh * sc));
+              }
+              composeWallpaper(wpLiveLayers, dw, dh);
+            });
+          }
+        } else {
+          if (wpPreviewRaf) { cancelAnimationFrame(wpPreviewRaf); wpPreviewRaf = 0; }
+          wpLayersHash = '';
+          composeWallpaper();
+        }
       },
       onOpenChange: (isOpen) => {
         api.cmd({ type: 'wp-editing', key: me.key, on: !!isOpen });

@@ -1698,13 +1698,18 @@ module.exports = function createWeb(hooks, opts = {}) {
   function offscreen(t) {
     const hw = headless ? null : hooks.win(key);
     if ((!headless && (!hw || hw.isDestroyed())) || live(t)) return;
-    const d = headless ? { scaleFactor: 1, displayFrequency: 30 } : hooks.display(key) || {}, [w, h] = tabDips(t), at = hw ? hw.getBounds() : screen.getPrimaryDisplay().bounds;
+    const shown = headless ? [] : shownOn(t);
+    const showKey = shown.includes(key) ? key : (shown[0] || key);
+    const d = headless ? { scaleFactor: 1, displayFrequency: 30 } : hooks.display(showKey) || {};
+    const scale = headless ? 1 : (d.scaleFactor || 1);
+    t.scale = scale;
+    const [w, h] = tabDips(t), at = hw ? hw.getBounds() : screen.getPrimaryDisplay().bounds;
     // Over the Surf monitor, and on top, though never shown: a box the page asks for (alert(), confirm(), "leave this site?") is
     // a window of its own over this one. Otherwise it came up behind Drift's window, which stays above everything, while the page
     // waited for it to be answered: nothing could be clicked or typed in the page again. Where the page opens a pop-up goes by
     // where it is, too.
     const win = new BrowserWindow({ show: false, x: at.x, y: at.y, width: w, height: h, useContentSize: true, frame: false, skipTaskbar: true,
-      webPreferences: { partition: PART, offscreen: { useSharedTexture: true, deviceScaleFactor: d.scaleFactor || 1 },
+      webPreferences: { partition: PART, offscreen: { useSharedTexture: true, deviceScaleFactor: scale },
         nodeIntegration: false, nodeIntegrationInSubFrames: true, contextIsolation: true, sandbox: true, backgroundThrottling: false,
         additionalArguments: ['--drift-offscreen'] } });       // (surf-select.js looks for it)
     if (!headless) win.setAlwaysOnTop(true, 'screen-saver');       // (the hub's pages have no boxes to show: surf-hub-guard.js)
@@ -1739,8 +1744,10 @@ module.exports = function createWeb(hooks, opts = {}) {
   // keeps the size it had. A tab moving between monitors takes its new size without loading again.
   function tabDips(t, ks) {
     if (headless) return dips(1, t.full);
-    const d = hooks.display(key) || {}, s = d.scaleFactor || 1, shown = ks || shownOn(t), full = !!(t && t.full && !out);
-    const px = shown.length ? hooks.pageSize(shown.includes(key) ? key : shown[0], shown, full) : null;
+    const shown = ks || shownOn(t), full = !!(t && t.full && !out);
+    const showKey = shown.includes(key) ? key : (shown[0] || key);
+    const s = (t && t.scale) || (hooks.display(showKey) || {}).scaleFactor || 1;
+    const px = shown.length ? hooks.pageSize(showKey, shown, full) : null;
     return px ? [Math.round(px.w / s), Math.round(px.h / s)] : dips(s, full);
   }
   // `any`: a page just made, sized whether or not anyone shows it yet (the hub's always at SIZE)

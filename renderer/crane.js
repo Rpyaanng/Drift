@@ -122,10 +122,10 @@
       c.restore();
       const edge = c.createLinearGradient(0, 0, B.W, 0); edge.addColorStop(0, 'rgba(0,0,0,.35)'); edge.addColorStop(0.06, 'rgba(0,0,0,0)'); edge.addColorStop(0.94, 'rgba(0,0,0,0)'); edge.addColorStop(1, 'rgba(0,0,0,.35)');
       c.fillStyle = edge; c.fillRect(0, 0, B.W, B.H);
-      const rs = Math.ceil(1600 * scale);
+      const rs = Math.min(768, Math.ceil(1600 * scale));
       rayLayer = document.createElement('canvas'); rayLayer.width = rayLayer.height = rs;
-      const rc = rayLayer.getContext('2d');
-      rc.translate(rs / 2, rs / 2); rc.scale(scale, scale);
+      const rc = rayLayer.getContext('2d'), rsc = rs / 1600;
+      rc.translate(rs / 2, rs / 2); rc.scale(rsc, rsc);
       for (let i = 0; i < 16; i++) {
         const a0 = (i / 16) * Math.PI * 2, a1 = a0 + Math.PI / 16;
         rc.fillStyle = hexA(i % 2 ? acc : hi, 0.06);

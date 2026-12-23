@@ -916,10 +916,11 @@
 
     const thumbEl = root.querySelector('#wpThumb');
     const previewMedia = sel && mediaMap[sel.file];
+    const previewSrc = previewMedia && (previewMedia.thumbUrl || previewMedia.url);
     if (thumbEl) {
-      if (previewMedia && previewMedia.url) {
-        if (!thumbEl.firstElementChild || thumbEl.firstElementChild.tagName !== 'IMG' || thumbEl.firstElementChild.src !== previewMedia.url) {
-          thumbEl.innerHTML = `<img src="${esc(previewMedia.url)}" alt="">`;
+      if (previewSrc) {
+        if (!thumbEl.firstElementChild || thumbEl.firstElementChild.tagName !== 'IMG' || thumbEl.firstElementChild.src !== previewSrc) {
+          thumbEl.innerHTML = `<img src="${esc(previewSrc)}" alt="">`;
         }
       } else if (!thumbEl.querySelector('svg')) {
         thumbEl.innerHTML = window.driftIcons.svg('studio');
@@ -935,10 +936,11 @@
       listEl.innerHTML = display.map((l, revIdx) => {
         const realIdx = layers.length - 1 - revIdx;
         const m = mediaMap[l.file];
+        const mSrc = m && (m.thumbUrl || m.url);
         const isSel = l.id === selectedId;
         const hiddenCls = l.visible === false ? ' muted' : '';
         return `<div class="wpLayerRow${isSel ? ' sel' : ''}${hiddenCls}" data-id="${esc(l.id)}">
-          <div class="wpLayerThumb">${m && m.url ? `<img src="${esc(m.url)}" alt="">` : ''}</div>
+          <div class="wpLayerThumb">${mSrc ? `<img src="${esc(mSrc)}" alt="">` : ''}</div>
           <div class="wpLayerInfo">
             <span class="wpLayerName">${esc(l.name || 'Image')}</span>
             <span class="wpLayerSub">${Math.round((l.scale ?? 1) * 100)}%${l.rot ? ` · ${Math.round(l.rot)}°` : ''}${l.visible === false ? ' · Hidden' : ''}</span>

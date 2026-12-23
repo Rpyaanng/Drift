@@ -12,7 +12,7 @@
 #plTable .plMenu.on .plMenuCard, #plTable .plMenu.on .plModeBtn, #plTable .plMenu.on .plBotToggle { pointer-events: auto; }
 #plTable .plMenuCard { width: min(760px, 92vw); max-height: 100%; overflow-y: auto; box-sizing: border-box; flex-shrink: 1; padding: 26px 28px 22px; border-radius: 22px; display: flex; flex-direction: column; align-items: center; gap: 18px;
   background: radial-gradient(ellipse 90% 80% at 50% 0%, rgba(40, 22, 92, .72), rgba(7, 9, 24, .88) 72%);
-  backdrop-filter: blur(14px);
+  backdrop-filter: blur(10px);
   box-shadow: 0 30px 90px rgba(0, 0, 0, .75), inset 0 0 0 1.5px color-mix(in srgb, var(--bjAccent) 50%, rgba(255,255,255,.18)),
     0 0 60px color-mix(in srgb, var(--bjHi) 28%, transparent); }
 #plTable .plHero { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
@@ -63,7 +63,7 @@
 /* Center playfield shell */
 #plTable .plCenter { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 #plTable .plHudTop { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 14px;
-  border-radius: 14px; background: rgba(6, 8, 22, .76); backdrop-filter: blur(10px);
+  border-radius: 14px; background: rgba(6, 8, 22, .78); backdrop-filter: blur(8px);
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--bjAccent) 40%, rgba(255,255,255,.12)), 0 8px 26px rgba(0, 0, 0, .45); }
 #plTable .plTitle { display: flex; align-items: center; gap: 8px; font: 900 13.5px/1 "Segoe UI Variable Display", "Segoe UI", system-ui;
   letter-spacing: .24em; color: #fff; text-shadow: 0 0 14px #4df8ff; }
@@ -80,7 +80,7 @@
 #plTable .plLeftRail { width: 104px; display: flex; flex-direction: column; gap: 8px; }
 #plTable .plHoldCanvas { width: 100%; height: 68px; display: block; }
 #plTable .plWarnBox { flex: 1; display: flex; flex-direction: column; gap: 6px; padding: 8px 9px; border-radius: 12px;
-  background: rgba(8, 10, 24, .78); backdrop-filter: blur(8px);
+  background: rgba(8, 10, 24, .84);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); }
 #plTable.soloMode .plWarnBox { display: none; }
 #plTable.warn .plWarnBox { background: rgba(54, 10, 26, .84);
@@ -95,8 +95,8 @@
 /* Main glowing 12x14 playfield with kick/shake transform */
 #plTable .plWellWrap { position: relative; transition: transform .09s cubic-bezier(.2, .9, .3, 1.3); will-change: transform; }
 #plTable .plWell { position: relative; height: min(67vh, 610px); aspect-ratio: 12 / 14; border-radius: 16px; overflow: hidden;
-  background: radial-gradient(ellipse 90% 90% at 50% 50%, rgba(12, 14, 34, .82), rgba(4, 5, 16, .92));
-  backdrop-filter: blur(8px); touch-action: none; cursor: pointer;
+  background: radial-gradient(ellipse 90% 90% at 50% 50%, rgba(12, 14, 34, .86), rgba(4, 5, 16, .95));
+  touch-action: none; cursor: pointer;
   box-shadow: 0 26px 70px rgba(0, 0, 0, .75),
     inset 0 0 0 2px color-mix(in srgb, #4df8ff 52%, rgba(255, 255, 255, .25)),
     0 0 44px rgba(77, 248, 255, .26), 0 0 90px rgba(255, 61, 240, .14); }
@@ -109,16 +109,20 @@
     inset 0 0 0 2.5px #ff3c73,
     0 0 48px rgba(255, 60, 115, .58); }
 #plTable.underAtk .plWell {
+  box-shadow: 0 26px 70px rgba(0, 0, 0, .75), inset 0 0 0 3px #ff2448, 0 0 54px rgba(255, 36, 72, .75); }
+#plTable.underAtk .plWell::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 2;
+  box-shadow: inset 0 0 0 3.5px #ff6680, inset 0 0 26px rgba(255, 36, 72, .5);
   animation: plWellDanger .55s ease-in-out infinite alternate; }
 @keyframes plWellDanger {
-  from { box-shadow: 0 26px 70px rgba(0, 0, 0, .75), inset 0 0 0 3px #ff2448, 0 0 38px rgba(255, 36, 72, .55); }
-  to   { box-shadow: 0 26px 70px rgba(0, 0, 0, .75), inset 0 0 0 3.5px #ff6680, 0 0 72px rgba(255, 36, 72, .95); }
+  from { opacity: .28; }
+  to   { opacity: 1; }
 }
 #plTable .plCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 
 /* Right rail beside playfield: Next queue, Surge gauge, Stats */
 #plTable .plRightRail { width: 112px; display: flex; flex-direction: column; gap: 8px; }
-#plTable .plBox { padding: 8px 9px; border-radius: 12px; background: rgba(6, 8, 22, .78); backdrop-filter: blur(8px);
+#plTable .plBox { padding: 8px 9px; border-radius: 12px; background: rgba(6, 8, 22, .84);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bjAccent) 30%, rgba(255, 255, 255, .1)); }
 #plTable .plLabel { font: 800 9.5px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .2em; text-transform: uppercase;
   color: #6df6ff; margin-bottom: 6px; }
@@ -144,7 +148,7 @@
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
 #plTable.soloMode .plTargets, #plTable.spectating .plTargets { display: none; }
 #plTable .plSpecBar { display: none; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 999px;
-  background: rgba(6, 8, 22, .88); backdrop-filter: blur(10px);
+  background: rgba(6, 8, 22, .88); backdrop-filter: blur(8px);
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--bjAccent) 55%, rgba(255,255,255,.18)), 0 10px 28px rgba(0,0,0,.55); }
 #plTable.spectating .plSpecBar { display: flex; }
 #plTable .plSpecBtn { border: 0; border-radius: 999px; padding: 5px 11px; cursor: pointer;
@@ -181,7 +185,7 @@
 #plTable .plRivals { width: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(94px, 1fr)); gap: 8px; }
 #plTable .plRivals.big { grid-template-columns: repeat(auto-fill, minmax(126px, 1fr)); }
 #plTable .plRival { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px;
-  border-radius: 12px; background: rgba(7, 9, 24, .8); backdrop-filter: blur(8px); overflow: hidden;
+  border-radius: 12px; background: rgba(7, 9, 24, .86); overflow: hidden;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, #4df8ff) 38%, rgba(255, 255, 255, .1)); transition: box-shadow .14s, transform .12s; }
 #plTable .plRival.canWatch { cursor: pointer; }
 #plTable .plRival.canWatch:hover { transform: translateY(-2px); box-shadow: inset 0 0 0 1.5px #fff, 0 8px 24px rgba(0, 0, 0, .55); }
@@ -191,11 +195,15 @@
 #plTable .plRival.hit { box-shadow: inset 0 0 0 2px #ff4f86, 0 0 22px rgba(255, 79, 134, .65); }
 #plTable .plRival.aiming { box-shadow: inset 0 0 0 1.5px rgba(255, 58, 88, .75), 0 0 16px rgba(255, 36, 72, .35); }
 #plTable .plRival.dangerAtk {
-  animation: plDangerCard .42s ease-in-out infinite alternate;
+  box-shadow: inset 0 0 0 2.5px #ff1e42, 0 0 26px rgba(255, 30, 66, .85);
   background: rgba(52, 8, 18, .92); }
+#plTable .plRival.dangerAtk::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 0 3px #ff7a90;
+  animation: plDangerCard .42s ease-in-out infinite alternate; }
 @keyframes plDangerCard {
-  from { box-shadow: inset 0 0 0 2.5px #ff1e42, 0 0 18px rgba(255, 30, 66, .75); }
-  to   { box-shadow: inset 0 0 0 3px #ff7a90, 0 0 34px rgba(255, 30, 66, 1); }
+  from { opacity: .25; }
+  to   { opacity: 1; }
 }
 #plTable .plRivalDanger { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
   gap: 3px; pointer-events: none; background: radial-gradient(circle, rgba(255, 20, 56, .28), rgba(110, 0, 20, .48)); }
@@ -223,15 +231,14 @@
 
 /* In-well countdown / victory / YOU LOST animation overlay */
 #plTable .plOverlay { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
-  padding: 18px; text-align: center; background: rgba(5, 7, 20, .82); backdrop-filter: blur(10px); gap: 10px; z-index: 3; }
+  padding: 18px; text-align: center; background: rgba(5, 7, 20, .88); gap: 10px; z-index: 3; }
 #plTable .plOverlay.on { display: flex; }
-#plTable .plOverlay.lost { background: radial-gradient(ellipse 90% 80% at 50% 45%, rgba(86, 8, 26, .86), rgba(8, 4, 14, .94)); }
+#plTable .plOverlay.lost { background: radial-gradient(ellipse 90% 80% at 50% 45%, rgba(86, 8, 26, .9), rgba(8, 4, 14, .96)); }
 #plTable .plOverlay.lost .plOvTitle { color: #ff4d6d; text-shadow: 0 0 26px rgba(255, 36, 72, .95), 0 0 54px rgba(255, 20, 60, .6);
   animation: plLostSlam .52s cubic-bezier(.18, .92, .28, 1.18) both; }
 #plTable .plLost { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
   padding: 20px; text-align: center; gap: 10px; z-index: 4;
-  background: radial-gradient(ellipse 90% 80% at 50% 45%, rgba(92, 8, 28, .88), rgba(6, 4, 12, .94));
-  backdrop-filter: blur(8px); }
+  background: radial-gradient(ellipse 90% 80% at 50% 45%, rgba(92, 8, 28, .92), rgba(6, 4, 12, .96)); }
 #plTable .plLost.on { display: flex; animation: plLostFade .28s ease-out both; }
 #plTable .plLostFlash { position: absolute; inset: 0; pointer-events: none; background: rgba(255, 24, 62, .55);
   animation: plFlashOut .55s ease-out forwards; }
@@ -287,7 +294,11 @@
 #plTable .plShoutS { font: 800 11.5px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui; color: #ffe566; letter-spacing: .16em; text-transform: uppercase;
   text-shadow: 0 1px 8px rgba(0, 0, 0, .9); }
 @keyframes plPop { from { opacity: 0; transform: translate(-50%, -42%) scale(.68); } }
-@media (prefers-reduced-motion: reduce) { #plTable .plShout, #plTable .plLost, #plTable .plLostTitle, #plTable .plRival.dangerAtk, #plTable .plDangerPill, #plTable.underAtk .plWell { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { #plTable .plShout, #plTable .plLost, #plTable .plLostTitle, #plTable .plRival.dangerAtk::after, #plTable .plDangerPill, #plTable.underAtk .plWell::after { animation: none !important; } }
+
+@media (min-height: 1200px) {
+  #plTable .plWell { height: min(67vh, 960px); }
+}
 
 @media (max-width: 650px) {
   #plTable .plMenu { padding: 12px; }

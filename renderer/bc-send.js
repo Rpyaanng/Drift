@@ -22,9 +22,9 @@
   const started = new Promise((ok) => { startedOk = ok; });
   const log = (t) => api.send('log', String(t));
   const QUALITY = {       // the most each viewer is sent, and how the encoder should treat the picture
-    auto: { fps: 30, cap: 4e6, hint: 'detail' },
-    detail: { fps: 30, cap: 5e6, hint: 'detail' },
-    motion: { fps: 60, cap: 6e6, hint: 'motion' },
+    auto: { fps: 30, cap: 4e6, cap4k: 12e6, hint: 'detail' },
+    detail: { fps: 30, cap: 5e6, cap4k: 12e6, hint: 'detail' },
+    motion: { fps: 60, cap: 6e6, cap4k: 16e6, hint: 'motion' },
   };
   const q = () => QUALITY[cfg && cfg.quality] || QUALITY.auto;
   const AUDIO_KBPS = 128;       // stereo Opus: plenty for music and games
@@ -108,16 +108,23 @@
     setTimeout(still, 1500);       // (the grid shows what it is now)
   }
   // H.264 first when the graphics card encodes it efficiently (as page streaming does: renderer/app.js videoCodecs)
-  function videoCodecs() {
-    if (!codecOrder) codecOrder = (async () => {
-      const all = (RTCRtpReceiver.getCapabilities && RTCRtpReceiver.getCapabilities('video') || {}).codecs || [];
-      const h264 = all.filter((c) => /^video\/h264$/i.test(c.mimeType) && /packetization-mode=1/.test(c.sdpFmtpLine || ''));
-      for (const c of h264) {
-        const r = await navigator.mediaCapabilities.encodingInfo({ type: 'webrtc', video: { contentType: `${c.mimeType};${c.sdpFmtpLine}`, width: 1920, height: 1080, bitrate: 6e6, framerate: 30 } }).catch(() => null);
-        if (r && r.supported && r.powerEfficient) return [c, ...all.filter((x) => x !== c)];
-      }
-      return null;
-    })().catch(() => null);
+  let codecKey = '';
+  function videoCodecs(w = 1920, h = 1080, fps = 30) {
+    const rw = Math.max(16, Math.round(w || 1920)), rh = Math.max(16, Math.round(h || 1080)), rf = Math.max(1, Math.round(fps || 30));
+    const key = `${rw}x${rh}@${rf}`;
+    if (!codecOrder || codecKey !== key) {
+      codecKey = key;
+      codecOrder = (async () => {
+        const all = (RTCRtpReceiver.getCapabilities && RTCRtpReceiver.getCapabilities('video') || {}).codecs || [];
+        const h264 = all.filter((c) => /^video\/h264$/i.test(c.mimeType) && /packetization-mode=1/.test(c.sdpFmtpLine || ''));
+        const br = rh > 1440 ? 12e6 : 6e6;
+        for (const c of h264) {
+          const r = await navigator.mediaCapabilities.encodingInfo({ type: 'webrtc', video: { contentType: `${c.mimeType};${c.sdpFmtpLine}`, width: rw, height: rh, bitrate: br, framerate: rf } }).catch(() => null);
+          if (r && r.supported && r.powerEfficient) return [c, ...all.filter((x) => x !== c)];
+        }
+        return null;
+      })().catch(() => null);
+    }
     return codecOrder;
   }
 
@@ -126,9 +133,13 @@
   // about 1 Mb/s each, or on the processor's encoder with several viewers (spike B), the picture is made smaller instead. ----
   function soft() { return !!encoder && !/MediaFoundation|NVENC|QuickSync|AMF|Hardware|VideoToolbox|D3D/i.test(encoder); }
   function applyRates() {
-    const n = Math.max(1, peers.size), per = Math.min(q().cap, (budget || 20e6) / n);
     const st = capNow && capNow.getVideoTracks()[0], h = st ? (st.getSettings().height || 1080) : 1080;
+    const is4k = h > 1440;
+    const cap = is4k ? (q().cap4k || q().cap) : q().cap;
+    const n = Math.max(1, peers.size), per = Math.min(cap, (budget || 20e6) / n);
     let scale = per < 1e6 ? 2 : 1;
+    if (is4k && per < 8e6) scale = Math.max(scale, per >= 4e6 ? h / 1440 : h / 1080);
+    if (soft() && h > 1080) scale = Math.max(scale, h / 1080);
     if (soft() && n > 1) scale = Math.max(scale, h / 720);
     for (const p of peers.values()) {
       if (!p.sender) continue;
@@ -160,9 +171,12 @@
     close(id);
     const p = { id, pc: null, dc: null, early: [], sender: null };
     peers.set(id, p);
-    const st = await capture(), codecs = await videoCodecs();
+    const st = await capture();
     if (peers.get(id) !== p) return;
     if (!st) { close(id); return; }
+    const ts = st.getVideoTracks()[0] ? st.getVideoTracks()[0].getSettings() : {};
+    const codecs = await videoCodecs(ts.width || 1920, ts.height || 1080, ts.frameRate || q().fps || 30);
+    if (peers.get(id) !== p) return;
     const pc = p.pc = new RTCPeerConnection({ iceServers: iceServers || [], iceTransportPolicy: cfg.policy === 'all' ? 'all' : 'relay', certificates: [cert], bundlePolicy: 'max-bundle' });
     p.sender = pc.addTrack(st.getVideoTracks()[0], st);
     p.audio = pc.addTransceiver('audio', { direction: 'sendonly', streams: [st] }).sender;       // silent until there's sound

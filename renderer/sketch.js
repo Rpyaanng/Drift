@@ -30,39 +30,66 @@
   // ---------- the paint bucket: flood the area round a point with a colour ----------
   // Colours are compared as they look on the (light) paper, so blank sheet and white ink are one area, and a pen line's soft
   // edge stops the flood; the fill then grows a pixel or two under that edge so no pale ring is left between it and the line.
+  let floodWork = null, floodOut = null;
   function flood(ctx, sx, sy, col) {
     const W = ctx.canvas.width, H = ctx.canvas.height; if (!W || !H) return;
-    sx = Math.max(0, Math.min(W - 1, Math.floor(sx))); sy = Math.max(0, Math.min(H - 1, Math.floor(sy)));
-    const img = ctx.getImageData(0, 0, W, H), d = img.data, n = W * H;
+    const MAX_PX = 1280 * 800;
+    const down = W * H > MAX_PX;
+    let fw = W, fh = H, srcCtx = ctx;
+    if (down) {
+      const sc = Math.sqrt(MAX_PX / (W * H));
+      fw = Math.max(1, Math.round(W * sc)); fh = Math.max(1, Math.round(H * sc));
+      if (!floodWork) floodWork = document.createElement('canvas');
+      if (floodWork.width !== fw || floodWork.height !== fh) { floodWork.width = fw; floodWork.height = fh; }
+      srcCtx = floodWork.getContext('2d', { willReadFrequently: true });
+      srcCtx.clearRect(0, 0, fw, fh);
+      srcCtx.imageSmoothingEnabled = true;
+      srcCtx.drawImage(ctx.canvas, 0, 0, fw, fh);
+      sx = sx * fw / W; sy = sy * fh / H;
+    }
+    sx = Math.max(0, Math.min(fw - 1, Math.floor(sx))); sy = Math.max(0, Math.min(fh - 1, Math.floor(sy)));
+    const img = srcCtx.getImageData(0, 0, fw, fh), d = img.data, n = fw * fh;
     const pr = new Uint8Array(n), pg = new Uint8Array(n), pb = new Uint8Array(n);       // each pixel as it looks on the paper
     for (let i = 0, j = 0; i < n; i++, j += 4) { const a = d[j + 3] / 255, w = 255 * (1 - a); pr[i] = d[j] * a + w; pg[i] = d[j + 1] * a + w; pb[i] = d[j + 2] * a + w; }
     const fr = parseInt(col.slice(1, 3), 16), fg = parseInt(col.slice(3, 5), 16), fb = parseInt(col.slice(5, 7), 16);
-    const s0 = sy * W + sx, tr = pr[s0], tg = pg[s0], tb = pb[s0], TOL = 90;
+    const s0 = sy * fw + sx, tr = pr[s0], tg = pg[s0], tb = pb[s0], TOL = 90;
     if (Math.abs(tr - fr) + Math.abs(tg - fg) + Math.abs(tb - fb) < 6 && d[s0 * 4 + 3] === 255) return;       // (already that colour)
     const like = (i) => Math.abs(pr[i] - tr) + Math.abs(pg[i] - tg) + Math.abs(pb[i] - tb) <= TOL;
     const mask = new Uint8Array(n), stack = [sx, sy];
     while (stack.length) {       // scanlines: a run left and right, then the rows above and below it
-      const y = stack.pop(), x = stack.pop(), row = y * W;
+      const y = stack.pop(), x = stack.pop(), row = y * fw;
       if (mask[row + x]) continue;
       let l = x, r = x;
       while (l > 0 && !mask[row + l - 1] && like(row + l - 1)) l--;
-      while (r < W - 1 && !mask[row + r + 1] && like(row + r + 1)) r++;
+      while (r < fw - 1 && !mask[row + r + 1] && like(row + r + 1)) r++;
       for (let i = l; i <= r; i++) mask[row + i] = 1;
       for (const ny of [y - 1, y + 1]) {
-        if (ny < 0 || ny >= H) continue;
-        let run = false; const nrow = ny * W;
+        if (ny < 0 || ny >= fh) continue;
+        let run = false; const nrow = ny * fw;
         for (let i = l; i <= r; i++) { if (!mask[nrow + i] && like(nrow + i)) { if (!run) { stack.push(i, ny); run = true; } } else run = false; }
       }
     }
     {       // a pixel further, under the lines' soft edges
       const was = mask.slice();
-      for (let y = 0; y < H; y++) for (let x = 0, i = y * W; x < W; x++, i++) {
+      for (let y = 0; y < fh; y++) for (let x = 0, i = y * fw; x < fw; x++, i++) {
         if (was[i]) continue;
-        if ((x > 0 && was[i - 1]) || (x < W - 1 && was[i + 1]) || (y > 0 && was[i - W]) || (y < H - 1 && was[i + W])) mask[i] = 1;
+        if ((x > 0 && was[i - 1]) || (x < fw - 1 && was[i + 1]) || (y > 0 && was[i - fw]) || (y < fh - 1 && was[i + fw])) mask[i] = 1;
       }
     }
-    for (let i = 0, j = 0; i < n; i++, j += 4) if (mask[i]) { d[j] = fr; d[j + 1] = fg; d[j + 2] = fb; d[j + 3] = 255; }
-    ctx.putImageData(img, 0, 0);
+    if (down) {
+      if (!floodOut) floodOut = document.createElement('canvas');
+      if (floodOut.width !== fw || floodOut.height !== fh) { floodOut.width = fw; floodOut.height = fh; }
+      const oc = floodOut.getContext('2d'), out = oc.createImageData(fw, fh), od = out.data;
+      for (let i = 0, j = 0; i < n; i++, j += 4) if (mask[i]) { od[j] = fr; od[j + 1] = fg; od[j + 2] = fb; od[j + 3] = 255; }
+      oc.putImageData(out, 0, 0);
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(floodOut, 0, 0, W, H);
+      ctx.restore();
+    } else {
+      for (let i = 0, j = 0; i < n; i++, j += 4) if (mask[i]) { d[j] = fr; d[j + 1] = fg; d[j + 2] = fb; d[j + 3] = 255; }
+      ctx.putImageData(img, 0, 0);
+    }
   }
 
   // ---------- drawing one operation (also used for the preview while you drag) ----------
@@ -195,7 +222,9 @@
       drawOp(liveCtx, { k: 'pen', c: stroke.c, w: stroke.w, e: stroke.e, s: stroke.s, p: seg }, k, from, true);
       liveDrawnPts = stroke.pts.length;
     }
-    new ResizeObserver(() => { if (size()) redraw(); else liveRect = live.getBoundingClientRect(); }).observe(paper);
+    const onResize = () => { if (size()) redraw(); else liveRect = live.getBoundingClientRect(); };
+    new ResizeObserver(onResize).observe(paper);
+    if (window.driftKit && window.driftKit.onDprChange) window.driftKit.onDprChange(onResize);
     function sendOp(o) {
       if (!drawing()) return;
       const op = { ...o, q: ++q };

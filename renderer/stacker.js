@@ -194,31 +194,32 @@
     const miniOf = new Map();       // seat id -> canvas
     function mini(id) {
       let c = miniOf.get(id);
-      if (!c) { c = el('canvas', 'stMini'); c.width = 7 * 7; c.height = 12 * 7; miniOf.set(id, c); }
+      if (!c) { const dpr = Math.min(2, window.devicePixelRatio || 1), q = Math.round(7 * dpr); c = el('canvas', 'stMini'); c.width = 7 * q; c.height = 12 * q; miniOf.set(id, c); }
       return c;
     }
     function minis() {
       if (!v) return;
       const t = tNow();
+      const dpr = Math.min(2, window.devicePixelRatio || 1), q = Math.round(7 * dpr), gap = Math.max(1, Math.round(dpr)), lineH = Math.max(1, Math.round(dpr));
       v.seats.forEach((s, i) => {
         if (!s || i === v.you) return;
         const c = miniOf.get(s.id); if (!c || !c.isConnected) return;
-        const cols = v.cols, rows = v.rows, q = 7, g = s.go;
+        const cols = v.cols, rows = v.rows, g = s.go;
         const active = !!(g && g.state === 'play' && g.row);
-        const stKey = active ? '' : `${cols}:${rows}:${look.hi}:${colorFor(i)}:${g ? g.n + ':' + g.state + ':' + g.end + ':' + g.stack.length : '-'}`;
+        const stKey = active ? '' : `${dpr}:${cols}:${rows}:${look.hi}:${colorFor(i)}:${g ? g.n + ':' + g.state + ':' + g.end + ':' + g.stack.length : '-'}`;
         if (!active && c._stKey === stKey) return;
         c._stKey = stKey;
         if (c.width !== cols * q || c.height !== rows * q) { c.width = cols * q; c.height = rows * q; }
         const m = c.getContext('2d'), color = colorFor(i);
         m.clearRect(0, 0, c.width, c.height);
         m.fillStyle = hexA(color, 0.08);
-        for (let n = 1; n <= rows; n++) for (let k = 0; k < cols; k++) m.fillRect(k * q + 1, (rows - n) * q + 1, q - 2, q - 2);
-        m.fillStyle = hexA(look.hi, 0.7); m.fillRect(0, (rows - v.line) * q - 0.5, c.width, 1);
-        m.fillStyle = hexA('#ffd84a', 0.7); m.fillRect(0, 0, c.width, 1);
+        for (let n = 1; n <= rows; n++) for (let k = 0; k < cols; k++) m.fillRect(k * q + gap, (rows - n) * q + gap, q - gap * 2, q - gap * 2);
+        m.fillStyle = hexA(look.hi, 0.7); m.fillRect(0, (rows - v.line) * q - lineH / 2, c.width, lineH);
+        m.fillStyle = hexA('#ffd84a', 0.7); m.fillRect(0, 0, c.width, lineH);
         if (!g) return;
         m.fillStyle = g.state === 'over' && g.end === 'miss' ? hexA(color, 0.45) : color;
-        g.stack.forEach(([l, w], n) => m.fillRect(l * q + 1, (rows - n - 1) * q + 1, w * q - 2, q - 2));
-        if (active) { const col = pos(g.row, t, cols); m.fillStyle = mix(color, '#ffffff', 0.45); m.fillRect(col * q + 1, (rows - g.row.n) * q + 1, g.row.w * q - 2, q - 2); }
+        g.stack.forEach(([l, w], n) => m.fillRect(l * q + gap, (rows - n - 1) * q + gap, w * q - gap * 2, q - gap * 2));
+        if (active) { const col = pos(g.row, t, cols); m.fillStyle = mix(color, '#ffffff', 0.45); m.fillRect(col * q + gap, (rows - g.row.n) * q + gap, g.row.w * q - gap * 2, q - gap * 2); }
       });
     }
 

@@ -140,7 +140,7 @@
     function size() {
       const k = CAB.fit(canvas, glass);
       if (!k) return false;
-      if (k === 2) still = null;
+      if (k === 2) { still = null; sprites.clear(); }
       scale = canvas.width / B.W;
       return true;
     }
@@ -170,10 +170,10 @@
       for (const [x, y, rr, col] of [[70, 420, 14, '#ffd84a'], [528, 470, 11, '#ff6fb5'], [96, 610, 9, '#6fe8ff'], [512, 640, 13, '#b98cff'], [150, 250, 10, '#ff6fb5'], [452, 240, 12, '#ffd84a'], [60, 790, 10, '#6fe8ff'], [540, 800, 9, '#ffd84a']]) star(x, y, rr, hexA(col, 0.22));
       c.restore();
       // pre-rendered sunburst rays (non-fever), rotated cheaply each frame
-      const rs = Math.ceil(1400 * scale);
+      const rs = Math.min(768, Math.ceil(1400 * scale));
       rayLayer = document.createElement('canvas'); rayLayer.width = rayLayer.height = rs;
-      const rc = rayLayer.getContext('2d');
-      rc.translate(rs / 2, rs / 2); rc.scale(scale, scale);
+      const rc = rayLayer.getContext('2d'), rsc = rs / 1400;
+      rc.translate(rs / 2, rs / 2); rc.scale(rsc, rsc);
       for (let i = 0; i < 18; i++) {
         const a0 = (i / 18) * Math.PI * 2, a1 = a0 + Math.PI / 18;
         rc.fillStyle = hexA(i % 2 ? acc : hi, 0.07);
@@ -221,11 +221,11 @@
     function ballSprite(col, solid) {
       const key = (solid ? 's' : 'c') + col;
       let s = sprites.get(key); if (s) return s;
-      const r = B.BALL * scale, n = Math.ceil(r * 2 + 8);
+      const r = B.BALL * scale, pad = Math.ceil(4 * scale), n = Math.ceil(r * 2 + pad * 2);
       s = document.createElement('canvas'); s.width = s.height = n;
       const c = s.getContext('2d'), m = n / 2;
-      const halo = c.createRadialGradient(m, m, r * 0.8, m, m, r + 4); halo.addColorStop(0, hexA(col, 0.8)); halo.addColorStop(1, hexA(col, 0));
-      c.fillStyle = halo; c.beginPath(); c.arc(m, m, r + 4, 0, 7); c.fill();
+      const halo = c.createRadialGradient(m, m, r * 0.8, m, m, r + pad); halo.addColorStop(0, hexA(col, 0.8)); halo.addColorStop(1, hexA(col, 0));
+      c.fillStyle = halo; c.beginPath(); c.arc(m, m, r + pad, 0, 7); c.fill();
       const g = c.createRadialGradient(m - r * 0.35, m - r * 0.4, r * 0.05, m, m, r);
       if (solid) { g.addColorStop(0, '#ffffff'); g.addColorStop(0.3, mix(col, '#ffffff', 0.35)); g.addColorStop(0.75, col); g.addColorStop(1, mix(col, '#10121a', 0.55)); }
       else { g.addColorStop(0, '#ffffff'); g.addColorStop(0.35, mix('#eef1f6', col, 0.15)); g.addColorStop(0.8, mix('#a3abbb', col, 0.3)); g.addColorStop(1, mix('#4a505c', col, 0.35)); }

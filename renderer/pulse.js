@@ -1311,15 +1311,9 @@
           const edgeFade = Math.sin(Math.max(0, Math.min(1, (o.y + 1.18) / 2.36)) * Math.PI);
           const alpha = wake * edgeFade * (0.22 + inten * 0.36) * (0.85 + beatBreath * 0.3);
 
-          const gr = bgCtx.createRadialGradient(px, py, 0, px, py, rad * 2.4);
-          gr.addColorStop(0, hexA('#ffffff', alpha * 0.85));
-          gr.addColorStop(0.28, hexA(col, alpha * 0.62));
-          gr.addColorStop(0.68, hexA(col, alpha * 0.16));
-          gr.addColorStop(1, 'rgba(0,0,0,0)');
-          bgCtx.fillStyle = gr;
-          bgCtx.beginPath();
-          bgCtx.arc(px, py, rad * 2.4, 0, Math.PI * 2);
-          bgCtx.fill();
+          const size = rad * 4.8;
+          bgCtx.globalAlpha = Math.max(0, Math.min(1, alpha));
+          bgCtx.drawImage(getOrbSprite(col), px - size * 0.5, py - size * 0.5, size, size);
         }
         bgCtx.restore();
       }
@@ -1420,7 +1414,7 @@
 
     // Full-screen DANGER red attack lines + laser attack arcs overlay (plFx)
     function drawFxOverlay(dt) {
-      const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
       const w = Math.max(1, Math.round(holder.clientWidth * dpr));
       const h = Math.max(1, Math.round(holder.clientHeight * dpr));
       if (fxCanvas.width !== w || fxCanvas.height !== h) { fxCanvas.width = w; fxCanvas.height = h; }
@@ -1551,23 +1545,32 @@
         const t = 1 - a.life;
         const x0 = a.x0 * dpr, y0 = a.y0 * dpr, x1 = a.x1 * dpr, y1 = a.y1 * dpr;
         const mx = (x0 + x1) * 0.5, my = Math.min(y0, y1) - 90 * dpr;
+        const alpha = Math.min(1, a.life * 1.4);
+        const coreW = (a.bold ? 4.5 : 2.2) * dpr * a.life;
         fxCtx.save();
-        fxCtx.strokeStyle = hexA(a.color, Math.min(1, a.life * 1.4));
-        fxCtx.lineWidth = (a.bold ? 4.5 : 2.2) * dpr * a.life;
-        fxCtx.shadowColor = a.color;
-        fxCtx.shadowBlur = 16 * dpr;
+        fxCtx.lineCap = 'round';
         fxCtx.beginPath();
         fxCtx.moveTo(x0, y0);
         fxCtx.quadraticCurveTo(mx, my, x1, y1);
+        fxCtx.strokeStyle = hexA(a.color, alpha * 0.28);
+        fxCtx.lineWidth = coreW + 14 * dpr * a.life;
+        fxCtx.stroke();
+        fxCtx.strokeStyle = hexA(a.color, alpha);
+        fxCtx.lineWidth = coreW;
         fxCtx.stroke();
 
         // Flying glowing plasma orb traveling along the curve
         const u = Math.min(1, t * 1.6);
         const ox = (1 - u) * (1 - u) * x0 + 2 * (1 - u) * u * mx + u * u * x1;
         const oy = (1 - u) * (1 - u) * y0 + 2 * (1 - u) * u * my + u * u * y1;
+        const orbR = (a.bold ? 7 : 4.5) * dpr;
+        fxCtx.fillStyle = hexA(a.color, alpha * 0.35);
+        fxCtx.beginPath();
+        fxCtx.arc(ox, oy, orbR * 2.2, 0, Math.PI * 2);
+        fxCtx.fill();
         fxCtx.fillStyle = '#ffffff';
         fxCtx.beginPath();
-        fxCtx.arc(ox, oy, (a.bold ? 7 : 4.5) * dpr, 0, Math.PI * 2);
+        fxCtx.arc(ox, oy, orbR, 0, Math.PI * 2);
         fxCtx.fill();
 
         if (a.bold && a.label) {
@@ -1578,6 +1581,26 @@
         }
         fxCtx.restore();
       }
+    }
+
+    // Cached offscreen bokeh orb sprites for background floating orbs (avoids per-orb radial gradients every frame)
+    const orbSprites = new Map();
+    function getOrbSprite(col) {
+      let s = orbSprites.get(col);
+      if (s) return s;
+      if (orbSprites.size > 32) orbSprites.clear();
+      s = document.createElement('canvas');
+      s.width = s.height = 64;
+      const c = s.getContext('2d');
+      const gr = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gr.addColorStop(0, 'rgba(255,255,255,0.85)');
+      gr.addColorStop(0.28, hexA(col, 0.62));
+      gr.addColorStop(0.68, hexA(col, 0.16));
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = gr;
+      c.fillRect(0, 0, 64, 64);
+      orbSprites.set(col, s);
+      return s;
     }
 
     // Cached offscreen sprites for static neon-glass cells (avoids per-cell gradient + shadowBlur every frame)
@@ -1877,12 +1900,18 @@
         ctx.fillStyle = gr;
         ctx.fillRect(px - trailW, 0, trailW + cw * 0.25, h);
 
-        ctx.save();
-        ctx.shadowColor = isSurge ? '#ffe566' : world.c1;
-        ctx.shadowBlur = 18 * dpr;
+        const glowCol = isSurge ? '#ffe566' : world.c1;
+        const glowHalf = 18 * dpr;
+        const glowGr = ctx.createLinearGradient(px - glowHalf, 0, px + glowHalf, 0);
+        glowGr.addColorStop(0, hexA(glowCol, 0));
+        glowGr.addColorStop(0.32, hexA(glowCol, 0.22));
+        glowGr.addColorStop(0.5, hexA(glowCol, 0.65));
+        glowGr.addColorStop(0.68, hexA(glowCol, 0.22));
+        glowGr.addColorStop(1, hexA(glowCol, 0));
+        ctx.fillStyle = glowGr;
+        ctx.fillRect(px - glowHalf, 0, glowHalf * 2, h);
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(px - 2, 0, 4, h);
-        ctx.restore();
+        ctx.fillRect(px - 2 * dpr, 0, 4 * dpr, h);
 
         // Top & Bottom Rhythm Timing Pulse Bar (flashes bright gold on every quarter-note beat!)
         const beatPos = (sx / COLS) * 8;
@@ -1976,17 +2005,19 @@
     }
 
     function drawMiniBoard(cv, g, b64, pal) {
-      const w = 60, h = 70;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = Math.max(60, Math.round((cv.clientWidth || 120) * dpr));
+      const h = Math.max(70, Math.round((cv.clientHeight || 140) * dpr));
       if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
       g.clearRect(0, 0, w, h);
       const board = unpackBoard(b64);
-      const cw = w / COLS, ch = h / ROWS;
+      const cw = w / COLS, ch = h / ROWS, pad = 0.5 * dpr;
       for (let r = 0; r < ROWS; r++) {
         for (let c = 0; c < COLS; c++) {
           const val = board[r * COLS + c];
           if (!val) continue;
           g.fillStyle = pal[val] || '#fff';
-          g.fillRect(c * cw + 0.5, r * ch + 0.5, cw - 1, ch - 1);
+          g.fillRect(c * cw + pad, r * ch + pad, cw - pad * 2, ch - pad * 2);
         }
       }
     }

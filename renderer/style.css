@@ -50,14 +50,14 @@ body.covered * { animation-play-state: paused !important; }
    loop rather than a CSS animation, which ran at the monitor's rate whatever the frame cap). No blur filter: the gradient's eased
    stops make them as soft, and as their own layers (will-change) they're drawn once and only moved, not blurred again every frame.
    Everything here that moves is a layer of its own like them, so moving it never has what's around it painted again. */
-#mediaBack .mbOrb { position: absolute; border-radius: 50%; opacity: .5; will-change: transform, opacity; }
+#mediaBack .mbOrb { position: absolute; border-radius: 50%; opacity: .5; }
 /* the song's cover, blown up across the whole screen behind everything (app.js sleeveArt). It comes already blurred, as a small
    picture (app.js coverBackdrop) that the browser scales up smoothly: no blur filter to run over a full-screen layer. Darker at
    the edges and under the text; fainter while paused. A layer of its own, so fading it paints nothing else. */
-#mediaBack .mbBackLive { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--t-move) ease; will-change: opacity; pointer-events: none; }
+#mediaBack .mbBackLive { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--t-move) ease; pointer-events: none; }
 #mediaBack.music .mbBackLive.on { opacity: .38; }
 #mediaBack.music.playing .mbBackLive.on { opacity: .6; }
-#mediaBack .mbBackArt { position: absolute; inset: 0; opacity: 0; transition: opacity var(--t-move) ease; will-change: opacity; pointer-events: none;
+#mediaBack .mbBackArt { position: absolute; inset: 0; opacity: 0; transition: opacity var(--t-move) ease; pointer-events: none;
   background: radial-gradient(120% 100% at 50% 45%, rgba(0,0,0,.12) 0%, rgba(0,0,0,.62) 100%), var(--art, none) center/cover no-repeat; }
 #mediaBack.music .mbBackArt.on { opacity: .38; }
 #mediaBack.music.playing .mbBackArt.on { opacity: .6; }
@@ -72,7 +72,7 @@ body.covered * { animation-play-state: paused !important; }
 #mediaBack.live-bg .mbBackArt { background: radial-gradient(120% 100% at 50% 45%, rgba(0,0,0,.12) 0%, rgba(0,0,0,.62) 100%); opacity: 1; }
 /* a wash of light up from the floor on each beat (the scenes' uBeat), its opacity set by app.js. Only as tall as the light it
    holds (the top 40% of the screen was always clear), so a beat redraws that much less. */
-#mediaBack .mbFlash { position: absolute; left: 0; right: 0; top: 40%; bottom: 0; opacity: 0; pointer-events: none; will-change: opacity;
+#mediaBack .mbFlash { position: absolute; left: 0; right: 0; top: 40%; bottom: 0; opacity: 0; pointer-events: none;
   background: radial-gradient(90% 116.7% at 50% 116.7%, color-mix(in srgb, var(--mb2, #22c08a) 55%, transparent), transparent 70%); }
 #mediaBack .mbOrb.a { width: 46vmax; height: 46vmax; left: -10vmax; top: -14vmax; background: radial-gradient(circle, var(--mb2, #22c08a) 0%, color-mix(in srgb, var(--mb2, #22c08a) 70%, transparent) 18%, color-mix(in srgb, var(--mb2, #22c08a) 32%, transparent) 40%, color-mix(in srgb, var(--mb2, #22c08a) 9%, transparent) 58%, transparent 72%); }
 #mediaBack .mbOrb.b { width: 40vmax; height: 40vmax; right: -12vmax; bottom: -16vmax; background: radial-gradient(circle, var(--mb3, #b58cff) 0%, color-mix(in srgb, var(--mb3, #b58cff) 70%, transparent) 18%, color-mix(in srgb, var(--mb3, #b58cff) 32%, transparent) 40%, color-mix(in srgb, var(--mb3, #b58cff) 9%, transparent) 58%, transparent 72%); opacity: .32; }
@@ -203,7 +203,7 @@ body:has(#panel.open.show) #mediaBack .mbNext { visibility: hidden; }
    (It was a gradient placed by --gx and --gy in ::after, so every step of the lean painted the sleeve again, its grain's noise
    filter and the song's cover with it, every frame the pointer moved.) */
 #mediaBack .mbSleeve::before { content: ''; position: absolute; left: -50%; top: -50%; width: 200%; height: 200%; z-index: 1; pointer-events: none;
-  background: radial-gradient(circle, rgba(255,255,255,.13), transparent 25%); transform: translate(calc(var(--gx, 0) * 27.5%), calc(var(--gy, 0) * 27.5%)); will-change: transform; }
+  background: radial-gradient(circle, rgba(255,255,255,.13), transparent 25%); transform: translate(calc(var(--gx, 0) * 27.5%), calc(var(--gy, 0) * 27.5%)); }
 #mediaBack .mbSleeve::after { content: ''; position: absolute; inset: 0; pointer-events: none;       /* a sheen across the card, a crease at the spine, and grain: painted once */
   background: linear-gradient(to right, rgba(0,0,0,.28), transparent 3.5%, rgba(255,255,255,.06) 4.2%, transparent 7%), linear-gradient(135deg, rgba(255,255,255,.2), transparent 42%),
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.22'/%3E%3C/svg%3E"); }
@@ -220,16 +220,16 @@ body:has(#panel.open.show) #mediaBack .mbNext { visibility: hidden; }
 #mediaBack .mbDisc { position: absolute; left: 0; top: 3%; width: calc(var(--s) * .94); height: calc(var(--s) * .94); border-radius: 50%; opacity: 0;
   background: conic-gradient(from 20deg, transparent 0 4%, rgba(255,255,255,.13) 9%, transparent 15% 50%, rgba(255,255,255,.1) 58%, transparent 64%),
     repeating-radial-gradient(circle, #121216 0 1.2px, #1b1b21 1.6px 3px), #111;
-  box-shadow: 0 20px 50px rgba(0,0,0,.6), inset 0 0 0 2px color-mix(in srgb, var(--accent) 80%, transparent); will-change: transform;       /* (its grooves painted once: sliding out and leaning only move it) */
+  box-shadow: 0 20px 50px rgba(0,0,0,.6), inset 0 0 0 2px color-mix(in srgb, var(--accent) 80%, transparent);       /* (its grooves painted once: sliding out and leaning only move it) */
   transition: transform var(--t-move) cubic-bezier(.22, 1, .36, 1), opacity var(--t-move); }
 #mediaBack.music .mbDisc { opacity: 1; transform: translateX(22%); }
 #mediaBack.music.playing .mbDisc { transform: translateX(56%); }       /* out of the sleeve while it plays, tucked back in when paused */
 #mediaBack .mbLabel { position: absolute; inset: 33%; border-radius: 50%; box-shadow: 0 0 0 2px rgba(0,0,0,.3);
   background: radial-gradient(circle, #0a0a0c 0 5%, transparent 5.5%), radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--mb2, #22c08a) 80%, #fff), var(--mb2, #22c08a) 55%, color-mix(in srgb, var(--mb2, #22c08a) 60%, var(--mb0, #040816)));
-  transform: rotate(var(--spin, 0deg)); will-change: transform; }       /* app.js turns it: faster while the music is loud (the scenes' audio clock) */
+  transform: rotate(var(--spin, 0deg)); }       /* app.js turns it: faster while the music is loud (the scenes' audio clock) */
 /* rings that leave the record on each of the last four beats, as the scenes' beatRings do (app.js sets each one's --a: its age) */
 #mediaBack .mbWaves { position: absolute; inset: 0; pointer-events: none; }
-#mediaBack .mbWaves i { position: absolute; inset: 0; border-radius: 50%; opacity: 0; will-change: transform, opacity; border: 2px solid color-mix(in srgb, var(--mb2, #22c08a) 70%, #fff);
+#mediaBack .mbWaves i { position: absolute; inset: 0; border-radius: 50%; opacity: 0; border: 2px solid color-mix(in srgb, var(--mb2, #22c08a) 70%, #fff);
   box-shadow: 0 0 24px color-mix(in srgb, var(--mb2, #22c08a) 50%, transparent), inset 0 0 18px color-mix(in srgb, var(--mb2, #22c08a) 30%, transparent); }
 #mediaBack .mbLabel i { position: absolute; left: calc(50% - 1.5px); top: 12%; width: 3px; height: 24%; border-radius: 2px; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
 #mediaBack .mbInfo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
@@ -238,7 +238,7 @@ body:has(#panel.open.show) #mediaBack .mbNext { visibility: hidden; }
 #mediaBack.music .mbEq { display: inline-flex; }
 /* app.js (tickMediaBack) moves the bars with the music, in its frame loop. (They were a CSS animation, which runs at the monitor's
    rate whatever the frame cap: three tiny bars had the whole screen made again 60 times a second, twice the cap's 30.) */
-#mediaBack .mbEq i { width: 3px; height: 100%; border-radius: 1px; background: currentColor; transform-origin: bottom; transform: scaleY(.3); will-change: transform; }
+#mediaBack .mbEq i { width: 3px; height: 100%; border-radius: 1px; background: currentColor; transform-origin: bottom; transform: scaleY(.3); }
 #mediaBack .mbTitle { font: 700 clamp(34px, 5.2vw, 76px)/1.02 var(--font-display); letter-spacing: -.035em; overflow-wrap: anywhere; text-wrap: balance;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding-bottom: .06em; }       /* (no shadow: the clamp's overflow cut its blur off in a hard band) */
 #mediaBack .mbArtist { margin-top: -4px; font: 600 clamp(16px, 1.7vw, 24px)/1.25 var(--font-display); color: color-mix(in srgb, var(--accent) 55%, #eef1f6); overflow-wrap: anywhere; }
@@ -280,9 +280,12 @@ body:has(#panel.open.show) #mediaBack .mbNote { -webkit-line-clamp: 3; }
 #mediaBack .mbNext div span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #mediaBack .mbNext div + div span { opacity: .75; }
 #mediaBack .mbNext div + div + div span { opacity: .55; }
-#mediaBack .mbBars { position: absolute; left: 0; right: 0; bottom: 0; height: 24vh; display: none; padding: 0 1.5vw; box-sizing: border-box; opacity: .42; will-change: opacity;       /* (app.js lifts it on the beat) */
+#mediaBack .mbBars { position: absolute; left: 0; right: 0; bottom: 0; height: 24vh; display: none; padding: 0 1.5vw; box-sizing: border-box; opacity: .42;       /* (app.js lifts it on the beat) */
   -webkit-mask: linear-gradient(to top, #000 10%, transparent); }
 #mediaBack.music .mbBars { display: block; }
+#mediaBack.playing :is(.mbOrb, .mbWaves i) { will-change: transform, opacity; }
+#mediaBack.playing :is(.mbFlash, .mbBars) { will-change: opacity; }
+#mediaBack.playing :is(.mbSleeve::before, .mbDisc, .mbLabel, .mbEq i) { will-change: transform; }
 #mediaBack .mbBars canvas { width: 100%; height: 100%; display: block; }
 @media (max-width: 760px), (max-aspect-ratio: 1/1) {       /* narrow or portrait screens: stacked and centred */
   #mediaBack .mbCard { flex-direction: column; text-align: center; --s: clamp(160px, 30vh, 280px); }
@@ -318,9 +321,9 @@ canvas#vbg { position: absolute; display: none; transform: scale(1.12); }       
 #videoName { color: var(--dim); font-size: 12px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- overlays ---------- */
-#clockFace { position: fixed; z-index: 21; top: 7vh; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 1.6vh; will-change: opacity;
+#clockFace { position: fixed; z-index: 21; top: 7vh; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 1.6vh;
   color: rgba(255,255,255,.86); text-shadow: 0 2px 40px rgba(0,0,0,.4); opacity: 0; transform: translateY(-1vh); transition: opacity .35s ease, transform 1.2s; pointer-events: none; }
-#clockFace.on { opacity: 1; transform: none; }
+#clockFace.on { opacity: 1; transform: none; will-change: opacity; }
 #clockFace.hover-hide { opacity: 0 !important; transition: opacity .18s ease, transform .35s ease; }
 #clockFace .time { position: relative; font: 100 clamp(56px, 11vh, 150px)/.9 "Segoe UI Variable Display", "Segoe UI Light", system-ui; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
 #clockFace .hm b { font-weight: 100; display: inline-block; margin: 0 .04em; transform: translateY(-.06em); }   /* the colon, slowly breathing (its opacity set from app.js tickOverlays, at the frame cap) */
@@ -851,10 +854,10 @@ body.theme-day .onToast { background: rgba(248, 249, 252, .92); border-color: rg
 
 /* ---------- questions: "Close Drift?" and every other "are you sure?" (ask() in app.js) ---------- */
 #confirm::backdrop { background: transparent; }
-#confirm { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; padding: 0; color: inherit; font: inherit; position: fixed; inset: 0; z-index: 26;       /* (over the Broadcast scene, 20, and the panel, 22) */ display: none; place-items: center; background: rgba(0,0,0,.45); backdrop-filter: blur(6px); }
+#confirm { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; padding: 0; color: inherit; font: inherit; position: fixed; inset: 0; z-index: 26;       /* (over the Broadcast scene, 20, and the panel, 22) */ display: none; place-items: center; background: rgba(4,6,12,.68); }
 #confirm.on { display: grid; }
 body:has(#confirm.on) { cursor: auto; }
-#confirm .box { width: min(480px, 92vw); padding: 24px 24px 20px; border-radius: 18px; text-align: center; background: rgba(11,13,19,.84); backdrop-filter: blur(30px) saturate(150%);
+#confirm .box { width: min(480px, 92vw); padding: 24px 24px 20px; border-radius: 18px; text-align: center; background: rgba(11,13,19,.86); backdrop-filter: blur(16px) saturate(140%);
   border: 1px solid var(--line); box-shadow: 0 24px 80px rgba(0,0,0,.6); }
 #confirm b { font-size: 16px; font-weight: 600; }
 #confirm p { color: var(--dim); margin: 6px 0 20px; white-space: pre-line; overflow-wrap: anywhere; }
@@ -874,7 +877,11 @@ body:has(#confirm.on) { cursor: auto; }
   background-image: radial-gradient(90% 240px at 0 0, color-mix(in srgb, var(--accent) 10%, transparent), transparent),
     linear-gradient(160deg, rgba(255,255,255,.035), transparent 58%);
   border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 24px 80px rgba(0,0,0,.5); }
-#panel.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; backdrop-filter: blur(30px) saturate(150%); }
+#panel.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; backdrop-filter: blur(16px) saturate(140%); }
+body:is(.web, .hasvideo) #panel:not(.dashboardMode).show,
+#panel:not(.dashboardMode).show.hasvideo { background-color: rgba(11,13,19,.94); backdrop-filter: none; }
+body.theme-day:is(.web, .hasvideo) #panel:not(.dashboardMode).show,
+body.theme-day #panel:not(.dashboardMode).show.hasvideo { background-color: rgba(240,242,247,.98); backdrop-filter: none; }
 /* the page sits in a clip that panel-motion.js eases from one height to the next (opening, closing, another tab or view); the
    rule under it is the clip's, so it stays at the panel's edge while the page inside changes */
 #contentClip { overflow: clip; }
@@ -2000,7 +2007,7 @@ body.theme-day #panel:not(.dashboardMode).show.open.hasvideo:has(section.active[
   .chMeFields { grid-template-columns: 1fr; }
 }
 /* Avatar cropper modal */
-#meCrop { position: fixed; inset: 0; z-index: 95; display: grid; place-items: center; padding: 20px; background: rgba(6, 8, 14, .72); backdrop-filter: blur(8px); }
+#meCrop { position: fixed; inset: 0; z-index: 95; display: grid; place-items: center; padding: 20px; background: rgba(6, 8, 14, .82); }
 #meCrop[hidden] { display: none; }
 .meCropBox { width: min(360px, 92vw); padding: 18px 20px 16px; border-radius: 16px; background: #141722; border: 1px solid rgba(255,255,255,.12); box-shadow: 0 24px 64px rgba(0,0,0,.6); display: flex; flex-direction: column; gap: 12px; }
 .meCropHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -3170,7 +3177,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #slTable.fWin .slTrim { animation: paChase .5s steps(2) 5; }
 /* chasing light strips down both edges (running while it summons, and on a win) */
 #slTable .slStrip { position: absolute; top: 22cqh; bottom: 14cqh; width: 1.2cqh; border-radius: .6cqh; opacity: .8; box-shadow: 0 0 1.4cqh rgba(255,216,74,.4); overflow: hidden; }
-#slTable .slStrip::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: calc(100% + 3.6cqh); will-change: transform;
+#slTable .slStrip::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: calc(100% + 3.6cqh);
   background: repeating-linear-gradient(180deg, #ffd84a 0 1cqh, #ff4f8b 1cqh 2cqh, #6fe8ff 2cqh 3cqh, transparent 3cqh 3.6cqh); }
 #slTable .slStrip.l { left: 2.4cqh; } #slTable .slStrip.r { right: 2.4cqh; }
 #slTable.busy .slStrip::before, #slTable.fWin .slStrip::before { animation: slChase .4s linear infinite; }
@@ -3179,16 +3186,15 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #slTable .slCrown { position: absolute; left: 3cqh; right: 3cqh; top: 1.6cqh; height: 19cqh; border-radius: 50% 50% 2cqh 2cqh / 70% 70% 2cqh 2cqh;
   background: radial-gradient(ellipse at 50% 100%, color-mix(in srgb, var(--bjAccent, #22c08a) 70%, #000), color-mix(in srgb, var(--bjAccent, #22c08a) 28%, #000) 70%); box-shadow: inset 0 0 0 .5cqh #e8c15a, inset 0 -1.6cqh 3cqh rgba(0,0,0,.5), 0 1cqh 2cqh rgba(0,0,0,.4); }
 #slTable .slArch { position: absolute; left: 2%; right: 2%; top: 5%; height: 60%; pointer-events: none; }
-#slTable .slArch i { will-change: opacity; position: absolute; width: 1.8cqh; height: 1.8cqh; margin: -.9cqh; border-radius: 50%; background: #fff3c4; box-shadow: 0 0 1.2cqh #ffd84a, 0 0 2.4cqh #ffb03a; animation: slBulbChase .48s steps(1) infinite; }
+#slTable .slArch i { position: absolute; width: 1.8cqh; height: 1.8cqh; margin: -.9cqh; border-radius: 50%; background: #fff3c4; box-shadow: 0 0 1.2cqh #ffd84a, 0 0 2.4cqh #ffb03a; animation: slBulbChase .48s steps(1) infinite; }
 @keyframes slBulbChase { 0%, 66% { opacity: 1; } 67%, 100% { opacity: .25; } }
 #slTable .slSign { position: absolute; left: 10%; right: 10%; top: 5.4cqh; height: 7.4cqh; border-radius: 1.4cqh; display: flex; align-items: center; justify-content: center; gap: 1.2cqh;
   background: linear-gradient(180deg, #ffe48a, #f0a21a 60%, #a85a06); box-shadow: inset 0 0 0 .3cqh #fff3d6, inset 0 -.8cqh 1.4cqh rgba(0,0,0,.3), 0 0 3cqh rgba(255,176,58,.5);
   font: 900 4.2cqh/1 var(--font-display); letter-spacing: .2em; color: #fffaf0; white-space: nowrap; text-shadow: 0 0 .6cqh #fff, 0 0 1.6cqh #ff4f8b, 0 .3cqh 0 #8a4a06; }
 #slTable .slSign svg { height: 4.4cqh; width: auto; }
-#slTable .slSign span { will-change: opacity; }
 #slTable.busy .slSign span { animation: paFlicker .5s steps(2) infinite; }
 #slTable .slTicker { position: absolute; left: 14%; right: 14%; top: 13.6cqh; height: 3.6cqh; border-radius: .6cqh; overflow: hidden; background: #0a0204; box-shadow: inset 0 0 0 .25cqh #5a1020, inset 0 0 1.4cqh #000; }
-#slTable .slTicker span { will-change: transform; position: absolute; top: 50%; left: 0; transform: translateY(-50%); white-space: nowrap; font: 700 2.2cqh/1 "Cascadia Mono", "Consolas", monospace; letter-spacing: .12em; color: #ff3b3b; text-shadow: 0 0 .8cqh #ff3b3b; animation: slTick 18s linear infinite; }
+#slTable .slTicker span { position: absolute; top: 50%; left: 0; transform: translateY(-50%); white-space: nowrap; font: 700 2.2cqh/1 "Cascadia Mono", "Consolas", monospace; letter-spacing: .12em; color: #ff3b3b; text-shadow: 0 0 .8cqh #ff3b3b; animation: slTick 18s linear infinite; }
 @keyframes slTick { from { transform: translate(0, -50%); } to { transform: translate(-50%, -50%); } }
 /* the reel window in its chrome frame: three drums of pictures (three rows showing), the middle row framed, the payline's arrows, glass */
 #slTable .slFrame { position: absolute; left: 5cqh; right: 5cqh; top: 22.5cqh; height: 38cqh; padding: 1.6cqh; box-sizing: border-box; }       /* (no face of its own: the bezel's four bars, so the well inside shows) */
@@ -3200,15 +3206,15 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #slTable .slWindow { position: relative; height: 100%; transform: translateZ(-2.6vh); display: flex; gap: 1cqh; padding: 1cqh 3.2cqh; border-radius: 1.8cqh; box-sizing: border-box; background: #050308; box-shadow: inset 0 1.4cqh 3cqh rgba(0,0,0,.9); }
 /* the winning card, as its drum stops: lit up in its rarity's colour (a bright edge, a halo, brighter), breathing, a shine across it */
 #slTable .slFace.win { background: var(--rc, #ffd84a); box-shadow: 0 0 0 .4cqh var(--rc, #ffd84a), 0 0 1.6cqh var(--rc, #ffd84a), inset 0 0 1.2cqh color-mix(in srgb, var(--rc, #ffd84a) 70%, #fff); }       /* (asked for: the winning card a fill the colour of its glow, in place of its picture) */
-#slTable .slFace.win::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; will-change: opacity; opacity: 0; box-shadow: 0 0 0 .5cqh var(--rc, #ffd84a), 0 0 3cqh var(--rc, #ffd84a), inset 0 0 2cqh #fff; animation: slWinGlow .9s ease-in-out infinite alternate; }
+#slTable .slFace.win::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; box-shadow: 0 0 0 .5cqh var(--rc, #ffd84a), 0 0 3cqh var(--rc, #ffd84a), inset 0 0 2cqh #fff; animation: slWinGlow .9s ease-in-out infinite alternate; }
 #slTable .slFace.win .slPic { visibility: hidden; }
-#slTable .slFace.win::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; will-change: opacity; opacity: 0; background: linear-gradient(105deg, transparent 20%, rgba(255,255,255,.75) 50%, transparent 80%); animation: slWinShine 1.1s ease-out 2; }
+#slTable .slFace.win::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; background: linear-gradient(105deg, transparent 20%, rgba(255,255,255,.75) 50%, transparent 80%); animation: slWinShine 1.1s ease-out 2; }
 @keyframes slWinGlow { to { opacity: 1; } }
 @keyframes slWinShine { 35% { opacity: 1; } }
 #slTable .slReel { position: relative; flex: 1; overflow: hidden; border-radius: 1cqh; perspective: 70cqh; --rr: calc(9.6cqh * 1.93);
   background: linear-gradient(180deg, #0c0a12, #24202c 50%, #0c0a12); box-shadow: inset 0 0 0 .2cqh rgba(255,255,255,.08); }
 #slTable .slReel::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, rgba(0,0,0,.92), rgba(0,0,0,0) 28%, rgba(0,0,0,0) 72%, rgba(0,0,0,.92)); }       /* (where the drum curves away) */
-#slTable .slDrum { position: absolute; inset: 0; transform-style: preserve-3d; will-change: transform; }
+#slTable .slDrum { position: absolute; inset: 0; transform-style: preserve-3d; }
 #slTable .slFace { position: absolute; left: 6%; right: 6%; top: 50%; height: 9.6cqh; margin-top: -4.8cqh; padding: .4cqh; box-sizing: border-box; display: flex; border-radius: .9cqh;
   background: #f4ecd8; box-shadow: 0 0 0 .2cqh rgba(0,0,0,.4); backface-visibility: hidden; }
 #slTable .slFace .slPic { flex: 1; border-radius: .6cqh; }
@@ -3276,7 +3282,7 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #slTable .slBanner.on { opacity: 1; transform: none; transition: transform .55s cubic-bezier(.15,1.3,.35,1), opacity .2s; }
 #slTable .slBanner.on.fade { opacity: 0; transition: opacity 1.6s ease; }       /* (then it's just the scene, sitting there: a click shows the cards) */
 #slTable .slStage.end { cursor: pointer; }
-#slTable .slBanner::after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 20%; background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent); transform: translateX(-150%) skewX(-20deg); will-change: transform; }
+#slTable .slBanner::after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 20%; background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent); transform: translateX(-150%) skewX(-20deg); }
 #slTable .slBanner.on:not(.fade)::after { animation: slShine 1.6s .5s ease-in-out infinite; }
 @keyframes slShine { from { transform: translateX(-150%) skewX(-20deg); } to { transform: translateX(650%) skewX(-20deg); } }
 #slTable .slBTag { display: inline-block; padding: .4cqh 1.6cqh; margin-right: 1.6cqh; border-radius: 1cqh; font: 900 4.6cqh/1 var(--font-display); font-style: italic; color: #fff; background: rgba(0,0,0,.3); box-shadow: inset 0 0 0 .3cqh #fff; vertical-align: middle; }
@@ -3335,8 +3341,10 @@ body.bcfull:not(.surfing):not(:has(#bcBar.show, #bcBar:hover, #bcBar:focus-withi
 #slTable .slGFront { transform: rotateY(180deg); display: flex; flex-direction: column; padding: 1cqh; gap: .6cqh; background: linear-gradient(170deg, #fffdf6, #efe6d2);
   box-shadow: inset 0 0 0 .5cqh var(--rc), 0 0 3cqh color-mix(in srgb, var(--rc) 70%, transparent); }
 #slTable .slG.r2 .slGFront { box-shadow: inset 0 0 0 .5cqh var(--rc), 0 0 5cqh #ffd84a, 0 0 10cqh rgba(255,111,181,.5); }
-#slTable .slG.r2 .slGFront::after { content: ''; position: absolute; inset: 0 -75%; pointer-events: none; opacity: .3; will-change: transform;       /* the holo foil (composited transform sweep, no background-position repaint) */
+#slTable .slG.r2 .slGFront::after { content: ''; position: absolute; inset: 0 -75%; pointer-events: none; opacity: .3;       /* the holo foil (composited transform sweep, no background-position repaint) */
   background: linear-gradient(115deg, transparent 20%, rgba(255,80,160,.7) 35%, rgba(255,216,74,.7) 45%, rgba(111,232,255,.7) 55%, rgba(185,140,255,.7) 65%, transparent 80%); animation: slHolo 2.4s linear infinite; }
+#slTable.on :is(.slStrip::before, .slTicker span, .slDrum, .slBanner::after, .slG.r2 .slGFront::after) { will-change: transform; }
+#slTable.on :is(.slArch i, .slSign span, .slFace.win::before, .slFace.win::after) { will-change: opacity; }
 @keyframes slHolo { from { transform: translateX(35%); } to { transform: translateX(-35%); } }
 #slTable .slGFront .slPic { flex: 1; border-radius: 1cqh; background: #14121c center/cover; }
 #slTable .slGFront .slPic.none { background: radial-gradient(circle at 40% 35%, color-mix(in srgb, var(--rc) 60%, #fff), #1a1230); }
@@ -3713,7 +3721,7 @@ body.windowed:not(.win-full) #vTitle { padding-top: max(7vh, 54px); }
 #winBar[data-ctx="video"] #wbTitle, #winBar[data-ctx="music"] #wbTitle { font-size: 13px; font-weight: 600; }
 #winBar[data-ctx="music"] { --wbTone: var(--hi); }
 /* Surf: a web page's top is busy, so a solid strip in the Surf bar's glass, with a hairline under it, and the site beside its padlock */
-#winBar[data-ctx="surf"] { background: rgba(14,16,22,.9); backdrop-filter: blur(24px) saturate(160%); box-shadow: 0 1px 0 rgba(255,255,255,.07), 0 8px 24px -10px rgba(0,0,0,.6); --wbTone: #6aa8ff; }
+#winBar[data-ctx="surf"] { background: rgba(14,16,22,.9); backdrop-filter: blur(14px) saturate(140%); box-shadow: 0 1px 0 rgba(255,255,255,.07), 0 8px 24px -10px rgba(0,0,0,.6); --wbTone: #6aa8ff; }
 #winBar[data-ctx="surf"] .wbId { text-shadow: none; }
 #winBar[data-ctx="surf"] #wbSub { order: -1; color: var(--ink); opacity: .8; }       /* the site first, then the page's title */
 #winBar[data-ctx="surf"] .wbNow:has(#wbSub:not(:empty)) #wbTitle { color: var(--dim); font-weight: 400; }
@@ -3721,7 +3729,7 @@ body.windowed:not(.win-full) #vTitle { padding-top: max(7vh, 54px); }
 #winBar[data-ctx="game"] { --wbTone: #e3b766; background: linear-gradient(180deg, rgba(20,12,4,.7) 0%, rgba(20,12,4,.3) 60%, rgba(20,12,4,0) 100%); }/* Share: the grid of screens under it, and a red Live while you're the one sharing */
 #winBar[data-ctx="share"] { --wbTone: #ff8a7a; }
 /* Settings and the Hub, open over the screen: the panel's own glass, so the bar reads as part of what's open */
-#winBar[data-ctx="settings"], #winBar[data-ctx="hub"] { background: rgba(11,13,19,.62); backdrop-filter: blur(30px) saturate(150%); box-shadow: 0 1px 0 var(--line); }
+#winBar[data-ctx="settings"], #winBar[data-ctx="hub"] { background: rgba(11,13,19,.62); backdrop-filter: blur(14px) saturate(140%); box-shadow: 0 1px 0 var(--line); }
 #winBar[data-ctx="settings"] { --wbTone: #a9b4c8; }
 /* while it shows, what else sits at the top of the window moves down out of its way */
 body.windowed:not(.idle):not(.surf-full) #surfBar { top: 50px; }       /* (under the tallest of its looks, 44px) */
@@ -4076,4 +4084,13 @@ body.dashboard #settingsDialog { background: var(--light), var(--canvas); }
 #panel:not(.dashboardMode) #settingsDialog .setPanes { max-width: none; }
 @media (min-width: 761px) {
   #panel:not(.dashboardMode) #settingsDialog .setNav { max-height: 100cqh; overflow-y: auto; }
+}
+
+/* 4K @ 100% scaling: raise fixed px ceilings without affecting 1080p or 4K @ 200% */
+@media (min-width: 2400px) and (min-height: 1300px) {
+  html, body { font-size: 15px; }
+  #panel { width: min(1440px, 90vw); }
+  #settingsDialog { width: min(1200px, 88vw); height: min(840px, 84vh); }
+  #mediaBack :is(.mbCard, .mbNums, .mbBio) { width: min(1520px, 86vw); }
+  #clockFace .time { font-size: calc(clamp(56px, 11vh, 240px) * var(--ck)); }
 }

@@ -51,8 +51,7 @@ html[data-sys-shader-scope="content"][data-sys-shader-filter="1"]:not([data-sys-
 /* E-Ink Paper: fine warm paper fibre texture */
 #sysShaderFx.sh-paper::before {
   background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.92' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.075'/%3E%3C/svg%3E");
-  mix-blend-mode: overlay;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.92' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.045'/%3E%3C/svg%3E");
 }
 #sysShaderFx.sh-paper::after {
   background: radial-gradient(130% 110% at 50% 50%, transparent 62%, rgba(28, 24, 18, .22) 100%);
@@ -73,8 +72,7 @@ html[data-sys-shader-scope="content"][data-sys-shader-filter="1"]:not([data-sys-
 /* 35mm Film: subtle grain + cinema lens vignette */
 #sysShaderFx.sh-film::before {
   background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.09'/%3E%3C/svg%3E");
-  mix-blend-mode: overlay;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.055'/%3E%3C/svg%3E");
 }
 #sysShaderFx.sh-film::after {
   background: radial-gradient(115% 100% at 50% 50%, transparent 50%, rgba(6, 10, 14, .44) 100%);
@@ -83,8 +81,7 @@ html[data-sys-shader-scope="content"][data-sys-shader-filter="1"]:not([data-sys-
 /* Noir Cinema: silver halide grain + dramatic vignette */
 #sysShaderFx.sh-noir::before {
   background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.1'/%3E%3C/svg%3E");
-  mix-blend-mode: overlay;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.06'/%3E%3C/svg%3E");
 }
 #sysShaderFx.sh-noir::after {
   background: radial-gradient(108% 96% at 50% 50%, transparent 42%, rgba(0, 0, 0, .58) 100%);
@@ -123,8 +120,7 @@ html[data-sys-shader-scope="content"][data-sys-shader-filter="1"]:not([data-sys-
       rgba(0, 0, 0, .18) 2px,
       rgba(0, 0, 0, .18) 3px
     ),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.78' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.11'/%3E%3C/svg%3E");
-  mix-blend-mode: overlay;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.78' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.065'/%3E%3C/svg%3E");
 }
 #sysShaderFx.sh-vhs::after {
   background: radial-gradient(112% 100% at 50% 50%, transparent 48%, rgba(16, 4, 24, .44) 100%);
@@ -193,8 +189,7 @@ body.web #sysShaderFx.sh-live-gl {
 /* Risograph: fine soy-ink stipple grain + zine edge warmth */
 #sysShaderFx.sh-duotone::before {
   background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.95' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.11'/%3E%3C/svg%3E");
-  mix-blend-mode: overlay;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.95' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.065'/%3E%3C/svg%3E");
 }
 #sysShaderFx.sh-duotone::after {
   background: radial-gradient(120% 105% at 50% 50%, transparent 54%, rgba(16, 18, 56, .28) 100%);

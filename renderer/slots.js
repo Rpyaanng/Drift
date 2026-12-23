@@ -152,16 +152,18 @@
     const sprites = new Map();
     function sprite(col) {       // a soft dot of light in a colour, made once (stamped with drawImage: far cheaper than drawing a gradient circle)
       let s = sprites.get(col); if (s) return s;
-      s = document.createElement('canvas'); s.width = s.height = 32;
-      const c = s.getContext('2d'), g = c.createRadialGradient(16, 16, 0, 16, 16, 16);
+      s = document.createElement('canvas'); s.width = s.height = 96;
+      const c = s.getContext('2d'), g = c.createRadialGradient(48, 48, 0, 48, 48, 48);
       g.addColorStop(0, '#ffffff'); g.addColorStop(0.25, col); g.addColorStop(1, 'rgba(0,0,0,0)');
-      c.fillStyle = g; c.fillRect(0, 0, 32, 32);
+      c.fillStyle = g; c.fillRect(0, 0, 96, 96);
       sprites.set(col, s); return s;
     }
-    let parts = [], rings = [], orb = null, fxCol = TIER[0].col, rainbow = false, sparkleUntil = 0, raf = 0, cx = 0, cy = 0, W = 0, H = 0;
+    let parts = [], rings = [], orb = null, fxCol = TIER[0].col, rainbow = false, sparkleUntil = 0, raf = 0, cx = 0, cy = 0, W = 0, H = 0, dpr = 1;
     function measure() {
       W = holder.clientWidth; H = holder.clientHeight;
-      if (fx.width !== W || fx.height !== H) { fx.width = W; fx.height = H; }       // (the screen's own size: soft dots don't need more)
+      dpr = Math.min(2, window.devicePixelRatio || 1);
+      const bw = Math.round(W * dpr), bh = Math.round(H * dpr);
+      if (fx.width !== bw || fx.height !== bh) { fx.width = bw; fx.height = bh; }
       const b = win.getBoundingClientRect(), h = holder.getBoundingClientRect();
       [cx, cy] = b.width ? [b.left - h.left + b.width / 2, b.top - h.top + b.height / 2] : [W / 2, H / 2];
     }
@@ -169,6 +171,7 @@
     let last = 0;
     function draw(now) {
       raf = 0;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (!stage.classList.contains('on')) { ctx.clearRect(0, 0, W, H); return; }
       const df = window.driftFrame;
       if (df && df.covered()) { last = 0; return; }
@@ -366,6 +369,7 @@
     }
     function colors(look) { for (const [k, val] of Object.entries((look && look.vars) || {})) holder.style.setProperty(k, val); }
     addEventListener('resize', () => { if (stage.classList.contains('on')) measure(); });
+    if (window.driftKit && window.driftKit.onDprChange) window.driftKit.onDprChange(() => measure());
     // Space or Enter pulls once while the machine is up (and skips a summon that's playing)
     addEventListener('keydown', (e) => {
       if (!holder.classList.contains('on') || e.repeat || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '') || document.querySelector('#panel.open.show')) return;

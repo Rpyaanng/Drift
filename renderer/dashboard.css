@@ -357,12 +357,22 @@ body.dashboard.theme-glass {
   & #panel.dashboardMode.open:not(.notab) {
     background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 65%, rgba(53, 133, 191, .09)),
                 rgba(11, 13, 19, .78);
-    backdrop-filter: blur(30px) saturate(150%);
+    backdrop-filter: blur(14px) saturate(140%);
+  }
+  & #panel.dashboardMode.open:not(.notab).hasvideo {
+    background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 65%, rgba(53, 133, 191, .09)),
+                rgba(11, 13, 19, .94);
+    backdrop-filter: none;
   }
   & #panel.dashboardMode.open:not(.notab) :is(#dashHeader, #bar, #vbar, .rotRow) {
     background: rgba(0, 0, 0, .1);
   }
   & :is(#dashboard, #jumpDialog) { background: rgba(14, 16, 24, .82); }
+}
+body.dashboard.theme-glass:is(.web, .hasvideo) #panel.dashboardMode.open:not(.notab) {
+  background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 65%, rgba(53, 133, 191, .09)),
+              rgba(11, 13, 19, .94);
+  backdrop-filter: none;
 }
 #panel.dashboardMode {
   --rail: clamp(178px, 13cqw, 224px);
@@ -437,6 +447,7 @@ body.dashboard.theme-glass {
   & #scCats button.playing::after { position: static; margin-left: auto; }
   & #scCats svg { width: 15px; height: 15px; }
   & #tiles { overflow: auto; min-height: 0; margin: 0; padding: 24px var(--gutter) 32px; }
+  & #tiles > * { max-width: 2200px; margin-inline: auto; }
   & #tiles .tgroup.on > h3.sub, & .libGroup > h3 {
     display: flex; align-items: center; gap: 10px; position: static; width: auto; height: auto; clip-path: none;
     font: 600 18px/1.35 var(--font-display); letter-spacing: -.02em; text-transform: none; color: var(--ink); margin: 0 0 14px;
@@ -499,7 +510,7 @@ body.dashboard.theme-glass {
   & #libTools button[aria-pressed="true"] { color: var(--ink); background: var(--wash); font-weight: 600; }
   & #libTools [data-layout] { padding: 6px 8px; }
   & #libTools svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.75; fill: none; stroke-linecap: round; }
-  & #vgrid { display: flex; flex-direction: column; gap: 26px; margin: 0; }
+  & #vgrid { display: flex; flex-direction: column; gap: 26px; width: 100%; max-width: 2200px; margin: 0 auto; }
   & .libGroup > h3 { grid-column: 1 / -1; margin: 0; font-size: 16px; }
   & #vgrid[data-kind="music"] .video, & #vgrid[data-kind="video"] .music { display: none; }
   & #vgrid.has-groups:is([data-kind="music"]:not(.has-music), [data-kind="video"]:not(.has-video)) + #libNoMatch { display: block; margin: 28px auto; color: var(--dim); }
@@ -884,10 +895,10 @@ body.dashboard #jumpDialog {
   top: 13vh; bottom: auto; margin: 0 auto; padding: 0; width: min(520px, 88vw); color: var(--ink);
   border-radius: 18px; border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
   background: color-mix(in srgb, var(--sidebar) 94%, transparent);
-  backdrop-filter: blur(28px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(140%);
   box-shadow: 0 28px 90px rgba(0, 0, 0, .6), var(--sheen);
   overflow: hidden;
-  &::backdrop { background: rgba(3, 7, 16, .58); backdrop-filter: blur(6px); }
+  &::backdrop { background: rgba(4, 6, 12, .68); }
   & form { display: flex; gap: 12px; align-items: center; border-bottom: 1px solid var(--line); padding: 14px 18px; }
   & input { flex: 1; font: 500 15.5px var(--font-ui); margin: 0; padding: 4px; background: transparent; border: 0; color: var(--ink); outline: none; }
   & button { font: 500 13px var(--font-ui); background: transparent; color: inherit; cursor: pointer; border: 0; }

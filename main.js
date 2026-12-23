@@ -321,7 +321,7 @@ function cleanBj(q) {
   const chips = Math.floor(+q.chips), out = +q.outUntil;
   return { chips: Number.isFinite(chips) && chips >= 0 && chips <= 1e9 ? chips : 1000, outUntil: Number.isFinite(out) && out > Date.now() && out < Date.now() + 60000 ? out : 0 };
 }
-const QUALITY = { original: { h: 0, kbps: 0 }, 1080: { h: 1080, kbps: 6000 }, 720: { h: 720, kbps: 3000 }, 480: { h: 480, kbps: 1200 } };
+const QUALITY = { original: { h: 0, kbps: 0 }, 1440: { h: 1440, kbps: 12000 }, 1080: { h: 1080, kbps: 6000 }, 720: { h: 720, kbps: 3000 }, 480: { h: 480, kbps: 1200 } };
 function cleanShare(q) {
   return { name: String(q.name || '').replace(/[\x00-\x1f<>]/g, '').slice(0, 24), internet: !!q.internet, control: !!q.control, wait: !!q.wait, adblock: !!q.adblock, cursor: q.cursor !== false,
     keepLogs: q.keepLogs !== false, onlineNotify: q.onlineNotify !== false,
@@ -548,8 +548,8 @@ function defaultWinBounds(monIdx, avoidList = []) {
   const picked = all.find((d) => d.index === monIdx) || all.find((d) => d.primary) || all[0];
   const disp = (picked && raw.find((r) => r.id === picked.id)) || screen.getPrimaryDisplay();
   const w = disp.workArea || disp.bounds;
-  const width = Math.max(WIN_MIN.width, Math.min(1440, Math.round(w.width * 0.72), w.width));
-  const height = Math.max(WIN_MIN.height, Math.min(900, Math.round(width * 9 / 16), w.height));
+  const width = Math.max(WIN_MIN.width, Math.min(2200, Math.round(w.width * 0.72), w.width));
+  const height = Math.max(WIN_MIN.height, Math.min(1300, Math.round(w.height * 0.8), Math.round(width * 9 / 16), w.height));
   let x = w.x + Math.round((w.width - width) / 2), y = w.y + Math.round((w.height - height) / 2);
   for (let step = 0; step < 6; step++) {
     if (!avoidList.some((o) => Math.abs(o.x - x) < 24 && Math.abs(o.y - y) < 24)) break;
@@ -745,9 +745,15 @@ function xcBase() {
 function xcHeight() {
   const q = parseInt(state.video.xq, 10);
   if (q) return q;
-  const act = activeDisplays(), scale = Math.max(...act.map((d) => d.scale || 1));
-  const h = state.mode === 'span' ? unionOf(act).height : Math.max(...act.map((d) => d.bounds.height));
-  return Math.max(480, Math.round(h * scale));
+  const act = activeDisplays();
+  if (!act.length) return 1080;
+  if (state.mode === 'span') {
+    const y0 = Math.min(...act.map((d) => Math.round(d.bounds.y * (d.scale || 1))));
+    const y1 = Math.max(...act.map((d) => Math.round((d.bounds.y + d.bounds.height) * (d.scale || 1))));
+    return Math.max(480, Math.min(2160, y1 - y0));
+  }
+  const h = Math.max(...act.map((d) => Math.round(d.bounds.height * (d.scale || 1))));
+  return Math.max(480, h);
 }
 // Starts the stream again from where playback is (or from `from`). A stream can't be searched, so every jump needs a new one.
 function xcRestart(from) {
@@ -2462,6 +2468,9 @@ async function firstImgDataUrl(urls, maxBytes = 6_000_000, maxW = 0) {
   }
   return '';
 }
+function bgMaxWidth() {
+  return Math.min(3840, Math.max(1920, ...activeDisplays().map((d) => Math.round(d.bounds.width * (d.scale || 1)))));
+}
 async function officialSiteBg(qid) {
   if (!/^Q\d+$/.test(qid || '')) return '';
   try {
@@ -2481,7 +2490,7 @@ async function officialSiteBg(qid) {
       || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image)["']/i);
     if (!m || !m[1]) return '';
     const imgUrl = new URL(m[1].replace(/&amp;/g, '&'), site).href;
-    return await fetchImgDataUrl(imgUrl, 12_000_000, 1920, 1000, true);
+    return await fetchImgDataUrl(imgUrl, 12_000_000, bgMaxWidth(), 1000, true);
   } catch { return ''; }
 }
 async function wallhavenBg(q) {
@@ -2496,7 +2505,7 @@ async function wallhavenBg(q) {
     if (!list.length) return '';
     // Prefer JPEGs / moderate sizes among the top relevance hits so downloads are fast
     const ordered = [...list.filter((x) => x.file_type === 'image/jpeg' && (+x.file_size || 0) <= 10_000_000), ...list.filter((x) => x.file_type !== 'image/jpeg')];
-    return await firstImgDataUrl(ordered.map((x) => x.path), 14_000_000, 1920);
+    return await firstImgDataUrl(ordered.map((x) => x.path), 14_000_000, bgMaxWidth());
   } catch { return ''; }
 }
 async function steamGameInfo(q) {
@@ -2524,7 +2533,7 @@ async function steamGameInfo(q) {
   const ss = d && Array.isArray(d.screenshots) && d.screenshots[0] ? d.screenshots[0].path_full : '';
   const title = (d && d.name) || pick.name || q;
   let [bg, cover] = await Promise.all([
-    firstImgDataUrl([`${cdn}/library_hero.jpg`, ss, d && d.background_raw, d && d.background], 8_000_000, 1920),
+    firstImgDataUrl([`${cdn}/library_hero.jpg`, ss, d && d.background_raw, d && d.background], 8_000_000, bgMaxWidth()),
     firstImgDataUrl([`${cdn}/library_600x900_2x.jpg`, `${cdn}/library_600x900.jpg`, d && d.header_image, `${cdn}/capsule_616x353.jpg`, `${cdn}/header.jpg`]),
   ]);
   if (!bg) bg = await wallhavenBg(title) || await firstImgDataUrl([d && d.header_image, `${cdn}/header.jpg`]);
@@ -5458,6 +5467,18 @@ const followScript = (hwnd) => [
   '  if ($line -ne $last) { $last = $line; [Console]::Out.WriteLine($line) }',
   '  Start-Sleep -Milliseconds 100',
   '}'].join('\n');
+function physRectToDip(x, y, w, h) {
+  const p1 = screen.screenToDipPoint({ x: Math.round(x), y: Math.round(y) });
+  const p2 = screen.screenToDipPoint({ x: Math.round(x + w), y: Math.round(y + h) });
+  return { x: p1.x, y: p1.y, width: Math.max(1, p2.x - p1.x), height: Math.max(1, p2.y - p1.y) };
+}
+function setBoundsSafe(win, r) {
+  const b = win.getBounds();
+  if (b.x === r.x && b.y === r.y && b.width === r.width && b.height === r.height) return;
+  win.setBounds(r);
+  const after = win.getBounds();
+  if (after.x !== r.x || after.y !== r.y || after.width !== r.width || after.height !== r.height) win.setBounds(r);
+}
 function bcFollow() {
   if (bcFollowProc) { try { bcFollowProc.kill(); } catch { /* gone */ } bcFollowProc = null; }
   const m = bcWin && bcSource && bcSource.kind === 'window' && process.platform === 'win32' && /^window:(\d+):/.exec(bcSource.id);
@@ -5469,7 +5490,7 @@ function bcFollow() {
     buf += d; const lines = buf.split(/\r?\n/); buf = lines.pop();
     const l = lines.pop(); if (!l || bcFollowProc !== p) return;
     const [x, y, w, h, min] = l.trim().split(/\s+/);
-    const r = min === 'True' || !(+w > 0 && +h > 0) ? null : screen.screenToDipRect(null, { x: +x, y: +y, width: +w, height: +h });
+    const r = min === 'True' || !(+w > 0 && +h > 0) ? null : physRectToDip(+x, +y, +w, +h);
     if (JSON.stringify(r) !== JSON.stringify(bcRect)) { bcRect = r; bcOvSync(); }
   });
   p.on('error', () => { if (bcFollowProc === p) bcFollowProc = null; });
@@ -5507,8 +5528,7 @@ function bcOvSync(ping) {
     w.webContents.once('did-finish-load', () => { if (bcOv === w) { bcOvUp = true; bcOvSync(); } });
     w.loadFile(path.join(__dirname, 'renderer', 'bc-overlay.html')).catch(() => {});
   }
-  const b = bcOv.getBounds();
-  if (b.x !== r.x || b.y !== r.y || b.width !== r.width || b.height !== r.height) bcOv.setBounds(r);
+  setBoundsSafe(bcOv, r);
   if (bcOvUp && winLive(bcOv)) {
     const pics = {};       // only the pictures it doesn't have yet: a GIF can be megabytes, and this is sent whenever a pointer moves
     for (const [id, d] of bcPics) if (d && !bcPicsSent.has(id)) { pics[id] = d; bcPicsSent.add(id); }
@@ -5574,7 +5594,7 @@ function shOvFollow() {
     buf += d; const lines = buf.split(/\r?\n/); buf = lines.pop();
     const l = lines.pop(); if (!l || shOvFollowProc !== p) return;
     const [x, y, w, h, min] = l.trim().split(/\s+/);
-    const r = min === 'True' || !(+w > 0 && +h > 0) ? null : screen.screenToDipRect(null, { x: +x, y: +y, width: +w, height: +h });
+    const r = min === 'True' || !(+w > 0 && +h > 0) ? null : physRectToDip(+x, +y, +w, +h);
     if (JSON.stringify(r) !== JSON.stringify(shOvRect)) { shOvRect = r; shOvSync(); }
   });
   p.on('error', () => { if (shOvFollowProc === p) shOvFollowProc = null; });
@@ -5626,8 +5646,7 @@ function shOvSync(cmd = '') {
     w.webContents.once('did-finish-load', () => { if (shOv === w) { shOvUp = true; shOvSync('start'); } });
     w.loadFile(path.join(__dirname, 'renderer', 'shader-overlay.html')).catch(() => {});
   }
-  const b = shOv.getBounds();
-  if (b.x !== r.x || b.y !== r.y || b.width !== r.width || b.height !== r.height) shOv.setBounds(r);
+  setBoundsSafe(shOv, r);
   shOv.setContentProtection(shOvSource.kind === 'screen');
   if (shOvUp && winLive(shOv)) {
     const sendCmd = cmd || (!shOvCapturing ? 'start' : '');
@@ -6303,7 +6322,7 @@ function startTab(key) {
 const tabOf = {};       // display key -> panel tab
 let refocusKey = '';
 let lastSig = '';
-const displaySig = () => JSON.stringify(allDisplays().map((d) => d.bounds));
+const displaySig = () => JSON.stringify(allDisplays().map((d) => ({ ...d.bounds, s: d.scale })));
 const isWinFull = (entry) => !!(entry && !entry.win.isDestroyed() && (entry.win.isFullScreen() || (!!process.env.DRIFT_HIDDEN && !!entry.testFull)));
 function winTell(entry) {
   if (!entry || !winLive(entry.win)) return;

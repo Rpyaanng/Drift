@@ -186,7 +186,9 @@
     });
     const stop = () => { scratching = false; lastPt = null; };
     foil.addEventListener('pointerup', stop); foil.addEventListener('pointercancel', stop); foil.addEventListener('lostpointercapture', stop);
-    if (window.ResizeObserver) new ResizeObserver(() => { if (sizeFoil()) foilDraw(); }).observe(grid);
+    const onResize = () => { if (sizeFoil()) foilDraw(); };
+    if (window.ResizeObserver) new ResizeObserver(onResize).observe(grid);
+    if (window.driftKit && window.driftKit.onDprChange) window.driftKit.onDprChange(onResize);
 
     // ---------- the ticket ----------
     function ticketDraw() {
