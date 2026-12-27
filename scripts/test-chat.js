@@ -16,7 +16,7 @@ const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); i
 const BJ_TIMES = { bet: 2000, insure: 1000, turn: 3000, dealer: 20, done: 100, out: 500 };       // the blackjack table, fast (the hub Ana hosts)
 function person(name, cardBalances) {
   const events = [];
-  const chat = createChat({ cardBalances, dir: path.join(root, name), addrs: () => ['127.0.0.1'], event: (hub, m) => events.push({ hub, ...m }), changed: () => {}, log: (t) => console.log(`  [${name}] ${t}`), bjTimes: BJ_TIMES });
+  const chat = createChat({ cardTitles: () => require('../activity').CARD_TITLES.filter(t => t.id === 'arrival'), cardBalances, dir: path.join(root, name), addrs: () => ['127.0.0.1'], event: (hub, m) => events.push({ hub, ...m }), changed: () => {}, log: (t) => console.log(`  [${name}] ${t}`), bjTimes: BJ_TIMES });
   chat.setName(name);
   return { name, chat, events, seen: (pred) => events.some(pred), hub: (id) => chat.info().hubs.find((h) => h.id === id) };
 }
@@ -50,16 +50,18 @@ async function until(pred, what, ms = 8000) {
   ben.chat.balancesChanged();
   ok(ben.chat.info().me.balances.chips === 0, 'own balance refreshes immediately');
   await until(() => benFlair()?.balances?.tokens === 0 && benFlair().balances.chips === 0, 'friends see zero balances');
-  ben.chat.setFlair({ card: { scene: 'koi', motion: true, tint: '#ffaabb', title: 'Wave rider', finish: 'etched', frame: 'gold', crest: 'moon' } });
+  ben.chat.setFlair({ card: { scene: 'koi', badge: { id: 'arrival', name: 'Fake' }, motion: true, tint: '#ffaabb', title: 'Wave rider', finish: 'etched', frame: 'gold', crest: 'moon' } });
   await until(() => benFlair()?.card?.scene === 'koi', 'friends see the player card');
   ok(benFlair()?.card?.motion && benFlair().card.tint === '#ffaabb', 'card motion and colour sync');
   const foil = benFlair()?.card;
+  ok(foil?.badge?.name === 'First light' && foil.badge.tier === 'common', 'earned title reaches friends with its official name');
   ok(foil?.title === 'Wave rider' && foil.finish === 'etched' && foil.frame === 'gold' && foil.crest === 'moon', 'card details reach friends');
-  ben.chat.setFlair({ card: { scene: 'unknown', title: '<Hello>', finish: 'url()', frame: 1, crest: '__proto__', tint: 'url(bad)', motion: 'yes' } });
+  ben.chat.setFlair({ card: { scene: 'unknown', badge: { id: 'goldenSwirl' }, title: '<Hello>', finish: 'url()', frame: 1, crest: '__proto__', tint: 'url(bad)', motion: 'yes' } });
   await until(() => benFlair()?.card?.scene === 'alpine', 'card changes without a new status');
   ok(!benFlair()?.card?.motion && !benFlair()?.card?.tint, 'invalid card styles fall back safely');
 
   const fallback = benFlair()?.card;
+  ok(!fallback?.badge && !ben.chat.info().me.card.badge, 'locked title cannot be equipped');
   ok(fallback?.title === 'Hello' && fallback.finish === 'prism' && fallback.frame === 'chrome' && fallback.crest === 'nova', 'invalid decoration is filtered');
 
   // ---- messages ----
@@ -106,6 +108,15 @@ async function until(pred, what, ms = 8000) {
   ok(!!ben.chat.setAvatar('data:image/svg+xml;base64,PHN2Zz48c2NyaXB0PmFsZXJ0KDEpPC9zY3JpcHQ+PC9zdmc+').error, 'an SVG picture is refused (it could carry script)');
   ok(!!ben.chat.setAvatar(PNG1.replace('image/png', 'image/jpeg')).error, 'a picture whose bytes don\'t match its type is refused');
   ok(!!ben.chat.setAvatar('data:image/png;base64,' + 'A'.repeat(20000)).error, 'a picture that is too big is refused');
+  // Repeat the cropper's two-frame output to exercise the larger avatar budget.
+  const loop = Buffer.from('UklGRiABAABXRUJQVlA4WAoAAAASAAAAfwAAfwAAQU5JTQYAAAAAAAAAAABBTk1GegAAAAAAAAAAAH8AAH8AAHgAAAJWUDggYgAAAPAGAJ0BKoAAgAA+bTaZSaQjIqEgiACADYlpbuF0mXAfgAABPbYi8QVHPbEXiCo57Yi8QVHPbEXiCo57Yi8QTYAA/v6N/v//yC5YXXI1//+QH/ID/kB//HxTI0p6ahAAAAAAQU5NRnIAAAAAAAAAAAB/AAB/AADwAAACVlA4IFoAAACwBgCdASqAAIAAPm02mUmkIyKhIIgAgA2JaW7hdJlwAAE9tiLxBUc9sReIKjntiLxBUc9sReIKjntiLxBNgAD+/1nH///ID//ID//ID/+QH//ELvZAYAAAAAA=', 'base64');
+  const animated = Buffer.concat([loop.subarray(0, 44), ...Array(50).fill(loop.subarray(44))]);
+  animated.writeUInt32LE(animated.length - 8, 4);
+  const webp = 'data:image/webp;base64,' + animated.toString('base64');
+  const saved = ana.chat.setAvatar(webp);
+  ok(!!saved.av, 'animated WebP over the static limit is accepted');
+  await until(() => ben.hub(H).members.find(m => m.id === ana.chat.myId())?.av === saved.av, 'animated avatar announced');
+  ok((await ben.chat.avatar(H, ana.chat.myId(), saved.av)).data === webp, 'animated avatar reaches a friend intact');
   ana.chat.setAvatar('');
   await until(() => !(ben.hub(H).members.find((m) => m.id === ana.chat.myId()) || {}).av, 'removing the picture reaches friends');
   ben.chat.setMic(false); cat.chat.setMic(true);

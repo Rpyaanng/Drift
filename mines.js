@@ -85,6 +85,7 @@ function createTable(opts = {}) {
     if (opts.onSettle) try { opts.onSettle([{ id: s.id, name: s.name, score: g.won, net: g.won - g.stake }]); } catch { /* theirs to get right */ }
   }
   function ended(s) {       // out of chips, with nothing riding: a short wait, then back in with R.back
+    opts.onHouse?.([{ id: s.id, net: s.game.won - s.game.stake, detail: s.game.state }]);
     if (s.chips < R.min && !s.outUntil) { s.outUntil = now() + T.out; outs.set(s.id, s.outUntil); s.chips = 0; }
   }
   function move(id, m) {

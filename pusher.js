@@ -21,13 +21,13 @@
 // machine drops the prize box in, mid-shelf: heavy (BOXP), so the chips shove it on only slowly. Over the front lip, whoever
 // it's credited to wins `boxPay` chips and a scene token (the view's `tokens`, main.js GM_TOKENS). (It's only ever on the lower
 // shelf, so it can't be lost; the view's token.lost stays for a screen that counts it.)
-// Tuned with scripts/pusher-measure.js: about 90% of the chips come back, and steady dropping alone wins a token about every
+// Tuned with scripts/pusher-measure.js: about 86% of the chips come back, and steady dropping alone wins a token about every
 // 15 minutes.
 const B = require('./renderer/pusher-board.js');
 
 const RULES = {
   start: 1000, back: 500, seats: 8,       // (start: a new player's chips; back: out of chips, what you're back in with)
-  cost: 100, discPay: 80, goldPay: 400, goldOdds: 75,       // chips: a coin, what a disc over the lip pays (a gold one more: less than a coin, as nothing's ever lost); 1 coin in goldOdds lands gold
+  cost: 100, discPay: 75, goldPay: 400, goldOdds: 75,       // chips: a coin, what a disc over the lip pays (a gold one more: less than a coin, as nothing's ever lost); 1 coin in goldOdds lands gold
   boxPay: 1000,       // the prize box over the lip: these chips, and a scene token
   tokenEvery: 260,       // coins dropped (by anyone) after the prize box has gone, before the next is dropped in
   stackEvery: 80,       // coins dropped (by anyone) between the machine's stacks
@@ -73,7 +73,7 @@ function createTable(opts = {}) {
   const places = createSeats(opts, {
     count: R.seats, start: R.start, refillBelow: R.cost, back: R.back,
     unqueue: true,
-    fresh: (s) => Object.assign(s, { left: false, dropped: 0, won: 0, best: 0, readyAt: 0, paidAt: 0, dropAt: 0 }),
+    fresh: (s) => Object.assign(s, { left: false, stars: 0, dropped: 0, won: 0, best: 0, readyAt: 0, paidAt: 0, dropAt: 0 }),
     seated: () => {
       if (phase === 'idle') { phase = 'play'; simT = now(); frameAt = simT; }
       forceKey = true;       // (a whole frame, so the newcomer's screen has the shelf)
@@ -151,12 +151,23 @@ function createTable(opts = {}) {
     if (s.chips < R.cost) return { error: `A coin is ${R.cost} chips` };
     if (simT < s.readyAt - 1) return { error: 'The next coin is on its way' };
     const x = seen(m.amount === undefined || m.amount === null || m.amount === '' ? NaN : +m.amount);
+
     s.chips -= R.cost; s.dropped++; s.readyAt = simT + T.reload; s.dropAt = simT;
     const n = ++coinN, gold = rand(1000000) < 1000000 / R.goldOdds;
-    coins.set(n, { id: s.id, name: s.name, won: 0, paidAt: 0 });
+    coins.set(n, { id: s.id, name: s.name, won: 0, paidAt: simT, accounted: R.cost });
+    if (opts.onHouse) settling.set(n, coins.get(n));
     if (coins.size > 4000) coins.delete(coins.keys().next().value);       // (the oldest: long gone from the shelf)
     lastCoin = n; drops++; stackLeft--;
-    flights.push({ id: newId(), coin: n, kind: gold ? 1 : 0, x, y: B.landY(simT), lv: 1, at: simT, land: simT + B.DROP.fall, seat: at });
+    // A charged shot through the center of a star banks it for the next round.
+    const charged = s.stars === B.METEOR.full, star = B.starAt(x, charged);
+    const shot = charged ? (m.key === 'surge' ? B.SURGE : B.METEOR) : null;
+    if (shot) s.stars = 0;
+    if (star >= 0) {
+      s.stars |= 1 << star;
+      if (shot) events.push(['bank', Math.round(x), 0, at]);
+    }
+    flights.push({ id: newId(), coin: n, kind: gold ? 1 : 0, x, y: shot ? shot.y : B.landY(simT), lv: shot ? 0 : 1,
+      from: shot === B.SURGE ? 3 : shot ? 2 : 0, at: simT, land: simT + B.DROP.fall, seat: at });
     events.push(['d', Math.round(x), at, gold ? 1 : 0]);
     if (token.state === 'wait' && token.left > 0) token.left--;
     changed();
@@ -170,6 +181,7 @@ function createTable(opts = {}) {
   }
   function pay(id, name, n) {
     const s = seats[seatOf(id)];
+
     if (s) { s.chips += n; s.won += n; s.paidAt = simT; }
     else if (opts.wallet && opts.wallet.owns(id)) { const w = opts.wallet.peek(id); opts.wallet.set(id, { chips: w.chips + n, outUntil: w.outUntil }); }
   }
@@ -210,7 +222,17 @@ function createTable(opts = {}) {
   function settleCoins(force) {
     if (!settling.size) return;
     const list = [];
-    for (const [n, c] of settling) if (force || simT - c.paidAt >= T.settle) { settling.delete(n); if (c.won > 0) list.push({ id: c.id, name: c.name, net: c.won, score: c.won }); }
+    const net = new Map();
+    for (const [n, c] of settling) if (force || simT - c.paidAt >= T.settle) {
+      settling.delete(n);
+      if (c.won > 0) list.push({ id: c.id, name: c.name, net: c.won, score: c.won });
+      // The same coin can pay again later. Charge its cost only on the first settlement.
+      if (opts.onHouse) {
+        net.set(c.id, (net.get(c.id) || 0) + c.won - c.accounted);
+        c.accounted = c.won;
+      }
+    }
+    if (net.size) { opts.onHouse([...net].map(([id, net]) => ({ id, net }))); changed(); }
     if (list.length && opts.onSettle) try { opts.onSettle(list); } catch { /* theirs to get right */ }
   }
 
@@ -224,7 +246,8 @@ function createTable(opts = {}) {
   const wake = (d) => { if (d.sleep) { d.sleep = false; d.calm = 0; d.px = d.x; d.py = d.y; d.vx = 0; d.vy = 0; } };
   function land(f) {
     const lv = f.lv ? 1 : 0;
-    if (f.kind === 0) {       // a plain coin: onto a chip or a stack it lands mostly on, if there is one (gold doesn't pile: it's worth more alone)
+    const shot = f.from === 3 ? B.SURGE : f.from === 2 ? B.METEOR : null;
+    if (f.kind === 0 && !shot) {       // a plain coin: onto a chip or a stack it lands mostly on, if there is one (gold doesn't pile: it's worth more alone)
       let on = null, best = PILE.on * B.DISC.r;
       for (const q of discs) {
         if ((q.kind !== 0 && q.kind !== 3) || q.n >= PILE.max || q.lv !== lv) continue;
@@ -238,6 +261,19 @@ function createTable(opts = {}) {
       }
     }
     const d = addDisc(f.kind, f.x, f.y, f.coin, f.seat, simT, f.n, f.id, f.cols, lv);       // (the id it was given when it was let go)
+    if (shot) {
+      // Surge stays below the stack tipping speed on open ground. Collisions can still topple one.
+      const surge = shot === B.SURGE;
+      for (const q of discs) {
+        const dx = Math.abs(q.x - f.x);
+        if (q.lv || q.y < f.y || q.y > shot.end || dx > shot.width) continue;
+        wake(q);
+        const speed = (surge ? 135 : 440) * (1 - 0.4 * dx / shot.width);
+        q.vy = Math.max(q.vy, q.kind === 2 ? speed * 0.65 : speed);
+        q.by = Math.max(q.by, f.coin);
+      }
+      events.push([surge ? 'surge' : 'meteor', f.x, f.y, f.seat]);
+    }
     if (f.by > d.by) d.by = f.by;
     for (const q of discs) if (q !== d && q.lv === lv && Math.abs(q.x - d.x) < q.hw + d.hw + 2 && Math.abs(q.y - d.y) < q.r + d.r + 2) wake(q);
     events.push(['h', Math.round(f.x), Math.round(f.y) + 1000 * lv, f.kind]);
@@ -395,7 +431,7 @@ function createTable(opts = {}) {
   // f: { n, t, k (1: every disc; else only those that moved, and x: the ids gone since the last), d: [id, flags, x, y] each
   // (half units; flags: the kind (0 a chip, 1 gold, 2 the prize box, 3 a stack), plus 4 × (the seat that dropped it + 1), plus
   // 256 × its colours (colCode: how many chips, and each one's colour)), c: the coins falling [id, kind + 256 × colours, x, y
-  // (where it lands, half units), ms since let go, seat, from: 1 off the upper shelf's edge], e: what happened: ['d', x, seat, gold] a coin let go, ['h', x, y, kind,
+  // (where it lands, half units), ms since let go, seat, from: 1 off the upper shelf's edge, 2 meteor, 3 surge], e: what happened: ['d', x, seat, gold] a coin let go, ['h', x, y, kind,
   // the disc it landed on top of, if it did] one landed, ['p', x, kind, seat paid (-1 nobody), disc id, chips, flags] over the
   // lip and paid, ['s', x, y,
   // chips] a stack toppled, ['k', x, y, chips] the machine dropped a stack in, ['t', x, y] the prize box dropped in, ['T', x,
@@ -491,7 +527,7 @@ function createTable(opts = {}) {
       tokens: tokens.get(id) || 0,
       token: { state: token.state, left: token.state === 'wait' ? token.left : 0, placed: token.placed, won: token.won, lost: token.lost,
         last: token.last ? { n: token.last.n, name: token.last.name, mine: token.last.id === id, ago: Math.max(0, Math.round(simT - token.last.at)) } : null },
-      drops, paid: paidN,
+      drops, paid: paidN, surge: true, stars: s ? s.stars : 0,
       readyMs: s ? Math.max(0, Math.round(s.readyAt - simT)) : 0,
       recent: recent.map((r) => ({ coin: r.coin, name: r.name, mine: r.id === id, won: r.won, discs: r.discs, gold: r.gold, box: r.box, ago: Math.max(0, Math.round(simT - r.at)) })),
       seats: seats.map((x) => x && { id: x.id, name: x.name, chips: x.chips, left: x.left, dropped: x.dropped, won: x.won, best: x.best,

@@ -21,6 +21,27 @@ const short = (c) => c.win.map((w, i) => [w, i]).filter(([w]) => w).sort((a, b) 
 const longShot = (t) => 'w' + short(t._card()).pop()[1];       // a win bet that's always offered
 
 // the board
+{
+  const { raceCaller } = require('../renderer/derby');
+  const call = raceCaller();
+  const v = { race: 1, phase: 'racing', cats: CATS, gate: RACE.gate, track: { pts: [[0,0,0,0,0]] } };
+  let x = [.05, .04, .03, .02, .01];
+  const at = (ms, revealed = false) => call(v, ms, i => x[i], revealed);
+  ok('no commentary at the gate', !at(RACE.gate));
+  const lines = [at(2000)];
+  ok('opening leader and no duplicate on next frame', lines[0].includes('Clover') && !at(2016));
+  x = [.14, .17, .13, .16, .12];
+  lines.push(at(4400));
+  ok('simultaneous passes name a runner now behind', lines[1].includes('Velvet slips past Clover'));
+  for (const ms of [6800, 9200, 11600]) lines.push(at(ms));
+  ok('all five runners get a call', CATS.every(c => lines.some(line => line.includes(c.name))));
+  Object.assign(v, { phase: 'done', photo: true, order: [3,1,0,2,4] });
+  ok('photo finish waits for replay', !at(19000));
+  ok('winner called once', at(22000, true).includes('Velvet edges Marmalade') && !at(22016, true));
+  v.race++;
+  v.dead = true;
+  ok('next race can announce joint winners', at(22000, true).includes('Velvet and Marmalade'));
+}
 ok('five cats with names and furs', CATS.length === 5 && CATS.every((c) => c.name && Number.isInteger(c.fur)));
 ok('forecast keys', isForecast('3-1-4-0-2') && !isForecast('3-1-4-0-0') && !isForecast('3-1-4-0') && !isForecast('w1'));
 {

@@ -64,6 +64,10 @@
   h = (h * 13 + W * 7 + LIP * 3) % 1000003;
   for (const o of [WALL, PUSH, UP, DISC, STACK, BOX, DROP, BOX_IN, STACK_IN]) for (const v of Object.values(o)) h = (h * 13 + Math.round(v * 10)) % 1000003;
 
-  const B = { W, LIP, WALL, WN, PUSH, UP, DISC, STACK, BOX, DROP, BOX_IN, STACK_IN, LEG, pusherAt, upperAt, dropperAt, landY, spillY, wallIn, rev: 'p' + h.toString(36) };
+  // Personal rail targets. These don't change the geometry of baked shelves.
+  const METEOR = { targets: [118, 280, 442], radius: 38, bank: 13, full: 7, y: 250, end: 328, width: 54 };
+  const SURGE = { y: 180, end: 270, width: 142 };
+  const starAt = (x, banking = false) => METEOR.targets.findIndex((cx) => Math.abs(cx - x) <= (banking ? METEOR.bank : METEOR.radius));
+  const B = { METEOR, SURGE, starAt, W, LIP, WALL, WN, PUSH, UP, DISC, STACK, BOX, DROP, BOX_IN, STACK_IN, LEG, pusherAt, upperAt, dropperAt, landY, spillY, wallIn, rev: 'p' + h.toString(36) };
   if (typeof module !== 'undefined' && module.exports) module.exports = B; else window.driftPusherBoard = B;
 })();

@@ -1,0 +1,84 @@
+.ccAchievement {
+  --base: color-mix(in srgb, var(--foil-b) 22%, #0b0b1b);
+  --trim: color-mix(in srgb, var(--foil-a) 64%, var(--base));
+  --texture: linear-gradient(110deg, transparent 60%, #ffffff12);
+  position: relative; isolation: isolate; display: inline-flex; align-self: flex-start; align-items: center;
+  max-width: 100%; box-sizing: border-box; gap: 5px; padding: 3px 9px 3px 5px;
+  color: var(--foil-a); border-radius: 6px; overflow: hidden;
+  font: 700 12px/16px var(--font-display);
+  background: linear-gradient(120deg, var(--foil-a), var(--base) 33%, var(--trim) 88%, var(--foil-b));
+}
+.ccAchievement::before {
+  content: ""; position: absolute; inset: 1px; border-radius: inherit; clip-path: inherit; z-index: -1;
+  background: var(--texture), linear-gradient(105deg, var(--base), #0e1020 55%, var(--base));
+}
+.ccAchievement svg { flex: none; width: 16px; height: 16px; filter: drop-shadow(0 0 3px var(--foil-b)); }
+.ccAchievement > span {
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: linear-gradient(165deg, white 5%, var(--foil-a) 48%, color-mix(in srgb, var(--foil-b) 70%, white));
+  background-clip: text; color: transparent;
+}
+.ccAchievement[data-lettering=book] { font: bold 12.5px/16px Georgia, serif; }
+.ccAchievement[data-lettering=round] { font: 700 12px/16px "Trebuchet MS", sans-serif; }
+.ccAchievement[data-lettering=trail] { font-variant: small-caps; letter-spacing: .65px; font-size: 13px; }
+.ccAchievement[data-lettering=caps] { text-transform: uppercase; font-size: 10.5px; letter-spacing: .8px; }
+.ccAchievement[data-lettering=race] { font: 900 italic 12px/16px Arial, sans-serif; }
+.ccAchievement[data-lettering=race] > span { padding-right: 2px; }
+.ccAchievement[data-lettering=pixel] { font: 600 13px/16px "House Pixel", monospace; }
+.ccAchievement[data-lettering=mono] { font: bold 11.5px/16px Consolas, monospace; }
+.ccAchievement[data-frame-art=rays] {
+  --texture: repeating-conic-gradient(from 5deg at 13px 50%, #ffd87c20 0 9deg, transparent 9deg 22deg);
+  border-radius: 12px 4px 4px 12px;
+}
+.ccAchievement[data-frame-art=peak] {
+  --texture: linear-gradient(125deg, #ffffff18 20%, transparent 20% 75%, #ffffff0d 75% 81%, transparent 81%);
+  clip-path: polygon(7px 0,100% 0,100% 70%,calc(100% - 7px) 100%,0 100%,0 7px); border-radius: 0;
+}
+.ccAchievement[data-frame-art=soft] {
+  --texture: radial-gradient(ellipse at 50% -50%, #ffffff40, transparent 65%);
+  border-radius: 20px; padding-inline: 7px 11px;
+}
+.ccAchievement[data-frame-art=wave] {
+  --texture: repeating-radial-gradient(ellipse 45px 17px at 0 120%, transparent 0 5px, #c6ffff20 6px 7px);
+  border-radius: 4px 13px;
+}
+.ccAchievement[data-frame-art=bits] {
+  --texture: repeating-linear-gradient(#0003 0 1px, transparent 1px 3px);
+  clip-path: polygon(4px 0,calc(100% - 4px) 0,calc(100% - 4px) 3px,100% 3px,100% calc(100% - 3px),calc(100% - 4px) calc(100% - 3px),calc(100% - 4px) 100%,4px 100%,4px calc(100% - 3px),0 calc(100% - 3px),0 3px,4px 3px);
+  border-radius: 0;
+}
+.ccAchievement[data-frame-art=film], .ccAchievement[data-frame-art=ticket] {
+  --texture: repeating-linear-gradient(90deg, var(--trim) 0 3px, transparent 3px 7px) center top / 100% 2px no-repeat,
+    repeating-linear-gradient(90deg, var(--trim) 0 3px, transparent 3px 7px) center bottom / 100% 2px no-repeat;
+  border-radius: 2px; padding-block: 5px;
+}
+.ccAchievement[data-frame-art=ticket] {
+  mask: radial-gradient(circle at left, transparent 3px, black 3.5px) intersect, radial-gradient(circle at right, transparent 3px, black 3.5px);
+  padding-inline: 9px 10px;
+}
+.ccAchievement[data-frame-art=stars], .ccAchievement[data-frame-art=laurel] {
+  --texture: radial-gradient(circle, #fff9 .65px, transparent 1px) 3px 3px / 23px 17px,
+    radial-gradient(circle, #fff5 .7px, transparent 1px) 0 0 / 13px 11px, linear-gradient(150deg, transparent 30%, #b797fc22, transparent 70%);
+  border-radius: 14px; padding-inline: 6px 10px;
+}
+.ccAchievement[data-frame-art=dial] {
+  --texture: repeating-conic-gradient(at 13px 50%, #ffffff26 0 4deg, transparent 4deg 22deg) left center / 26px 100% no-repeat;
+  border-radius: 13px 3px 3px 13px; border-right: 3px double var(--foil-b);
+}
+.ccAchievement[data-frame-art=notch], .ccAchievement[data-frame-art=laurel] {
+  clip-path: polygon(6px 0,calc(100% - 6px) 0,100% 6px,100% calc(100% - 6px),calc(100% - 6px) 100%,6px 100%,0 calc(100% - 6px),0 6px);
+  border-radius: 0; padding-inline: 7px 10px;
+}
+.ccAchievement[data-frame-art=speed], .ccAchievement[data-frame-art=finish] {
+  --texture: repeating-linear-gradient(110deg, #fff3 0 3px, transparent 3px 5px) right / 12px 100% no-repeat;
+  clip-path: polygon(7px 0,100% 0,calc(100% - 7px) 100%,0 100%); padding-inline: 9px 16px; border-radius: 0;
+}
+.ccAchievement[data-frame-art=finish] { --texture: repeating-conic-gradient(#fff6 0 25%, transparent 0 50%) right / 8px 8px repeat-y; }
+.ccAchievement[data-frame-art=laurel] {
+  --base: #75400a; padding-block: 5px; letter-spacing: .5px;
+  background: linear-gradient(135deg, #b56b0d, #fffbb7 28%, #ffbe38 62%, #fff6b1);
+}
+.ccAchievement[data-frame-art=laurel]::before { inset: 2px; }
+.ccAchievement[data-frame-art=laurel]::after { content: ""; width: 11px; height: 11px; background: #fff9b0; clip-path: polygon(50% 0,62% 38%,100% 50%,62% 62%,50% 100%,38% 62%,0 50%,38% 38%); }
+.ccAchievement.ccCompact { font-size: 11px; letter-spacing: 0; }
+.ccAchievement.ccCompact[data-lettering=race] { font-size: 10.5px; }

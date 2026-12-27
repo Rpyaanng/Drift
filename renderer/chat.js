@@ -82,6 +82,7 @@
       call('avatar', x ? x.id : '', id, av).then((r) => {
         if (!r.data || !/^data:image\/(webp|jpeg|png);base64,/.test(r.data)) return;
         faceData.set(av, r.data);
+        if (faceData.size > 200) faceData.delete(faceData.keys().next().value);
         for (const e of document.querySelectorAll(`.face[data-av="${CSS.escape(av)}"]`)) e.replaceChildren(h('img', { src: r.data, alt: '' }));
       });
     }
@@ -1260,12 +1261,15 @@
     const colour = /^#[0-9a-f]{6}$/i.test(card?.tint) ? card.tint : member.accent;
     el.style.setProperty('--pc', colour || `hsl(${hueOf(member.id)} 55% 52%)`);
   }
+  const achievementTitle = window.driftTitle;
   function cardBalances(balances) {
     const { tokens, chips } = balances || {};
     if (!Number.isSafeInteger(tokens) || tokens < 0 || tokens > 999 || !Number.isSafeInteger(chips) || chips < 0) return null;
-    return h('div.ccBalances', {},
-      h('span', {}, h('b', {}, tokens), tokens === 1 ? 'Scene token' : 'Scene tokens'),
-      h('span', {}, h('b', {}, chips.toLocaleString()), chips === 1 ? 'Chip' : 'Chips'));
+    const balance = (glyph, count, unit) => {
+      const value = count.toLocaleString(), title = value + ' ' + unit + (count === 1 ? '' : 's');
+      return h('span.ccBalance', { title, role: 'img', 'aria-label': title }, icon(glyph), h('strong', {}, value));
+    };
+    return h('div.ccBalances', {}, balance('sceneToken', tokens, 'scene token'), balance('casinoChip', chips, 'chip'));
   }
   function drawCard() {
     const el = cardEl(), x = info.hubs.find((y) => y.id === activeHubId() && y.status === 'connected');
@@ -1280,9 +1284,10 @@
     const go = goText(x, p);
     el.lastChild.replaceChildren(
       h('div.ccTop', {}, h('span.ccPortrait', {}, face(x, p.id, '.ccFace'), h('span.ccCrest', {}, crestIcon(el.dataset.crest))),
-        h('div.ccWho', {}, h('b', {}, p.name || p.who), h('span.ccTags', {}, p.isMe ? h('em', {}, 'you') : null, p.host ? h('em', {}, 'host') : null, p.verified ? h('em.ok', {}, '✓ verified') : null))),
-      p.status ? h('p.ccStatus', {}, p.status) : null,
-      cardBalances(p.balances),
+        h('div.ccWho', {}, h('b', {}, p.name || p.who), achievementTitle(p.card?.badge),
+          h('span.ccTags', {}, p.isMe ? h('em', {}, 'you') : null, p.host ? h('em', {}, 'host') : null, p.verified ? h('em.ok', {}, '✓ verified') : null),
+          p.status ? h('p.ccStatus', {}, p.status) : null,
+          cardBalances(p.balances))),
       h('div.ccRows', {},
         p.voice ? row(p.muted ? 'micOff' : 'join', p.muted ? 'In voice, muted' : 'In voice', p.muted ? '.red' : '.green') : row('join', 'Not in voice', '.dim'),
         p.share ? row(p.share.kind === 'bc' ? 'screen' : 'film', p.share.kind === 'bc' ? `Live: ${p.share.b.title || 'a broadcast'}` : `Sharing to watch together${p.share.l.title ? ': ' + p.share.l.title : ''}`, p.share.kind === 'bc' ? '.live' : '.green') : null,
@@ -1749,7 +1754,7 @@
     ['viewerJoin', 'Viewer joins'], ['viewerLeave', 'Viewer leaves'], ['bcStart', 'Friend goes live'], ['shareOn', 'Watch together'], ['shareOff', 'Stop watching'], ['message', 'Message']];
   // the games' (their switch, sfx.table, and these are in Scenes → Sound, where the games are picked; the level is shared)
   const SFX_TRY_GAME = [
-    ['bjDeal', 'Deal'], ['bjShuffle', 'Shuffle'], ['bjChip', 'Chips'], ['bjTurn', 'Your turn'], ['bjWin', 'Win'], ['bjBlackjack', 'Blackjack'], ['bjPush', 'Push'], ['bjLose', 'Lose'], ['bjBust', 'Bust'], ['bjOut', 'Out of chips'], ['bjBack', 'Back in'],
+    ['bjHouse', 'Mr. House'], ['bjHouseLaugh', 'Chuckle'], ['bjHouseHurt', 'Gasp'], ['bjHouseDown', 'Bankrupt'], ['bjDeal', 'Deal'], ['bjShuffle', 'Shuffle'], ['bjChip', 'Chips'], ['bjTurn', 'Your turn'], ['bjWin', 'Win'], ['bjBlackjack', 'Blackjack'], ['bjPush', 'Push'], ['bjLose', 'Lose'], ['bjBust', 'Bust'], ['bjOut', 'Out of chips'], ['bjBack', 'Back in'],
     ['rlSpin', 'Wheel spins'], ['rlDrop', 'Ball drops'], ['rlWin', 'Wheel win'], ['rlBig', 'Big wheel win'], ['pkShuffle', 'New hand'], ['pkCheck', 'Check'], ['pkFold', 'Fold'],
     ['pkRaise', 'Raise'], ['pkAllIn', 'All in'], ['pkRiver', 'The river'], ['pkPot', 'Someone\'s pot'], ['pkBig', 'Big pot'],
     ['skStart', 'Game starts'], ['skRound', 'New round'], ['skTurn', 'Your turn to draw'], ['skPick', 'Word picked'], ['skRight', 'You guessed it'], ['skOther', 'Someone guessed'], ['skClose', 'So close'], ['skHint', 'Hint'],
@@ -1762,7 +1767,7 @@
     ['scBuy', 'New card'], ['scReveal', 'Scratch'], ['scPair', 'Two alike'], ['scWin', 'Card wins'], ['scBig', 'Big win'], ['scToken', 'Token card'], ['scLose', 'No win'], ['scOther', 'Someone wins'],
     ['stStart', 'New go'], ['stDrop', 'Row lands'], ['stCut', 'Row cut'], ['stMiss', 'Miss'], ['stLine', 'Prize line'], ['stOn', 'Play on'], ['stCash', 'Cash out'], ['stTop', 'The top'],
     ['dyOff', 'They\'re off'], ['dyStretch', 'Home stretch'], ['dyLine', 'The line'], ['dyPhoto', 'Photo finish'], ['dyDead', 'Dead heat'], ['dyRun', 'Race music'], ['dyWin', 'Your bet wins'], ['dyLose', 'Your bet loses'], ['dyToken', 'Forecast token'],
-    ['cpDrop', 'Coin in'], ['cpPay', 'Chips over'], ['cpGold', 'Gold chip'], ['cpTokenIn', 'Prize box in'], ['cpToken', 'Prize box won'], ['cpTokenOther', 'Someone\'s token'],
+    ['cpDrop', 'Coin in'], ['cpStar', 'Star lit'], ['cpMeteor', 'Meteor drop'], ['cpPay', 'Chips over'], ['cpGold', 'Gold chip'], ['cpTokenIn', 'Prize box in'], ['cpToken', 'Prize box won'], ['cpTokenOther', 'Someone\'s token'],
     ['mnStart', 'New grid'], ['mnGem', 'Gem'], ['mnGemHi', 'Gem, high'], ['mnBoom', 'Mine'], ['mnCash', 'Cash out'], ['mnBig', 'Big cash-out'], ['mnToken', 'Token reached'],
     ['plStart', 'Match start'], ['plDrop', 'Chord drop'], ['plBeat', 'Beat sync'], ['plSweep', 'Pulse sweep'], ['plChain', 'Chain clear'], ['plAttack', 'Incoming static'], ['plCounter', 'Static counter'], ['plSurge', 'Harmonic surge'], ['plKo', 'K.O.'], ['plWin', 'Victory'],
     ['slToken', 'Scene token'], ['slLever', 'Lever'], ['slReels', 'Reels'], ['slReelStop', 'Reel stops'], ['slR', 'R win'], ['slSR', 'SR win'], ['slSSR', 'SSR win']];
@@ -2221,6 +2226,15 @@
   function previewStyle() {
     const hero = $('#meHero');
     styleCard(hero, info.me, cardStyle);
+    hero.querySelector('.ccAchievement')?.remove();
+    if (cardStyle.badge) hero.querySelector('.chMePreviewRow').after(achievementTitle(cardStyle.badge));
+    const select = $('#cardAchievement'), titles = info.me.titles || [];
+    const ids = titles.map(t => t.id).join(',');
+    if (select.dataset.ids !== ids) {
+      select.replaceChildren(new Option('No title', ''), ...titles.map(t => new Option(t.name, t.id)));
+      select.dataset.ids = ids;
+    }
+    select.value = cardStyle.badge?.id || '';
     const picker = $('#cardScenes');
     $('.chMe .cardControls').style.setProperty('--pc', hero.style.getPropertyValue('--pc'));
     for (const btn of picker.children) btn.setAttribute('aria-pressed', String(btn.dataset.scene === hero.dataset.scene));
@@ -2291,6 +2305,9 @@
     $('#cardUndo').hidden = true;
     saveStyle(beforeShuffle);
   });
+  $('#cardAchievement').addEventListener('change', e => {
+    saveStyle({ badge: info.me.titles?.find(t => t.id === e.target.value) || null });
+  });
   $('#cardTitle').addEventListener('input', e => styleCard($('#meHero'), info.me, { ...cardStyle, title: e.target.value }));
   $('#cardTitle').addEventListener('change', e => saveStyle({ title: e.target.value.trim() }));
   $('#cardTitle').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
@@ -2320,7 +2337,7 @@
     previewStyle();
     $('#meHero .ccBalances')?.remove();
     const balances = cardBalances(info.me.balances);
-    if (balances) $('#meHero').append(balances);
+    if (balances) $('#mePreviewStatus').after(balances);
     $('#meFace').replaceChildren(face(null, info.me.id, '.big'));
     $('#meFaceDrop').style.display = info.me.av ? '' : 'none';
     if (document.activeElement !== $('#meStatus')) $('#meStatus').value = info.me.status || '';
@@ -2371,7 +2388,7 @@
       ctx.clearRect(0, 0, preview.width, preview.height);
       ctx.drawImage(crop.bmp, ...crop.banner, 0, 0, preview.width, preview.height);
     }
-    g.drawImage(crop.bmp, (CROP_SIZE - w) / 2 + crop.ox, (CROP_SIZE - hh) / 2 + crop.oy, w, hh);
+    g.drawImage(crop.preview || crop.bmp, (CROP_SIZE - w) / 2 + crop.ox, (CROP_SIZE - hh) / 2 + crop.oy, w, hh);
     g.fillStyle = 'rgba(8, 10, 16, 0.66)';
     g.beginPath();
     g.rect(0, 0, CROP_SIZE, CROP_SIZE);
@@ -2400,19 +2417,35 @@
     cropDraw();
   }
   function cropClose() {
-    if (crop) { crop.bmp.close(); crop = null; }
+    if (crop) { crop.animation?.close(); crop.bmp.close(); crop = null; }
+    $('#meCropSave').disabled = false;
     cropStage.classList.remove('drag');
     cropEl.hidden = true;
   }
   async function uploadAvatar(f, roomId = '') {
     if (!f) return;
-    let bmp = null;
-    try { bmp = await createImageBitmap(f); } catch { toast('That picture couldn\'t be opened. Try a PNG or JPEG.'); return; }
+    let bmp, animation;
+    try {
+      if (!roomId) animation = await window.driftAvatar.open(f);
+      bmp = await createImageBitmap(f);
+    } catch (err) {
+      animation?.close();
+      toast(err.message.startsWith('Choose a ') ? err.message : 'Couldn’t open that picture. Try a GIF, PNG or JPEG.');
+      return;
+    }
     cropClose();
     $('#roomCropPreview').hidden = !roomId;
-    $('#meCropTitle').textContent = roomId ? 'Adjust room artwork' : 'Adjust profile photo';
+    $('#meCropTitle').textContent = roomId ? 'Adjust room artwork' : animation ? 'Adjust animated profile photo' : 'Adjust profile photo';
     $('#meCropSave').textContent = roomId ? 'Save artwork' : 'Save photo';
-    crop = { bmp, roomId, base: CROP_D / Math.min(bmp.width, bmp.height), zoom: 1, ox: 0, oy: 0, drag: null };
+    crop = { bmp, animation, roomId, base: CROP_D / Math.min(bmp.width, bmp.height), zoom: 1, ox: 0, oy: 0, drag: null };
+    if (animation) {
+      const failed = () => {
+        if (crop?.animation !== animation) return;
+        cropClose();
+        toast('Couldn’t play that GIF. Try another animation.');
+      };
+      animation.play(frame => { crop.preview = frame; cropDraw(); }, failed).catch(failed);
+    }
     cropSyncRange(1);
     cropEl.hidden = false;
     cropDraw();
@@ -2455,6 +2488,23 @@
     const sx = (bmp.width / 2) - (CROP_R + ox) / s;
     const sy = (bmp.height / 2) - (CROP_R + oy) / s;
     const sw = CROP_D / s;
+    if (crop.animation) {
+      const current = crop;
+      $('#meCropSave').disabled = true;
+      $('#meCropSave').textContent = 'Saving GIF…';
+      try {
+        const data = await current.animation.save(sx, sy, sw);
+        if (current !== crop) return;
+        cropClose();
+        const r = await call('setAvatar', data);
+        toast(r.error || 'Animated profile picture saved.');
+      } catch {
+        if (current !== crop) return;
+        cropClose();
+        toast('Couldn’t save this animation. Try a shorter or smaller GIF.');
+      }
+      return;
+    }
     const cv = document.createElement('canvas'), g = cv.getContext('2d');
     let data = '';
     for (const [px, q] of [[128, 0.85], [128, 0.7], [96, 0.7], [96, 0.5], [64, 0.6]]) {

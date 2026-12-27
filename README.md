@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Turn every monitor you own into one calm, living picture, and share it with your friends.</b><br>
-  51 ambient scenes, Wallpaper Maker and a games room, your own videos and music, a web browser and a place to hang out with friends, all in one app.
+  52 ambient scenes, Wallpaper Maker and a games room, your own videos and music, a web browser and a place to hang out with friends, all in one app.
 </p>
 
 <p align="center">
@@ -32,7 +32,7 @@ has two kinds of tabs:
 | **Surf** | A web browser on this screen. |
 | **Share** | Shows your screen or an app to your room, and shows you what friends are sharing. |
 | **Rooms** | Your friends: chat, voice, and watching together. Opens over what's on screen and leaves it there. |
-| **Settings** | Monitors, quality, video conversion, updates. Also opens over what's on screen. |
+| **Settings** | Monitors, quality, video conversion, achievements, updates. Also opens over what's on screen. |
 
 The first four tabs decide **what this screen shows**. The underline shows which one is on. Rooms and Settings are
 panels you open on top of it. Leave the panel alone and it hides again.
@@ -115,7 +115,7 @@ Drift's ambient sound, your music, or Spotify.
   Flip Clock shows local time and skips repeat frames between flips when the scene is quiet and the palette is steady.
 - **Algorithms**: Sierpiński Zoom, Sorting, Game of Life, Maze Solver, Julia Set, Hilbert Curve, Voronoi,
   Prim’s Circuit, Rule Engine, Quadtree, Fourier Waves
-- **3D geometry**: Platonic Solids, Wire Globe, Hex Tunnel, Cube City, Lattice, Menger Sponge
+- **3D geometry**: Platonic Solids, Wire Globe, Hex Tunnel, Cube City, Lattice, Menger Sponge, Golden Swirl. In Golden Swirl, drag sideways to turn the statue, flick to spin it, scroll to adjust its continuous speed or reverse it, and double-click to reset.
 - **Mathematical geometry**: Quasicrystal (crossing waves that never repeat), Hyperbolic Tiling ({7,3}, {5,4}, {8,3} and
   {4,5} tilings of the Poincaré disc), Apollonian Gasket, Phyllotaxis (golden-angle sunflower spirals), Rose Curves
   (r = cos kθ), Chladni Plate (sand on a vibrating plate)
@@ -128,13 +128,19 @@ skip it. The Games room is never picked. You can also add a spectrum, waveform o
 
 ### Games as screensavers
 
-Open any game in **Scenes → Games** or **Scenes → Multiplayer** and leave it idle — Drift automatically starts **Autoplay** after 15 seconds (or 4 seconds for Sketch & Guess when you're not in a room). Active bets, hands, rounds, and online multiplayer tables are never interrupted. Drift runs private rounds, including offline drawings and guesses in Sketch & Guess. Scene Slots previews scenes without unlocking them. Demo games use their own chips and award no tokens.
+Drift starts **Autoplay** after 15 seconds of inactivity (or 4 seconds for Sketch & Guess when you're outside a room). At games with seats, opening a local table seats you automatically. Autoplay stays off while anyone is seated, even between rounds. Stand up to let the idle timer start. Active bets, hands, rounds, and online multiplayer tables are never interrupted. Drift runs private rounds, including offline drawings and guesses in Sketch & Guess. Scene Slots previews scenes without unlocking them. Demo games use their own chips and award no tokens.
 
 In **Span** and **Mirror**, all monitors show the same game and round. In **Mix**, each game enters autoplay on its own when idle, displays showing the same game share a round, and other displays keep their own scenes. A Scene Slots pull on any display spends one token and reveals the same scene everywhere the machine is open.
 
 Autoplay uses the game sound effects once per game across displays. Adjust **Game sounds** in sound settings or mute **Sounds** in the mixer.
 
 Click the game table, press a game key, or move the pointer and choose **Autoplay · Play myself** at any time to return to regular play. A demo round stays separate from your own game.
+
+### Mr. House
+
+Mr. House starts with 200,000 tokens in his bank. A net win of 100 chips takes 100 tokens from the bank. A loss of 100 chips adds 100 tokens, up to the starting balance. Each chip he lends you on a refill costs him one token. Scene unlock tokens stay in your account.
+
+Your solo games share one opponent. Each hub has its own Mr. House, shared across casino tables. Everyone who finishes the deciding round with a net win earns **Beat the House** when his bank reaches zero. If a loan empties his bank, the borrower earns the achievement. He returns after 15 seconds.
 
 ### Blackjack
 

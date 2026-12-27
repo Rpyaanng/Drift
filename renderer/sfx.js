@@ -244,7 +244,64 @@
       for (const [offset, pitch] of notes) instrument(a, d, t + offset * beat, pitch, .22, .86);
     };
   }
+  // Keep the stepped robot diction, but build each vowel from a soft fundamental
+  // and a few harmonics. Normalize their energy so no vowel jumps out of the mix.
+  const houseVowels = { a: [690, 1190], e: [490, 1590], o: [445, 910], u: [330, 740] };
+  const houseReal = new Float32Array(13);
+  function houseVoice(vowels, pitches, tail = .11) {
+    return (a, dst, t) => {
+      const register = .96 + Math.random() * .08;
+      const harmonics = new Float32Array(13);
+      for (let i = 0; i < pitches.length; i++) {
+        const last = i === pitches.length - 1;
+        const at = t + i * .104, length = last ? tail : .096;
+        const f = pitches[i] * register, [low, high] = houseVowels[vowels[i]];
+        harmonics.fill(0);
+        harmonics[1] = 1;
+        let sumSq = 1;
+        for (let k = 2; k < 13; k++) {
+          const hz = k * f;
+          if (hz > 1800) break;
+          const bLow = (hz - low) / 145, bHigh = (hz - high) / 210;
+          const v = (.85 * Math.exp(-.5 * bLow * bLow) + .32 * Math.exp(-.5 * bHigh * bHigh)) / Math.sqrt(k);
+          harmonics[k] = v;
+          sumSq += v * v;
+        }
+        const energy = Math.sqrt(sumSq);
+        const osc = a.createOscillator(), env = a.createGain();
+        osc.setPeriodicWave(a.createPeriodicWave(houseReal, harmonics, { disableNormalization: true }));
+        osc.frequency.setValueAtTime(f, at);
+        if (last && tail > .2) osc.frequency.exponentialRampToValueAtTime(f * .65, at + length);
+        const level = (last ? .051 : i % 2 ? .058 : .073) / energy;
+        env.gain.setValueAtTime(0, at);
+        env.gain.linearRampToValueAtTime(level, at + .014);
+        env.gain.linearRampToValueAtTime(level * .82, at + length * .42);
+        env.gain.linearRampToValueAtTime(0, at + length);
+        osc.connect(env).connect(dst);
+        osc.start(at); osc.stop(at + length);
+      }
+    };
+  }
+  const houseRemarks = [
+    houseVoice('oeau', [148, 181, 163, 134]),
+    houseVoice('uaeo', [132, 154, 174, 149]),
+    houseVoice('aoue', [166, 151, 136, 155]),
+  ];
+  let nextRemark = 0;
+  function unlock(a, d, t) {
+    mallet(a, d, t, N.C5, .42, .32);
+    mallet(a, d, t + .075, N.G5, .34, .38);
+    bell(a, d, t + .17, N.C6, .35, .85);
+  }
   const SOUNDS = {
+    achievement: unlock,
+    achievementAll(a, d, t) {
+      unlock(a, d, t);
+      mallet(a, d, t + .34, N.G4, .38, .6);
+      bell(a, d, t + .41, N.G6, .19, .85);
+      mallet(a, d, t + .53, N.C5, .41, 1.1);
+      bell(a, d, t + .53, N.C6, .26, 1.35);
+    },
     holiday_newYear: jingle(bell, .19, [[0,N.G4],[1,N.C5],[2,E5],[3,N.G5],[5,N.D5],[6,N.G5],[7,N.C6],[7,N.C5]]),
     holiday_hearts: jingle(mallet, .24, [[0,E4],[1,N.G4],[2,N.C5],[4,E5],[5,N.D5],[6,N.C5],[6,E4]]),
     holiday_clover: jingle(mallet, .16, [[0,N.G4],[1,N.C5],[2,N.D5],[3,E5],[5,N.C5],[6,N.G5],[7,E5],[8,N.D5],[9,N.C5]]),
@@ -295,6 +352,31 @@
     bjDeal: (a, d, t) => { for (let i = 0; i < 4; i++) card(a, d, t + i * 0.12, 0.85 + 0.15 * (i % 2)); },
     // the shoe running low: shuffled (a riffle, the bridge, squared up), then the deal
     bjShuffle: (a, d, t) => { riffle(a, d, t, 0.55); for (let i = 0; i < 4; i++) card(a, d, t + 1.45 + i * 0.12, 0.85 + 0.15 * (i % 2)); },
+    // A debonair greeting, a self-satisfied chuckle, an indignant squeak and a deflating groan.
+    bjHouse(a, dst, t) {
+      houseRemarks[nextRemark](a, dst, t);
+      nextRemark = (nextRemark + 1) % houseRemarks.length;
+    },
+    bjHouseLaugh: houseVoice('aoao', [203, 158, 185, 141]),
+    bjHouseHurt: houseVoice('eao', [184, 228, 155], .13),
+    bjHouseDown: houseVoice('eaou', [182, 155, 135, 120], .24),
+    // A flick of air, a rubbery rebound, a hat tap and a soft landing on felt.
+    bjThrow(a, d, t) {
+      noise(a, d, t, { f: 950, q: .7, atk: .035, dur: .23, level: .55 });
+      voice(a, d, t, { f: 285, f2: 880, glide: .16, atk: .035, dur: .25, level: .23 });
+    },
+    bjWall(a, d, t) {
+      glide(a, d, t, 165, 370, .4, .19);
+      noise(a, d, t, { f: 1250, dur: .075, level: .32 });
+    },
+    bjCeiling(a, d, t) {
+      mallet(a, d, t, N.G5, .27, .13);
+      glide(a, d, t + .012, 490, 220, .3, .18);
+    },
+    bjLand(a, d, t) {
+      glide(a, d, t, 205, 78, .48, .23);
+      noise(a, d, t, { f: 680, q: .6, dur: .14, level: .5 });
+    },
     // a bet down: a few chips onto the felt
     bjChip: (a, d, t) => chips(a, d, t, 3, 1),
     // your turn, or the dealer asking about insurance: two soft notes up, a nudge rather than an alarm
@@ -510,6 +592,8 @@
     // the tables (a spectator sport): cards, chips and shuffles low, a texture (~.2); your turn a nudge like a friend arriving;
     // how a hand went as loud as your own actions or a little over: a win ~.40, the big ones (blackjack, ten times your
     // bet, a big pot) ~.47, a loss or a bust ~.35, a push lower
+    bjHouse: .46, bjHouseLaugh: .4, bjHouseHurt: .32, bjHouseDown: .5,
+    bjThrow: 1.2, bjWall: 1, bjCeiling: 1, bjLand: 1, achievement: 1.4, achievementAll: 1.4,
     bjCard: 1.15 /* .2 (noise: each a little different) */, bjDeal: 1.1 /* .2 */, bjShuffle: 1.53 /* .22 */, bjChip: 1.26 /* .2 */, bjTurn: 0.77 /* .25 */,
     bjWin: 1.86 /* .40 */, bjBlackjack: 1.43 /* .47 */, bjPush: 0.94 /* .25 */, bjLose: 1.4 /* ~.35, by ear, not yet measured */, bjBust: 1.75 /* .35 */, bjOut: 1.5 /* ~.38, by ear, not yet measured */, bjBack: 2.13 /* .33 */,
     rlSpin: 2.03 /* .21-.25 (the roll, the diamonds' clacks, the heartbeat under them) */, rlDrop: 2.9 /* .2 */, rlWin: 1.91 /* .40 */, rlBig: 1.31 /* .47 */,
@@ -554,12 +638,14 @@
     dry.connect(a.destination); dry.connect(wet); wet.connect(rev).connect(dark).connect(a.destination);
     return dry;
   }
+  let houseVoiceGain;
   // play(a, dst, name, at, vol): for main use and for checks with an OfflineAudioContext
   function play(a, dst, name, at, vol) {
     if (!SOUNDS[name] || !(vol > 0)) return;
     const g = a.createGain(); g.gain.value = Math.min(1, vol) * 0.5 * LEVEL[name]; g.connect(dst);
     SOUNDS[name](a, g, at);
     if (typeof OfflineAudioContext === 'undefined' || !(a instanceof OfflineAudioContext)) {
+      if (name.startsWith('bjHouse')) houseVoiceGain = g.gain;
       setTimeout(() => { try { g.disconnect(); } catch {} }, 10000);
     }
   }
@@ -636,6 +722,10 @@
     if (loopTimer) loopTick();
   });
   api.on('cmd', (c) => {
+    if (c.type === 'house-silence' && ctx && houseVoiceGain) {
+      houseVoiceGain.setTargetAtTime(0, ctx.currentTime, .006);
+      return;
+    }
     if (c.type !== 'sfx' || !Array.isArray(c.names) || !(+c.vol > 0)) return;
     const now = performance.now();
     const list = c.names.filter((n) => (SOUNDS[n] || LOOPS[n]) && !(now - (last[n] || 0) < 150)).slice(0, 2);

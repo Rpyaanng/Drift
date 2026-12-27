@@ -242,6 +242,7 @@ function benchSysShaders() {
     ['flat', {}],
     ['sketch', {}],
     ['manga', {}],
+    ['manga_color', { _id: 'manga', mode: 'color' }],
     ['lsd', {}],
     ['pixel', {}],
     ['lowres', {}],

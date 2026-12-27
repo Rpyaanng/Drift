@@ -42,6 +42,7 @@ window.SCENES = [
   { id: 'cubes',      name: 'Cube City',       group: '3d' },
   { id: 'lattice',    name: 'Lattice',         group: '3d' },
   { id: 'menger',     name: 'Menger Sponge',   group: '3d' },
+  { id: 'goldenswirl', name: 'Golden Swirl', group: '3d', fps: 30 },
   { id: 'quasi',       name: 'Quasicrystal',      group: 'geo' },
   { id: 'hyperbolic',  name: 'Hyperbolic Tiling', group: 'geo' },
   { id: 'apollonian',  name: 'Apollonian Gasket', group: 'geo' },
@@ -1023,6 +1024,202 @@ vec3 scene(vec2 uv, vec2 p){
     col = mix(fog, col, exp(-t * 0.19));
   }
   return col + pal(0.7) * glow * (0.35 + 0.8 * uAudio.x);
+}`,
+
+goldenswirl: `
+uniform float uTurn;
+mat2 studioRotation;
+float goldJoin(float a, float b, float k, float inv4k){
+  float h = max(k-abs(a-b),0.0);
+  return min(a,b)-h*h*inv4k;
+}
+// Evaluate all three turns in one radial slice. The ends disappear into
+// the foot and the curled finial so the polar cut stays inside the cast.
+float goldMap(vec3 p){
+  float r = length(p.xz);
+  float a = 0.5 + atan(p.x,p.z+0.00001)*0.15915494;
+  float d = length(vec2(r-0.56,(p.y-0.105)*1.35))-0.424;
+  // Turn 0 (t in [0,1]): only start taper active
+  {
+    float w = (0.358-0.033*a)*smoothstep(0.0,0.28,a);
+    float coil = length(vec2(r-(0.765-0.214*a),(p.y-(0.115+0.51*a))*0.985))-w;
+    d = goldJoin(d,coil,0.078,3.2051282);
+  }
+  // Turn 1 (t in [1,2]): no tapers active
+  {
+    float t = 1.0+a;
+    float coil = length(vec2(r-(0.765-0.214*t),(p.y-(0.115+0.51*t))*0.985))-(0.358-0.033*t);
+    d = goldJoin(d,coil,0.078,3.2051282);
+  }
+  // Turn 2 (t in [2,3]): only end taper + radius pinch active
+  {
+    float t = 2.0+a;
+    float w = (0.358-0.033*t)*(1.0-smoothstep(2.57,3.0,t));
+    float radius = 0.765-0.214*t-0.125*smoothstep(2.25,3.0,t);
+    float coil = length(vec2(r-radius,(p.y-(0.115+0.51*t))*0.985))-w;
+    d = goldJoin(d,coil,0.078,3.2051282);
+  }
+  float h = clamp((p.y-1.52)*1.6949153,0.0,1.0);
+  vec2 bend = vec2(0.025+0.135*sin(4.95*h)-0.06*h,0.055*(1.0-h));
+  float cap = length(vec3(p.xz-bend,p.y-1.52-0.59*h))-0.335*pow(1.0-h,1.32)-0.006;
+  return goldJoin(d,cap,0.135,1.8518519);
+}
+vec3 goldNormal(vec3 p){
+  vec3 n = vec3(0.0);
+  for(int i=0;i<4;i++){
+    vec3 e = 0.001*(i==0 ? vec3(1,-1,-1) : i==1 ? vec3(-1,-1,1) : i==2 ? vec3(-1,1,-1) : vec3(1,1,1));
+    n += e*goldMap(p+e);
+    if(uTime<-1e9) break;
+  }
+  return normalize(n);
+}
+float goldBox(vec2 v,vec2 size,float blur){
+  vec2 d = abs(v)-size;
+  return 1.0-smoothstep(-blur,blur,max(d.x,d.y));
+}
+// HDR studio probe. Narrow flags break up the long strip reflections.
+vec3 goldStudio(vec3 v){
+  v.xz = studioRotation*v.xz;
+  float a = atan(v.x,v.z);
+  float y = v.y;
+  float sky = 0.017+0.38*smoothstep(-0.2,0.85,y);
+  sky += 0.17*exp(-8.0*abs(y+0.23));
+  sky *= 0.28+0.72*smoothstep(-0.06,0.15,abs(y-0.02));
+  float key = goldBox(vec2(a+0.92,y-0.48),vec2(0.45,0.36),0.075);
+  float strip = goldBox(vec2(a-1.42,y-0.22),vec2(0.105,0.67),0.04);
+  strip += goldBox(vec2(a-1.69,y-0.22),vec2(0.028,0.66),0.025);
+  float rim = goldBox(vec2(abs(a)-2.44,y-0.28),vec2(0.27,0.58),0.07);
+  float roof = smoothstep(0.88,0.99,y);
+  float spot = max(0.0,dot(v,vec3(-0.373640,0.599791,0.707949)));
+  if(spot>0.7){
+    float s2=spot*spot; float s4=s2*s2; float s8=s4*s4; float s16=s8*s8; float s32=s16*s16; float s64=s32*s32;
+    roof += 9.0*pow(spot,530.0)+0.48*s64;
+  }
+  float c = max(0.0,cos(a*8.0+0.4));
+  float c2 = c*c; float c4 = c2*c2;
+  float fill = c4*c4*c4*0.145;
+  return vec3(sky+fill+key*5.0+strip*6.0+rim*8.0+roof*4.0)
+       + vec3(1.0,0.73,0.46)*1.25*exp(-32.0*abs(y+0.53));
+}
+vec3 goldFinish(vec3 light){
+  return 1.23*sqrt(light/(light+0.84));
+}
+vec3 scene(vec2 uv,vec2 p){
+  float time = uTime*0.16;
+  p *= max(1.0,0.95/uAspect);
+  vec3 ro = vec3(0.0,2.24+0.09*sin(time*0.6),5.9);
+  vec3 f = normalize(vec3(0.0,0.91,0.0)-ro);
+  vec3 rd = normalize(f*2.02+vec3(p.x,-p.y*f.z,p.y*f.y));
+  mat2 spin = rot(0.65+uTurn);
+  studioRotation = rot(-0.65-uTurn);
+  ro.xz = spin*ro.xz;
+  rd.xz = spin*rd.xz;
+  // Cull empty space with a sphere around the sculpture.
+  vec3 oc = ro-vec3(0.0,0.88,0.0);
+  float b = dot(rd,oc), disc = b*b-dot(oc,oc)+1.96;
+  float floorT = ro.y/max(0.001,-rd.y);
+  vec3 x;
+  bool hit = false;
+  if(disc>0.0){
+    float sd = sqrt(disc);
+    float t = -b-sd;
+    float endT = min(floorT,-b+sd);
+    for(int i=0;i<72;i++){
+      if(t>=endT) break;
+      x = ro+t*rd;
+      float d = goldMap(x);
+      if(d<0.00065){ hit=true; break; }
+      t += d*0.73;
+    }
+  }
+  if(hit){
+    vec3 n = goldNormal(x);
+    vec3 v = reflect(rd,n);
+    float fr = 1.0-max(0.0,dot(-rd,n));
+    float fr2 = fr*fr;
+    vec3 metal = mix(vec3(1.0,0.49,0.073),vec3(1.0),fr2*fr2*fr);
+    // Trace one specular bounce between adjacent coils (normal/studio evaluated outside loop).
+    float s = 0.012;
+    vec3 origin = x+0.004*n;
+    vec3 bq = origin;
+    bool bHit = false;
+    for(int i=0;i<22;i++){
+      vec3 q = origin+v*s;
+      if(q.y<0.0 || s>1.6) break;
+      float d = goldMap(q);
+      if(d<0.002){ bHit=true; bq=q; break; }
+      s += d*0.8;
+    }
+    vec3 light = bHit ? metal*(0.085+0.52*goldStudio(reflect(v,goldNormal(bq)))) : goldStudio(v);
+    float ao = clamp(goldMap(x+n*0.19)*5.2631579,0.12,1.0)*smoothstep(-0.03,0.18,x.y);
+    return goldFinish(metal*(light+0.008)*ao);
+  }
+  // Polished black marble with twin inlaid gold bands.
+  vec3 top = ro+rd*floorT;
+  float radius = length(top.xz);
+  float sideB = dot(ro.xz,rd.xz), sideA = dot(rd.xz,rd.xz);
+  float det = sideB*sideB-sideA*(dot(ro.xz,ro.xz)-1.7424);
+  float sideT = (-sideB-sqrt(max(0.0,det)))/sideA;
+  vec3 side = ro+sideT*rd;
+  bool lid = radius<1.32;
+  if(lid || (det>0.0 && side.y<0.0)){
+    vec3 q = lid?top:side;
+    vec3 n = lid?vec3(0,1,0):normalize(vec3(q.x,0,q.z));
+    vec3 light = goldStudio(reflect(rd,n));
+    float z = lid?radius-1.32:q.y;
+    float trim = min(abs(z+0.015)-0.009,abs(z+(lid?0.10:0.077))-0.004);
+    // Graduations on the rotating marble rim make its speed legible.
+    if(lid && radius>1.23 && radius<1.29){
+      float a = atan(q.x,q.z);
+      float ticks = abs(fract(a*3.81972+0.5)-0.5);
+      trim = min(trim,max(ticks*0.32-0.007,abs(radius-1.26)-0.021));
+    }
+    float veins = abs(fbm(q.xy*3.5+q.z*2.0+fbm3(q.xz*4.0))-0.47);
+    vec3 stone = vec3(0.034,0.038,0.046)+0.085*exp(-veins*69.0)+0.04*goldFinish(light);
+    if(lid){
+      vec3 v = reflect(rd,n);
+      float s = 0.0;
+      vec3 mq = top;
+      bool mHit = false;
+      for(int i=0;i<24;i++){
+        vec3 q2 = top+s*v;
+        float dist = goldMap(q2);
+        if(dist<0.003){ mHit=true; mq=q2; break; }
+        s += dist*0.78;
+        if(s>1.0) break;
+      }
+      if(mHit){
+        vec3 mirror = goldStudio(reflect(v,goldNormal(mq)));
+        stone += 0.39*goldFinish(mirror*vec3(1.0,0.49,0.073));
+      }
+      stone *= smoothstep(0.95,1.13,radius);
+    }
+    return mix(stone,goldFinish(light*vec3(1.0,0.53,0.1)),1.0-smoothstep(-0.002,0.002,trim));
+  }
+  float p2 = dot(p,p);
+  float halo = exp(-5.6*p2);
+  float col = abs(p.x)+0.008*sin(time);
+  float fl = 0.5+0.5*cos(82.0*col);
+  float fl2 = fl*fl;
+  float flutes = fl2*fl2*fl;
+  vec3 bg = vec3(0.018,0.014,0.018)+uC0*0.36+uC1*halo*0.32;
+  bg += vec3(0.48,0.275,0.09)*halo*(0.55+p.y);
+  bg += vec3(0.37,0.23,0.10)*(exp(-100.0*abs(col-0.54))+0.14*flutes)*smoothstep(0.32,0.54,col);
+  // Defocused flecks in the light behind the plinth.
+  vec2 drift = vec2(0.2*sin(time),-0.32*time);
+  for(int i=0;i<3;i++){
+    vec2 grid = p*(6.0+float(i)*5.0)+drift+float(i)*7.0;
+    vec2 cell = floor(grid);
+    float seed = hash21(cell);
+    if(seed>0.5){
+      vec2 offset = vec2(hash21(cell+4.0),hash21(cell-2.0))-0.5;
+      float dist = length(fract(grid)-0.5-0.68*offset);
+      float glow = 1.0-smoothstep(0.02,0.12,dist);
+      float s2 = seed*seed; float s4 = s2*s2; float s8 = s4*s4;
+      bg += vec3(1.0,0.68,0.27)*glow*(s8*seed)*(0.22+0.14*sin(time+seed*83.0));
+    }
+  }
+  return bg*exp(-1.14*p2);
 }`,
 
 menger: `

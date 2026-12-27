@@ -15,6 +15,8 @@
   const cursor = tint(line('M4 4q-.4-1.4 1-1l15 7q1 .6-.2 1.2l-6.8 2-2.7 6.6q-.5 1.1-1.1 0Z'));
   const reload = line('M20.6 10A8.7 8.7 0 1 0 19 17M21 4.5V10h-5.5');
   const icons = {
+    sceneToken: tint(line('M12 2 21 7v10l-9 5-9-5V7Z')) + solid('M12 5.5Q13 11 18.5 12 13 13 12 18.5 11 13 5.5 12 11 11 12 5.5Z'),
+    casinoChip: ring(12,12,10) + tint(ring(12,12,6)) + line('M12 2v4m0 12v4M2 12h4m12 0h4M5 5l2.8 2.8m8.4 8.4L19 19M5 19l2.8-2.8m8.4-8.4L19 5'),
     scenes: line('M20.5 13.5A9 9 0 1 1 10.5 3M3.7 16q4-6 9-2t7 1') + accent(spark),
     media: tint(box(2.5,6,19,14,4)) + accent(triangle + line('M7 3h10')),
     surf: tint(ring(12,12,9.5)) + accent(solid('M17.6 6.4 14 14l-7.6 3.6L10 10Z')) + dot(12,12,1),
@@ -96,6 +98,9 @@
     pick: line('M3 9V5q0-2 2-2h4m6 0h4q2 0 2 2v4M3 15v4q0 2 2 2h4')+accent(tint(line('M10 10l11 4-5 2-2 5Z'))),
     trash: line('M3 6h18M9 3h6M6 6l1 13q0 2 2 2h6q2 0 2-2l1-13m-8 5v5m4-5v5'),
     link: line('M9 8l3-3a5 5 0 0 1 7 7l-3 3M8 9l-3 3a5 5 0 0 0 7 7l3-3M9 15l6-6'),
+    swirl: tint(line('M4.5 18.5q0-2.5 3.5-2.5h8q3.5 0 3.5 2.5T16 21H8q-3.5 0-3.5-2.5ZM6.5 13.5q0-2.2 3-2.2h5q3 0 3 2.2T14.5 16h-5q-3 0-3-2.5Z'))
+      + line('M9 11.3q0-2.3 2.8-2.3 1.4-2.5.4-5 3.3 1.6 3.3 5 0 1.4-.9 2.3')
+      + accent(solid('M18.5 2q.4 2.2 2.5 2.5-2.1.4-2.5 2.5-.4-2.1-2.5-2.5 2.1-.3 2.5-2.5Z')),
   };
   // Filled silhouettes use real cutouts so video, glass and light surfaces show through.
   const cut = d => `<path fill="currentColor" fill-rule="evenodd" stroke="none" d="${d}"/>`;

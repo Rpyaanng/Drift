@@ -18,15 +18,9 @@
 const RULES = {
   start: 1000, back: 500, cost: 500, seats: 8,
   cols: 7, rows: 12, width: 3,       // the grid, and how wide the first row is
-  line: 8, linePay: 400, topPay: 600,       // the prize lines: cash out or play on at `line`; the top pays the held prize, topPay and a token
-  // (capped, integrator's call: the bot's payback climbs off a cliff with skill, 83% at a 35 ms timing error and 176% at 30,
-  // so no speeds keep a sharp hand from farming chips. With the line under a go's cost and the top 1,000 in all, even
-  // never missing pays back at most 200%, and most of the top's worth is the token, which the fast last rows guard.)
-  // ms a row takes to move one cell, row 1 to row 12 (tuned with scripts/test-stacker-engine.js's bot: a practised hand,
-  // pressing with a timing error of about 35 ms, reaches the line a bit over 1 go in 2 and the top about 1 in 8; chip payback
-  // about 85% whichever they choose at the line. Only about 1 in 4.4 of those who reach the line go on to the top, so a bigger
-  // line prize would pay more than it costs: cashing out at 3,000 would pay back over 300%.)
-  steps: [82, 78, 74, 70, 66, 63, 60, 57, 50, 42, 36, 30],       // (after the line, quicker: it was 54 down to 46 before the cap)
+  line: 8, linePay: 1000, topPay: 1000,  // The top adds 1,000 to the held prize and awards one scene token.
+  // Milliseconds per cell from row 1 to row 12.
+  steps: [82, 78, 74, 70, 66, 63, 60, 57, 50, 42, 36, 30],
 };
 const TIMES = { out: 8000, late: 250, lead: 350, row: 20000, choose: 20000 };       // ms: out of chips; how late a press may say what it saw; a new row holds still before it moves; a row left alone drops itself; Cash out or Play on, then it's cashed for you
 
@@ -97,6 +91,7 @@ function createTable(opts = {}) {
     last.unshift({ name: s.name, id: s.id, end, rows: g.stack.length, won: g.won }); last = last.slice(0, 6);
     if (s.chips < R.cost && !s.outUntil) { s.outUntil = now() + T.out; outs.set(s.id, s.outUntil); s.chips = 0; }       // out of chips
     changed();
+    opts.onHouse?.([{ id: s.id, net: g.won - R.cost, detail: end }]);
     if (g.won > 0 && opts.onSettle) try { opts.onSettle([{ id: s.id, name: s.name, score: g.won }]); } catch { /* theirs to get right */ }
   }
 

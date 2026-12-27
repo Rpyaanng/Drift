@@ -100,7 +100,9 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
     await hoverHome();
     checks.overlay = drawer.open && full();
     key(drawer, 'Escape');
-    checks.escapeKeepsPage = !drawer.open && window.appUI.open() && full();
+    const askedOverPage = !drawer.open && $('#confirm').matches(':modal');
+    key(window, 'Escape');
+    checks.escapeKeepsPage = askedOverPage && !$('#confirm').open && window.appUI.open() && full();
     home();
     checks.homeFocusOnly = !drawer.open && window.appUI.open() && document.activeElement === $('#dashHome');
     $('#dashBack').click();
@@ -131,13 +133,13 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
     surfBar.classList.remove('show');
     checks.surfMenuHeld = drawer.open && hitLauncher();
     key(drawer, 'Escape');
+    if ($('#confirm').open) key(window, 'Escape');
     document.body.classList.add('kb-nav');
     launcher.focus();
     // Hidden Electron windows track activeElement without matching :focus.
     const focused = document.activeElement === launcher;
     if (focused) document.activeElement.click();
     checks.surfKeyboard = focused && !drawer.open && document.activeElement === launcher;
-    key(drawer, 'Escape');
     launcher.blur();
     document.body.classList.add('surf-pinned');
     checks.surfDocked = rect('#dashHome').right <= rect('#sbRail').left &&
@@ -191,9 +193,12 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
     $('#dashExit').click();
     checks.exitPrompt = !drawer.open && $('#confirm').matches(':modal');
     $('#confirmNo').click();
-    await hoverHome();
-    key(drawer, 'Escape');
-    checks.escape = !drawer.open;
+    key(window, 'Escape');
+    const escOpenedDrawer = drawer.open && !$('#confirm').open;
+    key(document.activeElement, 'Escape');
+    const escAskedQuit = !drawer.open && $('#confirm').matches(':modal');
+    key(window, 'Escape');
+    checks.escape = escOpenedDrawer && escAskedQuit && !$('#confirm').open;
     key(window, 'Tab');
     key(document.activeElement, 'Home');
     checks.keyboard = drawer.open && document.activeElement.dataset.go === 'scenes';
@@ -220,6 +225,9 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
     $('#shOptsBtn').click();
     const preview = rect('#meHero'), controls = rect('.cardControls');
     checks.cardFits = preview.width > 0 && fits('#shOpts') && fits('.chMe') && fits('.cardControls');
+    const portrait = rect('#meFace .face.big');
+    checks.cardPortrait = portrait.width === 96 && portrait.height === 96 &&
+      portrait.right < rect('#meHero .chMePreview').left && portrait.bottom <= preview.bottom;
     checks.cardSpacing = rect('.chMeFields').top >= preview.bottom &&
       (controls.top >= preview.bottom || (controls.left >= preview.right && controls.left - preview.right <= 32));
     // The room and player editors share this cropper outside #panel. A plain
@@ -378,11 +386,20 @@ exports.checkDashboard = async function checkDashboard(withFiles) {
       const current = id === 'scenes' ? 'choose' : id === 'media' ? 'library' : id;
       checks[id + 'Current'] = drawer.open && $('#dashboard [aria-current]')?.dataset.go === current;
       key(drawer, 'Escape');
+      if ($('#confirm').open) key(window, 'Escape');
       if (window.appUI.open()) $('#dashBack').click();
       checks[id + 'Preserved'] = !drawer.open && !window.appUI.open() && visible('#dashHome') && window.appUI.tab() === id;
     }
     $('#dashboardMode').click();
     checks.restored = await waitFor(() => !visible('#dashStyles') && visible('#surfTheme') && visible('.tabs') && !visible('#dashHome') && !visible('#dashHeader') && !drawer.open);
+    if (popup.open) popup.close();
+    window.appUI.closePanel();
+    key(window, 'Escape');
+    const classicNav = $('#panel').classList.contains('show') && !$('#panel').classList.contains('open') && !$('#confirm').open;
+    key(document.activeElement, 'Escape');
+    const classicQuit = !$('#panel').classList.contains('show') && $('#confirm').matches(':modal');
+    key(window, 'Escape');
+    checks.classicEscape = classicNav && classicQuit && !$('#confirm').open;
     return { ok: Object.values(checks).every(Boolean), checks, size: [innerWidth, innerHeight], layout };
   } catch (e) { return { ok: false, checks, error: String(e.stack) }; }
 };

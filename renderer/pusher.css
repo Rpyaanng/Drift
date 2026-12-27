@@ -35,6 +35,7 @@
 #cpTable .cpTray { position: absolute; left: 50%; width: 40cqh; top: 18%; bottom: 14%; transform: translateX(-50%); border-radius: .8cqh .8cqh 2cqh 2cqh; display: grid; place-items: center;
   background: linear-gradient(180deg, #0a0812, #1c1826); box-shadow: inset 0 0 0 .25cqh #c9d0dc, inset 0 .9cqh 1.2cqh rgba(0,0,0,.6);
   font: 900 1.5cqh/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: .3em; color: color-mix(in srgb, var(--bjHi) 60%, #fff); }
+#cpTable .cpTray.hot { letter-spacing: .13em; color: #ffe384; text-shadow: 0 0 1cqh #ff8a24; box-shadow: inset 0 0 0 .25cqh #ffce59, 0 0 1.6cqh #ff982380; }
 #cpTable.fWin .cpTray { box-shadow: inset 0 0 0 .25cqh var(--bjHi), 0 0 2.4cqh var(--bjHi); }
 @media (prefers-reduced-motion: reduce) { #cpTable :is(.cpCab, .cpTrim, .cpMarquee span, .cpDrop, .cpTokBig, .cpTokBig .cpCoin) { animation: none !important; } }
 
@@ -74,6 +75,9 @@
 
 /* the bar: the one button that matters, dimmed for the moment till the next coin's ready */
 #cpTable .cpDrop { height: 48px; padding: 0 40px; font-size: 17px; touch-action: none; animation: paPulseText .5s ease-in-out infinite alternate; }
+#cpTable .cpDrop.charged { padding-inline: 18px; background: #ffca65; color: #321a14; }
+#cpTable .cpDrop.wide { background: #65f4ff; color: #082438; }
+#cpTable .cpSwap { padding-inline: 12px; }
 #cpTable .cpDrop.wait { filter: saturate(.5) brightness(.8); animation: none; }
 @media (max-aspect-ratio: 6/5) {
   #cpTable .cpCab { top: 2vh; height: min(58vh, calc(92vw * 1000 / 820)); }

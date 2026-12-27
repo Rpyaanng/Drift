@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // The coin pusher's payback and token rate, measured (pusher.js): hours of steady dropping with a fake clock, one bot alone at
 // the machine. Slow-ish (a minute or so for a few simulated hours); not part of the engine test.
-//   node scripts/pusher-measure.js [hours] [ms between coins] [aim: token | any] [jitter across]
+//   node scripts/pusher-measure.js [hours] [ms between coins] [aim: token | any | meteor | surge] [jitter across]
 // any: drops whenever its next coin is due, wherever the dropper is. token: while the prize box is on the shelf, waits for the
 // dropper to come over it (within `jitter` across, either way) and drops there; otherwise drops whenever it's due.
+// meteor / surge: wait for each unlit star, then aim the charged shot at a banking stripe.
 // Env: SEED (the random numbers), RULES (JSON, over pusher.js RULES: e.g. RULES='{"tokenEvery":200}').
 const { createTable, RULES } = require('../pusher.js');
 const B = require('../renderer/pusher-board.js');
@@ -32,7 +33,12 @@ while (clock.t < end) {
   const tok = AIM === 'token' && t._token().state === 'on' ? t._discs().find((d) => d.kind === 2) : null;
   const x = B.dropperAt(clock.t);
   if (tok && Math.abs(x - tok.x) > JIT && clock.t - next < 8000) { waited += 50; continue; }       // (waits for it to come over, a few passes at most)
-  const res = t.move('a', { do: 'drop', amount: x });
+  const power = AIM === 'meteor' || AIM === 'surge';
+  if (power) {
+    const stars = t.view('a').stars, charged = stars === B.METEOR.full, target = B.starAt(x, charged);
+    if (target < 0 || (!charged && (stars & (1 << target)))) continue;
+  }
+  const res = t.move('a', { do: 'drop', key: power ? AIM : '', amount: x });
   if (res.error) { next = clock.t + 100; continue; }
   coins++; next = clock.t + EVERY;
   const v = t.view('a');

@@ -5,13 +5,16 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; media-src 'self' file: http://127.0.0.1:*; img-src 'self' data: blob: https://*.giphy.com; style-src 'self' 'unsafe-inline'">
 <title>Drift</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="house.css">
 <link rel="stylesheet" href="music-maker.css">
 <link rel="stylesheet" href="whatsnew.css">
 <link rel="stylesheet" href="wallpaper.css">
 <link rel="stylesheet" href="dashboard.css">
 <link rel="stylesheet" href="holidays.css">
 <link rel="stylesheet" href="player-card.css">
+<link rel="stylesheet" href="card-titles.css">
 <link rel="stylesheet" href="sys-shaders.css">
+<link rel="stylesheet" href="activity.css">
 </head>
 <body>
 <div id="stage"><canvas id="c"></canvas><canvas id="vbg"></canvas><video id="v" playsinline muted></video><canvas id="vStill" hidden aria-hidden="true"></canvas><div id="vNotice" hidden><span></span><progress></progress></div></div>
@@ -113,6 +116,7 @@
       <button class="sbBtn" id="sbPick" title="Block something on this page: click it to hide it on this site from now on" aria-label="Block an element"><svg data-icon="pick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg></button>
       <button class="sbBtn" id="sbOut" title="Open in your browser" aria-label="Open in your browser"><svg data-icon="external" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg></button>
       <button class="sbBtn" id="sbMirror" title="Show this page on your other monitors too" aria-label="Show on other monitors"><svg data-icon="displays" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg></button>
+      <button class="sbBtn" id="sbShaders" title="Shaders (Alt+G) · Right-click for full settings" aria-label="Shaders" aria-haspopup="dialog" aria-expanded="false"><svg data-icon="shaders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg></button>
       <button class="sbBtn" id="sbPin" title="Keep the Surf bar pinned across the top" aria-label="Pin Surf bar" hidden><svg data-icon="pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg></button>
       <button class="sbBtn sbDl" id="sbDl" title="Downloads" aria-label="Downloads" hidden><svg data-icon="download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg><svg class="sbRing" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="16"/><circle class="v" cx="18" cy="18" r="16" pathLength="100"/></svg><i class="sbDot"></i></button>
     </span>
@@ -135,6 +139,13 @@
   <button id="sbFindX" title="Close (Esc)" aria-label="Close find"><svg data-icon="close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg></button>
 </div>
 <div id="sbStatus" aria-live="off" hidden></div>
+<div id="watchWait" role="status" aria-live="polite" aria-atomic="true" hidden>
+  <i aria-hidden="true"></i><div><small>Buffering</small><strong></strong><p>Playback will resume automatically</p></div>
+</div>
+<div id="watchList" popover aria-label="Playback sync" role="dialog">
+  <header>Playback sync<button popovertarget="watchList" popovertargetaction="hide" aria-label="Close">×</button></header>
+  <div id="watchRows"></div>
+</div>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="shaderQuick" role="dialog" aria-label="Quick shader menu" hidden>
   <div class="shQHead" title="Drag to move · double-click to reset">
@@ -962,7 +973,7 @@
                   </div>
                 </div>
               </div>
-              <p class="chMeHint">Friends see this card in Rooms and when they hover over your avatar. Drop an image on your photo to change it.</p>
+              <p class="chMeHint">Friends see this card in Rooms and when they hover over your avatar. Drop a photo or animated GIF here to change it.</p>
               <div class="cardControls">
                 <div class="cardTools">
                   <strong>Background</strong>
@@ -977,7 +988,11 @@
                   <button type="button" id="cardAuto">App accent</button>
                   <label class="cardCustom"><input type="color" id="cardTint"> Custom</label>
                 </div>
-                <label class="chMeField cardInscription">Card title
+                <label class="chMeField cardInscription">Achievement title
+                  <select id="cardAchievement"><option value="">No title</option></select>
+                </label>
+                <p class="chMeHint">Each achievement unlocks its name as a title. See Settings → Achievements for progress.</p>
+                <label class="chMeField cardInscription">Artwork label
                   <input type="search" id="cardTitle" maxlength="18" autocomplete="off" placeholder="Use background name">
                 </label>
               </div>
@@ -1264,10 +1279,29 @@
           <button data-cat="surf"><svg data-icon="surf" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg><span>Surf</span></button>
           <button data-cat="keys"><svg data-icon="keys" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg><span>Shortcuts</span></button>
           <button data-cat="updates"><svg data-icon="update" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg><span>Updates</span><svg data-icon="download" class="updIcon" id="updNavIcon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg></button>
+          <button data-cat="activity" title="Personal stats and achievements"><svg data-icon="star" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg><span>Achievements</span></button>
           <button data-cat="reset"><svg data-icon="reset" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg><span>Reset</span></button>
         </nav>
         <div class="setPanes">
         <p class="note setNone" id="setNone" hidden>No setting matches that. Scenes, Media and Rooms keep their own settings in their tabs, and Surf's are in Surf's ⋮ menu.</p>
+        <div class="setPane" data-cat="activity" id="activityPane">
+          <header class="setHead"><h2>Your Drift</h2><p id="activitySince">Personal stats and achievements on this PC</p></header>
+          <div class="optCard" data-k="personal stats statistics achievements badges activity dashboard progress titles player card">
+            <div id="activitySummary"></div>
+            <div class="achHead">
+              <h3>Achievements</h3>
+              <div role="group" aria-label="Filter achievements">
+                <button data-filter="all" aria-pressed="true">All</button>
+                <button data-filter="earned" aria-pressed="false">Unlocked</button>
+                <button data-filter="locked" aria-pressed="false">Locked</button>
+                <button data-filter="secret" aria-pressed="false">Secret</button>
+              </div>
+            </div>
+            <p class="chMeHint">Each achievement gives 1 scene token and unlocks a title. Equip one in Rooms → Player card.</p>
+            <div id="achProgress"></div>
+            <div id="achList"></div>
+          </div>
+        </div>
         <div class="setPane" data-cat="display">
           <header class="setHead"><h2>Display</h2><p>Where Drift shows up, and how sharp and smooth it draws.</p></header>
           <div class="optCard" data-k="theme style appearance look ui surf bar glass tinted graphite daylight aurora minimal">
@@ -1347,7 +1381,7 @@
           </div>
         </div>
         <div class="setPane" data-cat="shaders">
-          <header class="setHead"><h2>System shaders</h2><p>Change the look of Drift in real time — practical comfort modes and stylized visual packs. Press <kbd data-keyof="shader">G</kbd> for the quick shader menu.</p></header>
+          <header class="setHead"><h2>System shaders</h2><p>Change the look of Drift in real time — practical comfort modes and stylized visual packs. Press <kbd data-keyof="shader">G</kbd> (or <kbd>Alt+G</kbd> in Surf) for the quick shader menu.</p></header>
           <div class="optCard solo" data-k="shader shaders pack filter post process custom studio universal stack bloom glow crt vhs retro cel shade flat tones posterize minimalist night warm blue light oled contrast crisp sharpen matte paper e-ink golden hour film noir cyber prism neon pink magenta synthwave gameboy lcd pixel art low res lowres chunky pixelate dither 8-bit 16-bit motion pixelize censored mosaic blur broadcast halftone dots comic print sketch ink manga screentone black white superhot crimson red pop drawing crosshatch oil paint painterly kuwahara risograph duotone thermal infrared heat lsd acid trip psychedelic rainbow warp kaleidoscope trippy">
             <h3>System shaders</h3>
             <div class="shBar" id="sysShaderBar">
@@ -1454,6 +1488,11 @@
             <div class="infoBox" id="info-ontop" role="region" aria-label="Stay above other windows details" hidden>
               <p>Keeps Drift in front of other apps and the taskbar — most useful <b>In a window</b> beside your work, or on a side monitor in full screen.</p>
               <p>If you turn this on in full screen across all monitors, other apps will open behind Drift. Press <kbd>Tab</kbd> or <kbd>Esc</kbd> to reach Controls and turn it off, or leave one monitor switched off in Display.</p>
+            </div>
+            <label class="chk optRow" data-k="hover focus cursor mouse follow monitor window" for="hoverFocus"><span class="optText"><span class="optTitle"><b>Focus window under cursor</b><button class="infoBtn" type="button" data-info="info-hoverfocus" aria-expanded="false" aria-controls="info-hoverfocus" aria-label="More info about Focus window under cursor" title="More info"><svg data-icon="info" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg></button></span><em>Moves focus to whichever Drift window your cursor hovers over.</em></span><input type="checkbox" id="hoverFocus"><i></i></label>
+            <div class="infoBox" id="info-hoverfocus" role="region" aria-label="Focus window under cursor details" hidden>
+              <p>When you have Drift open on multiple monitors or in several windows, moving the cursor over another Drift window focuses it automatically — no click needed before scrolling, typing or using shortcuts.</p>
+              <p>Only switches while Drift is already focused, so it never steals focus from other apps.</p>
             </div>
             <div class="optRow" data-k="timer quit close"><div class="optText"><b>Sleep timer</b><em>Fades Drift out and closes it (doesn't sleep your PC). <output id="o-sleep"></output></em></div><select id="sleep" aria-label="Sleep timer"><option value="0">Off</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">1 hour</option><option value="90">1.5 hours</option><option value="120">2 hours</option></select></div>
           </div>
@@ -1563,6 +1602,7 @@
   </dialog>
 
   <div id="vbar">
+    <button id="watchSync" type="button" popovertarget="watchList" aria-haspopup="dialog" title="Check everyone’s playback sync" hidden></button>
     <span id="vcur">0:00</span>
     <input type="range" id="seek" aria-label="Playback position" min="0" max="1" step="0.01" value="0">
     <span id="seekTime" hidden aria-hidden="true"><canvas id="seekPic" width="160" height="90"></canvas><b></b></span>
@@ -1669,6 +1709,7 @@
 </div>
 
 <script src="icons.js"></script>
+<script src="activity.js"></script>
 <script src="shaders.js"></script>
 <script src="sys-shaders.js"></script>
 <script src="sims.js"></script>
@@ -1686,10 +1727,13 @@
 <script src="music-loop.js"></script>
 <script src="maker-visuals.js"></script>
 <script src="music-maker.js"></script>
+<script src="house.js"></script>
 <script src="app.js"></script>
 <script src="emoji.js"></script>
 <script src="mic.js"></script>
 <script src="banners/banners.js"></script>
+<script src="card-titles.js"></script>
+<script src="animated-avatar.js"></script>
 <script src="chat.js"></script>
 <script src="notes-md.js"></script>
 <script src="whatsnew.js"></script>

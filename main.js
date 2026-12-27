@@ -102,6 +102,7 @@ const DEFAULTS = {
   catCount: 3,             // how many, once unlocked (one before)
   keepAwake: true,
   onTop: false,
+  hoverFocus: true,       // move focus to whichever Drift window the cursor hovers over (only while Drift is focused)
   surfMirror: false,       // the Surf page shows on every other monitor too (see "mirroring" in renderer/app.js)
   surfGpu: false,          // Surf's pages are drawn offscreen and handed to the windows as textures on the graphics card (see web.js)
   surfTheme: 'glass',      // the look of Surf's bar (Settings → "Surf bar style"): 'glass', 'tint', 'graphite', 'day', 'aurora' or 'min' (style.css #surfBar.t-*)
@@ -134,7 +135,7 @@ const DEFAULTS = {
   // viewers' pointers on this screen while live
   broadcast: { quality: 'auto', pointers: true, sound: false },
   // Hub sounds (renderer/sfx.js): on, and how loud (under the mixer's master)
-  sfx: { on: true, table: true, volume: 0.7 },
+  sfx: { on: true, table: true, houseMuted: false, houseQuipsHidden: false, houseHidden: false, volume: 0.7 },
   // GIF search in the Hub tab: the user's own GIPHY API key ('' = search is off; pictures from this PC still send)
   gif: { key: '' },
   // the Media screen's tour dates (artistShows): the user's own Ticketmaster key ('' = the scene asks for one)
@@ -327,7 +328,7 @@ function loadSettings() {
     state.share = cleanShare({ ...DEFAULTS.share, ...(s.share || {}) });
     state.voice = cleanVoice({ ...DEFAULTS.voice, ...(s.voice || {}) });
     state.broadcast = cleanBroadcast({ ...DEFAULTS.broadcast, ...(s.broadcast || {}) });
-    state.sfx = cleanSfx({ ...DEFAULTS.sfx, ...(s.sfx && typeof s.sfx === 'object' ? s.sfx : {}) });
+    state.sfx = cleanSfx({ ...DEFAULTS.sfx, houseQuipsHidden: s.sfx?.houseMuted === true, ...(s.sfx && typeof s.sfx === 'object' ? s.sfx : {}) });
     state.clockOpts = cleanClock({ ...DEFAULTS.clockOpts, ...(s.clockOpts && typeof s.clockOpts === 'object' ? s.clockOpts : {}) });
     state.breathOpts = cleanBreath({ ...DEFAULTS.breathOpts, ...(s.breathOpts && typeof s.breathOpts === 'object' ? s.breathOpts : {}) });
     state.wallpaper = cleanWallpaper({ ...DEFAULTS.wallpaper, ...(s.wallpaper && typeof s.wallpaper === 'object' ? s.wallpaper : {}) });
@@ -372,7 +373,7 @@ function loadSettings() {
     state.cycleSkip = Array.isArray(state.cycleSkip) ? state.cycleSkip.filter((id) => SCENES.includes(id) && !GAMES.includes(id)) : [];
     state.tokens = Number.isFinite(+state.tokens) ? Math.max(0, Math.min(999, Math.floor(+state.tokens))) : 0;
     state.stats = cleanStats(state.stats);
-    state.unlocked = Array.isArray(state.unlocked) ? [...new Set(state.unlocked.filter((id) => SCENES.includes(id) && !GAMES.includes(id) && !FREE_SCENES.includes(id)))] : [];
+    state.unlocked = Array.isArray(state.unlocked) ? [...new Set(state.unlocked.filter((id) => SCENES.includes(id) && !GAMES.includes(id) && !FREE_SCENES.includes(id) && !ACHIEVEMENT_SCENES[id]))] : [];
     if (!sceneOpen(state.scene)) state.scene = 'aurora';       // (left on a scene that's locked now)
     for (const k of Object.keys(state.perDisplay || {})) if (!sceneOpen(state.perDisplay[k])) delete state.perDisplay[k];
     if (!s.wallet) {       // (from each table's own chips: the most any of them had)
@@ -381,6 +382,8 @@ function loadSettings() {
     }
     for (const g of ['blackjack', 'roulette', 'poker']) delete state[g];
     state.wallet = cleanBj(state.wallet);
+    if (Array.isArray(s.house?.winners) && s.house.winners.length) state.house = { winners: s.house.winners };
+    else delete state.house;
     if (s.sketch) state.sketch = getSketch().cleanSettings(state.sketch);
     if (state.palette === 'custom' && !Array.isArray(state.customColors)) state.palette = 'aurora';
     if (SHOT_DIR) {
@@ -436,7 +439,7 @@ function cleanVoice(q) {
 }
 const cleanDevice = (d) => ({ id: String((d && d.id) || '').replace(/[^\w+/=-]/g, '').slice(0, 128), label: String((d && d.label) || '').replace(/[\x00-\x1f]/g, '').slice(0, 120) });
 const voiceDevices = () => ({ mic: state.voice.mic, out: state.voice.out, ns: state.voice.ns });
-const cleanSfx = (q) => ({ on: q.on !== false, table: q.table !== false, volume: unitVol(q.volume, 0.7) });       // table: the game tables' sounds, switched apart from the hub's
+const cleanSfx = (q) => ({ on: q.on !== false, table: q.table !== false, houseMuted: q.houseMuted === true, houseQuipsHidden: q.houseQuipsHidden === true, houseHidden: q.houseHidden === true, volume: unitVol(q.volume, 0.7) });       // table: the game tables' sounds, switched apart from the hub's
 const cleanGif = (q) => ({ key: String((q && q.key) || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 64) });
 const unitVol = (v, d) => (isFinite(v) && v !== null && v !== '' ? Math.max(0, Math.min(1, +v)) : d);
 const oneOf = (v, list, d) => (list.includes(v) ? v : d);
@@ -1072,7 +1075,7 @@ const ps = (script, opts, first = []) => spawn('powershell.exe', [...first, '-No
 
 // Single consolidated Windows helper process (replaces 4 separate powershell.exe + Add-Type CLR processes:
 // covered-window detection, Spotify window title, Windows SMTC media/art/controls, Spotify/master WASAPI volume, and active video game sampling).
-// Multiplexed over stdin commands (COVER, SPOTIFY, APPNOW, MEDIA, VOL, GAME) and atomic stdout prefixes (READY|, C|, SP|, S|, A|, N|, V|, G|).
+// Multiplexed over stdin commands (COVER, HOVER, SPOTIFY, APPNOW, MEDIA, VOL, GAME) and atomic stdout prefixes (READY|, C|, H|, SP|, S|, A|, N|, V|, G|).
 const WIN_HELPER = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $fw = [System.Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory(); $wm = "$env:SystemRoot\\System32\\WinMetadata"
@@ -1142,6 +1145,14 @@ public static class Helper {
     } finally { DeleteObject(left); }
   }
   static volatile string coverWant = "";
+
+  // ---- hover-to-focus between Drift windows ----
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+  static volatile bool hoverOn = false;
 
   // ---- active video game detection & GPU-downscaled colour sample ----
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr val);
@@ -1819,6 +1830,46 @@ public static class Helper {
     });
     tCover.IsBackground = true; tCover.Start();
 
+    var tHover = new Thread(() => {
+      string lastWant = "";
+      var hwnds = new HashSet<long>();
+      bool hasLast = false;
+      int lastX = 0, lastY = 0, lastSentAt = 0;
+      long lastSent = 0;
+      while (true) {
+        if (!hoverOn) { hasLast = false; lastSent = 0; Thread.Sleep(200); continue; }
+        var want = coverWant;
+        if (want != lastWant) {
+          lastWant = want;
+          hwnds.Clear();
+          foreach (var s in want.Split(',')) { long v; if (s.Length > 0 && long.TryParse(s, out v)) hwnds.Add(v); }
+        }
+        if (hwnds.Count < 2) { hasLast = false; lastSent = 0; Thread.Sleep(200); continue; }
+        IntPtr fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero || !hwnds.Contains(fg.ToInt64())) { hasLast = false; lastSent = 0; Thread.Sleep(150); continue; }
+        POINT pt;
+        if (!GetCursorPos(out pt)) { Thread.Sleep(50); continue; }
+        if (!hasLast) { lastX = pt.X; lastY = pt.Y; hasLast = true; Thread.Sleep(50); continue; }
+        if (pt.X == lastX && pt.Y == lastY) { Thread.Sleep(50); continue; }
+        lastX = pt.X; lastY = pt.Y;
+        if ((GetAsyncKeyState(0x01) & 0x8000) != 0 || (GetAsyncKeyState(0x02) & 0x8000) != 0 || (GetAsyncKeyState(0x04) & 0x8000) != 0) { Thread.Sleep(50); continue; }
+        IntPtr under = WindowFromPoint(pt);
+        IntPtr root = under != IntPtr.Zero ? GetAncestor(under, 2) : IntPtr.Zero;
+        long rootId = root.ToInt64();
+        if (rootId != 0 && root != fg && hwnds.Contains(rootId)) {
+          int now = Environment.TickCount;
+          if (rootId != lastSent || unchecked(now - lastSentAt) >= 150) {
+            lastSent = rootId; lastSentAt = now;
+            Emit("H|" + rootId);
+          }
+        } else {
+          lastSent = 0;
+        }
+        Thread.Sleep(50);
+      }
+    });
+    tHover.IsBackground = true; tHover.Start();
+
     var tSpot = new Thread(() => {
       string said = null;
       while (true) {
@@ -1852,6 +1903,8 @@ public static class Helper {
     while ((l = Console.In.ReadLine()) != null) {
       l = l.Trim();
       if (l.StartsWith("COVER")) { coverWant = l.Length > 6 ? l.Substring(6).Trim() : ""; }
+      else if (l == "HOVER 1") { hoverOn = true; }
+      else if (l == "HOVER 0") { hoverOn = false; }
       else if (l == "SPOTIFY 1") { spotOn = true; }
       else if (l == "SPOTIFY 0") { spotOn = false; }
       else if (l == "APPNOW 1") { nowOn = true; nowPoke.Set(); }
@@ -1941,8 +1994,23 @@ function winHelperEnsure() {
     let appChanged = false, coverLine = '';
     for (const line of lines) {
       if (!line) continue;
-      if (line.startsWith('READY|')) { if (volOn) winHelperSend('VOL ?'); continue; }
+      if (line.startsWith('READY|')) {
+        if (volOn) winHelperSend('VOL ?');
+        if (winCoverWant) winHelperSend('COVER ' + winCoverWant);
+        if (state.hoverFocus && visWins.length > 1 && !process.env.DRIFT_HIDDEN && FAKE <= 1) winHelperSend('HOVER 1');
+        continue;
+      }
       if (line.startsWith('C|')) { coverLine = line; continue; }
+      if (line.startsWith('H|')) {
+        if (state.hoverFocus && !quitting && !SHOT_DIR && !process.env.DRIFT_HIDDEN) {
+          const hwnd = line.slice(2).trim();
+          if (visWins.some((v) => winLive(v.win) && v.win.isFocused())) {
+            const target = visWins.find((v) => v.hwnd === hwnd && winLive(v.win) && v.win.isVisible() && !v.win.isMinimized());
+            if (target && !target.win.isFocused()) target.win.focus();
+          }
+        }
+        continue;
+      }
       if (line.startsWith('G|')) { onGamePic(line); continue; }
       if (line.startsWith('SP|')) {
         const kind = line[3], t = line.slice(5).trim();
@@ -3191,12 +3259,12 @@ function publicState() {
   }) : [];
   const displays = publicDisplays();
   const videoWithScenes = !!(c && lead && !vpaused() && visWins.some(v => !showsVideo(v.key)));
-  return { ...state, ...one, winList, displays, surf: undefined, locked: lockedScenes(), tempUnlockScenes, video, subs: { ...state.subs, perFile: undefined }, subsInfo: subInfo, time: clock, nowPlaying, vclock,
+  return { ...state, ...one, winList, displays, surf: undefined, locked: lockedScenes(), achievementScenes: Object.keys(ACHIEVEMENT_SCENES), tempUnlockScenes, video, subs: { ...state.subs, perFile: undefined }, subsInfo: subInfo, time: clock, nowPlaying, vclock,
     videoUrl: c ? (c.path ? pathToFileURL(c.path).href : c.src) : '', videoName: c ? c.name : '', videoPath: c ? c.path : '', videoLeader: lead && c ? lead.key : '',
     localVideoClock: !!(c && !remote && !xcActive() && p2p.role() === 'off'),
     videoWithScenes, sceneFps: sceneFps(videoWithScenes), sceneQuality: sceneQuality(), gameMode: gameModeOn(), gameAutoplay: gameAutoplayAll, gameDemos: [...gameIdleDemos], gameSoon: Object.fromEntries(gameSoon), surfVideo: surfVideo(), extVideo: extVideo(), extMedia: extMedia(), needAudioLevels: needAudioLevels(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: publicAppNow(), gameNow: gameNow.name ? { name: gameNow.name, proc: gameNow.proc } : null, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
     xc: { ...xc, ...xcWant(), base: xcBase() }, encoders: xcoder.list(), canTonemap: !xcoder.ready() || xcoder.canTonemap(),
-    p2p: { ...p2p.info(), ctrl: !remote || !!remote.ctrl, own: !!(c && c.remote && c.path), viaHost: viaHost(), quality: shareQuality(), waitingFor: heldFor || [], defaultName: shareName(true), file: remote ? remote.file || '' : '', music: remote ? remote.music : null, chatHub: sessionHub(), lan: cachedLan() },
+    p2p: { ...p2p.info(), ctrl: !remote || !!remote.ctrl, own: !!(c && c.remote && c.path), viaHost: viaHost(), quality: shareQuality(), waitingFor: remote ? (Array.isArray(remote.waitingFor) ? remote.waitingFor : []) : heldFor || [], hostSync: remote ? remote.hostSync : hostSync, defaultName: shareName(true), file: remote ? remote.file || '' : '', music: remote ? remote.music : null, chatHub: sessionHub(), lan: cachedLan() },
     mediaSolo: mediaSolo ? mediaSolo.text : '',       // why what this PC plays isn't on the hub's stream (mediaRefused)       // music: a friend's, playing here in place of ours; chatHub: the hub this session is in; lan: this PC's address on its network (Help)
     update: updater ? updater.info() : null,
     // this PC's own browser, or a hub's Surf stream (here on the hub's host; a picture from the host's PC elsewhere)
@@ -3212,8 +3280,44 @@ function displayState(s, entry, own) {
   return { ...s, web: own ? surfView(entry.key) : s.web, loopEdit: entry.loopEdit };
 }
 // Each window gets its own monitor's view of your own Surf (its tab in front, its Back and Forward: web.js "views"); the rest is the same for all
+let activity, activitySuspended = false, pushingState = false;
+function sampleActivity() {
+  if (!activity || activitySuspended) return;
+  const scenes = [], games = [];
+  let hasVideo = false, any = false;
+  const mix = state.mode === 'mix';
+  for (const v of visWins) {
+    if (!winLive(v.win)) continue;
+    any = true;
+    const id = mix ? (state.perDisplay[v.key] || state.scene) : state.scene;
+    if (id === 'video') hasVideo = true;
+    else if (GAME_SET.has(id)) { if (!games.includes(id)) games.push(id); }
+    else if (SCENE_SET.has(id)) { if (!scenes.includes(id)) scenes.push(id); }
+  }
+  activity.sample(any ? {
+    scenes,
+    games,
+    cats: state.cat, breathing: state.breathing,
+    ambient: state.music.playing && state.music.source === 'generative' && !state.music.ambientOff,
+    video: hasVideo && !vpaused() && !!cur(),
+    chips: state.wallet ? state.wallet.chips : 0,
+    catsUnlocked: !!state.catsUnlocked,
+    allScenes: LOCKABLE_SCENES.length > 0 && state.unlocked.length >= LOCKABLE_SCENES.length && LOCKABLE_SCENES.every(id => state.unlocked.includes(id)),
+    tokenStats: state.stats ? state.stats.tokens : null,
+  } : null);
+}
+ipcMain.handle('activity', () => {
+  sampleActivity();
+  return activity.snapshot();
+});
 function pushState() {
   if (quitting) return;
+  pushingState = true;
+  try {
+    sampleActivity();
+  } finally {
+    pushingState = false;
+  }
   surfAlsoTidy();
   syncSurfBackdrop();
   const s = publicState(), own = surfModeWas === 'own' && visWins.length > 1;
@@ -3331,6 +3435,7 @@ const sizeOf = (f) => {
 };
 const shareName = (fallbackOnly) => (!fallbackOnly && state.share.name) || (() => { try { return os.userInfo().username; } catch { return ''; } })() || 'Friend';
 let heldFor = null;       // names of friends the video is paused for while they load
+let hostSync = '';
 function setPaused(v) {
   if (v === state.video.paused) return;
   if (v) vclock.pos = vpos(); else vclock.startedAt = Date.now() - vclock.pos * 1000;
@@ -3346,7 +3451,7 @@ function sharedMusic(video) {
 function shareSnapshot() {
   const on = !remote && !!videoLead(), c = on ? cur() : null;
   return { files: on ? state.video.files.map((f) => ({ name: path.basename(f), size: sizeOf(f) })) : [], index: on ? state.video.index : 0,
-    file: c ? `${c.index}|${c.name}|${sizeOf(c.path)}` : '', paused: state.video.paused, pos: vclock.pos, startedAt: vclock.startedAt, seq: vclock.seq || 0,
+    waitingFor: heldFor || [], hostSync, file: c ? `${c.index}|${c.name}|${sizeOf(c.path)}` : '', paused: state.video.paused, pos: vclock.pos, startedAt: vclock.startedAt, seq: vclock.seq || 0,
     info: videoInfo, audio: { mode: videoAudio.mode, codec: videoAudio.codec },
     // subtitle tracks are named by a hash so no folder names leave this PC
     tracks: probing ? null : subInfo.tracks.filter((t) => t.usable && t.kind !== 'shared').map((t) => ({ id: t._hash || (t._hash = subsLib.hash(t.id)), kind: t.kind, lang: t.lang, label: t.label, def: !!t.def, forced: !!t.forced, sdh: !!t.sdh })),
@@ -3440,9 +3545,9 @@ function onRemote(s, why) {
   if (was && remote.seq !== was.seq && xcActive()) { xcRestart(); return; }      // they jumped, possibly alongside new track information
   pushState();
 }
-function guestCmd(m) {
+function guestCmd(m, name) {
   if (!state.share.control || remote) return;
-  if (m.a === 'pause' || m.a === 'play') patch({ video: { paused: m.a === 'pause' } });
+  if (m.a === 'pause' || m.a === 'play') patch({ video: { paused: m.a === 'pause' } }, false, name);
   else if (m.a === 'jump' && isFinite(m.pos)) videoJump(m.pos, !!m.play);
   else if (m.a === 'step') videoStep(m.dir < 0 ? -1 : 1);
   else if (m.a === 'music') {       // their play / pause / next / previous for our music
@@ -3471,6 +3576,9 @@ function syncSurfBackdrop() {
   web.setMediaBackdrop(activeMediaSource() === 'surf' && !!surfMedia.playing && anyMediaBack());
 }
 const web = createWeb({
+  canPlayDownload: (file) => isVideo(file) || isAudio(file),
+  choosePlayer: (wc, download) => mediaChoose(wc, { download }),
+  playDownload: (file, key, sender) => playPickedMedia([file], key, sender, true),
   changed: pushStateSoon,       // (a page loading changes in flurries: started, titled, its icon, its sound, stopped)
   video: (m) => surfVideoSeen(m),       // a video playing in a Surf page (surf-frames.js)
   media: (m) => surfMediaSeen(m),       // a Surf video's title, art, timeline & controls for the Media tab
@@ -4007,6 +4115,30 @@ setInterval(() => {
 // Otherwise it's dealt here, alone (bjLocal), with your chips kept in the settings. Either way the screens get
 // { type: 'bj', v, mode } with the table as you see it, { ptrs } with the others' pointers, and { note } when a move is refused.
 const BJ_ME = 'me';
+const houseMod = require('./house');
+const activityMod = require('./activity');
+let soloHouse;
+function house() {
+  return soloHouse ??= houseMod.createHouse(state.house, id => id === BJ_ME, value => {
+    if (value.winners.length) {
+      state.house = { winners: value.winners };
+      saveSoon();
+    }
+    if (!value.hp && value.winners.includes(BJ_ME)) beatHouse();
+    if (!walletPushing) walletPushing = setTimeout(walletChanged, 0);
+  });
+}
+function beatHouse() {
+  if (!activity || activity.hasEarned('beatHouse')) return;
+  activity.event('beatHouse');
+  activity.save();
+  say('Achievement unlocked! Beat the House');
+}
+function houseView(game, v, mode) {
+  if (!v) return;
+  if (mode === 'local') v.house = house().view(game, BJ_ME, localWallet);
+  if (v.house?.won === true && v.house.max === houseMod.MAX) beatHouse();
+}
 const BJ_FAST = process.env.DRIFT_BJ_FAST ? { bet: 6000, insure: 3000, turn: 6000, dealer: 150, done: 1500, out: 3000 } : undefined;       // tests: a round in seconds
 let bjLocal = null, bjLocalTimer = null, bjLocalSent = -1, bjAt = '', bjLast = null;       // bjAt: '' (not at a table), 'local', or the hub's id
 let bjStanding = false;       // stood up (Stand up): at the table, looking on, without a seat till Sit down. Coming to a table sits you down.
@@ -4018,6 +4150,7 @@ function bjHub() {
   return h && chat.info().hubs.some((x) => x.id === h && x.status === 'connected') ? h : '';
 }
 function bjShow(v, mode) {
+  houseView('blackjack', v, mode);
   if (v && mode === 'hub') {       // someone you've blocked still plays (it's the hub's table), but not by name or face
     const blocked = new Set(chat.info().blocked || []);
     v = { ...v, seats: v.seats.map((s) => (s && blocked.has(s.id) ? { ...s, name: 'Someone', blocked: true } : s)),
@@ -4027,7 +4160,11 @@ function bjShow(v, mode) {
   bjLast = v ? { v, mode, hub, at: Date.now() } : null;
   bjSend({ v, mode, hub });
   if (was && v) { const s = bjSounds(was, v); if (s.length) { sfxPlay(s); if (SHOT_DIR) bjHeard.push(...s); } }
-  if (was && v) { const n = bjTokens(was, v); if (n > 0) tokenWon('blackjack', n); }
+  if (was && v) {
+    const n = bjTokens(was, v);
+    if (n > 0) { activity?.event('bjTokenHand'); tokenWon('blackjack', n); }
+    recordBjActivity(was, v);
+  }
 }
 const bjHeard = [];       // (tests: every sound the table asked for)
 // The table's sounds (renderer/sfx.js), from what changed between two views of it: cards coming out, bets going down, your
@@ -4070,13 +4207,17 @@ setInterval(() => { if (bjScreens.size || bjAt) bjSync(); }, 1000);       // (th
 // kept in the settings (state.wallet). What's saved counts bets still riding as yours (Drift closing mid-hand neither wins nor
 // loses them), and a table closing gives them back. Every table here shows the new count as soon as it changes.
 let walletPushing = null;
-const localWallet = createWallet({ owns: (id) => id === BJ_ME, load: () => state.wallet, onChange: () => { if (!walletPushing) walletPushing = setTimeout(walletChanged, 0); } });
+const localWallet = createWallet({ owns: (id) => id === BJ_ME, load: () => state.wallet, onRefill: (id, amount) => house().lend(id, amount), onChange: () => { if (!walletPushing) walletPushing = setTimeout(walletChanged, 0); } });
 const localTables = () => [bjLocal, ...Object.values(gm).map((x) => x.local)].filter(Boolean);
 function walletKeep() {
   const w = localWallet.peek(BJ_ME);
   let riding = 0;
   for (const t of localTables()) { const k = t.mine(BJ_ME); if (k) riding += Math.max(0, k.chips - w.chips); }
   const k = { chips: w.chips + riding, outUntil: w.outUntil };
+  if (activity) {
+    activity.max('peakChips', k.chips);
+    if (k.chips === 0 && k.outUntil > Date.now()) activity.event('busted');
+  }
   if (k.chips !== state.wallet.chips || k.outUntil !== state.wallet.outUntil) { state.wallet = k; saveSoon(); }
 }
 function walletChanged() {
@@ -4097,7 +4238,7 @@ function walletGiveBack(t) {       // a table here closing (or you standing up) 
   if (k && k.chips > w.chips) localWallet.set(BJ_ME, { chips: k.chips, outUntil: w.outUntil });
 }
 function bjLocalStart() {
-  bjLocal = createBjTable({ times: BJ_FAST, wallet: localWallet });
+  bjLocal = createBjTable({ times: BJ_FAST, wallet: localWallet, onSettle: rows => house().settle('blackjack', rows) });
   bjLocal.sit(BJ_ME, 'You');
   bjLocalSent = -1; bjLocalPush();
   clearInterval(bjLocalTimer);
@@ -4163,7 +4304,7 @@ function bjFromHub(hub, m) {
 // The screens get { type: 'game', g, v, mode, hub }, { ptrs }, { ink: { rev, from, list } } and { note }.
 const GAME_FAST = process.env.DRIFT_BJ_FAST ? { roulette: { bet: 8000, spin: 1200, done: 1500, out: 3000 }, poker: { turn: 6000, think: [150, 300], street: 250, show: 1500, fold: 800, out: 3000, start: 300 },
   sketch: { start: 500, choose: 4000, draw: 25000, reveal: 1500, over: 2000 }, pachinko: { stop: [400, 700, 1000], reach: 1800, show: 400, feverIn: 600, round: 3000, between: 400, out: 3000 },
-  crane: { move: 6000, idle: 8000 }, pusher: { reload: 300, tokenWait: 500 } } : undefined;       // tests: rounds in seconds
+  crane: { move: 6000, idle: 8000, out: 3000 }, pusher: { reload: 300, tokenWait: 500 } } : undefined;       // tests: rounds in seconds
 const GAME_INK_KEEP = { pachinko: 45, crane: 45, pusher: 45 };       // (a drawing is kept whole; the balls' (and the claw's) frames only for a second and a half)
 const gm = Object.fromEntries(Object.keys(GAME_RULES).map((g) => [g, { local: null, timer: null, sent: -1, at: '', last: null, standing: false, screens: new Set(), ink: { rev: -1, list: [], n: 0 } }]));       // at: '' (not at the table), 'local', 'alone' (a game that needs a hub, without one), or the hub's id
 // The ink (a drawing, or the balls) as it comes: `from` is the number of its first piece, n how many there have been
@@ -4182,6 +4323,7 @@ const gmHeard = [];       // (tests: every sound the tables asked for)
 function gmSend(g, m) { for (const v of visWins) if (winLive(v.win) && gm[g].screens.has(v.key)) v.win.webContents.send('cmd', { type: 'game', g, ...m }); }
 const gmNote = (g, text) => gmSend(g, { note: String(text || '').slice(0, 200) });
 function gmShow(g, v, mode) {
+  houseView(g, v, mode);
   const x = gm[g];
   if (v && mode === 'hub') {       // someone you've blocked still plays (it's the hub's table), but not by name or face
     const blocked = new Set(chat.info().blocked || []), hide = (s) => (s && blocked.has(s.id) ? { ...s, name: 'Someone', blocked: true } : s);
@@ -4197,6 +4339,7 @@ function gmShow(g, v, mode) {
   gmSend(g, { v, mode, hub });
   if (was && v) { const s = (GM_SOUNDS[g] || (() => []))(was, v); if (s.length) { sfxPlay(s); if (SHOT_DIR) gmHeard.push(...s); } }
   if (was && v) { const n = (GM_TOKENS[g] || (() => 0))(was, v, mode); if (n > 0) tokenWon(g, n, (GM_HOLD[g] || (() => 0))(was, v)); }
+  if (was && v) recordGameActivity(g, was, v);
   gmLoops(g, v);
 }
 // Scene tokens (docs/plans/scene-slots.md), from what changed between two views of a table, the same views alone and at a hub
@@ -4271,16 +4414,94 @@ function bjTokens(a, b) {
   });
   return n;
 }
+function recordBjActivity(a, b) {
+  if (!activity) return;
+  const me = Array.isArray(b.seats) && b.you >= 0 ? b.seats[b.you] : null;
+  const was = Array.isArray(a.seats) && a.you >= 0 ? a.seats[a.you] : null;
+  if (me && Array.isArray(me.hands)) {
+    me.hands.forEach((h, i) => {
+      const o = was && a.round === b.round && Array.isArray(was.hands) ? was.hands[i] : null;
+      if (h && h.result && !(o && o.result)) activity.bjHand(h.result);
+    });
+  }
+  if (me && was && me.outMs && !was.outMs) activity.event('busted');
+}
+function recordGameActivity(g, a, b) {
+  if (!activity) return;
+  const me = Array.isArray(b.seats) && b.you >= 0 ? b.seats[b.you] : null;
+  const was = Array.isArray(a.seats) && a.you >= 0 ? a.seats[a.you] : null;
+  if (me && was && me.outMs && !was.outMs) activity.event('busted');
+  if (g === 'roulette') {
+    if (a.phase !== 'done' && b.phase === 'done' && me && Number.isInteger(b.number)) {
+      if ((me.bets || []).some(([k, amt]) => k === String(b.number) && amt > 0)) {
+        activity.event('rlStraight');
+        if (b.number === 0) activity.event('rlZero');
+      }
+    }
+  } else if (g === 'poker') {
+    if (a.phase !== 'showdown' && b.phase === 'showdown' && me && me.net > 0) {
+      if (/^(Full house|Four of a kind|Straight flush|Royal flush)$/.test(me.best || '')) activity.event('pkMonster');
+      if (me.allin) activity.event('pkAllIn');
+    }
+  } else if (g === 'pachinko') {
+    if (me && !me.left) {
+      if (b.fever && !a.fever) {
+        activity.event('paFever');
+        if (b.fever.big) activity.event('paBigFever');
+      }
+      if (Number.isFinite(me.best) && me.best > 0) activity.max('paBestStreak', me.best);
+    }
+  } else if (g === 'crane') {
+    if (GM_TOKENS.crane(a, b) > 0) {
+      activity.event('craneBox');
+      if (b.play && b.play.mine && b.play.hooked) activity.event('craneHook');
+    }
+  } else if (g === 'pusher') {
+    if (tableTokens(a, b) > 0) activity.event('pusherBox');
+  } else if (g === 'stacker') {
+    const x = was && was.go, y = me && me.go;
+    if (x && y && x.n === y.n && x.state !== 'over' && y.state === 'over' && y.end === 'top') activity.event('stackerTop');
+  } else if (g === 'scratch') {
+    const x = was && was.card, y = me && me.card;
+    if (x && y && x.n === y.n && !x.done && y.done && (y.token || y.prize >= 2500)) activity.event('scratchBig');
+  } else if (g === 'derby') {
+    if (a.phase === 'racing' && b.phase === 'done' && me && me.played) {
+      if (b.photo && me.net > 0) activity.event('derbyPhoto');
+      if (me.fc) activity.event('derbyForecast');
+    }
+  } else if (g === 'mines') {
+    const x = was && was.game, y = me && me.game;
+    if (x && y && x.n === y.n && x.state === 'play' && (y.state === 'cashed' || y.state === 'clear')) {
+      if (y.mult >= 10) activity.event('minesBig');
+      if (y.state === 'clear') activity.event('minesClear');
+    }
+  } else if (g === 'pulse') {
+    const mp = (v) => (v && v.round && Array.isArray(v.seats) && v.you >= 0 && v.seats[v.you]
+      ? (v.round.players || []).find(p => p.id === v.seats[v.you].id) : null);
+    const py = mp(b);
+    if (py && Number.isFinite(py.peakChain) && py.peakChain > 0) activity.max('pulseBestChain', py.peakChain);
+    if (a.phase !== 'over' && b.phase === 'over' && b.round && b.round.winner && py && b.round.winner.id === py.id) activity.event('pulseWin');
+  } else if (g === 'sketch') {
+    if (a.phase !== 'over' && b.phase === 'over' && Array.isArray(b.standings) && Array.isArray(b.players) && b.you >= 0) {
+      const pme = b.players[b.you];
+      if (pme && b.standings.length) {
+        const top = Math.max(...b.standings.map(s => +s.score || 0));
+        if (top > 0 && b.standings.some(s => s.id === pme.id && (+s.score || 0) === top)) activity.event('sketchWin');
+      }
+    }
+  }
+}
 function tokenWon(g, n, hold = 0) {       // (hold: ms to keep the news back, while the table is still showing how it came out)
   state.tokens = Math.min(999, state.tokens + n);
   chat?.balancesChanged();
   statCount('tokens', g, n);
+  activity?.token(g, n);
   saveNow(); pushState();
   if (hold > 0) { setTimeout(() => tokenTell(g, n), hold); return; }
   tokenTell(g, n);
 }
 function tokenTell(g, n) {
-  const allOpen = !lockedScenes().length;
+  const allOpen = !slotLockedScenes().length;
   if (g === 'blackjack') {
     const msg = allOpen
       ? (n > 1 ? `You won ${n} scene tokens! Every scene is already unlocked.` : 'A perfect hand: you won a scene token! Every scene is already unlocked.')
@@ -4290,7 +4511,7 @@ function tokenTell(g, n) {
   const msg = allOpen
     ? (n > 1 ? `You won ${n} scene tokens! Every scene is already unlocked.` : 'You won a scene token! Every scene is already unlocked.')
     : (n > 1 ? `You won ${n} scene tokens! Spend them at Scene Slots.` : 'You won a scene token! Spend it at Scene Slots to unlock a scene.');
-  gmNote(g, msg);
+  gmSend(g, { note: msg, tokenAward: n });
   sfxPlay(['slToken']);
   if (SHOT_DIR) gmHeard.push('slToken');
 }
@@ -4310,7 +4531,7 @@ function clearSlots() {
 }
 function previewSlots() {
   if (!isGameDemo('slots') || !slotScreens.size) return;
-  const choices = SCENES.filter(id => !GAMES.includes(id) && id !== 'wallpaper' && id !== lastPreview);
+  const choices = SCENES.filter(id => !GAMES.includes(id) && id !== 'wallpaper' && !ACHIEVEMENT_SCENES[id] && id !== lastPreview);
   lastPreview = choices[crypto.randomInt(choices.length)];
   slotRound = { won: [lastPreview], started: Date.now() };
   sendSlots(slotRound);
@@ -4341,7 +4562,7 @@ function slotsSpin(sender, n) {
   if (isGameDemo('slots') || slotRound || !slotScreens.has(sender)) return;
   touchGame('slots');
   const reply = (m) => { if (sender && !sender.isDestroyed()) sender.send('cmd', { type: 'slots', ...m }); };
-  const left = lockedScenes();
+  const left = slotLockedScenes();
   if (!left.length) return reply({ error: 'Every scene is unlocked already' });
   if (state.tokens < 1) return reply({ error: 'You need a scene token: every game in the Games room can win you one' });
   n = Math.min(1, left.length, state.tokens);       // (one pull, one scene: pulls of ten were taken out, asked for)
@@ -4390,7 +4611,7 @@ const GM_SOUNDS = {
     if ((tb.won || 0) > (ta.won || 0)) out.push((+b.tokens || 0) > (+a.tokens || 0) ? 'cpToken' : 'cpTokenOther');
     if ((tb.lost || 0) > (ta.lost || 0)) out.push('cpTokenLost');
     if ((tb.placed || 0) > (ta.placed || 0)) out.push('cpTokenIn');
-    if (ma && mb && ma.id === mb.id) { const w = mb.won - ma.won; if (w >= ((b.pays || {}).gold || 500)) out.push('cpGold'); else if (w > 0) out.push('cpPay'); if (mb.dropped > ma.dropped) out.push('cpDrop'); }
+    if (ma && mb && ma.id === mb.id) { const w = mb.won - ma.won; if (w >= ((b.pays || {}).gold || 500)) out.push('cpGold'); else if (w > 0) out.push('cpPay'); if (mb.dropped > ma.dropped) out.push(a.stars === 7 ? 'cpMeteor' : b.stars > a.stars ? 'cpStar' : 'cpDrop'); }
     return out.slice(0, 2);
   },
   derby(a, b, audible = () => true) {       // the race everyone's watching: they're off, the home stretch, the line (a photo finish), and how your bets came out
@@ -4543,6 +4764,7 @@ const GM_SOUNDS = {
   crane(a, b) {       // the machine is everyone's to watch, so everyone at it hears it: the coin going in, the claw going down and
     // closing, a prize slipping out, a prize down the chute (the grand prize louder), nothing at all; and your go, after waiting
     const out = [], pa = a.play, pb = b.play;
+    const me = b.you >= 0 ? b.seats[b.you] : null, was = a.you >= 0 ? a.seats[a.you] : null;
     if (pb && (!pa || pa.n !== pb.n)) out.push('crCoin');
     if (b.step === 'down' && a.step !== 'down') out.push('crDrop');
     if (b.step === 'grab' && a.step !== 'grab') out.push('crGrab');
@@ -4551,6 +4773,8 @@ const GM_SOUNDS = {
     if (got.length) out.unshift(got.includes(1) ? 'crGrand' : 'crWin');
     if (pa && !pb && b.last[0] && b.last[0].n === pa.n && !b.last[0].won && !kinds(pa)) out.push('crMiss');
     if (b.you >= 0 && a.you < 0 && a.watching >= 0) out.push('bjTurn');
+    if (me && was && me.outMs && !was.outMs) out.push('bjOut');
+    if (me && was && !me.outMs && was.outMs) out.push('bjBack');
     return [...new Set(out)].slice(0, 2);
   },
 };
@@ -4637,7 +4861,9 @@ setInterval(() => { for (const g of Object.keys(gm)) if (gm[g].screens.size || g
 function gmLocalStart(g) {
   const x = gm[g];
   const solo = g === 'sketch' && SKETCH_SOLO, guess = solo && SKETCH_SOLO === 'guess';
-  x.local = GAME_RULES[g](solo ? { solo: guess ? 'practice-bot' : BJ_ME, times: { start: 500 }, settings: sketchSettings } : { times: (GAME_FAST || {})[g], fill: 4, wallet: localWallet });
+  x.local = GAME_RULES[g](solo ? { solo: guess ? 'practice-bot' : BJ_ME, times: { start: 500 }, settings: sketchSettings } : { times: (GAME_FAST || {})[g], fill: 4, wallet: localWallet,
+    onHouse: rows => house().settle(g, rows),
+    onSettle: ['roulette', 'poker'].includes(g) ? rows => house().settle(g, rows) : undefined });
   x.local.sit(BJ_ME, 'You');
   if (solo) x.local.sit('practice-bot', 'Practice');       // (someone to "guess", or to draw: the game needs two)
   if (guess) x.local.sit('buddy-bot', 'Buddy');       // (someone else guessing: "someone guessed", "everyone got it")
@@ -4785,7 +5011,11 @@ setInterval(() => {
   }
   if (hitWin) hitWin.win.webContents.send('cmd', { type: 'pointer-moved', clientX: c.x - hitX });
 }, 200);
+function announcePause(by) {
+  broadcast('cmd', { type: 'video-paused', by }, false);
+}
 const p2p = createP2P({
+  announcePause,
   snapshot: shareSnapshot,
   fileAt: (i) => (!remote && Number.isInteger(i) && videoLead() ? state.video.files[i] || '' : ''),
   cues: (i, id) => {
@@ -4806,7 +5036,11 @@ const p2p = createP2P({
   },
   playing: () => !remote && !state.video.paused && !!cur() && !!videoLead(),
   hold: (names) => {       // pause for everyone while a friend loads; carry on when they have caught up
-    if (names) { if (!heldFor) setPaused(true); if ((heldFor || []).join() !== names.join()) { heldFor = names; pushState(); } }
+    if (names) {
+      if (!state.video.paused || JSON.stringify(heldFor) !== JSON.stringify(names)) {
+        setPaused(true); heldFor = names; pushState();
+      }
+    }
     else if (heldFor) { heldFor = null; setPaused(false); pushState(); }
   },
   remote: onRemote,
@@ -4837,6 +5071,7 @@ function startChat() {
   files = createFiles({ dir: path.join(app.getPath('userData'), 'chat'), downloads: ftFolder, log: chatLog });
   setInterval(ftAuto, 5000);       // (and whenever the hubs change: who's online)
   chat = createChat({
+    cardTitles: () => activityMod.CARD_TITLES.filter(t => activity?.hasEarned(t.id)),
     cardBalances: () => ({ tokens: state.tokens, chips: localWallet.peek(BJ_ME).chips }),
     wallet: () => state.wallet,       // the casino's chips, sent along when sitting down at a hub's table (hub.js walletTake)
     hasOffer: (id) => files.has(id),       // files offered from this PC: still here, unchanged?
@@ -4901,9 +5136,10 @@ function startChat() {
 // compared with the last one. The first picture only sets the scene, so starting Drift is quiet.
 const holidayThemes = require('./renderer/holidays').themes;
 const SFX_NAMES = new Set([...Object.keys(holidayThemes).map(key => 'holiday_' + key),
+  'bjThrow', 'bjWall', 'bjCeiling', 'bjLand', 'achievement', 'achievementAll',
   'join', 'leave', 'peerJoin', 'peerLeave', 'mute', 'unmute', 'connect', 'disconnect', 'lost',
   'liveOn', 'liveOff', 'viewerJoin', 'viewerLeave', 'bcStart', 'shareOn', 'shareOff', 'message',
-  'bjCard', 'bjDeal', 'bjChip', 'bjTurn', 'bjWin', 'bjBlackjack', 'bjPush', 'bjLose', 'bjBust', 'bjOut', 'bjBack',       // (the Blackjack table's: bjSounds)
+  'bjHouse', 'bjHouseLaugh', 'bjHouseHurt', 'bjHouseDown', 'bjCard', 'bjDeal', 'bjChip', 'bjTurn', 'bjWin', 'bjBlackjack', 'bjPush', 'bjLose', 'bjBust', 'bjOut', 'bjBack',       // (the Blackjack table's: bjSounds)
   'bjShuffle', 'rlSpin', 'rlDrop', 'rlWin', 'rlBig', 'pkCheck', 'pkFold', 'pkShuffle', 'pkRaise', 'pkAllIn', 'pkRiver', 'pkPot', 'pkBig',       // (Roulette's and Hold'em's, with the Blackjack table's cards and chips: GM_SOUNDS)
   'skStart', 'skRound', 'skPick', 'skTurn', 'skRight', 'skOther', 'skClose', 'skHint', 'skTick', 'skTick1', 'skEnd', 'skAll', 'skWin', 'skApplause', 'skLose',       // (Sketch & Guess's)
   'paLaunch', 'paPin', 'paBounce', 'paStart', 'paTulip', 'paCatch', 'paSpin', 'paReach', 'paMiss', 'paFever', 'paGate', 'paPay',       // (Pachinko's: GM_SOUNDS, paBallSounds)
@@ -4913,7 +5149,7 @@ const SFX_NAMES = new Set([...Object.keys(holidayThemes).map(key => 'holiday_' +
   'scBuy', 'scReveal', 'scPair', 'scWin', 'scBig', 'scToken', 'scLose', 'scOther',       // (Scratch Cards')
   'stStart', 'stDrop', 'stCut', 'stMiss', 'stLine', 'stOn', 'stCash', 'stTop',       // (Stacker's)
   'dyOff', 'dyStretch', 'dyLine', 'dyPhoto', 'dyDead', 'dyWin', 'dyLose', 'dyToken', 'dyRun',       // (Cat Derby's; its race music dyRun is a loop, GM_LOOPS: as a name, only tried in Settings)
-  'cpDrop', 'cpPay', 'cpGold', 'cpTokenIn', 'cpTokenLost', 'cpToken', 'cpTokenOther',       // (the coin pusher's)
+  'cpDrop', 'cpStar', 'cpMeteor', 'cpPay', 'cpGold', 'cpTokenIn', 'cpTokenLost', 'cpToken', 'cpTokenOther',       // (the coin pusher's)
   'plStart', 'plDrop', 'plBeat', 'plSweep', 'plChain', 'plAttack', 'plCounter', 'plSurge', 'plKo', 'plWin',       // (Pulse's)
   'slToken', 'slCoin', 'slLever', 'slReels', 'slTense', 'slReelStop', 'slThud', 'slR', 'slSR', 'slSSR', 'slWhoosh', 'slShine', 'slPower',
   'brIn', 'brHold', 'brOut', 'brRest']);       // (the breathing guide's: breathSchedule)       // (Scene Slots' summon, and a token won: tokenWon)
@@ -4966,6 +5202,7 @@ function sfxPlay(names, preview = false) {
     : state.mixer.sfxMute ? 0 : mixGain().master * state.sfx.volume * state.sfx.volume;       // (squared, like the mixer's sliders: the slider feels even)
   if (vol > 0) { audioWin.webContents.send('cmd', { type: 'sfx', names, vol }); if (SHOT_DIR) sfxSent.push(...names); }
 }
+let lastHouseVoice = 0, lastHouseDown = 0;
 const sfxSent = [];       // (tests: every sound that went to the audio window)
 // The breathing guide's clock: a timer to each step's start (in, hold, out, rest; a step of 0 seconds is skipped), for its tone,
 // and the end of a timed session, which always comes at the end of a whole breath.
@@ -5211,14 +5448,21 @@ async function mediaOwn() { if (remote) { mediaTried = joinedCode; await p2p.sto
 // (mediaPrivate) until it shares something, joins a share itself, or stops the video.
 let mediaPending = null, mediaBusy = false;       // mediaPending: { hub, go }, this PC's pick, waiting on its vote; mediaBusy: putting a pick on now
 let mediaPrivate = '';       // the hub whose stream this PC is keeping out of, playing something of its own just here
-const mediaAsks = new Map();       // id → resolve, for the questions out in a window (answered by its 'media-choice')
+const mediaAsks = new Map();       // id → pending question in a Drift window
 function mediaChoose(wc, o) {
-  if (!wc || wc.isDestroyed()) return Promise.resolve('share');       // (nowhere to ask: as before the question, it's shared)
+  if (!wc || wc.isDestroyed()) return Promise.resolve(o.download ? 'cancel' : 'share');
   const id = crypto.randomBytes(6).toString('hex');
   return new Promise((resolve) => {
-    mediaAsks.set(id, resolve);
+    const choices = o.download ? ['drift', 'windows'] : ['private', 'share'];
+    const cancel = () => done('cancel');
+    function done(choice) {
+      mediaAsks.delete(id);
+      wc.removeListener('destroyed', cancel);
+      resolve(choices.includes(choice) ? choice : 'cancel');
+    }
+    mediaAsks.set(id, { wc, done });
+    wc.once('destroyed', cancel);
     wc.send('cmd', { type: 'media-ask', id, ...o });
-    wc.once('destroyed', () => { if (mediaAsks.delete(id)) resolve('cancel'); });
   });
 }
 async function mediaPlay(title, go, from) {
@@ -5412,7 +5656,7 @@ const CHAT_OPS = {
   mediaCancel: (hub, id) => chat.mediaCancel(String(hub || ''), String(id || '')),
   block: (member, on) => chat.block(String(member || ''), !!on),
   paste: async () => (await clipText()).slice(0, 400),
-  setAvatar: (data) => chat.setAvatar(String(data || '').slice(0, 20000)),
+  setAvatar: (data) => chat.setAvatar(String(data || '')),
   avatar: (hub, member, av) => chat.avatar(String(hub), String(member || ''), String(av || '')),
   mic: (on) => chat.setMic(!!on),
   flair: (o) => { o = o && typeof o === 'object' ? o : {}; return chat.setFlair({ card: o.card, accent: o.accent !== undefined ? String(o.accent || '') : undefined, status: o.status !== undefined ? String(o.status || '').slice(0, 200) : undefined }); },       // your colour and a line about you, for friends' hub bars
@@ -7010,6 +7254,16 @@ function coverWatch() {
   for (const v of visWins) if (!v.hwnd && !v.win.isDestroyed()) v.hwnd = hwndOf(v.win);
   winCoverWant = visWins.map((v) => v.hwnd).filter(Boolean).join(',');
   winHelperSend('COVER ' + winCoverWant);
+  winHelperSend(state.hoverFocus && visWins.length > 1 ? 'HOVER 1' : 'HOVER 0');
+}
+function hoverFocusSync() {
+  if (process.platform !== 'win32' || process.env.DRIFT_HIDDEN || FAKE > 1) return;
+  const on = !!state.hoverFocus && visWins.length > 1;
+  if (on) {
+    winHelperEnsure();
+    if (!winCoverWant) { coverWatch(); return; }
+  }
+  winHelperSend(on ? 'HOVER 1' : 'HOVER 0');
 }
 
 function createAudioWindow() {
@@ -7042,6 +7296,8 @@ function applySideEffects(prev) {
   if (prev && prev.autoUpdate !== state.autoUpdate && updater) updater.settingChanged();
   // always on top
   if (!prev || prev.onTop !== state.onTop) for (const v of visWins) if (!v.win.isDestroyed()) v.win.setAlwaysOnTop(!!state.onTop && !(webAway && v.key === web.info().key), 'screen-saver');       // (not over the PC's own browser)
+  // focus window under cursor
+  if (!prev || prev.hoverFocus !== state.hoverFocus) hoverFocusSync();
   // auto-cycle
   // (picking a scene yourself starts the wait over, so it gets the full time before the rotation moves on)
   const pickedScene = prev && !cycleStepping && (prev.scene !== state.scene || JSON.stringify(prev.perDisplay) !== JSON.stringify(state.perDisplay));
@@ -7103,7 +7359,7 @@ function applySideEffects(prev) {
 const NOSTALGIA = ['bounce', 'glowstars', 'backseat', 'latenight', 'mystify', 'flipclock', 'fishtank'];
 const SCENES = ['aurora', 'nebula', 'silk', 'water', 'stars', 'lava', 'ridges', 'ripples', 'mandala', 'bokeh', 'lines',
   'sierpinski', 'sorting', 'life', 'maze', 'julia', 'hilbert', 'voronoi', 'prim', 'automata', 'quadtree', 'fourier',
-  'polyhedra', 'globe', 'tunnel', 'cubes', 'lattice', 'menger',
+  'polyhedra', 'globe', 'tunnel', 'cubes', 'lattice', 'menger', 'goldenswirl',
   'quasi', 'hyperbolic', 'apollonian', 'phyllotaxis', 'rose', 'chladni',
   'lake', 'pines', 'dunes', 'seaside', 'meadow', 'canyon', 'rain', 'storm', 'snow', 'fog',
   ...NOSTALGIA, 'wallpaper', 'blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse', 'slots'];
@@ -7115,15 +7371,27 @@ const GAMES = ['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 
 // a token comes with the crane machine's grand prize or a Pachinko fever round filled (tokenWon). Test runs open them all
 // (they visit scenes freely), unless one asks for the locks (DRIFT_LOCKS).
 const FREE_SCENES = ['aurora', 'lake', 'rain', 'bounce', 'sierpinski', 'polyhedra', 'quasi', 'wallpaper'];
+const ACHIEVEMENT_SCENES = { goldenswirl: 'goldenSwirl' };
+const SCENE_SET = new Set(SCENES), GAME_SET = new Set(GAMES), FREE_SET = new Set(FREE_SCENES), NOSTALGIA_SET = new Set(NOSTALGIA);
+const LOCKABLE_SCENES = SCENES.filter(id => id !== 'video' && !GAME_SET.has(id) && !FREE_SET.has(id) && !ACHIEVEMENT_SCENES[id]);
 const LOCKS_OFF = !!SHOT_DIR && !process.env.DRIFT_LOCKS;
 let tempUnlockScenes = false;       // runtime-only toggle from Settings: opens every scene until toggled off or Drift restarts
+const tempAchUnlocked = new Set();  // achievement scenes paid for with 1 token during tempUnlockScenes this session
 // Preview in the checkout only. The same executable is zipped for releases, so BUILD-INFO alone isn't a dev flag.
 const buildRoot = path.dirname(path.dirname(process.execPath));
 const previewNostalgia = !process.env.DRIFT_LOCKS && (!app.isPackaged ||
   (path.basename(buildRoot) === 'dev-build' && fs.existsSync(path.resolve(buildRoot, '../scripts/dev-build.js'))));
-const sceneOpen = (id) => id === 'video' || GAMES.includes(id) || FREE_SCENES.includes(id) || LOCKS_OFF || tempUnlockScenes ||
-  (previewNostalgia && NOSTALGIA.includes(id)) || state.unlocked.includes(id);
+const achievementSceneOpen = (id) => {
+  const badge = ACHIEVEMENT_SCENES[id];
+  return !!badge && !!activity?.hasEarned(badge);
+};
+const sceneOpen = (id) => {
+  if (id === 'video' || GAME_SET.has(id) || FREE_SET.has(id) || LOCKS_OFF) return true;
+  if (ACHIEVEMENT_SCENES[id]) return achievementSceneOpen(id) || (tempUnlockScenes && tempAchUnlocked.has(id));
+  return tempUnlockScenes || (previewNostalgia && NOSTALGIA_SET.has(id)) || state.unlocked.includes(id);
+};
 const lockedScenes = () => SCENES.filter((id) => !sceneOpen(id));
+const slotLockedScenes = () => lockedScenes().filter((id) => !ACHIEVEMENT_SCENES[id]);
 const wpEditing = new Set();       // display keys with the Wallpaper Maker editor open (auto-cycle / shuffle pauses on them)
 let wpPicking = false;
 function stepScene(dir, shuffle, auto) {
@@ -7155,7 +7423,7 @@ function stepScene(dir, shuffle, auto) {
 }
 
 // soon: the windows may hear of it up to 30 ms later, with whatever else changed meanwhile (pushStateSoon)
-function patch(p, soon = false) {
+function patch(p, soon = false, actor = '') {
   if (remote && p.video && p.video.paused !== undefined) {       // watching with a friend: play / pause is theirs to do (or to allow)
     if (remote.ctrl) p2p.send({ t: 'cmd', a: p.video.paused ? 'pause' : 'play' }); else say(`Only ${p2p.info().host || 'the host'} can play and pause`);
     p = { ...p, video: { ...p.video } }; delete p.video.paused;
@@ -7167,7 +7435,7 @@ function patch(p, soon = false) {
   const prev = {
     mode: state.mode, scene: state.scene, perDisplay: { ...state.perDisplay }, displaysOff: [...state.displaysOff],
     windowed: state.windowed, cat: state.cat, catCount: state.catCount, catsUnlocked: state.catsUnlocked,
-    autoUpdate: state.autoUpdate, onTop: state.onTop, autoCycle: state.autoCycle, sleepAt: state.sleepAt,
+    autoUpdate: state.autoUpdate, onTop: state.onTop, hoverFocus: state.hoverFocus, autoCycle: state.autoCycle, sleepAt: state.sleepAt,
     breathing: state.breathing, breathAt: state.breathAt, breathOpts: { ...state.breathOpts },
     mixer: { ...state.mixer }, surfGpu: state.surfGpu, surfMirror: state.surfMirror, surfFit: state.surfFit, surfPin: state.surfPin,
     video: { hdr: state.video.hdr, tone: state.video.tone, enc: state.video.enc, xq: state.video.xq },
@@ -7181,7 +7449,14 @@ function patch(p, soon = false) {
   }
   const replay = !!(p.video && p.video.paused === false && vEnded && state.video.paused);
   if (p.video && p.video.paused !== undefined && p.video.paused !== state.video.paused) {   // pause / resume the shared video timeline
-    if (p.video.paused) vclock.pos = vpos();
+    if (p.video.paused) {
+      vclock.pos = vpos();
+      if (p2p.count() && videoLead() && cur()) {
+        const by = actor || shareName();
+        announcePause(by);
+        for (const id of p2p.ids()) p2p.sendTo(id, { t: 'paused', by });
+      }
+    }
     else vclock.startedAt = Date.now() - vclock.pos * 1000;
   }
   if (p.scene === 'video' && state.scene !== 'video') state.prevScene = state.scene;
@@ -7208,7 +7483,11 @@ function patch(p, soon = false) {
       ...(q.showSpecs !== undefined ? { showSpecs: q.showSpecs } : {}), ...(q.showBrowsing !== undefined ? { showBrowsing: q.showBrowsing } : {}) }); }       // (only these four are the panel's to set)
     else if (k === 'gif') state.gif = cleanGif(p.gif);
     else if (k === 'concerts') { state.concerts = cleanGif(p.concerts); showsCache.clear(); }
-    else if (k === 'sfx') state.sfx = cleanSfx({ ...state.sfx, ...(p.sfx && typeof p.sfx === 'object' ? p.sfx : {}) });
+    else if (k === 'sfx') {
+      const next = cleanSfx({ ...state.sfx, ...(p.sfx && typeof p.sfx === 'object' ? p.sfx : {}) });
+      if (next.houseMuted && !state.sfx.houseMuted && winLive(audioWin)) audioWin.webContents.send('cmd', { type: 'house-silence' });
+      state.sfx = next;
+    }
     else if (k === 'mixer') state.mixer = cleanMixer({ ...state.mixer, ...(p.mixer && typeof p.mixer === 'object' ? p.mixer : {}) });
     else if (k === 'share') { state.share = cleanShare({ ...state.share, ...(p.share || {}) }); p2p.setOptions({ wait: state.share.wait, name: shareName() }); if (chat && p.share && p.share.name !== undefined) chat.setName(shareName()); web.blockChanged();
       if (!state.share.cursor) {       // cursor sharing off: ours comes off the paused video and the Surf page now
@@ -7373,11 +7652,22 @@ function mirrorScreens(tab, key) {
   if (state.mode !== 'mirror' && state.mode !== 'span') return;
   for (const x of visWins) if (x.key !== key && winLive(x.win)) x.win.webContents.send('cmd', { type: 'screen-pick', tab, into: true });       // (into: Mirror has started, even if the new state isn't there yet)
 }
-function playSelectedVideos(files, key, index, sender) {
+function playPickedMedia(files, key, sender, fromDownloads = false) {
+  const videos = files.filter(isVideo);
+  if (videos.length) return playSelectedVideos(videos, key, 0, sender, fromDownloads);
+  const songs = files.filter(isAudio);
+  if (songs.length) return mediaPlay(mediaName(songs[0]), () => {
+    showVisualizer();
+    patch({ music: { playlist: songs, source: 'files', playing: true } });
+    if (winLive(audioWin)) audioWin.webContents.send('cmd', { type: 'play-index', index: 0 });
+    if (fromDownloads && !sender.isDestroyed()) sender.send('cmd', { type: 'reveal-download' });
+  }, sender);
+}
+function playSelectedVideos(files, key, index, sender, fromDownloads = false) {
   return mediaPlay(mediaName(files[index]), () => {
     setVideos(files, key, index);
     // Only the window that made the selection should leave its dashboard.
-    if (!sender.isDestroyed()) sender.send('cmd', { type: 'reveal-video' });
+    if (!sender.isDestroyed()) sender.send('cmd', { type: fromDownloads ? 'reveal-download' : 'reveal-video' });
   }, sender);
 }
 function setVideos(files, key, index = 0) {
@@ -7811,11 +8101,14 @@ function wakeGame(g) {
   if (g) gameActivity.set(g, Date.now());
   if (changed) pushState();
 }
+function hasSeatedPlayer(v) {
+  return v.seats.some(s => s && !s.bot && !s.left);
+}
 function isGameBusy(g) {
   if (g === 'blackjack') {
     if (bjAt !== 'local' || !bjLocal) return true;
     const v = bjLocal.view(BJ_ME);
-    return (v.phase !== 'betting' && v.phase !== 'done') || (v.phase === 'betting' && !!(v.seats?.[v.you]?.bet));
+    return hasSeatedPlayer(v) || !['idle', 'betting', 'done'].includes(v.phase);
   }
   if (g === 'slots') return !!slotRound;
   const x = gm[g];
@@ -7823,9 +8116,10 @@ function isGameBusy(g) {
   if (g === 'sketch') return x.at !== 'alone';
   if (x.at !== 'local' || !x.local) return true;
   const v = x.local.view(BJ_ME), seat = v.seats?.[v.you];
+  if (hasSeatedPlayer(v)) return true;
   switch (g) {
     case 'roulette':
-    case 'derby': return v.phase !== 'betting' || !!(seat?.bets?.length);
+    case 'derby': return v.phase !== 'idle' && v.phase !== 'betting';
     case 'poker': return pokerActedHand === v.hand && v.phase !== 'waiting' && v.phase !== 'showdown' && !!seat?.inHand;
     case 'pulse': return v.phase === 'playing' && !v.round?.canRematch;
     case 'crane': return v.step !== 'ready';
@@ -8066,13 +8360,7 @@ ipcMain.on('cmd', async (e, c) => {
       const r = await dialog.showOpenDialog(parent, { title: 'Choose videos or music (pick several to play them in order)', properties: ['openFile', 'multiSelections'],
         defaultPath: app.getPath('videos'), filters: [{ name: 'Video and music', extensions: [...new Set([...VIDEO_EXT, ...AUDIO_EXT])].map((x) => x.slice(1)) }, { name: 'Video', extensions: VIDEO_EXT.map((x) => x.slice(1)) }, { name: 'Music', extensions: AUDIO_EXT.map((x) => x.slice(1)) }] });
       if (r.canceled || !r.filePaths.length) break;
-      const vids = r.filePaths.filter(isVideo), songs = r.filePaths.filter((f) => !isVideo(f) && isAudio(f));
-      if (vids.length) await playSelectedVideos(vids, c.key, 0, e.sender);
-      else if (songs.length) await mediaPlay(mediaName(songs[0]), () => {
-        showVisualizer();
-        patch({ music: { playlist: songs, source: 'files', playing: true } });
-        if (winLive(audioWin)) audioWin.webContents.send('cmd', { type: 'play-index', index: 0 });
-      }, e.sender);
+      await playPickedMedia(r.filePaths, c.key, e.sender);
       break;
     }
     // ---- watch together ----
@@ -8249,6 +8537,29 @@ ipcMain.on('cmd', async (e, c) => {
       say(tempUnlockScenes ? 'All scenes unlocked for this session' : 'Scene locks restored');
       break;
     }
+    case 'unlock-golden-token': {
+      if (sceneOpen('goldenswirl')) break;
+      if (!tempUnlockScenes) {
+        say('Enable "Unlock all scenes" in Settings first, or unlock every achievement.');
+        break;
+      }
+      if (state.tokens < 1) {
+        say('You need 1 scene token to unlock Golden Swirl.');
+        break;
+      }
+      state.tokens -= 1;
+      tempAchUnlocked.add('goldenswirl');
+      chat?.balancesChanged();
+      if (c.open) {
+        if (state.mode === 'mix' && c.key) state.perDisplay = { ...state.perDisplay, [c.key]: 'goldenswirl' };
+        else state.scene = 'goldenswirl';
+      }
+      saveNow();
+      pushState();
+      sfxPlay(['slCoin']);
+      say('Golden Swirl unlocked for this session (1 token spent)');
+      break;
+    }
     case 'wp-editing': {
       const k = String(c.key || '');
       if (c.on) wpEditing.add(k); else wpEditing.delete(k);
@@ -8318,7 +8629,15 @@ ipcMain.on('cmd', async (e, c) => {
       }
       break;
     }
-    case 'share-ready': if (remote) p2p.ready(!!c.ok, remote.file || ''); break;       // this PC has (or hasn't) loaded enough to play
+    case 'share-ready': {
+      if (c.seq !== vclock.seq || (videoLead() && videoLead().win.webContents !== e.sender)) break;
+      if (remote && c.file === remote.file) p2p.ready(!!c.ok, c.file, c.sync);
+      else if (!remote && p2p.role() === 'host' && hostSync !== c.sync) {
+        hostSync = c.sync;
+        pushState();
+      }
+      break;
+    }
     case 'hdr': {       // a window saying whether its screen is showing HDR right now
       const v = visWins.find((x) => x.win.webContents === e.sender);
       if (!v || v.hdr === !!c.on) break;
@@ -8451,7 +8770,9 @@ ipcMain.on('cmd', async (e, c) => {
       const keep = state.music.playlist, folders = state.video.folders, name = state.share.name;
       await p2p.stop();
       tempUnlockScenes = false;
+      tempAchUnlocked.clear();
       state = JSON.parse(JSON.stringify(DEFAULTS)); state.music.playlist = keep; state.share.name = name; state.video.folders = folders; state.video.foldersInit = true; state.music.foldersInit = true;
+      soloHouse = null;
       startSubs(cur(), subEmbedded);
       applySideEffects(null); pushState(); saveSoon(); rebuildSoon();
       break;
@@ -8459,6 +8780,14 @@ ipcMain.on('cmd', async (e, c) => {
     case 'video-strain': strainStep(!!c.more); break;       // the video's window: frames are coming late (more), or have been on time for a while
     case 'sfx': {       // a panel's: a new message it showed (one screen gets those), or a sound tried in Options
       const names = (Array.isArray(c.names) ? c.names : [c.name]).filter((n) => SFX_NAMES.has(n));
+      // Several displays can animate the same speech bubble. Play its voice just once.
+      if (!c.preview && names.some(name => name.startsWith('bjHouse'))) {
+        if (state.sfx.houseMuted) break;
+        const now = Date.now(), down = names.includes('bjHouseDown');
+        if (now - (down ? lastHouseDown : lastHouseVoice) < (down ? 1500 : 22000)) break;
+        if (down) lastHouseDown = now;
+        lastHouseVoice = now;
+      }
       if (names.length) sfxPlay(names, !!c.preview);
       break;
     }
@@ -8467,9 +8796,9 @@ ipcMain.on('cmd', async (e, c) => {
       if (hex(c.a) && hex(c.b)) appAccent = { a: hex(c.a), b: hex(c.b) };
       break;
     }
-    case 'media-choice': {       // the answer to a pick's question (mediaChoose): 'private', 'share' or 'cancel'
-      const done = mediaAsks.get(String(c.id || ''));
-      if (done) { mediaAsks.delete(String(c.id)); done(['private', 'share'].includes(c.choice) ? c.choice : 'cancel'); }
+    case 'media-choice': {
+      const ask = mediaAsks.get(String(c.id || ''));
+      if (ask && ask.wc === e.sender) ask.done(c.choice);
       break;
     }
     case 'content-pic-in': {       // a small picture of the Media tab video or broadcast this window is watching, for "What's playing" colours
@@ -8563,7 +8892,34 @@ else {
   app.on('second-instance', () => { const v = visWins[0]; if (v && !v.win.isDestroyed()) v.win.focus(); });
   app.whenReady().then(() => {
     settingsFile = path.join(app.getPath('userData'), 'settings.json');
+    activity = activityMod.createActivity(path.join(app.getPath('userData'), 'activity.json'), Date.now(), (newly) => {
+      const gained = activity.claimTokens();
+      if (gained > 0) {
+        state.tokens = Math.min(999, state.tokens + gained);
+        chat?.balancesChanged();
+        saveNow();
+      }
+      chat?.titlesChanged();
+      const complete = newly.includes('goldenSwirl');
+      sfxPlay([complete ? 'achievementAll' : 'achievement']);
+      if (complete) say('Golden Swirl unlocked! Every achievement complete.');
+      if ((gained > 0 || complete) && !pushingState) setImmediate(pushState);
+    });
     loadSettings();
+    const owedTokens = activity.claimTokens();
+    if (owedTokens > 0) {
+      state.tokens = Math.min(999, state.tokens + owedTokens);
+      saveNow();
+    }
+    setInterval(sampleActivity, 15000);
+    setInterval(() => activity.save(true), 60000);
+    const { powerMonitor } = require('electron');
+    powerMonitor.on('suspend', () => {
+      activitySuspended = true;
+      activity.sample(null);
+      activity.save();
+    });
+    powerMonitor.on('resume', () => { activitySuspended = false; sampleActivity(); });
     { const c = cur(); if (c) startClock(c.path); }       // the video that was up carries on where it was
     setInterval(() => noteProgress(), 5000);
     if (!state.video.foldersInit) {
@@ -8624,6 +8980,7 @@ else {
     clock = { base: 0, ref: Date.now() };
     createAudioWindow();
     buildWindows();
+    sampleActivity();
     if (!SHOT_DIR) pruneSettingsPaths();
     if (!SHOT_DIR) notesCheck();       // a new version's first start: What's new
     if (state.surf && !SHOT_DIR) web.restore(state.surf);       // the browser that was open last time, its pages held paused
@@ -8684,6 +9041,8 @@ else {
   });
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', (e) => {
+    activity?.sample(null);
+    activity?.save();
     quitting = true;
     clearTimeout(pushSoonTimer); pushSoonTimer = null;
     clearTimeout(hubChangeTimer); hubChangeTimer = null;
@@ -8829,6 +9188,14 @@ async function runShots() {
   const log = [];
   const hook = () => { for (const v of visWins) v.win.webContents.on('console-message', (_e, _l, m) => log.push(`[${v.key}] ${m}`)); };
   hook();
+  if (process.env.DRIFT_TESTACTIVITY) {
+    try {
+      await require('./scripts/test-activity').run({ visWins, pageRun, patch, recordBjActivity, recordGameActivity, tokenWon, state });
+      console.log('[activity] passed');
+      quitting = true; app.exit(0);
+    } catch (e) { console.error(e, log.slice(-12)); quitting = true; app.exit(1); }
+    return;
+  }
   if (process.env.DRIFT_TESTMAKER) {
     audioWin.webContents.on('console-message', (_e, _l, m) => log.push(m));
     try {
@@ -9282,6 +9649,16 @@ async function runShots() {
     for (let i = 0; i < 4; i++) { await closeUp('asleep-' + i); await wait(1100); }
     patch({ video: { paused: true } }); await wait(1200); await closeUp('paused');
     patch({ cat: false, catsUnlocked: false });
+  }
+  if (process.env.DRIFT_TESTWATCH) {
+    try {
+      await require('./scripts/test-watch').exercise({
+        p2p, patch, setVideos, shareName, wait, snap,
+        read: (fn) => pageRun(visWins[0].win.webContents, fn),
+      });
+      quitting = true; app.exit(0);
+    } catch (e) { console.error(e, log); quitting = true; app.exit(1); }
+    return;
   }
   if (process.env.DRIFT_TESTVIDEO) {
     state.video.folders = [path.dirname(process.env.DRIFT_TESTVIDEO)];
@@ -11096,7 +11473,7 @@ async function runShots() {
     const saved = () => { try { return JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch { return {}; } };
     try {
       need('the locks are on in this test', !LOCKS_OFF);
-      tl(`a new wallet: 1,000 chips and a scene token (${state.wallet.chips}, ${state.tokens})`, state.wallet.chips === 1000 && state.tokens === 1);
+      tl(`a new wallet: 1,000 chips and 2 scene tokens (1 starter + 1 First light) (${state.wallet.chips}, ${state.tokens})`, state.wallet.chips === 1000 && state.tokens === 2);
       state.tokens = 0;       // (the rest starts from none)
       const plain = SCENES.filter((id) => !GAMES.includes(id)), locked0 = lockedScenes();
       tl(`only the first in each section is open (${plain.length - locked0.length} of ${plain.length})`, locked0.length === plain.length - FREE_SCENES.length && FREE_SCENES.every(sceneOpen) && GAMES.every(sceneOpen));
@@ -11108,8 +11485,34 @@ async function runShots() {
       tl('so does clicking its tile', state.scene === 'aurora');
       const went = []; for (let k = 0; k < FREE_SCENES.length; k++) { stepScene(1, false); went.push(state.scene); }
       tl(`Next goes through the open ones only (${went.join(' ')})`, went.every((id) => FREE_SCENES.includes(id)) && new Set(went).size === FREE_SCENES.length);
+      state.tokens = 0; pushState();       // (stepping through the open scenes unlocked Change of scenery, which gave a token)
       await pageRun(wc, () => window.drift.patch({ tokens: 50, unlocked: ['nebula'] })); await wait(500);
       tl('a screen can\'t give itself tokens or scenes', state.tokens === 0 && state.unlocked.length === 0);
+      // Golden Swirl stays locked during "Unlock all scenes" and shows a dialog to pay 1 token when clicked
+      await pageRun(wc, () => window.drift.cmd({ type: 'temp-unlock-scenes', on: true }));
+      need('Unlock all opens regular scenes but keeps Golden Swirl locked', await until(() => tempUnlockScenes && sceneOpen('nebula') && !sceneOpen('goldenswirl'), 3000));
+      const noTokDlg = await pageRun(wc, () => {
+        document.querySelector('#tiles .tile[data-id="goldenswirl"]').click();
+        const c = document.querySelector('#confirm'), y = document.querySelector('#confirmYes');
+        const out = { on: c.classList.contains('on'), title: document.querySelector('#confirmTitle').textContent, yesDisabled: y.disabled };
+        document.querySelector('#confirmNo').click();
+        return out;
+      });
+      tl('clicking Golden Swirl with 0 tokens opens the dialog with Pay disabled', noTokDlg.on && noTokDlg.title === 'Unlock Golden Swirl' && noTokDlg.yesDisabled && !sceneOpen('goldenswirl'));
+      state.tokens = 1; pushState();
+      await until(() => pageRun(wc, () => true), 500);
+      await wait(150);
+      const paidDlg = await pageRun(wc, () => {
+        document.querySelector('#tiles .tile[data-id="goldenswirl"]').click();
+        const c = document.querySelector('#confirm'), y = document.querySelector('#confirmYes');
+        const out = { on: c.classList.contains('on'), yesDisabled: y.disabled };
+        y.click();
+        return out;
+      });
+      need('paying 1 token from the dialog unlocks and opens Golden Swirl', paidDlg.on && !paidDlg.yesDisabled && await until(() => sceneOpen('goldenswirl') && state.scene === 'goldenswirl' && state.tokens === 0, 3000));
+      await pageRun(wc, () => window.drift.cmd({ type: 'temp-unlock-scenes', on: false }));
+      need('Restoring locks re-locks Golden Swirl', await until(() => !tempUnlockScenes && !sceneOpen('goldenswirl'), 3000));
+      tempAchUnlocked.clear();
       // tokens, from what changed between two views of a table
       const C = GM_TOKENS.crane, Pa = GM_TOKENS.pachinko, tr = (n, kinds, mine = true) => ({ n, mine, kinds });
       tl('a grand prize on your try: a token', C({ play: tr(3, []), last: [] }, { play: tr(3, [1]), last: [] }) === 1);
@@ -11960,9 +12363,10 @@ async function runShots() {
     if (process.env.DRIFT_TESTVIDEO) { setVideos([process.env.DRIFT_TESTVIDEO]); await wait(2500); ipcMain.emit('cmd', { sender: wc }, { type: 'share-start', hub: '' }); await wait(1500); await dump('clicked with video'); await wait(15000); await dump('15 s later'); }
     await js("document.querySelector('#shStop').click()"); await wait(2500); await dump('stopped');
   }
-  if (process.env.DRIFT_TESTQUIT) {     // exercise the "Close Drift?" question: Esc asks, Esc again stays, closing the window asks too
+  if (process.env.DRIFT_TESTQUIT) {     // exercise the "Close Drift?" question: Esc opens the menu, Esc again asks, Esc again stays, closing the window asks too
     const v = visWins[0], wc = v.win.webContents, up = () => pageJs(wc, "document.querySelector('#confirm').classList.contains('on')");
     const key = (keyCode) => { wc.sendInputEvent({ type: 'keyDown', keyCode }); wc.sendInputEvent({ type: 'keyUp', keyCode }); };
+    key('Escape'); await wait(500);
     key('Escape'); await wait(2000); log.push('quit: after Esc, asking=' + await up() + ' note=' + await pageJs(wc, "document.querySelector('#confirmNote').textContent")); await snap('quit-ask');
     key('Escape'); await wait(500); log.push('quit: after a second Esc, asking=' + await up());
     v.win.close(); await wait(500); log.push('quit: after closing the window, asking=' + await up() + ' window still there=' + !v.win.isDestroyed());
@@ -12560,6 +12964,7 @@ async function runShots() {
       const blob = Buffer.alloc(3 * 1024 * 1024, 7);
       srv = http.createServer((q, r) => {
         if (q.url === '/file.bin') { r.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': blob.length, 'Content-Disposition': 'attachment; filename="drift-test.bin"' }); r.end(blob); return; }
+        if (q.url === '/song.mp3') { r.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="song.mp3"' }); r.end('dialog fixture'); return; }
         r.writeHead(200, { 'Content-Type': 'text/html' });
         r.end(q.url === '/two' ? '<!DOCTYPE html><title>Beta page</title><p>needle one, needle two, and a needle three</p>' : '<!DOCTYPE html><title>Alpha page</title><p>hello</p>');
       });
@@ -12598,6 +13003,28 @@ async function runShots() {
       tl(`download:done ${done} name=${d.name} size-ok ${size === blob.length} popped ${(web.info().dl || {}).pop > pop} unseen ${(web.info().dl || {}).done > 0}`);
       web.act({ do: 'dl', id: d.id, op: 'seen' });
       tl(`download:seen ${(web.info().dl || {}).done === 0}`);
+      web.act({ do: 'go', text: base + '/song.mp3' });
+      await until(() => web.info().dl.list.some((x) => x.name === 'song.mp3' && x.state === 'completed'));
+      const host = visWins[0].win.webContents;
+      const cancelPlayer = async () => {
+        const shown = await until(() => pageRun(host, () => document.querySelector('#confirm').open), 3000);
+        if (!shown) return false;
+        const valid = await pageRun(host, () => {
+          const el = document.querySelector('#confirm');
+          const ok = el.matches(':modal') && el.querySelector('#confirmNote').textContent === 'song.mp3'
+            && el.querySelector('#confirmAlt').textContent === 'Windows default app'
+            && el.querySelector('#confirmYes').textContent === 'Open in Drift' && document.activeElement.id === 'confirmYes';
+          el.querySelector('#confirmNo').click();
+          return ok && !el.open;
+        });
+        return valid && await until(() => !mediaAsks.size, 2000);
+      };
+      await wait(400);
+      await pageRun(host, () => {
+        if (document.querySelector('#sbDlPop').hidden) document.querySelector('#sbDl').click();
+        [...document.querySelectorAll('.dpItem.ok')].find((el) => el.innerText.includes('song.mp3'))?.click();
+      });
+      tl(`download:popup-choice ${await cancelPlayer()}`);
       // Surf's own pages, typed and from the shortcuts, with what they show
       const pageText = async (name) => {
         await until(() => web.info().url === `drift://${name}/` && !!front());
@@ -12607,6 +13034,8 @@ async function runShots() {
       };
       web.act({ do: 'downloads' });
       tl(`page:downloads ${(await pageText('downloads')).includes('drift-test.bin')}`);
+      await pageRun(front(), () => [...document.querySelectorAll('[data-op="open"]')].find((el) => el.textContent === 'song.mp3')?.click());
+      tl(`download:page-choice ${await cancelPlayer()}`);
       web.act({ do: 'history' });
       const ht = await pageText('history');
       tl(`page:history ${ht.includes('Beta page') && ht.includes('Alpha page')}`);
@@ -12968,13 +13397,15 @@ async function runShots() {
       });
       await wait(200);
 
-      // 5. Escape asks to close Drift. Cancelling keeps the window full screen.
+      // 5. Escape opens the menu first, then asks to close Drift. Cancelling keeps the window full screen.
       const checkFullEscape = () => pageRun(w0.win.webContents, () => {
-        const escape = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        const escape = () => (document.activeElement || window).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        escape();
+        const menuOpen = document.body.classList.contains('dashboard') ? document.querySelector('#dashboard').open : document.querySelector('#panel').classList.contains('show');
         escape();
         const asked = document.querySelector('#confirm').open && document.querySelector('#confirmTitle').textContent === 'Close Drift?';
         escape();
-        return asked && !document.querySelector('#confirm').open && document.body.classList.contains('win-full');
+        return menuOpen && asked && !document.querySelector('#confirm').open && document.body.classList.contains('win-full');
       });
       await pageRun(w0.win.webContents, () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F11', bubbles: true, cancelable: true })); });
       await until(() => isWinFull(w0), 3000);

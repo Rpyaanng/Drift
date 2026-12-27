@@ -4,6 +4,7 @@ let gpuFrameCb = null;
 
 contextBridge.exposeInMainWorld('drift', {
   init: () => ipcRenderer.invoke('init'),
+  activity: () => ipcRenderer.invoke('activity'),
   patch: (p) => ipcRenderer.send('patch', p),
   cmd: (c) => ipcRenderer.send('cmd', c),
   levels: (l) => ipcRenderer.send('levels', l),

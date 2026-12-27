@@ -41,7 +41,7 @@ const PROFILES = [
 ];
 
 // Runs inside the renderer page via pageRun(wc, auditGameUI, rootSel, gameId)
-function auditGameUI(rootSel, gameId) {
+function auditGameUI(rootSel, gameId, firstProfile) {
   const root = document.querySelector(rootSel);
   const vw = window.innerWidth;
   const vh = window.innerHeight;
@@ -78,6 +78,347 @@ function auditGameUI(rootSel, gameId) {
     if (r.width <= 0.5 || r.height <= 0.5) return false;
     return true;
   };
+
+  if (!root.inert && !['pulse', 'sketch', 'slots'].includes(gameId)) {
+    const panel = root.querySelector('.mrHouse');
+    const meter = panel?.querySelector('[role=meter]');
+    const rect = panel?.getBoundingClientRect();
+    const hands = root.querySelectorAll('.mrHouse .mhHand svg');
+    for (const hand of hands) {
+      const action = hand.parentElement.action;
+      if (action?.playState === 'running' && hand.parentElement.dataset.pose === 'wave' &&
+          getComputedStyle(hand.querySelector('.mhWave')).display === 'none')
+        issues.push({ kind: 'house-hands', msg: 'Missing greeting pose' });
+      if (!hand.getAnimations().length && +getComputedStyle(hand).opacity !== 0)
+        issues.push({ kind: 'house-hands', msg: 'Idle hand still visible' });
+    }
+    if (!panel || !isVisible(panel) || !meter || meter.getAttribute('aria-valuemax') !== '200000' ||
+        panel.querySelector('span').textContent !== 'BANK ' + Number(meter.getAttribute('aria-valuenow')).toLocaleString('en-US') ||
+        rect.left < -1 || rect.right > vw + 1 || rect.bottom > vh + 1 || hands.length !== 2 || [meter, panel.querySelector('q'), ...hands].some(node => {
+          const b = node.getBoundingClientRect();
+          return !b.width || b.left < -1 || b.top < -1 || b.right > vw + 1 || b.bottom > vh + 1;
+        }))
+      issues.push({ kind: 'house', msg: 'Missing or clipped Mr. House panel' });
+  }
+
+  // Synthetic pointers have no native capture. Drive a release near the right
+  // wall and verify the dealer rebounds, settles and returns to his anchor.
+  if (!root.inert && root.querySelector('.mrHouse')) {
+    const panel = root.querySelector('.mrHouse'), face = panel.querySelector('canvas');
+    const originalFrame = window.requestAnimationFrame;
+    let next;
+    const send = (type, x, y, t) => {
+      const event = new PointerEvent(type, { pointerId: 9, isPrimary: true, clientX: x, clientY: y });
+      Object.defineProperty(event, 'timeStamp', { value: t });
+      face.dispatchEvent(event);
+    };
+    try {
+      face.setPointerCapture = () => {};
+      window.requestAnimationFrame = cb => { next = cb; return 1; };
+      const bar = root.querySelector('.bjBar');
+      const start = panel.getBoundingClientRect(), cy = (bar?.offsetHeight ? bar.getBoundingClientRect().top : vh) * .35;
+      send('pointerdown', start.left, start.top, 0);
+      send('pointermove', vw - 90, cy, 200);
+      send('pointerup', vw - 90, cy, 350);
+      const parked = panel.getBoundingClientRect();
+      if (next || Math.abs(parked.top - cy) > 12) throw Error('Slow release failed to park');
+      send('pointerdown', parked.left, parked.top, 400);
+      send('pointermove', parked.left + 85, parked.top, 425);
+      const beforeHit = panel.querySelector('q').textContent;
+      send('pointerup', parked.left + 100, parked.top, 430);
+      if (!next && !matchMedia('(prefers-reduced-motion: reduce)').matches) throw Error('Flick did not launch');
+      const now = performance.now();
+      for (let i = 1; next && i <= 320; i++) {
+        const cb = next;
+        next = null;
+        cb(now + i * 16);
+        if (i === 5 && panel.getBoundingClientRect().left >= parked.left) throw Error('No rebound');
+        if (i === 5 && !root.querySelector('.mhTrail')) throw Error('Missing throw trail');
+        if (i === 5 && panel.dataset.mood !== 'hurt') throw Error('Missing throw reaction');
+        // Profiles reuse one live scene 250ms apart, inside the speech cooldown.
+        if (i === 5 && firstProfile && panel.querySelector('q').textContent === beforeHit)
+          throw Error('Missing wall quip');
+        if (i === 12 && panel.getBoundingClientRect().top <= parked.top + 10) throw Error('No gravity');
+        if (i === 12 && Math.abs(new DOMMatrix(face.style.transform).b) < .4) throw Error('Missing tumble');
+      }
+      if (next || face.style.transform || panel.classList.contains('mhMoving') || root.querySelector('.mhTrail'))
+        throw Error('Throw did not settle');
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        const home = panel.getBoundingClientRect();
+        if (panel.classList.contains('mhMoved') || Math.hypot(home.left - start.left, home.top - start.top) > 1)
+          throw Error('Throw did not return to the original anchor');
+        const gloves = panel.querySelectorAll('.mhHand[data-pose=brush]');
+        if (gloves.length !== 2 || [...gloves].some(g => !g.action || getComputedStyle(g.querySelector('.mhOpen')).display === 'none'))
+          throw Error('Missing brush-off gesture');
+      }
+      const hp = panel.querySelector('[role=meter]').getBoundingClientRect();
+      if (hp.left < 0 || hp.right > vw || hp.bottom > vh) throw Error('Bank moved outside scene');
+      face.dispatchEvent(new MouseEvent('dblclick'));
+      if (Math.abs(panel.getBoundingClientRect().left - start.left) > 1) throw Error('Reset lost anchor');
+    } catch (err) {
+      issues.push({ kind: 'house-drag', msg: err.message });
+    } finally {
+      delete face.setPointerCapture;
+      window.requestAnimationFrame = originalFrame;
+      face.dispatchEvent(new MouseEvent('dblclick'));
+    }
+  }
+
+  // Advance only the payout animation, leaving live timers and the wallet alone.
+  if (!root.inert && root.querySelector('.mrHouse') && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const originalFrame = window.requestAnimationFrame;
+    const hp = Number(root.querySelector('.mrHouse [role=meter]').getAttribute('aria-valuenow'));
+    const show = (paid, phase) => window.driftHouse(root, gameId, { phase, house: { hp, max: 200000, paid } });
+    let next;
+    const start = performance.now();
+    const step = ms => { const cb = next; next = null; cb?.(start + ms); };
+    try {
+      window.requestAnimationFrame = cb => { next = cb; return 1; };
+      show(0);
+      show(100, gameId === 'derby' ? 'done' : '');
+      if (gameId === 'derby') {
+        step(0);
+        if (root.querySelector('.mhPayout')) throw Error('Paid before the finish');
+        show(125);
+      }
+      const token = root.querySelector('.bjBar .ico-tok');
+      if (token) window.driftHouse.token(root, 1);
+      step(10);
+      step(300);
+      const chip = root.querySelector('.mhPayout:not(.gold)');
+      if (!chip || !isVisible(chip) || getComputedStyle(chip).pointerEvents !== 'none') throw Error('No flying chip');
+      if (token && !root.querySelector('.mhPayout.gold')) throw Error('Missing gold token');
+      step(649);
+      const target = root.querySelector('.bjBar .ico-chip') || root.querySelector('.me .ch');
+      const a = chip.getBoundingClientRect(), b = target.getBoundingClientRect();
+      if (Math.hypot(a.left + a.width/2 - b.left - b.width/2, a.top + a.height/2 - b.top - b.height/2) > 8)
+        throw Error('Missed player balance');
+      step(1250);
+      show(gameId === 'derby' ? 125 : 100);
+      if (next || root.querySelector('.mhPayout')) throw Error('Payout repeated or left chips on screen');
+    } catch (err) {
+      issues.push({ kind: 'payout', msg: err.message });
+    } finally {
+      window.requestAnimationFrame = originalFrame;
+      show(0);
+    }
+  }
+
+  // Feed the dealer public play events without touching the wallet.
+  if (!root.inert && root.querySelector('.mrHouse') && gameId !== 'roulette') {
+    const panel = root.querySelector('.mrHouse'), actor = panel.querySelector('.mhActor');
+    const house = { hp: Number(panel.querySelector('[role=meter]').getAttribute('aria-valuenow')), max: 200000 };
+    const [event, expected] = {
+      blackjack: [{ phase: 'dealer', dealer: { total: 16, cards: [1, 2] } }, '16'],
+      poker: [{ phase: 'river', pot: 317 }, '317'],
+      mines: [{ seats: [{ game: { state: 'play', picked: [3], value: 19 } }] }, '19 chips'],
+      scratch: [{ seats: [{ card: { cells: ['a', 'a', null] } }] }, 'Two alike'],
+      stacker: [{ rows: 12, seats: [{ go: { stack: [[1, 2]], state: 'play' } }] }, '11 to the top'],
+      crane: [{ step: 'up', play: { holding: 0 } }, 'Hang on'],
+      pachinko: [{ fever: { round: 2, rounds: 8 } }, '2 of 8'],
+      pusher: [{ recent: [{ coin: 1, gold: 1, won: 53, ago: 12 }] }, '53 chips'],
+      derby: [{}, 'Whiskers leads'],
+    }[gameId];
+    window.driftHouse(root, gameId, null);
+    window.driftHouse(root, gameId, { house });
+    const ticket = root.querySelector('.scTicket:not(.on)');
+    ticket?.classList.add('on');
+    if (gameId === 'derby') window.driftHouse.derbyCall(root, expected);
+    else window.driftHouse(root, gameId, { house, you: 0, ...event });
+    if (!panel.querySelector('q').textContent.includes(expected)) issues.push({ kind: 'house-call', msg: 'Expected ' + expected });
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const trip = panel.getAnimations().find(a => a.id === 'drift-visit');
+    if (!reduced && !trip) issues.push({ kind: 'house-visit', msg: 'No travel' });
+    const shot = root.getAnimations({ subtree: true }).find(a => a.id === 'drift-closeup');
+    if (['blackjack', 'poker'].includes(gameId) && !!shot === reduced)
+      issues.push({ kind: 'camera', msg: 'Reveal zoom did not match motion preference' });
+    if (gameId === 'pusher' && shot)
+      issues.push({ kind: 'camera', msg: 'Coin pusher should not zoom the live playfield' });
+    if (!reduced && ['derby', 'crane'].includes(gameId)) {
+      if (trip) {
+        trip.currentTime = trip.effect.getTiming().duration / 2;
+        window.driftHouse.track(root, .15, .25);
+        const before = panel.style.translate;
+        window.driftHouse.track(root, .85, .75);
+        if (before === panel.style.translate || !trip.effect.getKeyframes().some(k => k.transform.includes('scale')))
+          issues.push({ kind: 'camera', msg: 'Missing live dealer tracking or scale' });
+      }
+    }
+    if (ticket) ticket.classList.remove('on');
+    window.driftHouse(root, gameId, null);
+    if (panel.style.translate || panel.getAnimations().some(a => a.id === 'drift-visit') || shot && shot.playState !== 'idle')
+      issues.push({ kind: 'camera', msg: 'Shot survived leaving table' });
+    window.driftHouse(root, gameId, { house });
+  }
+
+  // Exercise the renderer alone, without touching the real wallet or achievement ledger.
+  if (gameId === 'roulette' && !root.inert && root.querySelector('.mrHouse')) {
+    const panel = root.querySelector('.mrHouse'), meter = panel.querySelector('[role=meter]');
+    const show = hp => window.driftHouse(root, gameId, { house: { hp, max: 200000, remaining: 15000 } });
+    const original = Number(meter.getAttribute('aria-valuenow'));
+    const portrait = panel.querySelector('canvas');
+    const hover = portrait.getAnimations().find(a => a.animationName === 'mhHover');
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      if (hover) issues.push({ kind: 'house-hover', msg: 'Hover active with reduced motion' });
+    } else if (hover && panel.dataset.mood === 'idle') {
+      const start = hover.currentTime;
+      const sample = fraction => {
+        hover.currentTime = fraction * hover.effect.getTiming().duration;
+        return [portrait.getBoundingClientRect(), meter.getBoundingClientRect()];
+      };
+      const [right, bank] = sample(.18), [left, after] = sample(.58), [low] = sample(.71);
+      hover.currentTime = start;
+      const travel = right.x - left.x;
+      if (travel < 3 || travel > 18 || low.y <= left.y || bank.x !== after.x || bank.y !== after.y)
+        issues.push({ kind: 'house-hover', msg: 'Expected a small two-axis hover with a stationary bank' });
+    } else if (panel.dataset.mood === 'idle') {
+      issues.push({ kind: 'house-hover', msg: 'Missing idle hover' });
+    }
+    const stages = new Set();
+    let smile;
+    for (const [balance, level] of [[200000, 0], [120000, 1], [70000, 2], [30000, 3], [200000, 0]]) {
+      show(balance);
+      // Compare resting portraits, even when the greeting is mid-syllable.
+      window.driftHouse.recolor();
+      const mouth = portrait.getContext('2d').getImageData(25, 38, 15, 7).data;
+      smile ??= mouth;
+      if (mouth.some((value, i) => value !== smile[i]))
+        issues.push({ kind: 'house-fear', msg: 'Lost the resting smile at ' + balance });
+      const pixels = portrait.toDataURL();
+      if (Number(panel.dataset.fear || 0) !== level || (stages.has(pixels) && level !== 0))
+        issues.push({ kind: 'house-fear', msg: 'Unexpected expression at ' + balance });
+      stages.add(pixels);
+    }
+    if (stages.size !== 4) issues.push({ kind: 'house-fear', msg: 'Expected four distinct expressions and a calm recovery' });
+    // Put a table element against the dealer's preferred cheek.
+    const blocker = document.createElement('div');
+    blocker.style.cssText = 'position:absolute;top:' + (panel.offsetTop - 40) + 'px;height:200px;width:300px;left:' + (panel.offsetLeft + panel.offsetWidth + 10) + 'px';
+    panel.parentElement.append(blocker);
+    show(0);
+    if (panel.querySelector('q').dataset.side === 'right')
+      issues.push({ kind: 'house-speech', msg: 'Bubble stayed on the obstructed side' });
+    blocker.remove();
+    if (!panel.querySelector('q.speaking') || meter.getAttribute('aria-valuenow') !== '0' || panel.dataset.mood !== 'down' || meter.firstChild.style.width !== '0%')
+      issues.push({ kind: 'house-defeat', msg: 'Mr. House did not collapse at zero balance' });
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const fall = panel.getAnimations().find(a => !a.animationName);
+      if (!fall) issues.push({ kind: 'house-motion', msg: 'Missing shared defeat animation' });
+      else {
+        const face = panel.querySelector('canvas');
+        const gap = () => meter.getBoundingClientRect().top - face.getBoundingClientRect().top;
+        fall.pause();
+        fall.currentTime = 0;
+        const initial = gap(), top = meter.getBoundingClientRect().top;
+        fall.currentTime = fall.effect.getTiming().duration / 2;
+        if (meter.getBoundingClientRect().top <= top || Math.abs(gap() - initial) > 1)
+          issues.push({ kind: 'house-motion', msg: 'Bank meter did not move with the dealer' });
+      }
+    }
+    show(original);
+    const event = (outMs, loan) => window.driftHouse(root, gameId, {
+      you: 0, seats: [{ outMs, chips: outMs ? 0 : 500 }],
+      house: { hp: original, max: 200000, loan },
+    });
+    const speech = panel.querySelector('q');
+    event(8000);
+    const broke = speech.textContent;
+    event(7000);
+    if (panel.dataset.mood !== 'smug' || speech.textContent !== broke)
+      issues.push({ kind: 'house-broke', msg: 'Missing or repeated out-of-chips remark' });
+    const loan = { at: performance.now(), amount: 500 };
+    event(0, loan);
+    const welcome = speech.textContent;
+    event(0, loan);
+    if (!welcome.includes('500') || speech.textContent !== welcome || panel.dataset.mood !== 'idle')
+      issues.push({ kind: 'house-loan', msg: 'Missing or repeated refill remark' });
+    const toggle = panel.querySelector('.mhMute'), bubble = panel.querySelector('.mhQuips');
+    const eye = panel.querySelector('.mhVisibility'), bank = panel.querySelector('.mhBank');
+    if (speech.querySelector('strong')?.textContent !== 'MR. HOUSE' || meter.parentElement !== toggle?.parentElement ||
+        meter.parentElement !== eye?.parentElement || bank?.parentElement !== meter.parentElement ||
+        bank.getBoundingClientRect().top < eye.getBoundingClientRect().bottom - 1 ||
+        meter.getBoundingClientRect().top < bank.getBoundingClientRect().bottom - 1)
+      issues.push({ kind: 'house-label', msg: 'Name, bank label or meter detached' });
+    if (!eye || !isVisible(eye)) issues.push({ kind: 'house-visibility', msg: 'Missing visibility button' });
+    else {
+      eye.click();
+      if (isVisible(portrait) || !isVisible(meter) || !speech.hidden || !isVisible(eye) || eye.title !== 'Show Mr. House')
+        issues.push({ kind: 'house-visibility', msg: 'Dealer did not hide cleanly' });
+      eye.click();
+      if (!isVisible(portrait) || !isVisible(meter) || speech.hidden || eye.title !== 'Hide Mr. House')
+        issues.push({ kind: 'house-visibility', msg: 'Dealer did not return' });
+    }
+    if (!bubble || !isVisible(bubble) || getComputedStyle(bubble).pointerEvents === 'none') {
+      issues.push({ kind: 'house-quips', msg: 'Missing or disabled quip toggle' });
+    } else {
+      bubble.click();
+      show(0);
+      if (!speech.hidden || bubble.getAttribute('aria-pressed') !== 'true' ||
+          toggle?.getAttribute('aria-pressed') !== 'false' || panel.dataset.mood !== 'down')
+        issues.push({ kind: 'house-quips', msg: 'Hiding quips changed voice or failed to hide a new line' });
+      show(original);
+    }
+    if (!toggle || !isVisible(toggle) || getComputedStyle(toggle).pointerEvents === 'none') {
+      issues.push({ kind: 'house-mute', msg: 'Missing or disabled Mr. House mute button' });
+    } else {
+      toggle.click();
+      const face = panel.querySelector('canvas');
+      const neutral = face.toDataURL();
+      show(0);
+      if (toggle.getAttribute('aria-pressed') !== 'true' || panel.dataset.mood !== 'neutral' ||
+          speech.classList.contains('speaking') || face.toDataURL() !== neutral ||
+          meter.getAttribute('aria-valuenow') !== '0' || panel.querySelector('.mhHand svg').getAnimations().length)
+        issues.push({ kind: 'house-mute', msg: 'Muted dealer reacted or bank balance did not update' });
+      show(original);
+      toggle.click();
+      if (toggle.getAttribute('aria-pressed') !== 'false' || panel.dataset.mood !== 'idle' || face.toDataURL() === neutral)
+        issues.push({ kind: 'house-mute', msg: 'Unmute did not restore the dealer' });
+      toggle.click();
+      bubble?.click();
+      show(0);
+      if (speech.hidden || !speech.classList.contains('speaking') || toggle.getAttribute('aria-pressed') !== 'true')
+        issues.push({ kind: 'house-quips', msg: 'Text-only mode did not show the new quip' });
+      show(original);
+      toggle.click();
+    }
+    // Fast-forward just the dealer's respawn and two quiet stretches at the table.
+    const originalTimeout = window.setTimeout, callbacks = new Map();
+    try {
+      window.setTimeout = (fn, ms, ...args) => {
+        if (![15000, 18000, 4500].includes(ms)) return originalTimeout(fn, ms, ...args);
+        callbacks.set(ms, fn);
+      };
+      window.driftHouse(root, gameId, { house: { hp: 0, max: 200000, remaining: 15000, won: true } });
+      if (!/boss/i.test(speech.textContent)) throw Error('Missing victory acknowledgment');
+      callbacks.get(15000)();
+      if (!/boss/i.test(speech.textContent) || panel.dataset.mood !== 'idle') throw Error('Lost winner status on respawn');
+      const lines = new Set();
+      for (const delay of [18000, 4500, 18000, 4500]) {
+        const callback = callbacks.get(delay);
+        callbacks.delete(delay);
+        callback();
+        lines.add(speech.textContent);
+      }
+      if (lines.size !== 4) throw Error('Expected two different stories with punchlines');
+    } catch (err) {
+      issues.push({ kind: 'house-boss', msg: err.message });
+    } finally {
+      window.setTimeout = originalTimeout;
+    }
+    // Cancel the simulated refill flight before the next display's frame-controlled payout check.
+    window.driftHouse(root, gameId, null);
+    show(original);
+    const spin = () => window.driftHouse(root, gameId, { phase: 'spinning', house: { hp: original, max: 200000 } });
+    spin();
+    const visit = panel.getAnimations().find(a => a.id === 'drift-visit');
+    if (!speech.textContent.includes('ball’s away')) issues.push({ kind: 'house-call', msg: 'Missing spin commentary' });
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !visit)
+      issues.push({ kind: 'house-visit', msg: 'Missing wheel visit' });
+    spin();
+    if (panel.getAnimations().find(a => a.id === 'drift-visit') !== visit) issues.push({ kind: 'house-visit', msg: 'Repeated visit on unchanged spin' });
+    window.driftHouse(root, gameId, null);
+    if (panel.getAnimations().some(a => a.id === 'drift-visit')) issues.push({ kind: 'house-visit', msg: 'Visit survived table exit' });
+    show(original);
+  }
 
   // Check if an element is inside an intentionally scrollable container
   const insideScroller = (el) => {
@@ -225,14 +566,14 @@ exports.run = async function run({ visWins, pageRun, patch, gm, bjAt, sfxSent })
   const gamesToRun = gameFilter ? GAMES.filter((g) => gameFilter.has(g.id)) : GAMES;
   const profilesToRun = profileFilter ? PROFILES.filter((p) => profileFilter.has(p.name)) : PROFILES;
 
-  // Turn off animations/transitions and hide the settings panel on every window
+  // Keep the House portrait animation available for sampling in the hover check.
   patch({ music: { source: 'off' }, share: { internet: false, cursor: false }, autoCycle: 0, sfx: { on: false, table: false } });
   await wait(400);
   await Promise.all(visWins.map((v) => pageRun(v.win.webContents, () => {
     if (!document.querySelector('#gameUiTestStill')) {
       const s = document.createElement('style');
       s.id = 'gameUiTestStill';
-      s.textContent = '*,*::before,*::after{animation-duration:0s!important;transition-duration:0s!important}.ptr.self{display:none!important}';
+      s.textContent = '*:not(:where(.mrHouse canvas)),*::before,*::after{animation-duration:0s!important;transition-duration:0s!important}.ptr.self{display:none!important}';
       document.head.append(s);
     }
     const panel = document.querySelector('#panel');
@@ -345,11 +686,19 @@ exports.run = async function run({ visWins, pageRun, patch, gm, bjAt, sfxSent })
 
   const demo = !!process.env.DRIFT_TESTGAMEUI_AUTOPLAY;
   if (demo) {
-    // Verify idle attract mode starts automatically without any toggle, and wakes on table click.
+    // Stay seated past the idle timeout, then stand up to allow attract mode.
     patch({ scene: 'blackjack' });
     let bjWin = null;
     await until(async () => !!(bjWin = await findGameWin('#bjTable')), 10000);
     const bjWc = (bjWin || visWins[0]).win.webContents;
+    await wait(2500);
+    const stayedSeated = await pageRun(bjWc, () => {
+      const table = document.querySelector('#bjTable');
+      const stand = [...table.querySelectorAll('button')].find(b => b.textContent.trim() === 'Stand up');
+      if (table.inert || !stand) return false;
+      stand.click();
+      return true;
+    });
     const autoStarted = await until(() => pageRun(bjWc, () => {
       const root = document.querySelector('#bjTable');
       return root.inert && !document.querySelector('#playGame').hidden && root.classList.contains('live');
@@ -360,8 +709,8 @@ exports.run = async function run({ visWins, pageRun, patch, gm, bjAt, sfxSent })
       document.body.dispatchEvent(new MouseEvent('mousedown', { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true }));
       return true;
     }) && await until(() => pageRun(bjWc, () => !document.querySelector('#bjTable').inert && document.querySelector('#playGame').hidden), 4000);
-    if (!autoStarted || !wokeByTableClick) {
-      report.games._idleAttract = { idle: { issues: [{ kind: 'idle', msg: !autoStarted ? 'Idle attract mode did not start automatically' : 'Clicking table did not wake from autoplay' }] } };
+    if (!stayedSeated || !autoStarted || !wokeByTableClick) {
+      report.games._idleAttract = { idle: { issues: [{ kind: 'idle', msg: !stayedSeated ? 'Seated table unavailable after idle timeout' : !autoStarted ? 'Idle attract mode did not start automatically' : 'Clicking table did not wake from autoplay' }] } };
       report.ok = false;
       report.totalIssues++;
     }
@@ -399,7 +748,7 @@ exports.run = async function run({ visWins, pageRun, patch, gm, bjAt, sfxSent })
       await pageRun(wc, () => { window.dispatchEvent(new Event('resize')); });
       await wait(250);
 
-      const res = await pageRun(wc, auditGameUI, game.root, game.id);
+      const res = await pageRun(wc, auditGameUI, game.root, game.id, prof === profilesToRun[0]);
       gameRes[prof.name] = res;
       if (res.issues.length > 0) {
         report.ok = false;

@@ -178,6 +178,7 @@ function createTable(opts = {}) {
       s.chips += won; s.won = won; s.net = won - stake; s.last = [...s.bets];
       if (s.net > 0) list.push({ id: s.id, name: s.name, net: s.net, score: s.net });
     }
+    opts.onHouse?.(seats.filter(s => s?.played).map(s => ({ id: s.id, net: s.net, detail: s.fc ? 'forecast' : '' })));
     first.forEach((cat, k) => { form[cat].unshift(dead && k === 1 ? 1 : k + 1); form[cat] = form[cat].slice(0, 5); });
     history.unshift(first[0]); history = history.slice(0, 12);
     phase = 'done'; deadline = now() + T.done;

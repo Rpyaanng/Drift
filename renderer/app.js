@@ -16,6 +16,7 @@
   };
   const init = await api.init();
   let S = init.state;
+  window.driftHouse.setPreferences(S.sfx);
   const syncHolidays = window.mountHolidays(api);
   const me = { key: init.key, index: init.index, bounds: init.bounds, union: init.union, peers: init.peers || [], displays: init.displays || [] };
   const liveDisplays = () => (Array.isArray(S.displays) && S.displays.length ? S.displays : me.displays);
@@ -42,7 +43,7 @@
     { id: 'subLater', name: 'Subtitles later', def: ['x'], vid: true },
   ];
   const FIXED_KEYS = ['Escape', 'Tab', 'F11', 'Enter'];       // (and 1–9: a scene)
-  const FIXED_SAY = { Escape: 'closes the controls or leaves Drift', Tab: 'shows the controls', F11: 'makes the window full screen', Enter: 'presses what is picked' };
+  const FIXED_SAY = { Escape: 'opens the menu or leaves Drift', Tab: 'shows the controls', F11: 'makes the window full screen', Enter: 'presses what is picked' };
   const normKey = (k) => (k.length === 1 ? k.toLowerCase() : k);
   const keysOf = (id) => { const o = (S.keys || {})[id]; return Array.isArray(o) ? o : (KEY_ACTS.find((a) => a.id === id) || { def: [] }).def; };
   const keyLabel = (k) => ({ ' ': 'Space', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Escape: 'Esc', PageUp: 'Page Up', PageDown: 'Page Down' }[k] || (k.length === 1 ? k.toUpperCase() : k));
@@ -94,7 +95,7 @@
       }
       gl.detachShader(p, fs); gl.deleteShader(fs);
       const u = {};
-      for (const n of ['uRes', 'uView', 'uAspect', 'uTime', 'uLocal', 'uAudio', 'uBright', 'uC0', 'uC1', 'uC2', 'uC3',
+      for (const n of ['uRes', 'uView', 'uAspect', 'uTime', 'uTurn', 'uLocal', 'uAudio', 'uBright', 'uC0', 'uC1', 'uC2', 'uC3',
         'uData', 'uDataSize', 'uSpec', 'uReact', 'uBeat', 'uBeatAge', 'uATime', 'uOverlay',
         'uWpTex', 'uWp0', 'uWp1', 'uWp2', 'uWp3', 'uWp4', 'uWp5', 'uWp6', 'uWpMouse']) u[n] = gl.getUniformLocation(p, n);
       return (progs[srcKey] = { p, u, c: {} });
@@ -174,6 +175,7 @@
         if (u.uView && (c.v0 !== v0 || c.v1 !== v1 || c.v2 !== v2 || c.v3 !== v3)) { c.v0 = v0; c.v1 = v1; c.v2 = v2; c.v3 = v3; gl.uniform4f(u.uView, v0, v1, v2, v3); }
         if (u.uAspect && c.asp !== o.aspect) { c.asp = o.aspect; gl.uniform1f(u.uAspect, o.aspect); }
         if (u.uTime) gl.uniform1f(u.uTime, o.time);
+        if (u.uTurn) gl.uniform1f(u.uTurn, o.turn);
         if (u.uLocal) {
           const d = new Date(o.wall);
           gl.uniform3f(u.uLocal, d.getHours(), d.getMinutes(), d.getSeconds() + d.getMilliseconds() / 1000);
@@ -579,7 +581,7 @@
     const pc = currentColors(), aRgb = driftAccentRGB(pc[2]), a = toHex(aRgb);
     const b = toHex(pc[3]);
     const mbCols = coverPal || [toHex(pc[0]), toHex(pc[1]), a, b];
-    const domKey = a + '|' + mbCols.join(',');
+    const domKey = a + b + '|' + mbCols.join(',');
     // Defer :root CSS variable updates during fullscreen video when no chrome/overlays using --accent are visible
     const deferDom = !force && S.palette === 'content' && videoOn() && !panel.classList.contains('show') && !settingsDialog.open && !S.clock && !S.breathing && !S.cat && !mbOn;
     if (domKey !== accentDomKey) {
@@ -594,6 +596,7 @@
           accentDomKey = domKey;
           accentLastRgb = aRgb;
           window.driftSetAccent(document.documentElement, a);
+          window.driftHouse.recolor(b);
           const mbSt = $('#mediaBack').style;
           mbSt.setProperty('--mbr0', mbCols[0]); mbSt.setProperty('--mbr1', mbCols[1]); mbSt.setProperty('--mbr2', mbCols[2]); mbSt.setProperty('--mbr3', mbCols[3]);
           if (S.cat && window.Cats && window.Cats.sync) window.Cats.sync(false);
@@ -668,6 +671,77 @@
   watchDpr();
 
   const sceneTime = () => init.freeze ? 47 : S.frozen ? S.time.base : S.time.base + ((Date.now() - S.time.ref) / 1000) * S.speed;
+  // Golden Swirl runs on the scene clock until grabbed. Integrate flicks
+  // analytically so a missed frame doesn't change how far the platter coasts.
+  const turntable = (() => {
+    const cruise = 0.28, limit = 8 * Math.PI;
+    let angle = 0, speed = cruise, coast = 0, last = null, drag = null;
+    const bound = v => Math.max(-limit, Math.min(limit, v));
+    function advance(t) {
+      if (last === null) angle = (t - 47) * cruise;
+      else if (!drag) {
+        const dt = Math.max(0, t - last), decay = Math.exp(-0.85 * dt);
+        angle += speed * dt + coast * (1 - decay) / 0.85;
+        coast *= decay;
+      }
+      last = t;
+      angle %= 2 * Math.PI;
+      return angle;
+    }
+    function active() {
+      return shown === 'goldenswirl' && !webUp && !bcOn && !mbOn && !S.frozen;
+    }
+    function release(e) {
+      if (!drag || (e.pointerId != null && e.pointerId !== drag.id)) return;
+      if (e.type === 'pointerup' && e.timeStamp - drag.at < 90) coast = drag.velocity - speed;
+      const id = drag.id;
+      drag = null;
+      if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+      canvas.style.cursor = active() ? 'grab' : '';
+      last = sceneTime();
+    }
+    canvas.addEventListener('pointerdown', e => {
+      if (!active() || drag || e.button !== 0) return;
+      canvas.setPointerCapture(e.pointerId);
+      advance(sceneTime());
+      coast = 0;
+      drag = { id: e.pointerId, x: e.clientX, at: e.timeStamp, velocity: 0 };
+      canvas.style.cursor = 'grabbing';
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!drag || drag.id !== e.pointerId) return;
+      const delta = (drag.x - e.clientX) * 6 / Math.max(1, Math.min(innerWidth, innerHeight));
+      const dt = Math.max(4, e.timeStamp - drag.at);
+      angle += delta;
+      drag.velocity += (bound(delta * 1000 / dt) - drag.velocity) * (1 - Math.exp(-dt / 22));
+      drag.x = e.clientX;
+      drag.at = e.timeStamp;
+    });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, release);
+    addEventListener('blur', release);
+    canvas.addEventListener('wheel', e => {
+      if (!active() || drag || e.ctrlKey) return;
+      e.preventDefault();
+      advance(sceneTime());
+      const pixels = e.deltaY * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? innerHeight : 1);
+      speed = bound(speed + coast - pixels * 0.023);
+      coast = 0;
+    }, { passive: false });
+    canvas.addEventListener('dblclick', () => {
+      if (!active()) return;
+      angle = coast = 0;
+      speed = cruise;
+      last = sceneTime();
+    });
+    function sync() {
+      if (!active()) {
+        release({ type: 'cancel' });
+        if (shown !== 'goldenswirl') { last = null; speed = cruise; coast = 0; }
+      }
+      if (!drag) canvas.style.cursor = active() ? 'grab' : '';
+    }
+    return { advance, sync, fast: () => drag || Math.abs(speed + coast) > 0.5 };
+  })();
   const OVERLAY_NUM = { none: 0, bars: 1, wave: 2, halo: 3 };
   const frameAge = [99, 99, 99, 99];
   const frameDrawOpts = { view: [0, 0, 1, 1], aspect: 1, time: 0, audio, bright: 1, colors: null, sim: null, spec: specNow, peak: peakNow, react: 0, beat: 0, beatAge: frameAge, atime: 0, overlay: 0, wp: null, wpMouse };
@@ -744,7 +818,7 @@
       const drawId = scenePreview && shown === 'slots' ? scenePreview : shown;
       // Behind game tables, the slow blackjack background haze only needs ~8 fps unless Slots is previewing a won scene
       const isGameBg = !scenePreview && GAME_SCENES.includes(drawId);
-      const cap = sceneCaps.get(drawId);
+      const cap = drawId === 'goldenswirl' && turntable.fast() ? 60 : sceneCaps.get(drawId);
       if (drawId !== cappedId) { cappedId = drawId; nextSceneDraw = 0; lastSceneStill = false; }
       if ((!isGameBg || now - gameBgAt >= 125) && (!cap || now >= nextSceneDraw - 2)) {
         if (cap) {
@@ -775,6 +849,7 @@
           const wpEditingNow = drawId === 'wallpaper' && window.WallpaperStudio?.isOpen() && ((S.wallpaper && S.wallpaper.layers && S.wallpaper.layers.length) > 0);
           frameDrawOpts.wp = wpEditingNow ? { ...S.wallpaper, drift: 0 } : S.wallpaper;
           frameDrawOpts.wpMouse = wpEditingNow ? [0, 0] : wpMouse;
+          if (drawId === 'goldenswirl') frameDrawOpts.turn = turntable.advance(t);
           const drew = R.draw(drawId, frameDrawOpts);
           if (drew !== false && window.DriftSysShaders && window.DriftSysShaders.onSceneFrame) window.DriftSysShaders.onSceneFrame(canvas);
           stillKey = drew === false ? '' : still;
@@ -959,6 +1034,7 @@
     else if (!on && vidSyncTimer) { clearInterval(vidSyncTimer); vidSyncTimer = 0; }
   }
   function syncVideo() {
+    turntable.sync();
     const on = videoActive();
     const visible = on && shown === 'video';
     const wantDisp = visible ? 'block' : 'none';
@@ -1074,17 +1150,23 @@
   let rdySent = '', rdyBadAt = 0;
   function reportReady() {
     const p = S.p2p || {};
-    if (p.role !== 'guest' || p.status !== 'connected') { rdySent = ''; return; }
+    const host = p.role === 'host' && p.peers.length;
+    if (!host && (p.role !== 'guest' || p.status !== 'connected')) { rdySent = ''; rdyBadAt = 0; return; }
     const on = videoActive();
     const firstKey = S.windowed ? ((S.winList && S.winList[0] && S.winList[0].key) || me.key) : '';
-    if (on ? S.videoLeader !== me.key : (S.windowed ? me.key !== firstKey : me.index !== liveDisplays().filter((d) => !S.displaysOff.includes(d.index)).map((d) => d.index)[0])) return;     // one window speaks for this PC
+    if (on ? S.videoLeader !== me.key : (S.windowed ? me.key !== firstKey : me.index !== liveDisplays().filter((d) => !S.displaysOff.includes(d.index)).map((d) => d.index)[0])) {
+      rdySent = ''; rdyBadAt = 0; return;
+    }     // one window speaks for this PC
     let ahead = 0; const t = video.currentTime, b = video.buffered;
     for (let i = 0; i < b.length; i++) if (b.start(i) <= t + 0.1 && b.end(i) > t) ahead = b.end(i) - t;
     const ok = !on || (!video.seeking && (video.readyState === 4 || (video.readyState >= 3 && ahead > 1.2)));
-    const key = p.file + '|' + ok, now = performance.now();
+    // Readiness governs automatic holds. Clock error is informational only.
+    const sync = !on ? 'away' : !ok ? 'buffering' : Math.abs(vTime() - vClockAt()) > 0.5 ? 'adjusting' : 'aligned';
+    const source = [p.role, p.file].join('|') + '|';
+    const key = source + S.vclock.seq + '|' + sync, now = performance.now();
     if (key === rdySent) { rdyBadAt = 0; return; }
-    if (!ok && rdySent.startsWith(p.file + '|')) { if (!rdyBadAt) rdyBadAt = now; if (now - rdyBadAt < 900) return; }     // a brief hiccup isn't worth pausing everyone for
-    rdySent = key; rdyBadAt = 0; api.cmd({ type: 'share-ready', ok });
+    if (!ok && rdySent.startsWith(source)) { if (!rdyBadAt) rdyBadAt = now; if (now - rdyBadAt < 900) return; }     // a brief hiccup isn't worth pausing everyone for
+    rdySent = key; rdyBadAt = 0; api.cmd({ type: 'share-ready', ok, sync, seq: S.vclock.seq, file: p.file });
   }
   setInterval(reportReady, 400);
   // Sound track the built-in player can't decode: play the converted stream from the main process alongside the picture.
@@ -2058,6 +2140,12 @@
   // everyone first when someone else's is on: the vote card), or neither. The answer goes back as 'media-choice'.
   // c.reach (main.js shareCheck): friends elsewhere couldn't watch it (block: Share is greyed out, and says why), or might not.
   function askMedia(c) {
+    if (c.download) {
+      closeDlPop();
+      question({ title: 'Open download', note: c.download, yes: 'Open in Drift', alt: 'Windows default app', danger: false })
+        .then((v) => api.cmd({ type: 'media-choice', id: c.id, choice: v === 'alt' ? 'windows' : v ? 'drift' : 'cancel' }));
+      return;
+    }
     const what = String(c.title || 'this').slice(0, 80), hub = String(c.hub || 'the room').slice(0, 40), r = c.reach || null;
     const about = c.vote ? `${c.on || 'Something'} is on in ${hub}. Sharing asks everyone there to switch to yours.`
       : c.hosting ? `It replaces what you're sharing in ${hub} now.`
@@ -2091,7 +2179,7 @@
     button.classList.toggle(cls, on);
     button.ariaPressed = String(on);
   }
-  const inControls = (el) => el?.closest?.('#panel, #dashboard, #dashHome, #mixer, #subMenu, #shaderQuick, #surfBar, #winBar, #meCrop');
+  const inControls = (el) => el?.closest?.('#watchList, #panel, #dashboard, #dashHome, #mixer, #subMenu, #shaderQuick, #surfBar, #winBar, #meCrop');
   // Is the user moving through the controls with the keyboard? Tab turns it on, any pointer press turns it off. A button clicked
   // with the mouse keeps focus too, so "focus is in the panel" alone would hold the panel up and steal Space, arrows and Escape.
   let kbNav = false;
@@ -2106,7 +2194,8 @@
   function syncSideButtons() {
     for (const b of $$('.tabSide button', panel)) b.ariaPressed = String(panelOpen() && b.dataset.tab === tab);
   }
-  let hideTimer = null, overPanel = false;
+  let hideTimer = null, ptrIdleTimer = null, overPanel = false;
+  const isDashBarMode = () => !!S.dashboard && (!panel.classList.contains('open') || panel.classList.contains('notab'));
   // Share updates its own segmented controls independently of syncUI.
   const shareChoices = new MutationObserver((changes) => {
     for (const { target } of changes) target.ariaPressed = String(target.classList.contains('active'));
@@ -2170,7 +2259,8 @@
   }
   function openSettings() {
     if (settingsDialog.open) return;
-    showPanel();
+    if (!S.dashboard) showPanel();
+    else wakePointer();
     clearTimeout(hideTimer);
     if (settingsBox) applySettingsBox(settingsBox, false);
     settingsDialog.showModal();
@@ -2349,7 +2439,28 @@
     return `<div class="sceneTile">${tile}<button class="rot" role="checkbox" aria-checked="true" aria-label="Include ${s.name} in automatic scene changes" title="Include in automatic scene changes"></button></div>`;
   };
   const isLocked = (id) => (S.locked || []).includes(id);
-  const lockedSay = () => toast('Locked. Win a scene token at any game in the Games room and spend it at Scene Slots.', 4200);
+  const isAchScene = (id) => (S.achievementScenes || []).includes(id);
+  const secretTag = () => { const s = document.createElement('span'); s.className = 'secretName'; s.textContent = '????'; return s; };
+  const lockedSay = (id) => toast(isAchScene(id)
+    ? (S.tempUnlockScenes
+      ? [secretTag(), ' costs 1 scene token while Unlock all is active. Win a token in the Games room, or earn every achievement.']
+      : ['Locked. Unlock every achievement in Settings → Achievements to earn ', secretTag(), '.'])
+    : 'Locked. Win a scene token at any game in the Games room and spend it at Scene Slots.', 4200);
+  async function promptGoldenToken() {
+    const tokens = S.tokens || 0;
+    const ok = await question({
+      title: 'Unlock Golden Swirl',
+      note: tokens > 0
+        ? `Golden Swirl isn’t included in Unlock all scenes. Spend 1 scene token to unlock it for this session? (You have ${tokens} scene ${tokens === 1 ? 'token' : 'tokens'}.)`
+        : 'Golden Swirl isn’t included in Unlock all scenes. It costs 1 scene token to unlock for this session — win a token in the Games room, or earn every achievement.',
+      yes: 'Pay 1 token',
+      no: tokens > 0 ? 'Cancel' : 'Close',
+      danger: false,
+      yesOff: tokens < 1,
+      yesTip: tokens < 1 ? 'You need 1 scene token' : '',
+    });
+    if (ok) api.cmd({ type: 'unlock-golden-token', key: me.key, open: true });
+  }
   // All uses the existing tiles so rotation, locks and thumbnail caches stay in sync.
   const SC_GROUPS = [['abstract', 'Abstract', 'Abstract'], ['land', 'Landscapes', 'Landscapes'], ['weather', 'Weather', 'Weather'], ['algo', 'Algorithms', 'Algorithms'], ['3d', '3D', '3D geometry'],
     ['geo', 'Geometry', 'Mathematical geometry'], ['retro', 'Nostalgia', 'Nostalgia'], ['studio', 'Wallpaper', 'Wallpaper Maker'], ['games', 'Games', 'Games room'], ['multi', 'Multiplayer', 'Multiplayer only']];
@@ -2689,7 +2800,7 @@
   $('#vFull').addEventListener('click', () => toggleMediaFull());
   stage.addEventListener('dblclick', (e) => {
     if (!videoOn() || webUp || bcOn || mbOn) return;
-    if (e.target.closest('#panel, #dashboard, #dashHome, #winBar, #surfBar, #mixer, #subMenu, #shaderQuick, #confirm, #vNotice, #chatOverlay')) return;
+    if (e.target.closest('#watchList, #panel, #dashboard, #dashHome, #winBar, #surfBar, #mixer, #subMenu, #shaderQuick, #confirm, #vNotice, #chatOverlay')) return;
     e.preventDefault();
     toggleMediaFull();
   });
@@ -2715,8 +2826,20 @@
     if (go) api.cmd({ type: 'win', op: 'focus', key: go.dataset.k });
   });
 
-  function showPanel(open) {
-    panel.classList.add('show'); document.body.classList.remove('idle');
+  function armIdle() {
+    clearTimeout(ptrIdleTimer);
+    if (settingsDialog.open || jumpDialog.open || drawer.open || (S.dashboard && panelOpen() && tab !== 'surf')) return;
+    ptrIdleTimer = setTimeout(() => {
+      if (overPanel || panel.classList.contains('resizing') || !$('#meCrop').hidden || kbIn(document.activeElement) || window.WallpaperStudio?.isOpen() || window.driftMenu?.isOpen() || isTextEntry(document.activeElement) || mixEl.classList.contains('open') || subMenuEl.classList.contains('open')) armIdle();
+      else document.body.classList.add('idle');
+    }, 3500);
+  }
+  function wakePointer() {
+    document.body.classList.remove('idle');
+    armIdle();
+  }
+  function showPanel(open, hideDelay) {
+    panel.classList.add('show'); wakePointer();
     if (open !== undefined) panel.classList.toggle('open', open);
     catPerchPos.el = null; mbLyrScrollAt = performance.now();
     if (panelDirty) syncPanelUI();
@@ -2726,23 +2849,27 @@
     placeInk();
     if (S.dashboard) scheduleDashboardThumbs();
     else if (thumbsWanted()) makeThumbs();
-    armHide();
+    armHide(hideDelay);
   }
-  function hidePanel() {
+  function hidePanel(keepCursor = false) {
     if (S.dashboard && panelOpen() && tab !== 'surf') return;
     clearTimeout(hideTimer);
-    panel.classList.remove('show'); mixOpen(false);
+    panel.classList.remove('show'); mixOpen(false); subMenuOpen(false);
     catPerchPos.el = null; mbLyrScrollAt = performance.now();
-    if (!window.WallpaperStudio?.isOpen()) document.body.classList.add('idle');
+    if (!keepCursor && !isDashBarMode() && !window.WallpaperStudio?.isOpen()) document.body.classList.add('idle');
   }
   function closePanel() {
     document.activeElement?.blur();
-    panel.classList.remove('open'); hidePanel(); syncUI(); wakeFrame();
+    panel.classList.remove('open'); hidePanel(isDashBarMode()); syncUI(); wakeFrame();
   }
-  function armHide() {
+  function armHide(delay) {
     clearTimeout(hideTimer);
     if (settingsDialog.open || jumpDialog.open || drawer.open || (S.dashboard && panelOpen() && tab !== 'surf')) return;
-    hideTimer = setTimeout(() => { if (overPanel || panel.classList.contains('resizing') || !$('#meCrop').hidden || kbIn(document.activeElement) || window.WallpaperStudio?.isHovering() || window.driftMenu?.isOpen() || isTextEntry(document.activeElement)) armHide(); else hidePanel(); }, 3500);       // (not while choosing from a list or typing a message)
+    const wait = delay ?? (isDashBarMode() ? 650 : 3500);
+    hideTimer = setTimeout(() => {
+      if (overPanel || panel.classList.contains('resizing') || !$('#meCrop').hidden || kbIn(document.activeElement) || window.WallpaperStudio?.isHovering() || window.driftMenu?.isOpen() || isTextEntry(document.activeElement) || mixEl.classList.contains('open') || subMenuEl.classList.contains('open')) armHide();
+      else hidePanel(isDashBarMode());
+    }, wait);       // (not while choosing from a list or typing a message)
   }
   const dashboardScroll = new Map();
   function setTab(t, toggle, openPage) {
@@ -3575,8 +3702,9 @@
     }
   }
   window.appUI = { closePanel, toTable: (g) => { g = ['roulette', 'poker', 'sketch', 'pachinko', 'crane', 'pusher', 'stacker', 'scratch', 'derby', 'mines', 'pulse'].includes(g) ? g : 'blackjack'; P(S.mode === 'mix' ? { perDisplay: { [me.key]: g } } : { scene: g }); window.appUI.setTab('scenes'); }, tab: () => tab, openTab: (t, page) => { if (t === 'settings') return openSettings(); showPanel(true); setTab(t, false, page); }, setTab: (t) => { if (t === 'settings') return openSettings(); if (panel.classList.contains('open')) setTab(t); else { tab = t; if (!SIDE_TABS.includes(t)) screenTab = t; pickScreen(t); tellTab(); syncUI(); } }, open: () => panel.classList.contains('open'), key: me.key };       // (a closed panel stays closed)       // (broadcast.js: its tab comes and goes)
-  panel.addEventListener('mouseenter', () => { overPanel = true; });
+  panel.addEventListener('mouseenter', () => { overPanel = true; clearTimeout(hideTimer); });
   panel.addEventListener('mouseleave', () => { overPanel = false; armHide(); });
+  document.addEventListener('mouseleave', () => { if (isDashBarMode() && panel.classList.contains('show')) { overPanel = false; armHide(350); } });
   let lastMove = [0, 0];
   addEventListener('mousemove', (e) => {
     if (e.target === vidEl || e.target === mirEl || (gpuEl && e.target === gpuEl) || surfBar.contains(e.target) || e.target === surfEdge) return;
@@ -3584,12 +3712,21 @@
     if (Math.abs(e.screenX - lastMove[0]) + Math.abs(e.screenY - lastMove[1]) < 4) return;   // ignore jitter
     wpMouseTarget[0] = (e.clientX / Math.max(1, innerWidth) - 0.5) * 2;
     wpMouseTarget[1] = (e.clientY / Math.max(1, innerHeight) - 0.5) * -2;
-    lastMove = [e.screenX, e.screenY]; showPanel(); noteGameActive();
+    lastMove = [e.screenX, e.screenY];
+    if (isDashBarMode()) {
+      wakePointer();
+      const nearBottom = !e.buttons && e.clientY >= innerHeight - 36 && !e.target.closest?.('.bjBar');
+      if (nearBottom) showPanel();
+      else if (panel.classList.contains('show') && !overPanel && e.clientY < innerHeight - 120) armHide();
+    } else {
+      showPanel();
+    }
+    noteGameActive();
   });
   // (the mixer belongs to the panel, though it is drawn apart from it)
   addEventListener('mousedown', (e) => {
     // The artwork cropper is rendered outside #panel so it can cover the whole window.
-    if ($('#shaderQuick')?.classList.contains('open') && !$('#shaderQuick').contains(e.target)) {
+    if ($('#shaderQuick')?.classList.contains('open') && !$('#shaderQuick').contains(e.target) && !e.target.closest?.('#sbShaders')) {
       shaderQuickClose();
       return;
     }
@@ -3609,7 +3746,7 @@
     }
     noteGameActive();
     if (e.target.closest('#bjTable .bjFelt, #bjTable .bjBar, #rlTable .rlFelt, #rlTable .bjBar, #pkTable .pkFelt, #pkTable .bjBar, #skTable .skFelt, #skTable .bjBar, #paTable .paCab, #paTable .bjBar, #crTable .crCab, #crTable .bjBar')) return;       // a game's table and its buttons (the room around it still brings the panel)
-    if (!panel.contains(e.target) && !confirmEl.contains(e.target) && !$('#mixer').contains(e.target) && !$('#subMenu').contains(e.target)) { if (panel.classList.contains('open')) { panel.classList.remove('open'); } else showPanel(); } });
+    if (!panel.contains(e.target) && !confirmEl.contains(e.target) && !$('#mixer').contains(e.target) && !$('#subMenu').contains(e.target)) { if (panel.classList.contains('open')) { panel.classList.remove('open'); } else if (isDashBarMode()) { if (panel.classList.contains('show')) hidePanel(true); } else showPanel(); } });
 
   const fill = (el) => { const p = ((el.value - el.min) / (el.max - el.min)) * 100 + '%'; if (el._fill !== p) { el._fill = p; el.style.setProperty('--fill', p); } };
   const maker = mountMusicMaker(api, fill);
@@ -3647,6 +3784,7 @@
   function syncUI(navigating = false) {
     syncHolidays(S.holidayTheme);
     $('#dashHome').hidden = !S.dashboard;
+    if (!homeBtn.classList.toggle('videoPlaying', videoOn() && !S.video.paused)) clearHomeReveal();
     panel.classList.toggle('dashboardMode', !!S.dashboard);
     syncDashBody();
     if (!S.dashboard) closeDrawer();
@@ -3673,6 +3811,7 @@
     syncMediaBack();
     if (window.WallpaperStudio) window.WallpaperStudio.sync(S, cur === 'wallpaper' && !mbOn && !webUp && !bcOn);
     syncGames();
+    syncWatchParty();
     syncPausedTitle(cur);
     const tm = theirMusic(), tmName = tm ? (tm.src === 'files' ? tm.title || 'Music' : presetName(tm.preset)) : '';
     const playing = c === 'scene' ? !S.frozen : c === 'video' ? videoOn() && !S.video.paused : c === 'surf' ? false : spOn ? sp.status === 'playing' : musicPlaying();
@@ -3691,13 +3830,13 @@
       if (now.lastElementChild.textContent !== title) now.lastElementChild.textContent = now.title = title;
     }
     syncMediaFullUI();
-    if (!panelInited || panel.classList.contains('show')) syncPanelUI(navigating === true && panelInited && !panelDirty);
+    if (!panelInited || panel.classList.contains('show') || navigating) syncPanelUI(navigating === true && panelInited && !panelDirty);
     else panelDirty = true;
   }
   let sceneTilesKey = '';
   function syncSceneTiles(cur) {
     // The picker stays mounted across tabs. Media, Surf and volume updates don't change its buttons.
-    const key = JSON.stringify([cur, S.locked, S.cycleSkip, S.autoCycle > 0]);
+    const key = JSON.stringify([cur, S.locked, S.cycleSkip, S.autoCycle > 0, !!S.tempUnlockScenes, S.achievementScenes]);
     if (key === sceneTilesKey) return;
     sceneTilesKey = key;
     $$('#tiles .tile').forEach((x) => setPressed(x, x.dataset.id === cur));
@@ -3705,7 +3844,19 @@
     const skip = S.cycleSkip || [];                  // ticks for which scenes the automatic changes may pick
     $('#tiles').classList.toggle('rotating', S.autoCycle > 0);
     $('#cycleShuffle').disabled = !(S.autoCycle > 0);       // (shuffle only means something while the scenes change by themselves)
-    $$('#tiles .tile[data-id]').forEach((x) => { const on = !skip.includes(x.dataset.id), lk = isLocked(x.dataset.id); x.classList.toggle('skip', !on); x.classList.toggle('locked', lk); x.title = lk ? 'Locked: unlock it with a scene token at Scene Slots' : ''; const r = x.nextElementSibling; if (r?.matches('.rot')) r.setAttribute('aria-checked', String(on)); });
+    $$('#tiles .tile[data-id]').forEach((x) => {
+      const id = x.dataset.id, on = !skip.includes(id), lk = isLocked(id), ach = isAchScene(id);
+      x.classList.toggle('skip', !on);
+      x.classList.toggle('locked', lk);
+      x.classList.toggle('secret', ach);
+      x.title = lk ? (ach ? (S.tempUnlockScenes ? 'Locked: click to pay 1 scene token to unlock for this session' : 'Locked: unlock every achievement to earn this scene') : 'Locked: unlock it with a scene token at Scene Slots') : '';
+      if (ach) {
+        const label = x.querySelector('span');
+        if (label) label.textContent = lk ? '????' : (SCENES.find((s) => s.id === id)?.name || '');
+      }
+      const r = x.nextElementSibling;
+      if (r?.matches('.rot')) r.setAttribute('aria-checked', String(on));
+    });
     const open = CYCLED.filter((s) => !isLocked(s.id)), ticked = open.filter((s) => !skip.includes(s.id)).length;       // (the rotation goes through the open ones only)
     $('#rotNote').textContent = S.autoCycle > 0 ? (ticked < 2 ? 'Tick at least two scenes to rotate between.' : `Rotating through ${ticked} of ${open.length} scenes. Untick a scene to leave it out. Games and locked scenes are never picked.`) : '';
   }
@@ -3837,7 +3988,7 @@
     for (const b of $$('#iconPacks button')) setPressed(b, b.dataset.iconPack === document.body.dataset.iconPack, 'active');
     for (const b of $$('#dashStyles button')) setPressed(b, b.dataset.theme === sbTheme, 'active');
     if (window.DriftSysShaders) syncSysShadersUI();
-    for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'autoUpdate']) $('#' + k).checked = !!S[k];
+    for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'hoverFocus', 'autoUpdate']) $('#' + k).checked = !!S[k];
     {       // the clock's and the breathing guide's Customise options
       const c = S.clockOpts || {}, b = S.breathOpts || {}, ph = b.rhythm === 'custom' && Array.isArray(b.custom) ? b.custom : BREATH[b.rhythm] || BREATH.relax;
       $('#ckHours').value = c.hours || 'auto'; $('#ckPlace').value = c.place || 'top'; $('#ckSize').value = c.size || 'm';
@@ -3924,7 +4075,10 @@
     $('#play').dataset.now = nowName; $('#play').title = playLabel + (nowName ? `: ${nowName}` : '') + keyHint('play');
     $('#play').setAttribute('aria-label', playLabel);
     const pp2 = S.p2p || {}, mine = S.music.source === 'files' || S.music.source === 'generative';
-    $('#mShare').textContent = tm ? `You are listening to ${pp2.host || 'your friend'}'s music${tm.on ? '' : ' (paused)'}: ${tmName}. Your own music waits until you leave${pp2.ctrl ? '. Play, pause and skip work on theirs' : `. Only ${pp2.host || 'your friend'} can change it`}.`
+    const sharedVideo = S.videoName && (pp2.role === 'host' ? pp2.peers.length : pp2.status === 'connected');
+    $('#mShare').textContent = sharedVideo
+      ? [S.videoName, pp2.role === 'host' ? 'Sharing with ' + pp2.peers.length : 'Shared by ' + pp2.host, $('#watchSync').textContent].join('  ·  ')
+      : tm ? `You are listening to ${pp2.host || 'your friend'}'s music${tm.on ? '' : ' (paused)'}: ${tmName}. Your own music waits until you leave${pp2.ctrl ? '. Play, pause and skip work on theirs' : `. Only ${pp2.host || 'your friend'} can change it`}.`
       : pp2.role === 'host' ? (spOn ? 'Spotify can\'t be sent to friends. Ambient sound and music from your library can.' : mine ? `Friends${(pp2.peers || []).length ? '' : ' who join'} hear your ${S.music.source === 'files' ? 'music' : 'ambient sound'} with you.` : '') : S.mediaSolo || '';       // (mediaSolo: why what you play isn't on the hub's stream: main.js mediaRefused)
   }
 
@@ -4229,7 +4383,7 @@
     if (on !== bjOn) {
       bjOn = on; bjEl.classList.toggle('on', on);
       if (on) { const t = getBjT(); if (t && lastGameLook) t.colors(lastGameLook); }
-      if (!on) { bjQueue.length = 0; if (bjT) bjT.view(null); bjPtrList = []; drawPtrs(bjPtrBox, bjPtrEls, null, []); }
+      if (!on) { bjQueue.length = 0; if (bjT) bjT.view(null); window.driftHouse(bjEl, 'blackjack', null); bjPtrList = []; drawPtrs(bjPtrBox, bjPtrEls, null, []); }
       syncMediaBack();       // (where you are, for friends' hub bars)
     }
     if (on) bjColors();
@@ -4239,7 +4393,7 @@
     const t = getBjT();
     if (!t) { bjQueue.push(c); return; }
     if (c.note) t.note(c.note);
-    if ('v' in c) { bjHub = String(c.hub || ''); t.view(c.v || null, c.mode); }
+    if ('v' in c) { bjHub = String(c.hub || ''); t.view(c.v || null, c.mode); window.driftHouse(bjEl, 'blackjack', c.v); }
     if (Array.isArray(c.ptrs)) { bjPtrList = c.ptrs; drawPtrs(bjPtrBox, bjPtrEls, t.box(), bjPtrList); }
   }
   let bjHeld = false, lastGameLook = null, bjColAt = 0;
@@ -4315,7 +4469,7 @@
       if (on === x.on) continue;
       x.on = on; x.el.classList.toggle('on', on);
       if (on) { const t = getGmT(g); gmOn = g; if (t && t.tokens) t.tokens(S.tokens || 0); bjColors(true); } else if (gmOn === g) gmOn = '';
-      if (!on) { x.q.length = 0; if (x.t) x.t.view(null); gmPtrList = []; drawPtrs(gmPtrBox, gmPtrEls, null, []); if (gmPtrOut === g) gmPtrOff(); }
+      if (!on) { x.q.length = 0; if (x.t) x.t.view(null); window.driftHouse(x.el, g, null); gmPtrList = []; drawPtrs(gmPtrBox, gmPtrEls, null, []); if (gmPtrOut === g) gmPtrOff(); }
       syncMediaBack();
     }
   }
@@ -4326,7 +4480,8 @@
     if (!t) { if (x.on) x.q.push(c); return; }
     if (c.pulseDisplay && x.on && t.display) t.display(c.pulseDisplay, me.key);
     if (c.note && x.on) t.note(c.note);
-    if ('v' in c && x.on) { gmHub = String(c.hub || ''); t.view(c.v || null, c.mode); }
+    if (c.tokenAward && x.on) window.driftHouse.token(x.el, c.tokenAward);
+    if ('v' in c && x.on) { gmHub = String(c.hub || ''); t.view(c.v || null, c.mode); window.driftHouse(x.el, c.g, c.v); }
     if (c.ink && t.ink) t.ink(c.ink);       // (Sketch & Guess: the drawing as it grows)
     if (c.settings && t.settings) t.settings(c.settings);       // (and its settings)
     if (Array.isArray(c.ptrs) && gmOn === c.g) { gmPtrList = c.ptrs; drawPtrs(gmPtrBox, gmPtrEls, gmBox(), gmPtrList); }
@@ -4389,13 +4544,15 @@
       if (slDemo) {
         if (slViewKey !== 'demo') {
           slViewKey = 'demo';
-          t.demo(Object.keys(SCENE_NAMES).filter(id => id !== 'video' && id !== 'wallpaper'));
+          t.demo(Object.keys(SCENE_NAMES).filter(id => id !== 'video' && id !== 'wallpaper' && !isAchScene(id)));
         }
         return;
       }
-      const locked = (S.locked || []).filter((id) => SCENE_NAMES[id]);
-      const vk = `${S.tokens || 0}|${locked.length}|${(S.unlocked || []).length}|${JSON.stringify(S.stats || null)}`;
-      if (vk !== slViewKey) { slViewKey = vk; t.view({ tokens: S.tokens || 0, locked, unlocked: S.unlocked || [], total: Object.keys(SCENE_NAMES).length, stats: S.stats || null }); }
+      const ach = new Set(S.achievementScenes || []);
+      const locked = (S.locked || []).filter((id) => SCENE_NAMES[id] && !ach.has(id));
+      const slotTotal = Object.keys(SCENE_NAMES).filter((id) => !ach.has(id)).length;
+      const vk = `${S.tokens || 0}|${locked.length}|${(S.unlocked || []).length}|${slotTotal}|${JSON.stringify(S.stats || null)}`;
+      if (vk !== slViewKey) { slViewKey = vk; t.view({ tokens: S.tokens || 0, locked, unlocked: S.unlocked || [], total: slotTotal, stats: S.stats || null }); }
     }
   }
   function curGameBox(g) {
@@ -4672,6 +4829,7 @@
     pb.ariaPressed = String(pinned);
     pb.title = w.hub ? (pinned ? 'Unpin Surf bar for everyone in the room' : 'Pin Surf bar for everyone in the room')
       : pinned ? 'Unpin Surf bar (auto-hide in full screen)' : 'Keep the Surf bar pinned across the top';
+    syncSbShaders();
     const u = $('#sbUrl'), url = /^drift:\/\/home\//i.test(w.url || '') ? '' : w.url || '';       // Drift's start page: an empty box to type in
     if (document.activeElement !== u && u.value !== url) u.value = url;
     const view = $('#sbUrlView'), pretty = w.out ? '' : sbPretty(url);
@@ -4972,6 +5130,8 @@
       { label: 'View page source', key: 'Ctrl+U', off: !own || !w.canPage, act: () => surf('source') },
       { label: 'Developer tools', key: 'F12', off: !own, act: () => surf('devtools') },
       { sep: true },
+      window.DriftSysShaders ? { label: S.sysShader && S.sysShader !== 'off' ? `Shaders (${window.DriftSysShaders.get(S.sysShader).name})` : 'Quick shader menu', key: 'Alt+G', act: () => shaderQuickOpen() } : null,
+      window.DriftSysShaders ? { label: 'Shader settings…', act: () => openShaderSettings() } : null,
       !$('#sbPin').hidden ? { label: (surfPinned() ? 'Auto-hide Surf bar' : 'Always show Surf bar') + (w.hub ? ' for everyone' : ''), act: toggleSurfPin } : null,
       { label: 'Settings', off: !own, act: () => surf('settings') },
     ]);
@@ -5079,6 +5239,14 @@
   $('#sbOut').addEventListener('click', () => { surf('outside'); surfHideSoon(300); });
   $('#sbPick').addEventListener('click', () => { surf('pick'); surfHideSoon(300); });       // (out of the way: the picker covers the page)
   $('#sbMirror').addEventListener('click', () => api.patch({ surfMirror: !S.surfMirror }));
+  $('#sbShaders').addEventListener('click', (e) => {
+    if (e.shiftKey) { openShaderSettings(); return; }
+    toggleShaderQuick();
+  });
+  $('#sbShaders').addEventListener('contextmenu', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    openShaderSettings();
+  });
   $('#sbPin').addEventListener('click', toggleSurfPin);
   // The hub chat's quick box (chat.js) over Surf: 💬 in the chat overlay's corner (pressed again, it closes), or Enter pressed in
   // the page while nothing in it was taking typing (web.js "Enter"; main.js sends 'chat-quick'). Once the box closes, the keys
@@ -5119,6 +5287,7 @@
     }
     if (e.key === 'Enter' && !sugEl.hidden && sugAt > 0 && sugGo(sugAt, { newTab: e.altKey })) { e.preventDefault(); return; }       // a suggestion picked with the arrows
     const s = surfKey(e.key, keyMods(e));       // the browser's shortcuts work here too (Ctrl+T, Ctrl+W, Ctrl+Tab…)
+    if (s && s.do === 'shader') { e.preventDefault(); e.target.blur(); toggleShaderQuick(); return; }
     if (s && (s.do === 'find' || s.do === 'find-next' || s.do === 'find-prev')) { e.preventDefault(); openFind(s.do === 'find-prev' ? 'prev' : s.do === 'find-next' ? 'next' : ''); return; }
     if (s && s.do !== 'url') { e.preventDefault(); surf(s.do, { n: s.n }); return; }
     if (e.key !== 'Enter') return;
@@ -5860,10 +6029,11 @@
     v.addEventListener('contextmenu', (e) => e.preventDefault());
     const key = (d) => (e) => {
       if (e.key === 'F11' && S.windowed) { e.preventDefault(); e.stopPropagation(); if (d) api.cmd({ type: 'win', op: 'full' }); return; }
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (d) { if ((S.web || {}).full) surf('unfull'); else { v.blur(); tab = 'surf'; showPanel(true); syncUI(); } } return; }       // Esc leaves the page's full screen first, then asks for Drift's controls
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (d) { if ((S.web || {}).full) surf('unfull'); else { v.blur(); tab = 'surf'; openNavMenu(); } } return; }       // Esc leaves the page's full screen first, then opens the menu
       e.preventDefault(); e.stopPropagation();
       const sk = surfKey(e.key, mods(e)) || {};
       if (sk.do === 'url') { if (d) toBar(); return; }       // this screen's bar (the other shortcuts are seen to where the page is: web.js)
+      if (sk.do === 'shader') { if (d) { v.blur(); toggleShaderQuick(); } return; }
       if (sk.do === 'find' || sk.do === 'find-next' || sk.do === 'find-prev') { if (d) openFind(sk.do === 'find-prev' ? 'prev' : sk.do === 'find-next' ? 'next' : ''); return; }       // ...and its find box
       api.cmd({ type: 'web-input', e: { k: 'key', d, key: e.key, m: mods(e) } });
     };
@@ -5902,10 +6072,12 @@
     v.addEventListener('contextmenu', (e) => e.preventDefault());
     const key = (d) => (e) => {
       if (e.key === 'F11' && S.windowed) { e.preventDefault(); e.stopPropagation(); if (d) api.cmd({ type: 'win', op: 'full' }); return; }
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (d) { if ((S.web || {}).full && may()) surf('unfull'); else { v.blur(); tab = 'surf'; showPanel(true); syncUI(); } } return; }       // Esc leaves the page's full screen first, then asks for Drift's controls
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (d) { if ((S.web || {}).full && may()) surf('unfull'); else { v.blur(); tab = 'surf'; openNavMenu(); } } return; }       // Esc leaves the page's full screen first, then opens the menu
+      const sk = surfKey(e.key, mods(e)) || {};
+      if (sk.do === 'shader') { e.preventDefault(); e.stopPropagation(); if (d) { v.blur(); toggleShaderQuick(); } return; }
       if (!may()) return;       // Drift's own shortcuts then
       e.preventDefault(); e.stopPropagation();
-      if ((surfKey(e.key, mods(e)) || {}).do === 'url') { if (d) toBar(); return; }       // our bar (the other shortcuts are seen to on their PC: web.js)
+      if (sk.do === 'url') { if (d) toBar(); return; }       // our bar (the other shortcuts are seen to on their PC: web.js)
       api.cmd({ type: 'web-input', e: { k: 'key', d, key: e.key, m: mods(e) } });
     };
     v.addEventListener('keydown', key(true)); v.addEventListener('keyup', key(false));
@@ -5914,6 +6086,61 @@
 
   // ---------- watch together: the Hub tab ----------
   const QNAME = { original: 'Original', 1080: '1080p', 720: '720p', 480: '480p' };
+  let watchKey = '';
+  const watchBtn = $('#watchSync'), watchPopup = $('#watchList'), watchWait = $('#watchWait');
+  const watchWaitName = watchWait.querySelector('strong'), watchRowsEl = $('#watchRows'), shPeopleEl = $('#shPeople');
+  function syncWatchParty() {
+    const p = S.p2p, peers = p.peers || [];
+    const live = p.role === 'host' ? peers.length > 0 : p.role === 'guest' && p.status === 'connected';
+    const shared = live && !!S.videoName;
+    watchBtn.hidden = !shared || !videoOn();
+    if (watchBtn.hidden && watchPopup.matches(':popover-open')) watchPopup.hidePopover();
+    const names = shared && S.video.paused ? p.waitingFor || [] : [];
+    watchWait.hidden = !names.length || !videoOn() || bcHere() || webUp;
+    if (!live) {
+      if (watchKey !== 'off') {
+        watchKey = 'off';
+        watchWaitName.textContent = '';
+        watchRowsEl.replaceChildren();
+        shPeopleEl.replaceChildren();
+      }
+      return;
+    }
+    const key = JSON.stringify([shared, p.host, p.hostSync, peers, names]);
+    if (watchKey === key) return;
+    watchKey = key;
+    watchWaitName.textContent = names.length ? 'Waiting for ' + names.join(', ') : '';
+    const viewers = [{ name: p.host || 'Host', sync: p.hostSync, ready: p.hostSync !== 'buffering', host: true }, ...peers];
+    let aligned = 0;
+    const rows = viewers.map(x => {
+      const status = !shared ? 'Connected' : !x.ready ? 'Buffering' : x.sync === 'aligned' ? 'In sync'
+        : x.sync === 'adjusting' ? 'Syncing' : x.sync === 'away' ? 'Away' : 'Ready';
+      if (status === 'In sync') aligned++;
+      const name = document.createElement('b');
+      name.textContent = x.name;
+      name.title = x.name;
+      const row = document.createElement('div');
+      row.className = 'watchRow';
+      row.dataset.status = status;
+      const label = document.createElement('em');
+      label.textContent = status;
+      row.append(name);
+      if (x.host) {
+        const tag = document.createElement('small');
+        tag.textContent = 'Host';
+        row.append(tag);
+      }
+      row.append(label);
+      return row;
+    });
+    watchBtn.textContent = names.length ? 'Buffering' : aligned + '/' + viewers.length + ' in sync';
+    watchBtn.classList.toggle('allReady', aligned === viewers.length);
+    watchRowsEl.replaceChildren(...rows);
+    const title = document.createElement('h3');
+    title.className = 'sub';
+    title.textContent = (shared ? 'Playback sync' : 'Connected') + ' · ' + viewers.length;
+    shPeopleEl.replaceChildren(title, ...rows.map(r => r.cloneNode(true)));
+  }
   function syncShareUI() {
     const p = S.p2p || { role: 'off', peers: [] }, sh = S.share || {}, peers = p.peers || [], n = peers.length;
     $('#shBox').style.display = p.role === 'off' && !p.note ? 'none' : '';       // (nothing to show until something is shared: picking it shares it)
@@ -5935,11 +6162,6 @@
       $('#shGSub').textContent = !live ? '' : !S.videoName ? `${p.host || 'Your friend'} isn't playing a video right now.`
         : S.videoName + (p.own ? ' · playing your own copy of this file' : p.viaHost ? ` · ${p.quality === 'original' ? 'converted' : p.quality + 'p'} from ${p.host}'s PC` : '') + (p.ctrl ? '' : ` · only ${p.host} can control it`);
     }
-    const pk = p.role + '|' + peers.map((x) => x.name + (x.ready ? 1 : 0)).join('|');
-    if (pk !== peopleKey) {
-      peopleKey = pk;
-      $('#shPeople').innerHTML = p.role === 'off' || !n ? '' : '<h3 class="sub">Watching</h3>' + peers.map((x) => `<div class="who${x.ready ? ' ok' : ''}"><span class="spdot"></span>${esc(x.name)}<em>${x.ready ? '' : 'loading…'}</em></div>`).join('');
-    }
     const nm = $('#shName');
     nm.placeholder = p.defaultName || 'Your name';
     if (document.activeElement !== nm) nm.value = sh.name || '';
@@ -5950,7 +6172,7 @@
     $('#shOverlay').value = sh.overlay || 'all';
     $('#shQNote').textContent = p.role === 'guest' && sh.quality !== p.quality ? `${p.host || 'Your friend'} is sending ${QNAME[p.quality] || p.quality} at most.` : '';
   }
-  let peopleKey = '';
+
   // ---------- video conversion: the box in Settings ----------
   let encKey = null;
   function syncConvertUI() {
@@ -6443,6 +6665,24 @@
     if (!drawer.open) drawer.show();
     ($('[aria-current]', drawer) || $('[data-go]', drawer)).focus({ preventScroll: true });
   }
+  // Reveal the button nearby without extending the menu's click or hover target.
+  let homeBtnRect = null, homeBtnRectAt = 0;
+  function clearHomeReveal() { homeBtn.classList.remove('pointerNear'); homeBtnRect = null; }
+  addEventListener('resize', () => { homeBtnRect = null; });
+  addEventListener('mousemove', e => {
+    if (!homeBtn.classList.contains('videoPlaying') || homeBtn.hidden) return;
+    const now = performance.now();
+    if (!homeBtnRect || now - homeBtnRectAt > 500) {
+      homeBtnRect = homeBtn.getBoundingClientRect();
+      homeBtnRectAt = now;
+    }
+    const r = homeBtnRect, margin = 20;
+    homeBtn.classList.toggle('pointerNear',
+      e.clientX >= r.left - margin && e.clientX <= r.right + margin &&
+      e.clientY >= r.top - margin && e.clientY <= r.bottom + margin);
+  }, true);
+  document.addEventListener('mouseleave', clearHomeReveal);
+  addEventListener('blur', clearHomeReveal);
   homeBtn.onpointerenter = e => {
     clearTimeout(menuTimer);
     if (e.pointerType === 'mouse' && !e.buttons && !drawer.open)
@@ -6469,7 +6709,8 @@
     if (dest === 'settings') return openSettings();
     if (dest === 'choose') scView('pick');
     if (panelOpen() && tab === (pickerTabs[dest] || dest) && (pickerTabs[dest] || dest === 'hub')) return;
-    if (!panel.classList.contains('show')) showPanel();
+    const screenDest = dest === 'scenes' || dest === 'media' || dest === 'surf' || (dest === 'broadcast' && !!window.broadcastUI?.hub() && !(bcHere() && !panelOpen()));
+    if (!screenDest && !panel.classList.contains('show')) showPanel();
     if (dest === 'scenes' || dest === 'media') {
       setTab(dest, false, false);
     } else if (dest === 'broadcast') {
@@ -6481,6 +6722,7 @@
         setTab('broadcast', false, bcHere() && !panelOpen());
       }
     } else setTab(pickerTabs[dest] || dest, false);
+    if (screenDest && panel.classList.contains('show')) hidePanel(true);
     if (kbNav) focusPanelTab();
     armHide();
   }
@@ -6530,7 +6772,7 @@
   $('#dashBack').onclick = closePanel;
   drawer.onkeydown = (e) => {
     e.stopPropagation();
-    if (e.key === 'Escape') { e.preventDefault(); closeDrawer(true); return; }
+    if (e.key === 'Escape') { e.preventDefault(); closeDrawer(); askQuit(); return; }
     const row = e.target.closest('.dashRow');
     if (row && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault();
@@ -6576,7 +6818,7 @@
     for (const b of $$('.setNav button[data-cat]')) {
       const extra = b.dataset.cat === 'display' ? 'appearance theme style dashboard monitor icon pack fluent default sharp apex shark solid duo outline unlock scenes temporary'
         : b.dataset.cat === 'shaders' ? 'shader shaders pack filter post process custom studio universal stack bloom glow crt vhs retro cel flat tones posterize minimalist night oled crisp matte paper golden film noir cyber neon pink synthwave gameboy pixel art low res lowres chunky pixelate dither 8-bit 16-bit motion pixelize censored mosaic blur broadcast halftone dots comic print sketch ink manga screentone black white superhot crimson red pop drawing oil paint painterly risograph duotone thermal infrared heat lsd acid trip psychedelic rainbow warp kaleidoscope trippy' : '';
-      add('settings', $('span', b).textContent, 'Settings', () => b.click(), extra);
+      add('settings', $('span', b).textContent, 'Settings', () => b.click(), b.dataset.cat === 'activity' ? 'personal stats statistics progress badges' : extra);
     }
     if (window.DriftSysShaders && jumpSearch.value.trim()) {
       for (const sh of window.DriftSysShaders.list) {
@@ -6640,7 +6882,11 @@
       return;
     }
     const t = e.target.closest('.tile'); if (!t) return;
-    if (isLocked(t.dataset.id)) { lockedSay(); return; }
+    if (isLocked(t.dataset.id)) {
+      if (isAchScene(t.dataset.id) && S.tempUnlockScenes) { promptGoldenToken(); return; }
+      lockedSay(t.dataset.id);
+      return;
+    }
     if (t.dataset.id === 'video' && !S.video.files.length) { api.cmd({ type: 'pick-video', key: me.key }); return; }
     if (t.dataset.id === 'wallpaper' && sceneFor(S) === 'wallpaper') { panel.classList.remove('open'); window.WallpaperStudio?.open(); return; }
     const nextScene = t.dataset.id;
@@ -6970,6 +7216,7 @@
     for (const b of $$('#sysShaderList .shCard')) setPressed(b, b.dataset.shader === sh.id);
     renderSysShaderCustom(sh);
     syncShaderProjUI();
+    syncSbShaders();
     if (shaderQuickEl && shaderQuickEl.classList.contains('open')) syncShaderQuick();
   }
   let sysShaderCustomId = '';
@@ -7607,6 +7854,27 @@
       shaderQuickClose();
     }, ms);
   }
+  function syncSbShaders() {
+    const sb = $('#sbShaders');
+    if (!sb) return;
+    const on = !!(S.sysShader && S.sysShader !== 'off');
+    const open = !!(shaderQuickEl && shaderQuickEl.classList.contains('open'));
+    sb.hidden = !window.DriftSysShaders;
+    sb.classList.toggle('lit', on || open);
+    sb.setAttribute('aria-expanded', String(open));
+    const shName = on && window.DriftSysShaders ? window.DriftSysShaders.get(S.sysShader).name : '';
+    sb.title = shName ? `Shaders · ${shName} (Alt+G) · Right-click for full settings` : 'Shaders (Alt+G) · Right-click for full settings';
+  }
+  function openShaderSettings() {
+    shaderQuickClose();
+    setCat('shaders');
+    openSettings();
+  }
+  function toggleShaderQuick() {
+    if (!window.DriftSysShaders) return;
+    if (shaderQuickEl && shaderQuickEl.classList.contains('open')) shaderQuickClose();
+    else shaderQuickOpen();
+  }
   function shaderQuickOpen(overrideId) {
     if (!shaderQuickEl || !window.DriftSysShaders) return;
     clearTimeout(shQCloseTimer);
@@ -7621,6 +7889,7 @@
       const active = shaderQuickEl.querySelector('.shQChip[aria-selected="true"]');
       if (active) active.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
     }
+    syncSbShaders();
     armShaderQuickHide(3200);
   }
   function shaderQuickClose() {
@@ -7631,6 +7900,7 @@
     shQDrag = false;
     if (document.activeElement && shaderQuickEl.contains(document.activeElement)) document.activeElement.blur();
     shaderQuickEl.classList.remove('open');
+    syncSbShaders();
     shQCloseTimer = setTimeout(() => {
       if (!shaderQuickEl.classList.contains('open')) shaderQuickEl.hidden = true;
     }, 200);
@@ -7717,11 +7987,7 @@
     });
     $('#shQPrev').addEventListener('click', () => stepShaderQuick(-1));
     $('#shQNext').addEventListener('click', () => stepShaderQuick(1));
-    $('#shQSettings').addEventListener('click', () => {
-      shaderQuickClose();
-      setCat('shaders');
-      openSettings();
-    });
+    $('#shQSettings').addEventListener('click', () => openShaderSettings());
     $('#shQClose').addEventListener('click', () => shaderQuickClose());
     let shQStrTimer = 0;
     const shQStrEl = $('#shQStrength');
@@ -7766,7 +8032,7 @@
       }
     }, { passive: false });
   }
-  for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'autoUpdate']) $('#' + k).addEventListener('change', (e) => P({ [k]: e.target.checked }));
+  for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'hoverFocus', 'autoUpdate']) $('#' + k).addEventListener('change', (e) => P({ [k]: e.target.checked }));
   $('#shuffle').addEventListener('change', (e) => P({ music: { shuffle: e.target.checked } }));
   // Settings → Updates: what the updater is doing, and the one button that does the next thing
   function syncUpdate() {
@@ -8401,7 +8667,7 @@
     }));
     if (list.length) heldTick = setTimeout(() => drawHeld(heldList), 1000);
   }
-  function toast(msg, ms = 2600, skip = false) { const t = $('#toast'); t.textContent = msg; t.classList.toggle('skip', skip); t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), ms); }
+  function toast(msg, ms = 2600, skip = false) { const t = $('#toast'); if (Array.isArray(msg)) t.replaceChildren(...msg); else t.textContent = msg; t.classList.toggle('skip', skip); t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), ms); }
 
   let meow = '';
   // four kitten meows, made with Web Audio: a buzzy voice through two "mouth" filters that open and close as the pitch
@@ -8435,8 +8701,9 @@
     }
     if (e.defaultPrevented || e.isComposing || !$('#meCrop').hidden) return;
     const k = e.key;
+    if (k === 'Escape' && $('#watchList').matches(':popover-open')) { e.preventDefault(); $('#watchList').hidePopover(); return; }
     if (k === 'Escape' && settingsDialog.open) { e.preventDefault(); settingsDialog.close(); return; }
-    if (k === 'Escape' && drawer.open) { e.preventDefault(); closeDrawer(!hoverMenu); return; }
+    if (k === 'Escape' && drawer.open) { e.preventDefault(); closeDrawer(); askQuit(); return; }
     if (k === 'Escape' && shaderQuickEl && shaderQuickEl.classList.contains('open')) { e.preventDefault(); shaderQuickClose(); return; }
     if (k === 'Tab') {
       // Once inside the controls, even reducing the panel to its bar leaves Tab to the browser.
@@ -8450,7 +8717,7 @@
       if (k === 'Escape') { e.preventDefault(); e.target.blur(); }
       return;
     }
-    if (k === 'Escape' && !window.WallpaperStudio?.isOpen() && (panelOpen() || kbIn(e.target))) {
+    if (k === 'Escape' && !window.WallpaperStudio?.isOpen() && panelOpen() && !panel.classList.contains('notab')) {
       e.preventDefault(); closePanel(); return;
     }
     // Leave activation and range adjustments to the control the keyboard is on, ahead of playback shortcuts. (Not one last clicked
@@ -8480,17 +8747,35 @@
     if (k === 'Escape') {
       if (window.WallpaperStudio?.isOpen()) { window.WallpaperStudio.close(); }
       else if (document.body.classList.contains('surf-full') && (!(S.web || {}).stream || (S.share || {}).cursor !== false)) { surf('unfull'); }
-      else { e.preventDefault(); askQuit(); }
+      else {
+        e.preventDefault();
+        if (!S.dashboard && panel.classList.contains('show')) { closePanel(); askQuit(); }
+        else openNavMenu();
+      }
     }
     else if (k === 'F11' && S.windowed) { e.preventDefault(); api.cmd({ type: 'win', op: 'full' }); }       // the window fills its own monitor, and back
     else if (maker.isOpen()) return;       // Music Maker owns keyboard shortcuts while open (Escape, Tab, F11 still work above)
-    else if (/^[1-9]$/.test(k) && SCENES[+k - 1] && (ctx() === 'scene' || tab === 'scenes') && isLocked(SCENES[+k - 1].id)) lockedSay();
+    else if (/^[1-9]$/.test(k) && SCENES[+k - 1] && (ctx() === 'scene' || tab === 'scenes') && isLocked(SCENES[+k - 1].id)) lockedSay(SCENES[+k - 1].id);
     else if (/^[1-9]$/.test(k) && SCENES[+k - 1] && (ctx() === 'scene' || tab === 'scenes')) P(S.mode === 'mix' ? { perDisplay: { [me.key]: SCENES[+k - 1].id } } : { scene: SCENES[+k - 1].id });
+    else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && k.toLowerCase() === 'g' && window.DriftSysShaders) {
+      e.preventDefault();
+      toggleShaderQuick();
+    }
     else if (!e.ctrlKey && !e.altKey && !e.metaKey) {       // (Ctrl+C is a copy, not the clock)
       const a = KEY_ACTS.find((x) => keysOf(x.id).includes(normKey(k)));
       if (a && (!a.vid || videoOn())) keyDo(a.id, e);
     }
   });
+  function openNavMenu() {
+    if (S.dashboard) {
+      openDrawer();
+      if (!drawer.open) askQuit();
+    } else {
+      showPanel(false);
+      syncUI();
+      focusPanelTab();
+    }
+  }
   // what each changeable shortcut does (KEY_ACTS)
   function keyDo(id, e) {
     if (id === 'panel') {
@@ -8512,8 +8797,7 @@
     else if (id === 'colour') { const ids = [...Object.keys(PALETTES), 'cycle', 'content', ...(Array.isArray(S.customColors) ? ['custom'] : [])]; const n = ids[(ids.indexOf(S.palette) + 1) % ids.length]; P({ palette: n }); toast(n === 'cycle' ? 'Colour cycle' : n === 'content' ? "What's playing" : n === 'custom' ? 'Your colours' : PALETTES[n].name, 1200); }
     else if (id === 'shader' && window.DriftSysShaders) {
       e.preventDefault();
-      if (shaderQuickEl && shaderQuickEl.classList.contains('open')) shaderQuickClose();
-      else shaderQuickOpen();
+      toggleShaderQuick();
     }
     else if (id === 'full') { e.preventDefault(); toggleMediaFull(); }
     else if (id === 'subs') { subAsk = true; api.cmd({ type: 'sub-toggle' }); }
@@ -8538,6 +8822,7 @@
       vfPrev = null; vfDur = 1; vfLate = 0; vfCleanAt = performance.now();
     }
     const locksChanged = ns.locked?.length !== S.locked?.length;
+    window.driftHouse.setPreferences(ns.sfx);
     S = ns; resize(); syncWeb(); syncBcView(); selfSync(); syncKeys();
     if (locksChanged) syncSceneTiles(sceneFor(S));
     if (sceneFor(S) !== shown) setScene(sceneFor(S));
@@ -8589,7 +8874,11 @@
     if (c.type === 'covered') { setCovered(c.on); maker.covered(c.on); return; }       // (main.js coverWatch: stops rAF + CSS animations while covered)
     if (c.type === 'show-panel' && c.tab === 'settings') return openSettings();
     if (c.type === 'show-panel') { tab = c.tab === 'video' || c.tab === 'music' ? 'media' : c.tab; tellTab(); showPanel(true); clearTimeout(hideTimer); syncUI(); }
+    else if (c.type === 'video-paused') {
+      if (videoOn() || isCenter || panel.classList.contains('show')) toast(c.by + ' paused the video', 3600);
+    }
     else if (c.type === 'toast') { if (isCenter || panel.classList.contains('show')) toast(c.text, Math.max(3200, Math.min(9000, c.text.length * 70))); }     // one screen is enough
+    else if (c.type === 'reveal-download') setTab('media', false, false);
     else if (c.type === 'reveal-video') {
       if (S.dashboard && panelOpen() && (tab === 'media' || tab === 'scenes')) {
         if (tab === 'scenes') setTab('media', false);
@@ -8641,12 +8930,13 @@
     else if (c.type === 'game' && !!c.demo === isDemoGame(c.g)) gmCmd(c);
     else if (c.type === 'slots' && slOn && !!c.demo === isDemoGame('slots')) { const t = getSlT(); if (t) t.result(c); else slQueue.push(c); }       // (Scene Slots: the scene won, or why not)
     else if (c.type === 'web-url') toBar();       // Ctrl+L in the web page
+    else if (c.type === 'web-shader') { if (webEl) webEl.blur(); window.focus(); toggleShaderQuick(); }       // Alt+G in the web page
     else if (c.type === 'web-find') openFind(c.dir || '');       // Ctrl+F / Ctrl+G in the web page (web.js)
     else if (c.type === 'web-target') setSurfStatus(c.url);       // link hover preview pill (web.js update-target-url)
     else if (c.type === 'web-nav-hist') openNavHistMenu(c);       // Back / Forward right-click or long-press history dropdown
     else if (c.type === 'web-suggest') { if (Array.isArray(c.list) && c.q === $('#sbUrl').value.trim()) { sugList = c.list.slice(0, 7).filter((r) => r && (/^(?:https?|drift):/i.test(r.u) || r.tab)); sugDraw(); } }       // the address bar's suggestions (web.js suggest)
     else if (c.type === 'chat-quick') { if (webEl) webEl.blur(); quickOverSurf(); }       // Enter in a Surf page that wasn't for the page (web.js "Enter")
-    else if (c.type === 'web-esc') { if (webEl) webEl.blur(); window.focus(); tab = 'surf'; showPanel(true); syncUI(); }       // Esc in the web page: our controls, and the keys come back to us
+    else if (c.type === 'web-esc') { if (webEl) webEl.blur(); window.focus(); tab = 'surf'; openNavMenu(); }       // Esc in the web page: open the menu, and the keys come back to us
     else if (c.type === 'share-code') { $('#chCode').value = c.code; $('#chCode').focus(); }
   });
   hdrQuery.addEventListener('change', () => { tellHdr(); syncUI(); });

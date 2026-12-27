@@ -39,7 +39,7 @@ const GAME_RULES = { roulette: require('./roulette').createTable, poker: require
 const { createWallet } = require('./wallet');
 
 const VERSION = 1;
-const LIMITS = { line: 256 * 1024, text: 4000, name: 24, banner: 160000, tagline: 80, channel: 32, channels: 50, page: 100, actions: 10, perSecs: 10, connections: 64, avatar: 14000, voice: 16, talkers: 8, signals: 200, broadcasts: 4, viewers: 7, bcTitle: 80, bcThumb: 200000, surfWatchers: 7,
+const LIMITS = { line: 256 * 1024, text: 4000, name: 24, banner: 160000, tagline: 80, channel: 32, channels: 50, page: 100, actions: 10, perSecs: 10, connections: 64, avatar: 14000, animatedAvatar: 192000, voice: 16, talkers: 8, signals: 200, broadcasts: 4, viewers: 7, bcTitle: 80, bcThumb: 200000, surfWatchers: 7,
   file: 4 * 1024 * 1024, fileChunk: 160 * 1024, files: 300 * 1024 * 1024, reactions: 20,       // file: the biggest picture or GIF (bytes), sent fileChunk at a time; files: all of a hub's together
   // Files sent straight between members' PCs (docs/plans/files.md): offered in a message, never kept here. offerMax: the
   // biggest a file may say it is; relayMax: the biggest that may go through the hub's relay (bigger ones connect directly);
@@ -118,11 +118,17 @@ const cleanText = (t) => String(t || '').replace(/\r\n?/g, '\n').replace(/[\x00-
 // A profile picture: a small raster image as a data: URL, made by the member's Drift (cropped, re-encoded, so no EXIF).
 // Only WebP, JPEG and PNG, and the bytes must really start like one: never SVG, which can carry script.
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-function cleanAvatar(d) {
+function cleanAvatar(d, profile = false) {
   d = String(d || '');
+  if (d.length > (profile ? LIMITS.animatedAvatar : LIMITS.avatar)) return null;
   const m = /^data:image\/(webp|jpeg|png);base64,([A-Za-z0-9+/]+={0,2})$/.exec(d);
-  if (!m || d.length > LIMITS.avatar) return null;
+  if (!m) return null;
   const b = Buffer.from(m[2], 'base64');
+  // Only small-canvas animated WebP profiles get the larger wire budget.
+  if (d.length > LIMITS.avatar && (m[1] !== 'webp' || b.toString('ascii', 12, 16) !== 'VP8X' ||
+      !(b[20] & 2) || b.readUIntLE(24, 3) >= 128 || b.readUIntLE(27, 3) >= 128 ||
+      b.readUInt32LE(4) !== b.length - 8 || b.toString('ascii', 30, 34) !== 'ANIM' ||
+      b.toString('ascii', 44, 48) !== 'ANMF')) return null;
   const ok = m[1] === 'jpeg' ? b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff : m[1] === 'png' ? b.subarray(0, 8).equals(PNG)
     : b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP';
   return ok ? d : null;
@@ -179,9 +185,12 @@ const OFFER_ID = /^[A-Za-z0-9_-]{16,64}$/, ROOT = /^[A-Za-z0-9_-]{43}$/;
 const cleanMime = (t) => (/^[a-z0-9.+-]{1,40}\/[a-z0-9.+-]{1,80}$/i.test(String(t || '')) ? String(t).toLowerCase() : 'application/octet-stream');
 const cleanChannel = (n) => String(n || '').toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9_-]/g, '').replace(/-{2,}/g, '-').replace(/^-|-$/g, '').slice(0, LIMITS.channel);
 
+const { CARD_TITLES } = require('./activity');
 function cleanCard(card) {
+  const badge = CARD_TITLES.find(t => t.id === card?.badge?.id);
   const { scene, tint, motion, finish, frame, crest, title } = card || {};
   return {
+    ...(badge && { badge }),
     finish: ['prism', 'stardust', 'etched', 'matte'].includes(finish) ? finish : 'prism',
     frame: ['chrome', 'gold', 'onyx', 'tint'].includes(frame) ? frame : 'chrome',
     crest: ['nova', 'crown', 'bolt', 'moon', 'heart', 'flame'].includes(crest) ? crest : 'nova',
@@ -396,18 +405,35 @@ module.exports = function createHub(opts) {
   // they sit down at a table here and aren't at any yet (walletTake), and every view sent them carries the count back
   // (walletOf, bets still riding counted as theirs, as alone), for their PC to keep. A change shows at every table they're at
   // (walletNews), a moment later and once however many balls went in. Trusted as sent: the stakes are low.
+  let savedHouse;
+  try {
+    const raw = JSON.parse(Buffer.from(meta('house')).toString());
+    if (Array.isArray(raw?.winners) && raw.winners.length) savedHouse = { winners: raw.winners };
+  } catch { /* new hub */ }
+  let houseDirty = false;
+  const house = require('./house').createHouse(savedHouse, id => memberCache.has(id), value => {
+    const prevCount = savedHouse?.winners?.length || 0;
+    if (value.winners.length !== prevCount) {
+      savedHouse = { winners: value.winners };
+      setMeta.run('house', JSON.stringify(savedHouse));
+    }
+    houseDirty = true;
+    if (!walletTimer) walletTimer = setTimeout(walletNews, 180);
+  });
   const walletDirty = new Set();
   let walletTimer = null;
-  const wallet = createWallet({ owns: (id) => memberCache.has(id), onChange: (id) => { walletDirty.add(id); if (!walletTimer) walletTimer = setTimeout(walletNews, 180); } });
+  const wallet = createWallet({ owns: (id) => memberCache.has(id), onRefill: house.lend, onChange: (id) => { walletDirty.add(id); if (!walletTimer) walletTimer = setTimeout(walletNews, 180); } });
   function walletNews() {
     walletTimer = null;
     const ids = [...walletDirty]; walletDirty.clear();
-    if (ids.some((id) => bjAt.has(id))) bjNews(true);
-    for (const x of games.values()) if (ids.some((id) => x.at.has(id))) gameNews(x, true);
+    const refresh = houseDirty;
+    houseDirty = false;
+    if (refresh || ids.some((id) => bjAt.has(id))) bjNews(true);
+    for (const x of games.values()) if (refresh || ids.some((id) => x.at.has(id))) gameNews(x, true);
   }
   let bjBoardCache = null;
   const gameBoardCache = new Map();       // game id -> cached SQLite rows
-  const bj = createTable({ times: opts.bjTimes, wallet, onSettle: (list) => { const now = Date.now(); let hit = false; for (const x of list) if (x.net > 0 && memberCache.has(x.id)) { S.bjPot.run(x.id, Math.floor(x.net), x.blackjack ? 1 : 0, now); hit = true; } if (hit) bjBoardCache = null; } });
+  const bj = createTable({ times: opts.bjTimes, wallet, onSettle: (list) => { house.settle('blackjack', list); const now = Date.now(); let hit = false; for (const x of list) if (x.net > 0 && memberCache.has(x.id)) { S.bjPot.run(x.id, Math.floor(x.net), x.blackjack ? 1 : 0, now); hit = true; } if (hit) bjBoardCache = null; } });
   const bjAt = new Map();       // member id -> their session at the table, seated or looking on (one: the last PC they came to it from)
   const bjPtrs = new Map();     // member id -> { x, y } over the table
   let bjSent = -1, bjTimer = null, bjPtrTimer = null;
@@ -420,7 +446,7 @@ module.exports = function createHub(opts) {
     if (!force && bj.version === bjSent) return;
     bjSent = bj.version;
     const board = bjBoard();
-    for (const [id, s] of bjAt) s.wire.send({ t: 'bj-view', v: { ...bj.view(id), board, wallet: walletOf(id) } });
+    for (const [id, s] of bjAt) s.wire.send({ t: 'bj-view', v: { ...bj.view(id), house: house.view('blackjack', id, wallet), board, wallet: walletOf(id) } });
   }
   // a member's chips as their PC should keep them: the wallet's, with what's still riding at any table here counted as theirs
   function walletOf(id) {
@@ -503,7 +529,7 @@ module.exports = function createHub(opts) {
     let x = games.get(g);
     if (!x) {
       x = { g, at: new Map(), ptrs: new Map(), sent: -1, timer: null, ptrTimer: null };
-      x.t = GAME_RULES[g]({ times: (opts.gameTimes || {})[g], fill: 2, wallet, settings: opts.gameSettings ? () => opts.gameSettings(g) : undefined, onSettle: (list) => { const now = Date.now(); let hit = false; for (const r of list) if (r.score > 0 && !r.bot && memberCache.has(r.id)) { S.gameRecord.run(g, r.id, Math.floor(r.score), now); hit = true; } if (hit) gameBoardCache.delete(g); } });
+      x.t = GAME_RULES[g]({ times: (opts.gameTimes || {})[g], fill: 2, wallet, onHouse: rows => house.settle(g, rows), settings: opts.gameSettings ? () => opts.gameSettings(g) : undefined, onSettle: (list) => { if (g === 'roulette' || g === 'poker') house.settle(g, list); const now = Date.now(); let hit = false; for (const r of list) if (r.score > 0 && !r.bot && memberCache.has(r.id)) { S.gameRecord.run(g, r.id, Math.floor(r.score), now); hit = true; } if (hit) gameBoardCache.delete(g); } });
       games.set(g, x);
     }
     return x;
@@ -542,7 +568,7 @@ module.exports = function createHub(opts) {
     if (!force && x.t.version === x.sent) return;
     x.sent = x.t.version;
     const records = gameBoard(x.g);       // (not "board": Hold'em's view has its own board, the cards in the middle)
-    for (const [id, s] of x.at) s.wire.send({ t: 'game-view', g: x.g, v: { ...x.t.view(id), records, wallet: walletOf(id) } });
+    for (const [id, s] of x.at) s.wire.send({ t: 'game-view', g: x.g, v: { ...x.t.view(id), house: house.view(x.g, id, wallet), records, wallet: walletOf(id) } });
   }
   function gameRun(x) {
     if (x.timer) return;
@@ -916,7 +942,7 @@ module.exports = function createHub(opts) {
         return reply(s, m, {});
       }
       case 'avatar': {       // set (or with no data, clear) this member's picture
-        const data = m.data ? cleanAvatar(m.data) : '';
+        const data = m.data ? cleanAvatar(m.data, true) : '';
         if (data === null) return reply(s, m, { error: 'That picture can\'t be used. Pictures are small WebP, JPEG or PNG images.' });
         if (slow(s, 'other')) return reply(s, m, { error: 'Slow down a little.' });
         const av = avatarId(data);

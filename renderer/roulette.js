@@ -105,6 +105,8 @@
     felt.append(el('div', 'rlRail'));
     const wheelBox = el('div', 'rlWheel'), W = wheelSvg();
     wheelBox.append(W.root);
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    let tracking = false, camZoom = 0, camX = 0, camY = 0;
     const sign = el('div', 'bjSign rlSign'); sign.append(el('div', 'bjMode'), el('div', 'bjLimits'), el('div', 'bjTokHint', '◆ Scene token: hit a number with the most on it'));       // (main.js GM_TOKENS.roulette)
     const status = el('div', 'bjStatus rlStatus'), hist = el('div', 'rlHist');
     const layout = el('div', 'rlLayout'), cells = new Map(), chipsEl = el('div', 'rlChips'), ghost = el('div', 'rlGhost');
@@ -182,9 +184,47 @@
       W.rotor.style.transform = `rotate(${wheelA.toFixed(2)}deg)`;
       const showBall = ballMode !== 'none';
       if (showBall !== ballVis) { ballVis = showBall; W.ball.style.opacity = showBall ? '1' : '0'; }
+      let targetZoom = 0, targetX = 0, targetY = 0;
       if (showBall) {
         const a = (ballA * Math.PI) / 180;
+        // Keep the wheel centered while the ball spins fast, then ease in and
+        // lean gently toward the winning pocket without shoving the wheel off center.
+        if (!reducedMotion.matches) {
+          if (v.phase === 'spinning') {
+            const slow = Math.max(0, Math.min(1, (620 - Math.abs(ballV)) / 360));
+            targetZoom = .12 * slow * slow * (3 - 2 * slow);
+            if (slow > 0) window.driftHouse?.track?.(holder, .5 + .45 * Math.sin(a), .5 - .45 * Math.cos(a));
+          } else if (v.phase === 'done' && landFrom?.t != null) {
+            const age = Math.max(0, ts - landFrom.t);
+            const inU = Math.max(0, Math.min(1, (age - 350) / 800));
+            const outU = Math.max(0, Math.min(1, (3500 - age) / 950));
+            const u = Math.min(inU, outU);
+            const ease = u * u * (3 - 2 * u);
+            targetZoom = .12 * outU + .36 * ease;
+            const shift = ease * 13;
+            targetX = -shift * Math.sin(a);
+            targetY = shift * Math.cos(a);
+            if (outU > 0) window.driftHouse?.track?.(holder, .5 + .45 * Math.sin(a), .5 - .45 * Math.cos(a));
+          }
+        }
         W.ball.style.transform = `translate3d(${(ballR * Math.sin(a)).toFixed(2)}px,${(-ballR * Math.cos(a)).toFixed(2)}px,0)`;
+      }
+      if (reducedMotion.matches) {
+        camZoom = camX = camY = 0;
+      } else {
+        const k = dt ? 1 - Math.exp(-8 * dt) : 1;
+        camZoom += (targetZoom - camZoom) * k;
+        camX += (targetX - camX) * k;
+        camY += (targetY - camY) * k;
+      }
+      if (camZoom > 0.001 || Math.hypot(camX, camY) > 0.05) {
+        if (!tracking) wheelBox.style.overflow = 'hidden';
+        W.root.style.transform = `translate(${camX.toFixed(2)}%, ${camY.toFixed(2)}%) scale(${(1 + camZoom).toFixed(4)})`;
+        tracking = true;
+      } else if (tracking) {
+        camZoom = camX = camY = 0;
+        W.root.style.transform = wheelBox.style.overflow = '';
+        tracking = false;
       }
       raf = requestAnimationFrame(frame);
     }
@@ -197,7 +237,9 @@
           const rel0 = (((ballA - wheelA) % 360) + 360) % 360, target = pocketOf(nv.number);
           let d = -((((rel0 - target) % 360) + 360) % 360); if (d > -200) d -= 360;
           landFrom = { t: performance.now(), rel: rel0, d, n: nv.number }; ballMode = 'land';
-        } else if (ballMode !== 'land') { landFrom = { n: nv.number }; ballMode = 'rest'; }
+        } else if (was?.phase !== 'done' || was.round !== nv.round || landFrom?.n !== nv.number) {
+          landFrom = { n: nv.number }; ballMode = 'rest';
+        }
         wheelV = 26;
       } else if (nv.phase === 'betting' || nv.phase === 'idle') {
         wheelV = 10;
@@ -340,7 +382,7 @@
         syncTick(!!nv);
         const was = v;
         v = nv; mode = m || ''; got = Date.now();
-        if (!v) { ballMode = 'none'; landFrom = null; }
+        if (!v) { ballMode = 'none'; landFrom = null; tracking = false; camZoom = camX = camY = 0; W.root.style.transform = wheelBox.style.overflow = ''; }
         else wheelFor(v, was && was.round <= v.round ? was : null);
         draw();
       },

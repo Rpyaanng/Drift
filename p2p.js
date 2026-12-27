@@ -220,7 +220,7 @@ module.exports = function createP2P(hooks) {
 
   const changed = () => hooks.changed();
   const cleanName = (n) => String(n || '').replace(/[\x00-\x1f<>]/g, '').trim().slice(0, 24);
-  const who = () => [...peers.values()].map((p) => ({ name: p.name, ready: p.ready }));
+  const who = () => [...peers.values()].map((p) => ({ name: p.name, ready: p.ready, sync: p.sync }));
   // How many people (this PC included) are looking at each of Drift's panel tabs. The sharing PC counts and tells everyone.
   const TABS = ['scenes', 'media', 'surf', 'hub', 'settings'];
   const cleanTab = (t) => (t === 'share' ? 'hub' : TABS.includes(t) ? t : '');       // ('share': the Hub tab, from a Drift before 1.8.3)
@@ -347,7 +347,14 @@ module.exports = function createP2P(hooks) {
     p.wire = wire(sock, head, (m) => {
       p.seen = Date.now();
       if (m.t === 'ping') p.wire.send({ t: 'pong', c: m.c, h: Date.now() });
-      else if (m.t === 'ready') { const ok = !!m.ok && m.f === lastFile; if (ok !== p.ready) { p.ready = ok; if (!ok) p.since = Date.now(); weigh(); sync(true); changed(); } }
+      else if (m.t === 'ready' && m.f === lastFile) {
+        const ok = !!m.ok, status = ok && ['aligned', 'adjusting', 'away'].includes(m.sync) ? m.sync : '';
+        if (ok !== p.ready || status !== p.sync) {
+          if (!ok && p.ready) p.since = Date.now();
+          p.ready = ok; p.sync = status;
+          weigh(); sync(true); changed();
+        }
+      }
       else if (m.t === 'tab') { const t = cleanTab(m.v); if (t !== p.tab) { p.tab = t; sync(); changed(); } }
       else if (m.t === 'cmd') hooks.guestCmd(m, p.name);
       else if (m.t === 'rtc') hooks.rtc(p.id, m.d);
@@ -372,7 +379,7 @@ module.exports = function createP2P(hooks) {
     let s = hooks.snapshot();
     if ((s.file || '') !== lastFile) {       // a different video: everyone has to load it (which may pause it, so look again afterwards)
       lastFile = s.file || ''; const now = Date.now();
-      for (const p of peers.values()) { p.ready = false; p.since = now; }
+      for (const p of peers.values()) { p.ready = false; p.sync = ''; p.since = now; }
       weigh(); s = hooks.snapshot();
     }
     const msg = JSON.stringify({ t: 'state', s, host: myName, who: who(), tabs: tabCounts() });
@@ -383,7 +390,7 @@ module.exports = function createP2P(hooks) {
   // Pause for everyone while a friend is still loading; give up on anyone who takes more than 20 seconds.
   function weigh() {
     if (role !== 'host') return;
-    const now = Date.now(), slow = opts.wait ? [...peers.values()].filter((p) => !p.ready && now - p.since < 20000) : [];
+    const now = Date.now(), slow = opts.wait && lastFile ? [...peers.values()].filter((p) => !p.ready && now - p.since < 20000) : [];
     if (slow.length) { if (holding || hooks.playing()) { holding = true; hooks.hold(slow.map((p) => p.name)); } }
     else if (holding) { holding = false; hooks.hold(null); }
   }
@@ -433,6 +440,7 @@ module.exports = function createP2P(hooks) {
         if (first) hooks.say(`Watching with ${c.host}`); emit(c); changed();
       }
       else if (m.t === 'rtc') hooks.rtc(null, m.d);
+      else if (m.t === 'paused') hooks.announcePause(cleanName(m.by) || c.host);
       else if (m.t === 'ptrs') hooks.ptrs(m.list);
       else if (m.t === 'bye') over(`${c.host || 'Your friend'} stopped sharing.`);
     }, () => {
@@ -506,7 +514,12 @@ module.exports = function createP2P(hooks) {
     myTab = t;
     if (role === 'host') { sync(); changed(); } else if (g) send({ t: 'tab', v: t });
   }
-  function ready(ok, file) { if (!g) return; const m = { t: 'ready', ok: !!ok, f: file }; if (g.ready && g.ready.ok === m.ok && g.ready.f === m.f) return; g.ready = m; send(m); }
+  function ready(ok, file, sync) {
+    if (!g) return;
+    const m = { t: 'ready', ok: !!ok, f: file, sync };
+    if (g.ready && g.ready.ok === m.ok && g.ready.f === m.f && g.ready.sync === sync) return;
+    g.ready = m; send(m);
+  }
 
   // ================= both =================
   async function stop() {

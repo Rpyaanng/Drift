@@ -18,7 +18,7 @@
 const B = require('./renderer/crane-board.js');
 
 const RULES = {
-  start: 1000, cost: 500, plushPay: 500, bigPay: 1000, grandPay: 1000,       // chips: a try, and what each prize pays (a plush, a big one, the box; the box a scene token too: main.js GM_TOKENS)
+  start: 1000, back: 500, cost: 500, plushPay: 500, bigPay: 1000, grandPay: 1000,       // chips: a try, and what each prize pays (a plush, a big one, the box; the box a scene token too: main.js GM_TOKENS)
   // (1.14.0, docs/plans/token-grind.md §1.1: a try 500, so it fits what you're back in with; the box worth two tries, not
   // three, since the token is most of it, and going for it should pay back well under what it costs)
   // the chance the claw holds a prize it came down on dead centre and still (asked for: 70%), each kind (a big plush: bigGrip
@@ -28,7 +28,7 @@ const RULES = {
   swingGrip: 120,       // and less if it was still swinging as it landed: halved at this speed across
   cornerGrip: 0.35, cornerReach: 14,       // (1.14.0: about a third of the time, so the box can't be farmed; before that, asked for: a hook holds 80% of the time, however it's tipped or swinging; it was 0.35 at best, and 12 across)       // a tipped box's top corner catching on the prongs: how well it holds, and how near the claw must come (cornerCatch)
 };
-const TIMES = { move: 15000, late: 500, close: 650, hold: 250, release: 450, settleMin: 900, settleMax: 3500, idle: 25000 };
+const TIMES = { move: 15000, late: 500, close: 650, hold: 250, release: 450, settleMin: 900, settleMax: 3500, idle: 25000, out: 8000 };
 const PHYS = { g: 1500, dt: 1 / 120, e: 0.12, mu: 0.6, frame: 1000 / 30, keep: 45, iters: 3 };       // (mu: how grippy, at a contact)
 
 const { createSeats } = require('./table-seats');
@@ -36,10 +36,10 @@ const { createSeats } = require('./table-seats');
 function createTable(opts = {}) {
   const T = { ...TIMES, ...(opts.times || {}) }, R = { ...RULES, ...(opts.rules || {}) };
   // ------------------------------------------------------------------ places (table-seats.js): one seat, and the line for it
-  // (anyone just looking on is at the table without being in either). Out of chips isn't remembered here (outs: false), and
-  // the chips aren't refilled on sitting down when they're short of a try: a wallet of 3,000 is still 3,000 at the other tables
+  // (anyone just looking on is at the table without being in either). Short of a try: out for a moment, then back in with
+  // R.back (500, one try), matching the other tables.
   const places = createSeats(opts, {
-    count: 1, start: R.start, outs: false, unqueue: true,
+    count: 1, start: R.start, refillBelow: R.cost, back: R.back, unqueue: true,
     fresh: (s) => Object.assign(s, { left: false, tries: 0, won: 0, since: now() }),
     seated: () => { if (phase === 'idle') { phase = step; simT = now(); frameAt = simT; lastSent = null; } },
     leaving: (s) => {
@@ -47,7 +47,7 @@ function createTable(opts = {}) {
       return true;
     },
   });
-  const { now, rand, seats, watchers, changed, seatOf, sit, leave, free } = places;
+  const { now, rand, seats, watchers, outs, changed, seatOf, sit, leave, free } = places;
   let phase = 'idle', idleSince = now();
 
   // the prizes' own random numbers (where a new one comes in, a little shake): quick, seeded from `rand`
@@ -92,6 +92,7 @@ function createTable(opts = {}) {
     const what = String(m.do || '');
     if (what === 'play') {
       if (step !== 'ready' || go) return { error: 'The claw is busy' };
+      if (s.outUntil) return { error: 'Out of chips for a moment' };
       if (s.chips < R.cost) return { error: `A try is ${R.cost.toLocaleString('en-US')} chips` };
       s.chips -= R.cost; s.tries++; s.since = now();
       go = { n: ++tries, id: s.id, name: s.name, at: simT, until: simT + T.move, plan: null, item: null, won: 0, kinds: [], slipped: false, done: false };
@@ -453,13 +454,18 @@ function createTable(opts = {}) {
     g.done = true;
     last.unshift({ n: g.n, id: g.id, name: g.name, won: g.won, kinds: g.kinds.slice(), slipped: g.slipped, missed: g.plan === 'none' });
     last = last.slice(0, 6);
+    opts.onHouse?.([{ id: g.id, net: g.won - R.cost, detail: g.slipped ? 'slip' : '' }]);
     if (g.won > 0 && opts.onSettle) try { opts.onSettle([{ id: g.id, name: g.name, net: g.won, score: g.won }]); } catch { /* theirs to get right */ }
     // a new prize for each one won, dropped in over the pile
     for (const [k, big] of refill) anew(k, big);       // (each the size it was: half the plushes stay big)
     refill = [];
     to('ready');
     const s = seats[0];
-    if (s && s.id === g.id) { s.since = now(); if (s.left) free(0); else if (watchers.length) passOn(); }
+    if (s && s.id === g.id) {
+      s.since = now();
+      if (s.chips < R.cost && !s.outUntil) { s.outUntil = now() + T.out; outs.set(s.id, s.outUntil); s.chips = 0; }       // out of chips
+      if (s.left) free(0); else if (watchers.length) passOn();
+    }
   }
 
   function frame() {
@@ -501,6 +507,8 @@ function createTable(opts = {}) {
   // ------------------------------------------------------------------ time
   function tick() {
     const t = now(), v0 = places.version;
+    for (const s of seats) if (s && s.outUntil && t >= s.outUntil) { s.outUntil = 0; s.chips += R.back; s.since = t; outs.delete(s.id); changed(); }       // back in with fresh chips
+    for (const [id, until] of outs) if (t >= until) outs.delete(id);
     if (phase === 'idle') { simT = t; frameAt = t; return places.version !== v0; }
     if (t - simT > 1500) { simT = t - 1500; frameAt = simT; }       // (a long pause: don't work out a minute in one go)
     while (simT + PHYS.dt * 1000 <= t) {
@@ -519,17 +527,17 @@ function createTable(opts = {}) {
   // ------------------------------------------------------------------ what someone sees
   function view(id) {
     id = String(id);
-    const me = seatOf(id), s = seats[0];
+    const t = now(), me = seatOf(id), s = seats[0];
     const cut = (r) => ({ n: r.n, name: r.name, mine: r.id === id, won: r.won, kinds: r.kinds, slipped: r.slipped, missed: r.missed });
     return {
       phase, step, board: B.rev, you: me, watching: watchers.findIndex((w) => w.id === id), watchers: watchers.length, line: watchers.slice(0, 8).map((w) => ({ id: w.id, name: w.name })),
-      start: R.start, cost: R.cost, pays: { plush: R.plushPay, big: R.bigPay, grand: R.grandPay },
+      start: R.start, back: R.back, cost: R.cost, pays: { plush: R.plushPay, big: R.bigPay, grand: R.grandPay },
       play: go ? { n: go.n, name: go.name, mine: go.id === id, msLeft: step === 'move' ? Math.max(0, go.until - simT) : 0, holding: go.item ? go.kind : -1,
         slipped: go.slipped, won: go.won, kinds: go.kinds.slice(), missed: go.plan === 'none', hooked: !!go.hooked } : null,
       last: last.map(cut),
       prizes: { plush: items.filter((q) => !q.kind).length, grand: items.filter((q) => q.kind).length },
-      idleMs: s && !go && watchers.length && step === 'ready' ? Math.max(0, T.idle - (now() - s.since)) : 0,
-      seats: seats.map((x) => x && { id: x.id, name: x.name, chips: x.chips, left: x.left, tries: x.tries, won: x.won, outMs: 0 }),
+      idleMs: s && !go && watchers.length && step === 'ready' ? Math.max(0, T.idle - (t - s.since)) : 0,
+      seats: seats.map((x) => x && { id: x.id, name: x.name, chips: x.chips, left: x.left, tries: x.tries, won: x.won, outMs: x.outUntil ? Math.max(0, x.outUntil - t) : 0 }),
     };
   }
   const mine = (id) => { const s = seats[seatOf(String(id))]; return s ? { chips: s.chips, outUntil: s.outUntil } : null; };

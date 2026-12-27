@@ -1027,12 +1027,16 @@
       name: 'Manga Ink',
       group: 'cool',
       tag: 'Manga',
-      desc: 'Stark black-and-white G-pen ink outlines with classic manga screentone grey shading.',
+      desc: 'G-pen outlines with monochrome screentones or watercolour washes.',
       swatch: 'linear-gradient(135deg, #09090b 0%, #7a7d85 48%, #f8f8fa 100%)',
       accent: '#f0f2f7',
       overlay: true,
       liveGl: true,
       opts: [
+        { key: 'mode', type: 'seg', label: 'Style', desc: 'Choose monochrome screentones or soft watercolour washes.', def: 'mono', options: [
+          { v: 'mono', label: 'Monochrome' },
+          { v: 'color', label: 'Colour' },
+        ] },
         { key: 'white', type: 'range', label: 'White balance', desc: 'Lower = more pure white; higher = deeper shadows.', min: 0.28, max: 0.65, step: 0.02, def: 0.43 },
         { key: 'ink', type: 'color', label: 'Ink colour', desc: 'Outlines and solid shadow fills.', def: '#000000', presets: ['#000000', '#161b33', '#2b1218', '#0d261e', '#241438'] },
         { key: 'paper', type: 'color', label: 'Paper colour', desc: 'Highlight page colour.', def: '#ffffff', presets: ['#ffffff', '#f5efe2', '#eef4fa', '#fceef2'] },
@@ -1075,6 +1079,17 @@
         ct.appendChild(svgEl('feFuncG', { type: 'table', tableValues: rampTable([ink[1], ink[1], (ink[1] + pap[1]) * 0.55, pap[1], pap[1]], t) }));
         ct.appendChild(svgEl('feFuncB', { type: 'table', tableValues: rampTable([ink[2], ink[2], (ink[2] + pap[2]) * 0.55, pap[2], pap[2]], t) }));
         f.appendChild(ct);
+        if (opts.mode === 'color') {
+          ct.setAttribute('result', 'print');
+          f.appendChild(svgEl('feGaussianBlur', {
+            in: 'SourceGraphic', stdDeviation: 0.9 * t, edgeMode: 'duplicate', result: 'wash',
+          }));
+          const tint = 0.72 * t;
+          f.appendChild(svgEl('feComposite', {
+            in: 'print', in2: 'wash', operator: 'arithmetic',
+            k1: tint, k2: 1 - tint, k3: 0, k4: 0,
+          }));
+        }
       },
     },
     {
@@ -1484,6 +1499,7 @@
           break;
         case 'manga':
           p.opt1 = opts.white ?? 0.43;
+          p.opt2 = opts.mode === 'color' ? 1.0 : 0.0;
           p.colA = new Float32Array(hexToRgb(opts.ink, [0, 0, 0]));
           p.colB = new Float32Array(hexToRgb(opts.paper, [1, 1, 1]));
           break;
@@ -2253,6 +2269,7 @@
         uniform vec3 u_colA;
         uniform vec3 u_colB;
         uniform float u_opt1;
+        uniform float u_opt2;
         uniform float u_strength;
         varying vec2 v_uv;
 
@@ -2287,6 +2304,23 @@
           float wCut = u_opt1 > 0.1 ? u_opt1 : 0.43;
 
           vec2 px = uv * u_res;
+          if (u_opt2 > 0.5) {
+            // Diffuse pigment separately from the sharp G-pen edge mask.
+            vec2 r = t * 2.0;
+            vec3 bleed = (texture2D(u_tex, uv + r).rgb + texture2D(u_tex, uv - r).rgb
+                        + texture2D(u_tex, uv + vec2(r.x, -r.y)).rgb
+                        + texture2D(u_tex, uv - vec2(r.x, -r.y)).rgb) * 0.25;
+            vec3 pigment = mix(orig, bleed, 0.42 * (1.0 - edge));
+            float light = smoothstep(0.18, 0.96, avgL);
+            float density = 0.84 - 0.32 * light;
+            density += 0.12 * smoothstep(0.02, 0.16, abs(valley));
+            vec3 wash = u_colB * mix(vec3(1.0), pigment, clamp(density, 0.0, 1.0));
+            float coverage = smoothstep(wCut - 0.24, wCut + 0.04, lit);
+            vec3 painted = mix(u_colA, wash, coverage * (1.0 - edge));
+            gl_FragColor = vec4(mix(orig, painted, u_strength), 1.0);
+            return;
+          }
+
           mat2 rot45 = mat2(0.70710678, -0.70710678, 0.70710678, 0.70710678);
           vec2 sp = (rot45 * px) / 4.5;
           float d = length(fract(sp) - 0.5);

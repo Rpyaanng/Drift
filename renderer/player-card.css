@@ -11,6 +11,7 @@
 :is(#cbCard, #meHero, .roomPortrait)[data-frame=onyx] { --metal: var(--onyx); }
 :is(#cbCard, #meHero, .roomPortrait)[data-frame=tint] { --metal: var(--tint); }
 body #cbCard, #meHero {
+  --portrait-size: 96px;
   --edge: color-mix(in srgb, var(--pc) 16%, #121225);
   --ink: #f8f9ff; --dim: #bbc0d3; --line: #ffffff21;
   --mx: var(--shine-x, 33%); --my: var(--shine-y, 38%);
@@ -22,7 +23,7 @@ body #cbCard, #meHero {
   box-shadow: inset 0 0 0 1px #040412, 0 14px 36px #04041670;
   isolation: isolate;
 }
-body #cbCard { width: min(304px, calc(100vw - 80px)); }
+body #cbCard { width: min(326px, calc(100vw - 80px)); }
 body #cbCard.pinned { border-color: transparent; max-height: calc(100vh - 16px); overflow-y: auto; scrollbar-width: thin; }
 :is(#cbCard, #meHero) > .ccStrip {
   height: auto; aspect-ratio: 640 / 300; margin: 5px; border-radius: 11px 11px 5px 5px;
@@ -30,7 +31,7 @@ body #cbCard.pinned { border-color: transparent; max-height: calc(100vh - 16px);
 }
 #meHero { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 0 16px; padding: 0 0 14px; width: min(100%, 380px); box-sizing: border-box; align-self: center; }
 #meHero > .ccStrip { grid-column: 1 / -1; inset: auto; }
-#meHero .chMeAvatarBtn { margin: -23px 0 0 17px; align-self: start; }
+#meHero .chMeAvatarBtn { margin: -35px 0 0 15px; align-self: start; }
 #meHero .chMePreview { margin: 8px 12px 0 0; }
 #meHero .chMeBtns { gap: 4px; }
 #meHero .chMeBtn { color: var(--ink); padding: 4px 8px; }
@@ -89,8 +90,9 @@ body #cbCard.pinned { border-color: transparent; max-height: calc(100vh - 16px);
 [data-frame=tint] .ccCrest svg { filter: drop-shadow(0 1px 1px #000a); }
 .ccCrest svg, .cardOptions svg { width: 16px; height: 16px; fill: currentColor; }
 .ccSerial { right: 8px; font: 600 10px/16px Consolas, monospace; }
-#cbCard .ccTop { margin-top: -35px; gap: 15px; padding: 0 17px; }
-#cbCard .ccWho { padding-bottom: 0; gap: 5px; }
+#cbCard .ccTop { margin-top: 0; gap: 15px; padding: 0 17px; }
+#cbCard .ccPortrait { align-self: flex-start; margin-top: -35px; }
+#cbCard .ccWho { padding: 7px 0 0; gap: 5px; }
 #cbCard .ccWho b { font-size: 17px; }
 .ccPortrait, #meHero .chMeAvatarBtn {
   position: relative; display: grid; flex: none; border-radius: 50%; padding: 4px;
@@ -111,18 +113,16 @@ body #cbCard.pinned { border-color: transparent; max-height: calc(100vh - 16px);
   from { mask-position: 0% 55%; background-position: 0% 0%, 0% 50%; }
   to { mask-position: 100% 45%; background-position: 0% 0%, 100% 50%; }
 }
-#cbCard .ccFace { width: 74px; height: 74px; }
-#cbCard .ccStatus { margin: 15px 16px 0; }
-.ccBalances {
-  grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px;
-  margin: 13px 16px 0; color: var(--dim); font-size: 11px;
+#cbCard .ccFace, #meHero .chMeAvatarBtn, #meHero .chMeAvatarBtn #meFace, #meHero .chMeAvatarBtn #meFace .face.big {
+  width: var(--portrait-size); height: var(--portrait-size); font-size: 34px;
 }
-.ccBalances span {
-  flex: 1 1 auto; display: flex; align-items: baseline; justify-content: center; gap: 5px;
-  padding: 6px 8px; background: #ffffff08; border: 1px solid var(--line); border-radius: 8px;
-}
-.ccBalances b { color: #b8eaff; font-size: 14px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.ccBalances span:last-child b { color: #ffdb8a; }
+#cbCard .ccStatus { margin: 0; border: 0; padding: 0; color: var(--dim); }
+.ccBalances { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; margin-top: 2px; }
+.ccBalance { display: inline-flex; align-items: center; gap: 5px; color: #a1e5ff; min-width: 0; }
+.ccBalance:last-child { color: #ffd476; }
+.ccBalance .ico { display: flex; flex: none; }
+.ccBalance svg { width: 17px; height: 17px; }
+.ccBalance strong { font: 700 13px/1.4 var(--font-ui); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 #cbCard .ccRows { padding: 13px 16px 5px; }
 #cbCard .ccFoot { padding: 11px 14px; }
 #cbCard .ccBtn.go { color: #111226; background: linear-gradient(110deg, color-mix(in srgb, var(--pc) 45%, white), #f5f1ff); }
@@ -157,7 +157,7 @@ body #cbCard.pinned { border-color: transparent; max-height: calc(100vh - 16px);
     grid-template-rows: auto auto 1fr; gap: 14px 24px; align-items: start;
   }
   .chMe > .cardControls { grid-area: 1 / 2 / 4 / 3; }
-  #meHero { width: 100%; }
+  #meHero { width: 100%; column-gap: 12px; }
 }
 @container (max-width: 729px) {
   .chMe { max-width: 510px; margin-inline: auto; }

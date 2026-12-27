@@ -2,7 +2,7 @@
 // The crane machine's rules, claw and prizes (crane.js), with the casino's one wallet (wallet.js), in plain Node with a fake
 // clock: a few seconds, no Electron. (The long payback run is scripts/crane-measure.js.)
 //   node scripts/test-crane-engine.js
-const { createTable, RULES } = require('../crane.js');
+const { createTable, RULES, TIMES } = require('../crane.js');
 const B = require('../renderer/crane-board.js');
 const { createWallet } = require('../wallet.js');
 
@@ -223,11 +223,14 @@ ok('the claw waits over the chute', B.RAIL.home > B.CHUTE.x1 && B.RAIL.home < B.
   ok('a box lying level has no corner to catch', !r2 || r2.tip >= 0.15, r2);
 }
 
-{ // ---- short of a try: no try, and the wallet isn't touched ----
-  const w = createWallet({ start: 300 }), t = machine({ wallet: w });
+{ // ---- short of a try: topped up on sitting, and out-of-chips restart after a losing try ----
+  const w = createWallet({ start: 300 }), t = machine({ wallet: w, rules: { plushGrip: 0, boxGrip: 0, cornerGrip: 0 } });
   t.sit('a', 'Ann');
-  ok('300 chips: not enough', !!t.move('a', { do: 'play' }).error && t.me().chips === 300 && w.peek('a').chips === 300);
-  ok('not topped up either', t.view('a').seats[0].chips === 300);
+  ok('300 chips on sitting: topped up to back', t.me().chips === RULES.back && w.peek('a').chips === RULES.back && t.view('a').back === RULES.back);
+  t.tryAt('a', 300);
+  ok('short of a try after one: out for a moment', t.me().outMs > 0 && t.me().chips === 0 && !!t.move('a', { do: 'play' }).error);
+  t.run(TIMES.out + 50);
+  ok('...then back in with fresh chips', t.me().outMs === 0 && t.me().chips === RULES.back && w.peek('a').chips === RULES.back);
 }
 
 { // ---- one seat: a line, the seat passing on after each try, and after a while of not playing ----

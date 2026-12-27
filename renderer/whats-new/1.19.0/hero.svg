@@ -1,0 +1,344 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 640" width="1600" height="640" role="img" aria-label="Drift 1.19.0 hero banner showing the Golden Swirl 3D statue, Mr. House and his 200,000-token bank, gleaming achievement titles, an animated GIF Rooms player card, Manga Ink watercolour mode, and Drift's cats">
+  <defs>
+    <!-- Sky & ambient lighting -->
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#070a16"/>
+      <stop offset=".45" stop-color="#0e1328"/>
+      <stop offset=".78" stop-color="#17102c"/>
+      <stop offset="1" stop-color="#1b0e24"/>
+    </linearGradient>
+    <radialGradient id="goldAura" cx=".5" cy=".46" r=".42">
+      <stop offset="0" stop-color="#ffd966" stop-opacity=".42"/>
+      <stop offset=".38" stop-color="#f59e0b" stop-opacity=".18"/>
+      <stop offset=".75" stop-color="#a855f7" stop-opacity=".07"/>
+      <stop offset="1" stop-color="#0e1328" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="crimsonAura" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#ff586f" stop-opacity=".34"/>
+      <stop offset=".55" stop-color="#f59e0b" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#ff586f" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="tealAura" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#22c08a" stop-opacity=".32"/>
+      <stop offset=".55" stop-color="#38d6f0" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#22c08a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="auroraGold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff586f" stop-opacity="0"/>
+      <stop offset=".22" stop-color="#fbbf24" stop-opacity=".5"/>
+      <stop offset=".5" stop-color="#fef08a" stop-opacity=".6"/>
+      <stop offset=".78" stop-color="#22c08a" stop-opacity=".48"/>
+      <stop offset="1" stop-color="#38d6f0" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="auroraViolet" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#38d6f0" stop-opacity="0"/>
+      <stop offset=".28" stop-color="#c084fc" stop-opacity=".42"/>
+      <stop offset=".68" stop-color="#f472b6" stop-opacity=".38"/>
+      <stop offset="1" stop-color="#fbbf24" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Golden Swirl metallic gradients -->
+    <linearGradient id="goldBright" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fffbeb"/>
+      <stop offset=".28" stop-color="#fde047"/>
+      <stop offset=".62" stop-color="#f59e0b"/>
+      <stop offset="1" stop-color="#b45309"/>
+    </linearGradient>
+    <linearGradient id="goldDeep" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#78350f"/>
+      <stop offset=".45" stop-color="#d97706"/>
+      <stop offset=".8" stop-color="#facc15"/>
+      <stop offset="1" stop-color="#fef9c3"/>
+    </linearGradient>
+    <linearGradient id="pedestal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#28213e"/>
+      <stop offset="1" stop-color="#0d1124"/>
+    </linearGradient>
+
+    <!-- Cards & glass panels -->
+    <linearGradient id="glassCard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#141c38" stop-opacity=".95"/>
+      <stop offset="1" stop-color="#0a0f22" stop-opacity=".97"/>
+    </linearGradient>
+    <linearGradient id="goldBorder" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fef08a" stop-opacity=".85"/>
+      <stop offset=".5" stop-color="#f59e0b" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#ff586f" stop-opacity=".65"/>
+    </linearGradient>
+    <linearGradient id="tealBorder" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3ee0a6" stop-opacity=".8"/>
+      <stop offset=".5" stop-color="#38d6f0" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#c084fc" stop-opacity=".7"/>
+    </linearGradient>
+
+    <!-- Mr. House palette -->
+    <linearGradient id="houseRoof" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff6b7d"/>
+      <stop offset=".55" stop-color="#dc2646"/>
+      <stop offset="1" stop-color="#881337"/>
+    </linearGradient>
+    <linearGradient id="houseWall" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b2645"/>
+      <stop offset="1" stop-color="#17142b"/>
+    </linearGradient>
+    <linearGradient id="hpBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff586f"/>
+      <stop offset=".55" stop-color="#fbbf24"/>
+      <stop offset="1" stop-color="#fde047"/>
+    </linearGradient>
+
+    <!-- Foil title gradients -->
+    <linearGradient id="foilGold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff9b0"/>
+      <stop offset=".5" stop-color="#f59e0b"/>
+      <stop offset="1" stop-color="#ffe082"/>
+    </linearGradient>
+    <linearGradient id="foilCrimson" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffe388"/>
+      <stop offset="1" stop-color="#ff586f"/>
+    </linearGradient>
+    <linearGradient id="foilMint" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#94fff0"/>
+      <stop offset="1" stop-color="#c084fc"/>
+    </linearGradient>
+
+    <!-- Manga watercolour wash -->
+    <linearGradient id="washSky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffd6e8"/>
+      <stop offset=".5" stop-color="#c4f1fe"/>
+      <stop offset="1" stop-color="#fde68a"/>
+    </linearGradient>
+    <linearGradient id="gifGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22c08a"/>
+      <stop offset=".5" stop-color="#38d6f0"/>
+      <stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+
+    <!-- Filters -->
+    <filter id="blur28" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="28"/></filter>
+    <filter id="blur10" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="10"/></filter>
+    <filter id="blur4" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="4"/></filter>
+
+    <!-- Drift's cat (#coCat in renderer/index.html), flat green: its outline, ears, paws and face. Bottom of the paws at y 858 -->
+    <g id="catFlat" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M1150 800C1300 812 1452 730 1456 590C1459 494 1400 440 1335 448C1284 455 1266 502 1284 532C1300 558 1334 582 1327 640C1319 702 1268 742 1196 762Z" fill="#22c08a" stroke="#1a1230" stroke-width="34"/>
+      <path d="M345 355C340 250 380 150 440 125C510 105 590 160 645 225C710 205 790 205 845 225C900 160 980 105 1050 125C1110 150 1145 250 1140 355C1220 430 1260 560 1245 660C1230 760 1170 820 1080 835C900 860 600 860 420 835C320 820 250 740 240 620C235 520 270 420 345 355Z" fill="#22c08a" stroke="#1a1230" stroke-width="34"/>
+      <path d="M425 335C425 262 445 205 468 198C508 194 552 224 580 258C524 274 474 300 425 335Z" fill="#128a62"/>
+      <path d="M1059 335C1059 262 1039 205 1016 198C976 194 932 224 904 258C960 274 1010 300 1059 335Z" fill="#128a62"/>
+      <path d="M408 820C400 760 450 722 512 722C576 722 620 762 618 812C616 850 560 858 510 858C450 858 412 852 408 820Z" fill="#22c08a" stroke="#1a1230" stroke-width="30"/>
+      <path d="M918 820C910 760 960 722 1022 722C1086 722 1130 762 1128 812C1126 850 1070 858 1020 858C960 858 922 852 918 820Z" fill="#22c08a" stroke="#1a1230" stroke-width="30"/>
+      <path d="M478 790v40M548 790v40M988 790v40M1058 790v40" fill="none" stroke="#1a1230" stroke-width="12" opacity=".7"/>
+      <ellipse cx="470" cy="630" rx="58" ry="30" fill="#ff8fb8" opacity=".45"/><ellipse cx="1025" cy="630" rx="58" ry="30" fill="#ff8fb8" opacity=".45"/>
+      <path d="M690 552C690 594 738 596 750 562C762 596 810 594 810 552" fill="none" stroke="#1a1230" stroke-width="22"/>
+    </g>
+    <g id="catOpen"><circle cx="545" cy="530" r="70" fill="#f4fff4" stroke="#1a1230" stroke-width="26"/><circle cx="950" cy="530" r="70" fill="#f4fff4" stroke="#1a1230" stroke-width="26"/><circle cx="553" cy="536" r="32" fill="#1b1030"/><circle cx="958" cy="536" r="32" fill="#1b1030"/><circle cx="541" cy="522" r="10" fill="#fff"/><circle cx="946" cy="522" r="10" fill="#fff"/></g>
+    <g id="catShut" fill="none" stroke="#1a1230" stroke-width="28" stroke-linecap="round"><path d="M478 522Q545 586 612 522"/><path d="M883 522Q950 586 1017 522"/></g>
+  </defs>
+
+  <!-- Night sky -->
+  <rect width="1600" height="640" fill="url(#sky)"/>
+
+  <!-- Starfield -->
+  <g fill="#ffffff">
+    <circle cx="88" cy="58" r="1.5" opacity=".72"/><circle cx="194" cy="112" r="1.1" opacity=".45"/><circle cx="326" cy="46" r="1.7" opacity=".7"/>
+    <circle cx="470" cy="78" r="1.2" opacity=".52"/><circle cx="612" cy="36" r="1.8" opacity=".78"/><circle cx="748" cy="62" r="1.1" opacity=".48"/>
+    <circle cx="868" cy="40" r="1.6" opacity=".75"/><circle cx="1018" cy="70" r="1.3" opacity=".55"/><circle cx="1174" cy="48" r="1.7" opacity=".72"/>
+    <circle cx="1328" cy="86" r="1.2" opacity=".5"/><circle cx="1496" cy="54" r="1.6" opacity=".68"/><circle cx="1528" cy="196" r="1.2" opacity=".42"/>
+    <circle cx="62" cy="248" r="1.1" opacity=".4"/><circle cx="1552" cy="382" r="1.2" opacity=".45"/><circle cx="430" cy="602" r="1.2" opacity=".4"/>
+    <circle cx="1165" cy="606" r="1.3" opacity=".45"/><circle cx="800" cy="618" r="1.1" opacity=".35"/>
+  </g>
+
+  <!-- Ambient glows -->
+  <ellipse cx="800" cy="295" rx="460" ry="270" fill="url(#goldAura)"/>
+  <circle cx="270" cy="315" r="250" fill="url(#crimsonAura)"/>
+  <circle cx="1335" cy="315" r="250" fill="url(#tealAura)"/>
+
+  <!-- Flowing aurora ribbons -->
+  <path d="M-40 185 C 280 75, 520 250, 810 130 S 1320 45, 1640 160" fill="none" stroke="url(#auroraGold)" stroke-width="54" stroke-linecap="round" filter="url(#blur28)" opacity=".85"/>
+  <path d="M-40 245 C 320 155, 580 315, 920 190 S 1350 115, 1640 225" fill="none" stroke="url(#auroraViolet)" stroke-width="40" stroke-linecap="round" filter="url(#blur28)" opacity=".75"/>
+
+  <!-- ================= LEFT PANEL: MR. HOUSE & CASINO BANK ================= -->
+  <g transform="translate(84 96)">
+    <rect width="388" height="392" rx="26" fill="url(#glassCard)" stroke="url(#goldBorder)" stroke-width="2"/>
+    <text x="28" y="42" fill="#fde047" font-family="Segoe UI, system-ui, sans-serif" font-size="14" font-weight="700" letter-spacing="2.2">CASINO BOSS</text>
+    <text x="28" y="72" fill="#f8fafc" font-family="Segoe UI, system-ui, sans-serif" font-size="28" font-weight="800">Mr. House</text>
+    <rect x="276" y="24" width="84" height="26" rx="13" fill="#ff586f" fill-opacity=".18" stroke="#ff586f" stroke-opacity=".55"/>
+    <text x="318" y="42" text-anchor="middle" fill="#fda4af" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="700">10 GAMES</text>
+
+    <!-- Stylized Mr. House character -->
+    <g transform="translate(194 202)">
+      <!-- Subtle spotlight halo -->
+      <circle cx="0" cy="-6" r="88" fill="#ff586f" opacity=".12" filter="url(#blur10)"/>
+      <!-- Tuxedo house body -->
+      <rect x="-56" y="-20" width="112" height="92" rx="14" fill="url(#houseWall)" stroke="#fbbf24" stroke-width="3"/>
+      <!-- Lapels & shirt -->
+      <polygon points="-24,-18 0,40 24,-18" fill="#f8fafc"/>
+      <polygon points="-32,-18 -6,44 -20,44 -40,-18" fill="#111022"/>
+      <polygon points="32,-18 6,44 20,44 40,-18" fill="#111022"/>
+      <!-- Crimson bowtie -->
+      <polygon points="-16,18 0,25 -16,32" fill="#ff586f"/>
+      <polygon points="16,18 0,25 16,32" fill="#ff586f"/>
+      <circle cx="0" cy="25" r="4.5" fill="#fde047"/>
+      <!-- Glowing eyes + monocle -->
+      <rect x="-34" y="-8" width="22" height="16" rx="5" fill="#fde047"/>
+      <rect x="12" y="-8" width="22" height="16" rx="5" fill="#fde047"/>
+      <circle cx="-21" cy="0" r="4.5" fill="#1a1230"/>
+      <circle cx="25" cy="0" r="4.5" fill="#1a1230"/>
+      <circle cx="23" cy="0" r="15" fill="none" stroke="#fef08a" stroke-width="2.5"/>
+      <path d="M38 4 Q48 26 42 50" fill="none" stroke="#fef08a" stroke-width="1.8" opacity=".8"/>
+      <!-- Cheeky casino roof hat -->
+      <polygon points="-76,-16 0,-74 76,-16" fill="url(#houseRoof)" stroke="#fde047" stroke-width="3" stroke-linejoin="round"/>
+      <rect x="28" y="-66" width="16" height="28" rx="3" fill="#be123c" stroke="#fde047" stroke-width="2"/>
+      <!-- Gold crown accent on roof -->
+      <path d="M-16 -34 L-10 -46 L0 -38 L10 -46 L16 -34 Z" fill="#fef08a"/>
+      <!-- Floating casino chips & star surge -->
+      <g transform="translate(-108 -38)">
+        <circle r="18" fill="#dc2646" stroke="#fde047" stroke-width="3"/>
+        <circle r="10" fill="none" stroke="#fff" stroke-width="2" stroke-dasharray="4 4"/>
+      </g>
+      <g transform="translate(110 -24)">
+        <circle r="15" fill="#22c08a" stroke="#e2fff5" stroke-width="2.5"/>
+        <circle r="8" fill="none" stroke="#fff" stroke-width="2" stroke-dasharray="3 3"/>
+      </g>
+      <g transform="translate(104 38)">
+        <circle r="13" fill="#f59e0b" stroke="#fffbeb" stroke-width="2.5"/>
+        <text x="0" y="5" text-anchor="middle" fill="#78350f" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="900">★</text>
+      </g>
+    </g>
+
+    <!-- Bank HP bar -->
+    <g transform="translate(28 308)">
+      <text x="0" y="0" fill="#cbd5e1" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="700">HOUSE BANK</text>
+      <text x="332" y="0" text-anchor="end" fill="#fde047" font-family="Segoe UI, system-ui, sans-serif" font-size="14" font-weight="800">200,000</text>
+      <rect y="12" width="332" height="14" rx="7" fill="#1e293b"/>
+      <rect y="12" width="246" height="14" rx="7" fill="url(#hpBar)"/>
+      <text x="0" y="48" fill="#94a3b8" font-family="Segoe UI, system-ui, sans-serif" font-size="13">Empty his vault to earn <tspan fill="#ffe388" font-weight="700">Beat the House</tspan></text>
+    </g>
+  </g>
+
+  <!-- ================= CENTERPIECE: GOLDEN SWIRL 3D STATUE & ACHIEVEMENTS ================= -->
+  <g transform="translate(800 302)">
+    <!-- Concentric golden light rings -->
+    <circle cx="0" cy="-22" r="224" fill="none" stroke="#fde047" stroke-opacity=".14" stroke-width="1.5" stroke-dasharray="6 10"/>
+    <circle cx="0" cy="-22" r="176" fill="none" stroke="#f59e0b" stroke-opacity=".22" stroke-width="2"/>
+    <ellipse cx="0" cy="112" rx="146" ry="26" fill="#fde047" opacity=".16" filter="url(#blur10)"/>
+
+    <!-- Pedestal -->
+    <path d="M-112 118 L-92 84 L92 84 L112 118 Z" fill="url(#pedestal)" stroke="#f59e0b" stroke-opacity=".6" stroke-width="2"/>
+    <ellipse cx="0" cy="84" rx="92" ry="15" fill="#1e1b38" stroke="#fde047" stroke-opacity=".75" stroke-width="2"/>
+
+    <!-- Sculpted Golden Swirl 3D ribbon statue -->
+    <g transform="translate(0 -20)">
+      <!-- Soft golden bloom behind statue -->
+      <ellipse cx="0" cy="-10" rx="88" ry="122" fill="#facc15" opacity=".2" filter="url(#blur28)"/>
+      <!-- Back helix loop -->
+      <path d="M-56 96 C-118 46, -110 -52, -24 -102 C56 -148, 114 -88, 72 -18 C36 42, -52 28, -58 -24 C-64 -70, 6 -112, 46 -78"
+            fill="none" stroke="url(#goldDeep)" stroke-width="34" stroke-linecap="round"/>
+      <!-- Front bright sculpted swirl -->
+      <path d="M-42 98 C-102 52, -92 -42, -16 -92 C60 -142, 106 -76, 62 -10 C22 50, -56 32, -56 -22 C-56 -68, 12 -104, 48 -68 C74 -42, 54 6, 8 18 C-26 26, -34 -12, -4 -30 C16 -42, 34 -22, 18 -4"
+            fill="none" stroke="url(#goldBright)" stroke-width="22" stroke-linecap="round"/>
+      <!-- Specular highlight ribbon -->
+      <path d="M-36 86 C-86 44, -80 -38, -12 -86 C54 -132, 92 -72, 54 -12 C20 40, -44 26, -46 -22"
+            fill="none" stroke="#fffbeb" stroke-width="5.5" stroke-linecap="round" opacity=".88"/>
+      <!-- Sparkles around statue -->
+      <g fill="#fffbeb">
+        <path d="M-112 -74 l4 12 l12 4 l-12 4 l-4 12 l-4 -12 l-12 -4 l12 -4 z" opacity=".9"/>
+        <path d="M114 -92 l3 9 l9 3 l-9 3 l-3 9 l-3 -9 l-9 -3 l9 -3 z" opacity=".85"/>
+        <path d="M98 44 l3 8 l8 3 l-8 3 l-3 8 l-3 -8 l-8 -3 l8 -3 z" opacity=".8"/>
+        <circle cx="-102" cy="34" r="3" opacity=".8"/><circle cx="76" cy="-126" r="2.5" opacity=".85"/>
+      </g>
+    </g>
+
+    <!-- Golden Swirl label -->
+    <g transform="translate(0 154)">
+      <rect x="-148" y="-22" width="296" height="44" rx="22" fill="#131028" fill-opacity=".92" stroke="url(#foilGold)" stroke-width="2.5"/>
+      <text x="0" y="6" text-anchor="middle" fill="#fff9b0" font-family="Segoe UI, system-ui, sans-serif" font-size="18" font-weight="800" letter-spacing="2.4">★ GOLDEN SWIRL · 42/42</text>
+    </g>
+
+    <!-- Achievement foil title pills below -->
+    <g transform="translate(0 218)">
+      <!-- Pill 1: Beat the House -->
+      <g transform="translate(-186 0)">
+        <rect x="-102" y="-18" width="204" height="36" rx="18" fill="#18122b" stroke="url(#foilCrimson)" stroke-width="2"/>
+        <path d="M-84 0 L-76 -7 L-68 0 M-82 -1 V7 H-70 V-1" fill="none" stroke="#ffe388" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="10" y="5" text-anchor="middle" fill="#ffe388" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="800" letter-spacing=".8">BEAT THE HOUSE</text>
+      </g>
+      <!-- Pill 2: Grand Slam -->
+      <g transform="translate(0 0)">
+        <rect x="-74" y="-18" width="148" height="36" rx="18" fill="#18122b" stroke="url(#foilGold)" stroke-width="2"/>
+        <text x="0" y="5" text-anchor="middle" fill="#fff296" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="800" letter-spacing=".8">GRAND SLAM</text>
+      </g>
+      <!-- Pill 3: Completionist -->
+      <g transform="translate(186 0)">
+        <rect x="-102" y="-18" width="204" height="36" rx="18" fill="#18122b" stroke="url(#foilMint)" stroke-width="2"/>
+        <text x="0" y="5" text-anchor="middle" fill="#94fff0" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="800" letter-spacing=".8">COMPLETIONIST</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- ================= RIGHT PANEL: ANIMATED GIF CARD + MANGA COLOUR ================= -->
+  <g transform="translate(1128 96)">
+    <!-- Player Card with Animated GIF Avatar -->
+    <rect width="388" height="214" rx="26" fill="url(#glassCard)" stroke="url(#tealBorder)" stroke-width="2"/>
+    <text x="28" y="40" fill="#5eead4" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="700" letter-spacing="2">ROOMS PLAYER CARD</text>
+
+    <!-- Animated GIF Avatar frame -->
+    <g transform="translate(76 122)">
+      <circle r="48" fill="url(#gifGrad)" opacity=".28" filter="url(#blur4)"/>
+      <circle r="44" fill="#131c38" stroke="url(#gifGrad)" stroke-width="3.5"/>
+      <!-- Motion rings suggesting GIF loop -->
+      <path d="M-24 -12 A 26 26 0 0 1 22 -16" fill="none" stroke="#5eead4" stroke-width="3" stroke-linecap="round"/>
+      <path d="M24 12 A 26 26 0 0 1 -22 16" fill="none" stroke="#c084fc" stroke-width="3" stroke-linecap="round"/>
+      <polygon points="-7,-12 15,0 -7,12" fill="#f8fafc"/>
+      <!-- GIF pill -->
+      <rect x="14" y="22" width="40" height="20" rx="10" fill="#22c08a" stroke="#0a0f22" stroke-width="2"/>
+      <text x="34" y="36" text-anchor="middle" fill="#061410" font-family="Segoe UI, system-ui, sans-serif" font-size="11" font-weight="900">GIF</text>
+    </g>
+
+    <!-- Name, Foil Title & Balances -->
+    <g transform="translate(142 86)">
+      <text x="0" y="0" fill="#f8fafc" font-family="Segoe UI, system-ui, sans-serif" font-size="22" font-weight="800">Drift Player</text>
+      <rect y="12" width="166" height="26" rx="13" fill="#20193a" stroke="url(#foilGold)" stroke-width="1.6"/>
+      <text x="83" y="29" text-anchor="middle" fill="#fff9b0" font-family="Segoe UI, system-ui, sans-serif" font-size="12" font-weight="800" letter-spacing=".8">★ GOLDEN SWIRL</text>
+      <!-- Token & chip counters -->
+      <g transform="translate(0 64)">
+        <rect width="84" height="30" rx="15" fill="#172340" stroke="#38d6f0" stroke-opacity=".45"/>
+        <text x="42" y="20" text-anchor="middle" fill="#7dd3fc" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="800">◆ 18</text>
+        <rect x="96" width="118" height="30" rx="15" fill="#172340" stroke="#fde047" stroke-opacity=".45"/>
+        <text x="155" y="20" text-anchor="middle" fill="#fde047" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="800">● 48,250</text>
+      </g>
+    </g>
+
+    <!-- Manga Ink: Monochrome vs Watercolour card -->
+    <g transform="translate(0 236)">
+      <rect width="388" height="156" rx="24" fill="url(#glassCard)" stroke="url(#tealBorder)" stroke-width="2"/>
+      <text x="26" y="36" fill="#f9a8d4" font-family="Segoe UI, system-ui, sans-serif" font-size="13" font-weight="700" letter-spacing="1.8">MANGA INK SHADER</text>
+      <text x="26" y="62" fill="#f8fafc" font-family="Segoe UI, system-ui, sans-serif" font-size="20" font-weight="800">New Colour Wash</text>
+      <!-- Split swatch: Monochrome left, Watercolour right -->
+      <g transform="translate(26 80)">
+        <rect width="160" height="54" rx="12" fill="#f4f4f6" stroke="#18181b" stroke-width="3"/>
+        <path d="M12 42 L48 16 L84 36 L118 14 L148 42 Z" fill="#a1a1aa" stroke="#18181b" stroke-width="2.5"/>
+        <text x="80" y="48" text-anchor="middle" fill="#18181b" font-family="Segoe UI, system-ui, sans-serif" font-size="11" font-weight="800">MONOCHROME</text>
+
+        <rect x="176" width="160" height="54" rx="12" fill="url(#washSky)" stroke="#18181b" stroke-width="3"/>
+        <path d="M188 42 L224 16 L260 36 L294 14 L324 42 Z" fill="#f472b6" fill-opacity=".65" stroke="#18181b" stroke-width="2.5"/>
+        <text x="256" y="48" text-anchor="middle" fill="#18181b" font-family="Segoe UI, system-ui, sans-serif" font-size="11" font-weight="800">COLOUR</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- ================= DRIFT'S CATS (flat green #catFlat) ================= -->
+  <!-- Left cat peeking happily by Mr. House -->
+  <g transform="translate(148 518) scale(0.145)">
+    <use href="#catFlat"/>
+    <use href="#catOpen"/>
+  </g>
+  <!-- Right cat relaxed by the player card (eyes happily shut) -->
+  <g transform="translate(1248 518) scale(0.145)">
+    <use href="#catFlat"/>
+    <use href="#catShut"/>
+  </g>
+
+  <!-- Subtle bottom version tag -->
+  <text x="800" y="616" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, system-ui, sans-serif" font-size="14" font-weight="700" letter-spacing="3">DRIFT 1.19.0</text>
+</svg>

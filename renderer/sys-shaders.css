@@ -967,6 +967,12 @@ body.theme-day .shFilterBar button.on {
 body.windowed:not(.surf-full) #shaderQuick:not(.placed) {
   top: 50px;
 }
+body.surfing:not(.surf-full):has(#surfBar.show) #shaderQuick:not(.placed) {
+  top: 96px;
+}
+body.surfing:not(.surf-full):has(#surfBar.show.has-bm) #shaderQuick:not(.placed) {
+  top: 126px;
+}
 body.idle:has(#shaderQuick.open:hover) {
   cursor: auto;
 }

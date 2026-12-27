@@ -180,6 +180,13 @@ body.dashboard.theme-day #dashHome {
   box-shadow: 0 6px 20px rgba(15, 23, 42, .12);
 }
 
+/* Keep keyboard navigation available while video playback hides the menu button. */
+body.dashboard:not(.dash-open, .web, .surfing, .bcfull)
+  #dashHome.videoPlaying[aria-expanded=false]:not(.pointerNear, :hover, :focus-visible, .kb-nav #dashHome:focus) {
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* The floating toolbar and menu share the top-edge reveal. Keep the button
    in the tab order and release its hit area as soon as the toolbar hides. */
 body.dashboard.surfing:is(:not(.windowed, .surf-pinned), .surf-full):not(.dash-open):not(:has(#surfBar.show))
@@ -530,7 +537,7 @@ body.dashboard.theme-glass:is(.web, .hasvideo) #panel.dashboardMode.open:not(.no
   & .vt.song .th { aspect-ratio: 1; }
   & #vgrid[data-layout="list"] .libGroup { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   & #vgrid[data-layout="list"] h3 { margin-bottom: 8px; }
-  & #vgrid[data-layout="list"] .vt { transform: none; }
+  & #vgrid[data-layout="list"] .vt { transform: none; box-sizing: border-box; height: 58px; }
   & #vgrid[data-layout="list"] .th { flex: none; width: 64px; height: 38px; border-radius: 7px; font-size: 16px; }
   & #vgrid[data-layout="list"] .vt.song .th { width: 40px; height: 40px; margin-inline: 8px; }
   & #vgrid[data-layout="list"] .sz { max-width: 36%; }
@@ -725,8 +732,8 @@ body.dashboard #panel.dashboardMode {
   & #bar {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-    gap: 16px;
-    padding: 8px var(--dock-pad);
+    gap: 14px;
+    padding: 6px var(--dock-pad);
     border-top: 1px solid var(--line);
   }
   &.open:not(.notab) :is(#bar, #vbar) { background: var(--sidebar); }
@@ -744,14 +751,14 @@ body.dashboard #panel.dashboardMode {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font: 600 13.5px/1.35 var(--font-ui); color: var(--ink);
   }
-  & #vbar { padding: 8px var(--dock-pad) 2px; gap: 14px; border-top: 1px solid var(--line); }
+  & #vbar { padding: 6px var(--dock-pad) 2px; gap: 12px; border-top: 1px solid var(--line); }
   & #vbar #seek { min-width: 0; }
   & #vbar span { min-width: 42px; font-weight: 500; letter-spacing: .02em; }
   & #vcur { text-align: left; color: var(--ink); opacity: .9; }
   & #vdur { text-align: right; }
-  & #vFull { width: 32px; height: 32px; border-radius: 999px; }
-  &:is(.hasvideo, .hasmusic):not(.surf) #bar { border-top: 0; padding-top: 4px; padding-bottom: 10px; }
-  & #seekTime { bottom: 36px; z-index: 2; }
+  & #vFull { width: 30px; height: 30px; border-radius: 999px; }
+  &:is(.hasvideo, .hasmusic):not(.surf) #bar { border-top: 0; padding-top: 3px; padding-bottom: 8px; }
+  & #seekTime { bottom: 34px; z-index: 2; }
   /* Clean centered transport with a circular Play/Pause focal button */
   & .quick .transport {
     margin: 0;
@@ -761,20 +768,20 @@ body.dashboard #panel.dashboardMode {
     box-shadow: none;
     border-radius: 0;
   }
-  & .quick .transport .icon { width: 34px; height: 34px; border-radius: 999px; }
-  & .quick .transport .icon svg { width: 16px; height: 16px; }
+  & .quick .transport .icon { width: 32px; height: 32px; border-radius: 999px; }
+  & .quick .transport .icon svg { width: 15px; height: 15px; }
   & .quick .transport #play {
-    width: 38px;
-    height: 38px;
+    width: 34px;
+    height: 34px;
     background: var(--ink);
     color: var(--sidebar, #0d1017);
-    box-shadow: 0 3px 14px rgba(0, 0, 0, .28);
+    box-shadow: 0 3px 12px rgba(0, 0, 0, .24);
   }
-  & .quick .transport #play svg { width: 17px; height: 17px; }
+  & .quick .transport #play svg { width: 16px; height: 16px; }
   & .quick .transport #play .icPlay { translate: 1px 0; }
-  & .quick .transport #play:hover:not(:disabled) { transform: scale(1.07); box-shadow: 0 5px 18px rgba(0, 0, 0, .38); }
+  & .quick .transport #play:hover:not(:disabled) { transform: scale(1.07); box-shadow: 0 5px 16px rgba(0, 0, 0, .34); }
   & .quick .transport #play:active:not(:disabled) { transform: scale(.95); }
-  & .dockTools .icon { width: 34px; height: 34px; border-radius: 999px; }
+  & .dockTools .icon { width: 32px; height: 32px; border-radius: 999px; }
   & #qvol { width: 88px; height: 20px; }
   & #qvol::-webkit-slider-runnable-track { height: 4px; border-radius: 999px; }
   & #qvol::-webkit-slider-thumb { width: 12px; height: 12px; margin-top: -4px; transition: transform .15s var(--ease); }
@@ -783,7 +790,7 @@ body.dashboard #panel.dashboardMode {
   & #barClock { font-size: 12.5px; padding: 0 0 0 2px; }
 }
 
-/* Seamless gradient scrim for all on-screen bars in dashboard mode (Scenes, Video, Music, Surf, Share) */
+/* Subtle gradient scrim for on-screen bottom bar in dashboard mode (Scenes, Video, Music, Surf, Share) */
 body.dashboard #panel.dashboardMode:is(:not(.open), .notab) {
   inset: auto 0 0;
   transform: none;
@@ -793,11 +800,12 @@ body.dashboard #panel.dashboardMode:is(:not(.open), .notab) {
   --ink: #f3f6fb;
   --dim: rgba(243, 246, 251, .68);
   --line: rgba(255, 255, 255, .14);
+  transition: opacity .16s var(--ease);
   background: linear-gradient(
     to top,
-    rgba(7, 9, 14, .92) 0%,
-    rgba(7, 9, 14, .76) 55%,
-    rgba(7, 9, 14, .48) 100%
+    rgba(7, 9, 14, .8) 0%,
+    rgba(7, 9, 14, .58) 60%,
+    rgba(7, 9, 14, .3) 100%
   );
   backdrop-filter: none;
   box-shadow: none;
@@ -807,18 +815,17 @@ body.dashboard #panel.dashboardMode:is(:not(.open), .notab) {
     left: 0;
     right: 0;
     bottom: 100%;
-    height: 76px;
+    height: 24px;
     pointer-events: none;
     background: linear-gradient(
       to top,
-      rgba(7, 9, 14, .48) 0%,
-      rgba(7, 9, 14, .18) 45%,
+      rgba(7, 9, 14, .3) 0%,
       transparent 100%
     );
   }
-  & #vbar { border-top: 0; padding-top: 6px; padding-bottom: 4px; }
-  & #bar { border-top: 0; padding-top: 10px; padding-bottom: 14px; }
-  &:is(.hasvideo, .hasmusic):not(.surf) #bar { padding-top: 6px; padding-bottom: 14px; }
+  & #vbar { border-top: 0; padding-top: 4px; padding-bottom: 2px; }
+  & #bar { border-top: 0; padding-top: 6px; padding-bottom: 8px; }
+  &:is(.hasvideo, .hasmusic):not(.surf) #bar { padding-top: 3px; padding-bottom: 8px; }
   & :is(#vcur, #vdur, #barClock) { text-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
   & #dashNow span { color: color-mix(in srgb, var(--accent) 78%, #fff); }
   & #dashNow b { text-shadow: 0 1px 6px rgba(0, 0, 0, .45); }
@@ -837,7 +844,8 @@ body.dashboard #panel.dashboardMode:is(:not(.open), .notab) {
     box-shadow: 0 4px 16px rgba(0, 0, 0, .4);
   }
   & .quick .transport #play:hover:not(:disabled) { background: #fff; }
-  & #vcc.on { background: rgba(255, 255, 255, .92); color: #0c0f16; }
+  & #vcc { background: transparent; color: rgba(243, 246, 251, .88); --cc-letters: #0c0f16; }
+  & #vcc:is(.on, :hover, .lit) { color: #fff; }
   & #barClock { color: rgba(243, 246, 251, .8); opacity: 1; }
 }
 
@@ -847,8 +855,8 @@ body.dashboard #panel.dashboardMode.hasvideo:not(.surf) #videoLibrary {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 0 13px 0 11px;
-  height: 34px;
+  padding: 0 12px 0 10px;
+  height: 30px;
   color: var(--ink);
   background: var(--wash);
   border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);

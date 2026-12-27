@@ -13,6 +13,67 @@
   const FURS = [['#22c08a', '#128a62'], ['#ff9a3c', '#c2611a'], ['#ff8fc0', '#c9548a'], ['#b98cff', '#7451c4'], ['#f6e7b0', '#c4a964'], ['#8fb6e0', '#55779e'], ['#4a4458', '#25212f']];       // (renderer/crane.js)
   const INK = '#1a1230';
   const PLACES = ['1st', '2nd', '3rd', '4th', '5th'];
+  // Sample the same positions as the canvas. Give every runner a turn before
+  // returning to the battle for first on the home stretch.
+  function raceCaller() {
+    let race, previous, next, finished;
+    const heard = new Set();
+    return (v, ms, posAt, revealed) => {
+      if (race !== v.race) {
+        race = v.race;
+        heard.clear();
+        previous = null;
+        next = v.gate + 700;
+        finished = false;
+      }
+      if (finished || !v.track?.pts.length) return;
+      const name = i => v.cats[i].name;
+      if (v.phase === 'done') {
+        if (!revealed) return;
+        finished = true;
+        const [a, b] = v.order.map(name);
+        if (v.dead) return `Dead heat! ${a} and ${b} split the sardines!`;
+        if (v.photo) return `${a} edges ${b} by a whisker!`;
+        return `${a} wins! ${b} takes second.`;
+      }
+      if (v.phase !== 'racing' || ms < next) return;
+      const x = v.cats.map((_, i) => posAt(i, ms));
+      const order = x.map((_, i) => i).sort((a, b) => x[b] - x[a]);
+      const [first, second] = order;
+      if (x[first] === x[second] && !previous) return;
+      next = v.stretch ? Infinity : ms + 2350;
+      const last = previous;
+      previous = { order, x };
+      if (!last) {
+        heard.add(first);
+        return ms < v.gate + 1800 ? `They’re off! ${name(first)} breaks fastest!` : `${name(first)} leads the pack!`;
+      }
+      const gain = i => last.order.indexOf(i) - order.indexOf(i);
+      const gap = x[first] - x[second];
+      if (heard.size === order.length) {
+        const a = name(first), b = name(second);
+        if (gain(first)) return `${a} snatches the lead from ${name(last.order[0])}!`;
+        if (gap < .012) return `${a} and ${b}, whisker to whisker!`;
+        if (gap < last.x[first] - last.x[second] - .004) return `${b} is reeling in ${a}!`;
+        return v.stretch ? `Home stretch! ${a} still leads!` : `${a} sets the pace. ${b} in pursuit!`;
+      }
+      const unseen = order.filter(i => !heard.has(i));
+      const i = unseen.sort((a, b) => Math.abs(gain(b)) - Math.abs(gain(a)))[0];
+      heard.add(i);
+      const cat = name(i), rank = order.indexOf(i), place = PLACES[rank];
+      if (!rank) return `${cat} takes the lead! There goes my money.`;
+      const ahead = order[rank - 1];
+      if (gain(i) > 0) {
+        const passed = order.slice(rank + 1).find(j => last.order.indexOf(j) < last.order.indexOf(i));
+        return `${cat} slips past ${name(passed)} into ${place}!`;
+      }
+      if (gain(i) < 0) return `${cat} drops to ${place}. Wake up, darling!`;
+      if (x[ahead] - x[i] < .012) return `${cat} is on ${name(ahead)}’s tail!`;
+      if (x[ahead] - x[i] < last.x[ahead] - last.x[i]) return `${cat} gains on ${name(ahead)} from ${place}!`;
+      return rank === order.length - 1 ? `${cat} brings up the rear. Paid by the hour?` : `${cat} holds ${place} behind ${name(ahead)}.`;
+    };
+  }
+  if (typeof window === 'undefined') { module.exports = { raceCaller }; return; }
   const { el, fmt, btn } = window.driftKit;       // (renderer/game-kit.js)
   const fx = (x) => (x >= 10 ? String(Math.round(x)) : String(Math.round(x * 100) / 100)) + '×';       // (3.4×, 1.35×, 12×)
   const roll = window.driftRoll;       // (roll.js: chip counts and winnings counting up)
@@ -236,6 +297,7 @@
         if (r && r.width) { trackW = r.width; trackH = r.height; }
       }).observe(trackBox);
     }
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
     function paint() {
       const c = canvas.getContext('2d'); if (!c || !v) return;
       if (!trackW) { const r = trackBox.getBoundingClientRect(); trackW = r.width; trackH = r.height; }
@@ -253,13 +315,39 @@
         turf.width = W; turf.height = H;
         paintTurf(turf.getContext('2d'), W, H, dpr, top, laneH, x0, x1);
       }
-      c.drawImage(turf, 0, 0);
       const ms = screenMs(), off = !!v.track && ms >= (v.gate || 0);
+      c.save();
+      // A tracking shot between the wide gate and finish views. Use only
+      // visible positions so the camera never gives away the result.
+      let stretch = 1, shift = 0;
+      if (off && !reducedMotion.matches) {
+        let lead = 0, leadIdx = 0;
+        for (let i = 0; i < v.cats.length; i++) {
+          const p = posAt(i, ms);
+          if (p > lead) { lead = p; leadIdx = i; }
+        }
+        const u = Math.max(0, Math.min(1, (lead - .05) / .2, (.99 - lead) / .18));
+        const zoom = .24 * u * u * (3 - 2 * u);
+        const pan = Math.max(0, Math.min(1, (lead - .14) / .68));
+        const panY = Math.max(0, Math.min(1, (leadIdx + .5) / 5));
+        // Extend the course horizontally without stretching the runners.
+        stretch += 2.6 * zoom;
+        shift = W * (stretch - 1) * pan;
+        window.driftHouse?.track?.(holder, lead, panY);
+        c.translate(-W * zoom * pan, -H * zoom * panY);
+        c.scale(1 + zoom, 1 + zoom);
+      }
+      c.drawImage(turf, -shift, 0, W * stretch, H);
+      const start = x0 * stretch - shift;
       // the gate: stalls at the start, lifted once they're off
       c.fillStyle = off ? 'rgba(255,255,255,.12)' : pal.gate;
-      for (let i = 0; i <= 5; i++) c.fillRect(x0 - laneH * 0.12, top + i * laneH - dpr * 2, laneH * 0.14, dpr * 4);
-      c.fillRect(x0 + (off ? -laneH * 0.12 : laneH * 0.02), top, laneH * 0.06, laneH * 5);
-      paintCats(c, W, H, dpr, top, laneH, x0, x1, ms);
+      for (let i = 0; i <= 5; i++) c.fillRect(start - laneH * 0.12, top + i * laneH - dpr * 2, laneH * 0.14, dpr * 4);
+      c.fillRect(start + (off ? -laneH * 0.12 : laneH * 0.02), top, laneH * 0.06, laneH * 5);
+      paintCats(c, W, H, dpr, top, laneH, start, x1 * stretch - shift, ms);
+      c.restore();
+      c.font = `700 ${Math.round(laneH * .26)}px "Segoe UI Variable Display", "Segoe UI", system-ui`;
+      c.textBaseline = 'middle'; c.textAlign = 'left'; c.fillStyle = 'rgba(255,255,255,.55)';
+      for (let i = 0; i < 5; i++) c.fillText(String(i + 1), W * .012, top + (i + .5) * laneH);
     }
     function paintTurf(c, W, H, dpr, top, laneH, x0, x1) {
       // the turf: five lanes, a shade apart, under the lamp
@@ -307,7 +395,6 @@
         drawCat(c, x, base, laneH * 0.78, cat.fur, { bob, stride, lean, happy: crossed && placeOf(i) === 0 });
         // the lane's number, and once over the line, where it came
         c.font = `700 ${Math.round(laneH * 0.26)}px "Segoe UI Variable Display", "Segoe UI", system-ui`; c.textBaseline = 'middle';
-        c.fillStyle = 'rgba(255,255,255,.55)'; c.textAlign = 'left'; c.fillText(String(i + 1), W * 0.012, top + (i + 0.5) * laneH);
         if (crossed) {
           const k = placeOf(i), tx =Math.min(W - laneH * 0.8, Math.max(x1, x) + laneH * 0.12), ty = top + (i + 0.5) * laneH;       // (past its nose and the post)
           c.fillStyle = k === 0 ? '#f7cf4a' : 'rgba(8,10,16,.7)'; c.beginPath(); c.roundRect(tx, ty - laneH * 0.2, laneH * 0.72, laneH * 0.4, laneH * 0.2); c.fill();
@@ -315,6 +402,7 @@
         }
       }
     }
+    let comment = raceCaller();
     function frame(ts) {
       raf = 0;
       if (!holder.classList.contains('on') || !v) return;
@@ -325,6 +413,14 @@
       lastFrame = ts;
       if (lineCheck()) draw();       // (the winner at the line: the table says so, or the close-up starts; draw() paints and carries on)
       else { paint(); run(); }
+      if (v.phase === 'racing' || v.phase === 'done') {
+        const ms = screenMs(), call = comment(v, ms, posAt, told());
+        if (call) {
+          let lead = 0;
+          for (let i = 0; i < v.cats.length; i++) { const p = posAt(i, ms); if (p > lead) lead = p; }
+          window.driftHouse?.derbyCall?.(holder, call, .11 + .77 * Math.min(1, lead), v.phase === 'done');
+        }
+      }
     }
     const run = () => { if (!raf && !(window.driftFrame && window.driftFrame.covered())) raf = requestAnimationFrame(frame); };
     if (window.driftFrame) window.driftFrame.onUncover(() => { if (holder.classList.contains('on') && v) run(); });
@@ -559,6 +655,7 @@
       view(nv, m) {
         syncTick(!!nv);
         const was = v;
+        if (!nv || nv.phase === 'betting') comment = raceCaller();
         v = nv; mode = m || ''; got = Date.now();
         if (!v) { tokSeen = -1; pick = []; flashedRace = -1; cu = null; clearTimeout(lineTimer); resEl.classList.remove('on'); photoEl.classList.remove('on'); draw(); return; }
         // 400 ms racing checkpoints only advance v.track/v.msIn: skip full table DOM rebuild unless phase/race/stretch/seats changed

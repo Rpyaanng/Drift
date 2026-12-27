@@ -470,13 +470,27 @@ module.exports = function createWeb(hooks, opts = {}) {
         dlExistCache.set(d.file, { ok, at: Date.now() });
         if (!ok) { d.gone = true; hooks.changed(); return { error: `${d.name} has been moved or deleted.` }; }
         if (op === 'show') shell.showItemInFolder(d.file);
-        else shell.openPath(d.file).then((err) => { if (err) hooks.say(`${d.name} couldn't be opened: ${err}`); });
+        else openDownload(d.file).catch((err) => hooks.say(`${d.name} couldn't be opened: ${err.message}`));
         break;
       }
       default: return { error: 'unknown' };
     }
     dlSave(); hooks.changed();
     return { ok: true };
+  }
+  async function openDownload(file) {
+    if (hooks.canPlayDownload?.(file)) {
+      const screenKey = key, parent = hooks.win(screenKey);
+      if (!parent) return;
+      parent.webContents.focus();
+      const choice = await hooks.choosePlayer(parent.webContents, path.basename(file));
+      if (parent.isDestroyed() || choice === 'cancel') return;
+      if (!fs.existsSync(file)) throw new Error('The file has been moved or deleted.');
+      if (choice === 'drift') return hooks.playDownload(file, screenKey, parent.webContents);
+      if (choice !== 'windows') return;
+    }
+    const error = await shell.openPath(file);
+    if (error) throw new Error(error);
   }
   // The bar's summary: the latest few, how many are going, how far along they are together, and the finished ones not yet looked at
   function dlSummary() {
@@ -679,6 +693,7 @@ module.exports = function createWeb(hooks, opts = {}) {
       if (!s) return;
       e.preventDefault();
       if (s.do === 'url') toBar(hostWc);
+      else if (s.do === 'shader') { if (!headless && hostWc && !hostWc.isDestroyed()) { hostWc.focus(); hostWc.send('cmd', { type: 'web-shader' }); } }
       else if (s.do === 'find' || s.do === 'find-next' || s.do === 'find-prev') { if (!headless && hostWc && !hostWc.isDestroyed()) hostWc.send('cmd', { type: 'web-find', dir: s.do === 'find-prev' ? 'prev' : s.do === 'find-next' ? 'next' : '' }); }
       else act(s, undefined, viewFor(t));       // (Ctrl+F: the find box, in the window the page is in)
     });
@@ -1382,6 +1397,7 @@ module.exports = function createWeb(hooks, opts = {}) {
         if (e.b === 3 || e.b === 4) { if (e.k === 'down') nav(e.b === 3 ? -1 : 1, v); return; }       // the mouse's side buttons
         if (!BUTTONS[e.b]) return;
         if (e.b === 2) menuBy.set(wc, { who: who ? String(who) : '', local: !!local, at: Date.now(), view: norm(v) });       // whose right-click the page's menu will be for
+        if (e.k === 'down' && wc.drift && !win.isDestroyed()) win.focusOnWebView();       // offscreen: Blink only paints the text caret while the view is focused
         send({ type: e.k === 'down' ? 'mouseDown' : 'mouseUp', x, y, button: BUTTONS[e.b], clickCount: Math.max(1, Math.min(3, e.n | 0)), modifiers });
       } else if (e.k === 'wheel') {
         const lim = (n) => Math.max(-3000, Math.min(3000, Math.round(+n || 0)));
@@ -1729,6 +1745,10 @@ module.exports = function createWeb(hooks, opts = {}) {
     // beside the page on 16:9 monitors. Sized again once it exists, it takes the size asked for.
     const fit = () => { if (t.wc === page) fitTab(t, true); };
     fit(); page.once('did-finish-load', fit);
+    // An offscreen window is never shown, so Blink never sees it as focused and won't paint the text caret (or active selection)
+    // unless its view is focused explicitly — and re-focused after cross-origin navigations swap the view.
+    const focusView = () => { if (t.wc === page && !win.isDestroyed()) win.focusOnWebView(); };
+    focusView(); page.on('did-navigate', focusView); page.on('dom-ready', focusView);
     t.drawn = null;       // (a new page: drawn afresh for whoever shows it)
     painting();
   }
@@ -1941,5 +1961,5 @@ module.exports = function createWeb(hooks, opts = {}) {
     frame, source, input, info, blockChanged, forget, outside: goOutside, saved, restore, viewer, gpuChanged, resized, gainChanged, setCovered, refreshRate: painting,
     pin, unview, gather, shows, rekey, sids, tabOf: (v) => { const t = cur(v); return t ? t.id : 0; },
     menuNow: (v) => { const m = alive(v) && menus.get(cur(v).wc); return m ? m.items : null; } /* the right-click menu open in a view's tab (tests) */,
-    start, captureFrame, audioChanged, openKey: () => (headless ? (on && local ? hooks.screen(key) : '') : (on && !parked ? hooks.screen(key) : '')), isGpu: () => !!(on && (headless || gpu)), isOpen: () => !!(headless ? (on && local) : (on && !parked)), hasTabs: () => tabs.length > 0, pageWc: (v) => (on && !out && alive(v) ? cur(v).wc : null) /* a view's tab: main.js contentTick pictures it */, hover: (v) => (alive(v) ? hoverOf(cur(v).wc).who : ''), running: () => on, stop: () => { close(); if (homeApi && homeApi.close) homeApi.close(); if (lan) lan.close(); } };
+    start, captureFrame, audioChanged, openKey: () => (headless ? (on && local ? hooks.screen(key) : '') : (on && !parked ? hooks.screen(key) : '')), isGpu: () => !!(on && (headless || gpu)), isOpen: () => !!(headless ? (on && local) : (on && !parked)), hasTabs: () => tabs.length > 0, pageWc: (v) => (on && !out && alive(v) ? cur(v).wc : null) /* a view's tab: main.js contentTick pictures it */, hover: (v) => (alive(v) ? hoverOf(cur(v).wc).who : ''), running: () => on, stop: () => { close(); if (home && home.close) home.close(); if (lan) lan.close(); } };
 };

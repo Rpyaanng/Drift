@@ -216,6 +216,54 @@ ok('the board has a version', /^p[0-9a-z]+$/.test(B.rev));
   }
 }
 
+{ // Rail targets are personal and only accepted, reachable shots count.
+  const t = machine();
+  t.sit('a', 'Ann'); t.sit('b', 'Bea');
+  const aim = (x, key = '') => {
+    t.run(750);
+    for (let i = 0; i < 110 && Math.abs(B.dropperAt(t._simT()) - x) > 9; i++) t.run(50);
+    return t.move('a', { do: 'drop', amount: x, key });
+  };
+  const [left, middle, right] = B.METEOR.targets;
+  ok('the outer star counts for charging but not banking', B.starAt(middle + 25) === 1 && B.starAt(middle + 25, true) === -1);
+  ok('requesting Surge without a charge is a normal drop', aim(middle, 'surge').ok && t.view('a').stars === 2 && t._flights().some(f => f.coin === 1 && f.lv === 1));
+  ok('reload blocks another hit', t.drop('a', left).error && t.view('a').stars === 2);
+  ok('repeat hits do not fill other stars', aim(middle).ok && t.view('a').stars === 2);
+  ok('a miss keeps your progress', aim(200).ok && t.view('a').stars === 2);
+  ok('collect in any order', aim(right).ok && aim(left).ok && t.view('a').stars === B.METEOR.full);
+  ok('other players have their own stars', t.view('b').stars === 0);
+  ok('a rejected drop keeps the meteor', t.drop().error && t.view('a').stars === B.METEOR.full);
+  const before = t.me();
+  ok('a Meteor through the middle star banks only that star', aim(middle).ok && t.view('a').stars === 2);
+  const after = t.me();
+  ok('one regular coin cost', before.chips - after.chips + after.won - before.won === RULES.cost);
+  t.run(600);
+  const hits = t.ink(0).flatMap(f => f.e).filter(e => e[0] === 'meteor');
+  ok('one aimed impact on the lower shelf', hits.length === 1 && Math.abs(hits[0][1] - middle) <= 10 && hits[0][2] === B.METEOR.y && hits[0][3] === 0, hits);
+  ok('two more targets recharge the shot', aim(left).ok && aim(right).ok && t.view('a').stars === B.METEOR.full);
+  ok('Surge between stars spends the entire charge', aim(200, 'surge').ok && t.view('a').stars === 0);
+  t.run(600);
+  ok('the wide shot lands exactly once', t.seen.filter(e => e === 'surge').length === 1);
+}
+
+{ // Controlled lane tests, with enough room to separate the impulse from collisions.
+  for (const wide of [true, false]) {
+    const t = machine({ shelf: [[327, 265, 3, 4], [400, 230, 0], [90, 230, 0], [280, 430, 0], [280, 130, 0, 1, 1]] });
+    t.sit('a', 'Ann');
+    const launch = (kind, x, y, from) => t._flights().push({ id: 60001 + kind, kind, coin: from ? 12 : 0, x, y, at: t._simT(), land: t._simT(), seat: 0, from });
+    launch(2, 180, 220, 0);
+    t.run(100);
+    const [stack, side, outside, box, front] = [327, 400, 90, 180, 280].map(x => t._discs().find(d => d.x === x && !d.lv));
+    launch(0, 280, wide ? B.SURGE.y : B.METEOR.y, wide ? 3 : 2);
+    t.run(100);
+    ok('a gap protects the front row from direct hits', front.y === 430 && front.by === 0);
+    ok('the outer lane stays untouched', outside.y === 230 && outside.by === 0);
+    ok('only Surge reaches the side chip', wide ? side.y > 230 && side.by === 12 : side.y === 230);
+    ok('only Surge reaches the off-center prize box', wide ? box.y > 220 && box.by === 12 : box.y === 220);
+    ok('Surge carries a stack intact, Meteor breaks it up', wide ? stack.y > 265 && stack.n === 4 && !stack.gone : t.seen.includes('s'));
+  }
+}
+
 { // ---- a coin keeps its id from the dropper to the shelf (the screen colours a chip by its id: it mustn't change as it lands) ----
   const t = machine();
   t.sit('a', 'Ann'); t.run(100);
@@ -338,7 +386,7 @@ ok('the board has a version', /^p[0-9a-z]+$/.test(B.rev));
   const made = Number(process.hrtime.bigint() - c0) / 1e6 / 20;
   ok(`a new machine is quick to make (${made.toFixed(1)} ms)`, made < 50);
   // newcomers at new machines, each at any moment of the stroke, ten coins each: what comes back is no more than steady
-  // play's 90% or so (a fresh packed shelf paid back 350% on its first coin and 230% on its first ten)
+  // play's 86% or so (a fresh packed shelf paid back 350% on its first coin and 230% on its first ten)
   let put = 0, back = 0, firstPut = 0, firstBack = 0;
   for (let m = 0; m < 40; m++) {
     const wallet = createWallet({ start: 1e9 }), t = machine({ seed: 7000 + m * 13, wallet });

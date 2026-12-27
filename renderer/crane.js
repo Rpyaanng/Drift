@@ -264,6 +264,7 @@
       else if (e[0] === 'k') { burst(e[1], e[2], 18, 160, 's'); shout('HOOKED IT!', false); }       // (a prong caught on a tipped box's corner)
     }
     const nextMap = new Map();
+    let magnification = 0;
     function frame(ts) {
       raf = 0;
       if (!holder.classList.contains('on') || !v) return;
@@ -296,6 +297,18 @@
         }
         fxT = CAB.events(frames, fxT, T, happen);       // (what happened since the last frame drawn)
         if (frames.length > 2 && frames[1].t < T - 1500) frames.shift();
+      }
+      // Follow the interpolated claw, including its swing. Pull back before
+      // the next player aims. The glass clips the shot and keeps its hit area.
+      if (!calm) {
+        const target = ({ down: .4, grab: .78, up: .64, home: .42, release: .28 })[v.step] || 0;
+        magnification += (target - magnification) * (1 - Math.exp(-dt / 150));
+        if (magnification < .001 || v.step === 'move') magnification = 0;
+        if (magnification) {
+          window.driftHouse?.track?.(holder, claw.x / B.W, (claw.y + B.CLAW.reach) / B.H);
+          const pan = p => Math.max(-.5, Math.min(.5, (.5 - p) * 1.9)) * magnification * 100;
+          canvas.style.transform = `translate(${pan(claw.x / B.W)}%, ${pan((claw.y + B.CLAW.reach) / B.H)}%) scale(${1 + magnification})`;
+        } else if (canvas.style.transform) canvas.style.transform = '';
       }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(back, 0, 0);
@@ -404,11 +417,11 @@
     function playersDraw() {
       const tags = v.seats.map((s, i) => {
         if (!s) return null;
-        const t = el('div', 'bjTag crTag' + (i === v.you ? ' me' : '') + (s.left ? ' gone' : '') + (v.play ? ' playing' : ''));
+        const t = el('div', 'bjTag crTag' + (i === v.you ? ' me' : '') + (s.outMs ? ' out' : '') + (s.left ? ' gone' : '') + (v.play ? ' playing' : ''));
         t.style.setProperty('--c', i === v.you ? selfColor : colorOf(s.name || ''));
         const ring = el('i', 'bjRing'), f = mode === 'hub' && !s.blocked && opts.face ? opts.face(s.id) : null;
         if (f) { ring.classList.add('av'); ring.append(f); }
-        t.append(ring, el('span', 'nm', i === v.you ? 'You' : s.name), roll.num('cr:ch:' + s.id, s.chips, fmt, { cls: 'ch' }), ...(v.play ? [el('span', 'ex', '●')] : []));
+        t.append(ring, el('span', 'nm', i === v.you ? 'You' : s.name), roll.num('cr:ch:' + s.id, s.chips, fmt, { cls: 'ch' }), ...(s.outMs ? [el('span', 'ex', 'Out of chips')] : v.play ? [el('span', 'ex', '●')] : []));
         return t;
       }).filter(Boolean);
       const line = (v.line || []).map((x, i) => el('div', 'crLine' + (i === v.watching ? ' me' : ''), `${i + 1}. ${i === v.watching ? 'You' : x.name}`));
@@ -433,6 +446,8 @@
       const p = v && v.play, on = !!(p && v.step === 'move');
       clock.classList.toggle('on', on);
       if (on) { const s = Math.max(0, Math.ceil((p.msLeft - (Date.now() - got)) / 1000)); clock.textContent = String(s); clock.classList.toggle('low', s <= 5); }
+      const m = me();
+      if (m && m.outMs) { const o = bar.querySelector('.bjCount.out'), ms = Math.max(0, m.outMs - (Date.now() - got)); if (o) o.textContent = String(Math.ceil(ms / 1000)); }
     }
 
     // ---------- what you can do ----------
@@ -447,6 +462,7 @@
       if (!m && v.watching >= 0) { line = v.watching === 0 ? 'You\'re next for the claw.' : `You're in line for the claw (${v.watching + 1} in line).`; kids.push(btn('Leave the line', 'ghost', () => send({ op: 'stand' }))); }
       else if (!m) { const full = v.seats.every(Boolean); line = full ? `${playing || 'Someone'} has the claw. You're watching.` : 'You\'re watching the machine.'; kids.push(btn(full ? 'Get in line' : 'Sit down', 'primary', () => send({ op: 'sit' }))); }
       else if (m.left) { line = 'You\'ve stood up. What the claw wins is still yours.'; kids.push(btn('Sit back down', 'primary', () => send({ op: 'sit' }))); }
+      else if (m.outMs) { key = 'out'; line = `Out of chips. Back in with ${fmt(v.back || v.start)} in `; kids.push(el('b', 'bjCount out', String(Math.ceil(m.outMs / 1000)))); }
       else if (sweeping() && dropped !== v.play.n) {
         key = 'sweep';
         const d = btn('Drop!', 'primary crDrop', null);       // (on the press, not the click: a click comes when the button's let go, and timing is everything)
@@ -494,7 +510,7 @@
         const show = () => {
           if (gen !== viewGen) return;
           v = nv; mode = m || ''; got = Date.now();
-          if (!v) { frames = []; off = null; fxT = 0; holder.classList.remove('live', 'busy'); return; }
+          if (!v) { magnification = 0; canvas.style.transform = ''; frames = []; off = null; fxT = 0; holder.classList.remove('live', 'busy'); return; }
           draw();
         };
         if (!nv || !v) show(); else setTimeout(show, LAG);

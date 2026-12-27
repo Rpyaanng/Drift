@@ -13,6 +13,7 @@
       if (l === 'ArrowRight') return { do: 'fwd' };
       if (l === 'Home') return { do: 'home' };
       if (l === 'd') return { do: 'url' };
+      if (l === 'g' && !shift) return { do: 'shader' };
       return null;
     }
     if (ctrl && !alt) {

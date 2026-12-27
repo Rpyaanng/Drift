@@ -5,7 +5,8 @@
      const t = window.driftPusher(holder, send, { face, me })   t.view(v, mode)   t.ink({ rev, from, list })   t.note(text)   t.colors(...)   t.box()   t.tokens(n)
    The cabinet is in the middle: through its glass, a shelf of chips seen from a little above and in front, the pusher bar
    sliding at the back, and above and behind it a second, smaller shelf with its own pusher, the dropper sweeping across the top.
-   Drop (or Space, or a press on the glass) lets a coin go where the dropper is; it lands on the upper shelf, whose pusher shoves
+   Drop (or Space, or a press on the glass) lets a coin go where the dropper is. Hit each rail star to send the next coin
+   straight into the lower shelf as a Meteor or Surge. An ordinary drop lands on the upper shelf, whose pusher shoves
    chips off its front edge onto the lower shelf, where the lower pusher shoves them into the rest. Slanted walls near the front funnel them in, and whatever goes over the
    front lip pays. Now and then the machine drops a stack of chips in (over the lip whole, every chip in it pays; knocked
    hard, it topples into loose chips), and every so often the prize box, glowing: heavy, slow to shove, and over the lip it pays
@@ -58,11 +59,17 @@
     // drawn: a window in the background draws seldom). What goes up is the x the dropper was drawn at then; pusher.js checks
     // the dropper could have been there in the last moment.
     const shownT = () => (off !== null ? performance.now() + off - LAG : 0);
+    let surge = false;
+    const wide = () => charged() && v.surge && surge;
+    function swapShot() {
+      surge = !surge;
+      controls();
+    }
     function drop() {
       if (!v || !canDrop() || performance.now() < readyUntil) return;
       readyUntil = performance.now() + (v.reload || 700);
       const x = B.dropperAt(shownT());
-      send({ op: 'move', m: { do: 'drop', amount: Math.round(x * 10) / 10 } });
+      send({ op: 'move', m: { do: 'drop', key: wide() ? 'surge' : '', amount: Math.round(x * 10) / 10 } });
       holder.classList.remove('dropping'); void holder.offsetWidth; holder.classList.add('dropping');
       setTimeout(() => holder.classList.remove('dropping'), 180);
       readyDraw();
@@ -70,6 +77,10 @@
     glass.addEventListener('pointerdown', (e) => { if (e.button === 0 && canDrop()) { e.preventDefault(); drop(); } });
     addEventListener('keydown', (e) => {
       if (holder.inert || !holder.classList.contains('on') || !v || !canDrop() || typing(e.target) || document.querySelector('#panel.open.show')) return;
+      if (charged() && v.surge && e.code === 'KeyQ' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) swapShot(); return;
+      }
+      if (e.target.closest?.('.cpSwap')) return;
       if (e.key === ' ' || e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) drop(); }
     }, true);
 
@@ -237,7 +248,7 @@
       c.fillStyle = gold ? '#fff6c8' : 'rgba(255,255,255,.9)';       // the edge spots
       for (let i = 0; i < 6; i++) { c.save(); c.rotate(i * Math.PI / 3); c.fillRect(-5, -SR + 1, 10, 9); c.restore(); }
       c.strokeStyle = gold ? 'rgba(120,70,0,.6)' : 'rgba(255,255,255,.55)'; c.lineWidth = 2.4; c.setLineDash([5, 4]); c.beginPath(); c.arc(0, 0, SR * 0.66, 0, 7); c.stroke(); c.setLineDash([]);
-      c.fillStyle = gold ? 'rgba(130,80,0,.85)' : 'rgba(0,0,0,.28)'; c.font = `900 ${gold ? 19 : 17}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(gold ? '500' : '100', 0, 1);
+      c.fillStyle = gold ? 'rgba(130,80,0,.85)' : 'rgba(0,0,0,.28)'; c.font = `900 ${gold ? 19 : 17}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(gold ? v.pays.gold : v.pays.disc), 0, 1);
       c.strokeStyle = INK; c.lineWidth = 2; c.beginPath(); c.arc(0, 0, SR - 1, 0, 7); c.stroke();
       sprites.set(key, s);
       return s;
@@ -351,15 +362,79 @@
       ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.fillRect(l, UY1 + h, r - l, 6);       // (its shadow on the pusher below)
     }
     // the dropper on its rail, a coin in its mouth when you can drop, and a faint line down to where it'd land (the upper shelf)
+    const M = B.METEOR;
+    const charged = () => v.stars === M.full;
+    function targets(x, ready) {
+      if (v.stars == null || !me()) return;
+      ctx.save();
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      if (charged() && !v.surge) {
+        ctx.fillStyle = '#ffdf83'; ctx.font = `900 34px ${FONT}`;
+        ctx.fillText('★  AIM YOUR METEOR  ★', CW / 2, 52);
+      } else M.targets.forEach((cx, i) => {
+        const active = ready && B.starAt(x, charged()) === i, lit = charged() ? active : v.stars & (1 << i);
+        const sx = PX(cx, 0), w = PX(cx + M.radius, 0) - sx;
+        const color = lit ? '#ffda56' : active ? '#81ffef' : '#c1b5fa';
+        ctx.fillStyle = hexA(color, active ? 0.36 : 0.13);
+        ctx.fillRect(sx - w, 60, w * 2, 87);
+        ctx.strokeStyle = color; ctx.lineWidth = active ? 5 : 3;
+        ctx.beginPath(); ctx.roundRect(sx - w, 34, 2 * w, 113, 15); ctx.stroke();
+        if (charged()) {
+          const half = PX(cx + M.bank, 0) - sx;
+          ctx.fillStyle = active ? '#ffdb64' : '#ffc35b99';
+          ctx.fillRect(sx - half, 88, 2 * half, 59);
+        }
+        ctx.fillStyle = lit ? color : '#211936';
+        ctx.beginPath(); ctx.roundRect(sx - w, 34, 2 * w, 55, 14); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = lit ? '#542d18' : color; ctx.font = `900 42px ${FONT}`;
+        ctx.fillText(lit ? '★' : '☆', sx, 62);
+      });
+      ctx.restore();
+    }
+    // Use the same boundaries as the physics. Clip the lane at the sloping walls.
+    let wave = null, dropperGrad = null, eventT = 0;
+    const onEvent = (e) => happen(e, eventT);
+    function lane(x, shot, progress) {
+      const color = shot === M ? '#ffb344' : '#54f6ff';
+      const edge = (y, side) => {
+        const wall = Math.max(0, (y - B.WALL.y) * B.WALL.x / (B.LIP - B.WALL.y));
+        return PX(Math.min(B.W - wall, Math.max(wall, x + side * shot.width)), y);
+      };
+      const y = shot.y + progress * (shot.end - shot.y);
+      ctx.save();
+      ctx.beginPath();
+      for (const side of [-1, 1]) {
+        for (let k = 0; k <= 8; k++) {
+          const row = y + (shot.end - y) * (side < 0 ? k : 8 - k) / 8;
+          ctx.lineTo(edge(row, side), PY(row));
+        }
+      }
+      ctx.closePath(); ctx.fillStyle = hexA(color, progress ? 0.28 : 0.13); ctx.fill();
+      ctx.strokeStyle = color; ctx.lineWidth = 3;
+      if (!progress) { ctx.setLineDash([10, 7]); ctx.stroke(); }
+      ctx.setLineDash([]); ctx.lineWidth = progress ? 9 : 4;
+      ctx.beginPath(); ctx.moveTo(edge(y, -1), PY(y)); ctx.lineTo(edge(y, 1), PY(y)); ctx.stroke();
+      ctx.restore();
+    }
     function dropper(T) {
       const x = B.dropperAt(T), sx = PX(x, 0), ready = canDrop() && performance.now() >= readyUntil;
-      const ly = 1000 + B.landY(T), lx = PX(x, ly), lyS = PY(ly);
+      targets(x, ready);
+      const shot = wide() ? B.SURGE : M;
+      if (wave && T - wave.time >= 320) wave = null;
+      if (wave && !calm) lane(wave.x, wave.shot, (T - wave.time) / 320);
+      if (v.surge && charged() && ready) lane(x, shot, 0);
+      const aim = wide() ? '#54f6ff' : charged() ? '#ffb344' : selfColor;
+      const ly = charged() ? shot.y : 1000 + B.landY(T), lx = PX(x, ly), lyS = PY(ly);
       if (ready) {
-        const g = ctx.createLinearGradient(0, YD, 0, lyS); g.addColorStop(0, hexA(selfColor, 0.28)); g.addColorStop(1, hexA(selfColor, 0.04));
+        const g = ctx.createLinearGradient(0, YD, 0, lyS); g.addColorStop(0, hexA(aim, 0.28)); g.addColorStop(1, hexA(aim, 0.04));
         ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(sx - 8, YD + 16); ctx.lineTo(sx + 8, YD + 16); ctx.lineTo(lx + 22, lyS); ctx.lineTo(lx - 22, lyS); ctx.closePath(); ctx.fill();
-        ctx.strokeStyle = hexA(selfColor, 0.6); ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(lx, lyS, B.DISC.r * K * SC(ly), RY(ly, B.DISC.r), 0, 0, 7); ctx.stroke();
+        ctx.strokeStyle = hexA(aim, 0.8); ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(lx, lyS, B.DISC.r * K * SC(ly), RY(ly, B.DISC.r), 0, 0, 7); ctx.stroke();
       }
-      const cg = ctx.createLinearGradient(0, YD - 14, 0, YD + 18); cg.addColorStop(0, '#f2f4f8'); cg.addColorStop(1, '#6a7286');
+      const cg = dropperGrad || (dropperGrad = (() => {
+        const g = ctx.createLinearGradient(0, YD - 14, 0, YD + 18);
+        g.addColorStop(0, '#f2f4f8'); g.addColorStop(1, '#6a7286');
+        return g;
+      })());
       ctx.fillStyle = cg; ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(sx - 30, YD - 16, 60, 32, 7); ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#16121e'; ctx.fillRect(sx - 18, YD + 10, 36, 6);       // the slot
       if (ready) { ctx.fillStyle = '#ffd84a'; ctx.beginPath(); ctx.ellipse(sx, YD + 13, 14, 4, 0, 0, 7); ctx.fill(); }
@@ -371,7 +446,7 @@
     const AT = { a: null, b: null, u: 0 };
     function ink(m) {
       if (!m || !Array.isArray(m.list)) return;
-      if (!m.list.length && m.from === 0) { frames = []; cur = null; lastN = -1; off = null; fxT = 0; return; }
+      if (!m.list.length && m.from === 0) { wave = null; clearRun(); frames = []; cur = null; lastN = -1; off = null; fxT = 0; return; }
       for (const f of m.list) {
         if (!f || !Number.isFinite(f.t) || !Array.isArray(f.d)) continue;
         if (frames.length && f.t <= frames[frames.length - 1].t) continue;
@@ -393,14 +468,35 @@
       pop: { ms: 1200, rise: 60, grow: 0.4, growK: 5, wobble: false, size: 22, big: 30, line: 5 }, shout: { inn: 6, bounce: 0.3, line: 10, half: 220 } });
     function shout(text, big) { shoutText = text; shoutBig = big; shoutAt = performance.now(); }
     const seatColor = (seat) => (seat === (v && v.you) ? selfColor : v && v.seats[seat] ? colorOf(v.seats[seat].name || '') : '#ffd84a');
-    function happen(e) {
+    let chain = 0, total = 0, expires = 0;
+    function clearRun() {
+      chain = total = expires = 0;
+      tray.firstChild.textContent = 'PAYS HERE';
+      tray.classList.remove('hot');
+    }
+    function countPay(n, amount, now) {
+      if (now > expires) clearRun();
+      chain += n; total += amount; expires = now + 3200;
+      tray.firstChild.textContent = `${chain >= 6 ? 'AVALANCHE' : chain > 1 ? 'CASCADE' : 'PAID'}  ·  ${chain} CHIP${chain === 1 ? '' : 'S'}  +${fmt(total)}`;
+      tray.classList.toggle('hot', chain >= 3);
+      if (chain >= 6 && chain - n < 6) burst(CW / 2, YL, 64, 420);
+    }
+    function happen(e, time) {
       const sx = PX(e[1], B.LIP), mine = v && e[3] === v.you && v.you >= 0;
       if (e[0] === 'p') {       // a disc over the lip: paid
         const n = e[2] === 3 ? e[5] || 1 : 1, big = e[2] === 1 || n >= 3;
+        if (mine) countPay(n, e[2] === 1 ? v.pays.gold : v.pays.disc * n, time);
         falls.push({ x: e[1], kind: e[2], flags: e[6] || e[2], life: 0, lost: false });
         if (mode !== 'hub' || mine) pop(sx, YL - 20, `+${fmt(e[2] === 1 ? v.pays.gold : v.pays.disc * n)}`, e[2] === 1 ? '#ffd84a' : mine || mode !== 'hub' ? selfColor : seatColor(e[3]), big);
         if (e[2] === 1) { burst(sx, YL, 40, 340); if (mine || mode !== 'hub') shout('GOLD!', false); }
         else if (e[2] === 3 && n >= 3) { burst(sx, YL, 24, 280); if (mine || mode !== 'hub') shout('STACK!', false); }       // (a pair of chips: just its pop)
+      } else if (e[0] === 'bank' && mine) {
+        pop(PX(e[1], 0), YD + 85, '★ BANKED', '#ffe081', true);
+      } else if (e[0] === 'meteor' || e[0] === 'surge') {
+        const isWide = e[0] === 'surge';
+        wave = { x: e[1], time, shot: isWide ? B.SURGE : M };
+        burst(PX(e[1], e[2]), PY(e[2]), 64, 390);
+        if (mine) pop(PX(e[1], e[2]), PY(e[2]) - 40, isWide ? 'SURGE!' : 'METEOR!', isWide ? '#54f6ff' : '#ffcd55', true);
       } else if (e[0] === 's') burst(PX(e[1], e[2]), PY(e[2]) - 10, 10, 120);       // a stack knocked over
       else if (e[0] === 'k') burst(PX(e[1], e[2]), PY(e[2]) - 30, 8, 140);       // a stack dropped in
       else if (e[0] === 'T') {       // the prize box over the lip
@@ -440,7 +536,8 @@
         }
         drawList.length = listLen;
         flying = a.c;
-        fxT = CAB.events(frames, fxT, T, happen);
+        eventT = T;
+        fxT = CAB.events(frames, fxT, T, onEvent);
         flyT = a.t;
       } else drawList.length = 0;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -463,6 +560,7 @@
       discsOn(true);
       discsOn(false);
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(front, 0, 0); ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      if (expires && T > expires) clearRun();
       fallsDraw(dt, now);
       dropper(T);
       flights(flying, T, now);
@@ -486,6 +584,13 @@
           continue;
         }
         const sx = x0 + (x1 - x0) * e, sy = y0 + (y1 - y0) * e, rx = B.DISC.r * K * (0.74 + (SC(y) - 0.74) * e), ry = rx * (0.25 + 0.45 * e);
+        if (c[i + 6] >= 2 && !calm) {
+          const blue = c[i + 6] === 3;
+          const tail = ctx.createLinearGradient(sx, sy, sx, sy - 145);
+          tail.addColorStop(0, blue ? '#deffff' : '#fff19a'); tail.addColorStop(0.38, blue ? '#24e4ffcc' : '#ff883bcc'); tail.addColorStop(1, blue ? '#188aff00' : '#ff366000');
+          ctx.fillStyle = tail; ctx.beginPath(); ctx.moveTo(sx - rx, sy);
+          ctx.lineTo(sx - (x1 - x0) * 0.3, sy - 145); ctx.lineTo(sx + rx, sy); ctx.fill();
+        }
         chip(sx, sy, rx, ry, c[i + 1] + 4 * (c[i + 5] + 1), now);       // (its colours as it'll have them on the shelf)
       }
     }
@@ -506,7 +611,7 @@
     let bulbNow = 0, bulbHot = false, bulbAcc = '', bulbHi = '';
     const bulbCol = (i) => (bulbHot ? `hsl(${(i * 25 + bulbNow / 5) % 360},100%,65%)` : i % 2 ? bulbHi : bulbAcc);
     function bulbs(now) {
-      const hot = v && v.token && v.token.state === 'on', step = Math.floor(now / (hot ? 120 : 260));
+      const hot = charged() || chain >= 3 || (v && v.token && v.token.state === 'on'), step = Math.floor(now / (hot ? 120 : 260));
       const { acc, hi } = pal();
       bulbNow = now; bulbHot = !!hot; bulbAcc = acc; bulbHi = hi;
       bulbRow(BULBS, step, 3, bulbCol, 7, 2.8, 'rgba(255,255,255,.2)');
@@ -529,11 +634,12 @@
       if (off === null && Number.isFinite(v.clock)) off = v.clock - performance.now();       // (no frames yet: the pusher and dropper by the table's clock)
       sign.firstChild.textContent = mode === 'hub' ? 'Room machine' : 'Just you';
       sign.lastChild.textContent = `${fmt(v.cost)} chips a coin`;
-      const payKey = `${mode}:${v.pays.disc}:${v.pays.gold}:${v.pays.box}:${v.goldOdds}:${v.stackEvery}`;
+      const payKey = `${v.surge}:${v.stars != null}:${mode}:${v.pays.disc}:${v.pays.gold}:${v.pays.box}:${v.goldOdds}:${v.stackEvery}`;
       if (payList.dataset.k !== payKey) {
         payList.dataset.k = payKey;
+        sprites.clear();
         payList.replaceChildren(el('div', 'cpHead', 'Over the lip'), row('Chip', `+${fmt(v.pays.disc)}`), row('Gold chip', `+${fmt(v.pays.gold)}`), row('Stack', `+${fmt(v.pays.disc)} a chip`), row('Prize box', `+${fmt(v.pays.box || 0)} and a scene token`),
-          el('div', 'cpSmall', `The dropper sweeps across by itself: press Drop (or Space, or the glass) to let a coin go where it is. It lands on the top shelf, whose pusher shoves chips over its edge onto the bottom shelf, and the bottom pusher shoves them on. Slanted walls at the front funnel chips in towards the middle, and whatever goes over the front lip pays. About 1 coin in ${v.goldOdds} comes out gold. Every ${v.stackEvery || 80} coins the machine drops a stack in: get it over whole and every chip pays, but knock it and it topples. The prize box is heavy: it takes a lot of chips to shove it to the lip.${mode === 'hub' ? ' A disc pays whoever\'s coin last touched it.' : ''}`));
+          el('div', 'cpSmall', `Press Space, Drop or the glass to release a coin. ${v.surge ? 'Light all three stars. Press Q to switch between Meteor (hard, narrow hit) and Surge (gentle, wide push). Line up a row of chips beyond the outlined area to push them over. Hit the narrow gold stripe to keep a star. ' : v.stars != null ? 'Hit all three stars in any order. Aim your next drop to slam a Meteor straight into the lower shelf. ' : ''}Push chips over the front edge to collect. About 1 in ${v.goldOdds} coins is gold. A stack drops every ${v.stackEvery || 80} coins.${mode === 'hub' ? ' A disc pays whoever\'s coin last touched it.' : ''}`));
       }
       tokDraw();
       histDraw();
@@ -594,12 +700,20 @@
       else if (m.outMs) { line = `Out of chips. Back in with ${fmt(v.back || v.start)} in `; kids.push(el('b', 'bjCount out', String(Math.ceil(m.outMs / 1000)))); key = 'o'; }
       else {
         const short = m.chips < v.cost;
-        key = 'p' + short;
-        const d = btn(`Drop · ${fmt(v.cost)}`, 'primary cpDrop', null, short);       // (on the press, not the click: timing is everything)
+        key = 'p' + short + charged() + wide() + v.surge;
+        const d = btn(`${wide() ? '≈ Surge' : charged() ? '★ Meteor' : 'Drop'} · ${fmt(v.cost)}`, 'primary cpDrop', null, short);       // (on the press, not the click: timing is everything)
         d.onpointerdown = (e) => { if (e.button === 0) drop(); };
         d.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); drop(); } };
         if (short) kids.push(el('span', 'bjLine', `A coin is ${fmt(v.cost)} chips`));
-        kids.push(d, el('span', 'bjAmt ico-chip', `${fmt(m.chips)} chips`), tokEl, btn('Stand up', 'ghost', () => send({ op: 'stand' })));
+        kids.push(d);
+        if (charged() && v.surge) {
+          d.classList.add('charged');
+          d.classList.toggle('wide', surge);
+          const swap = btn(surge ? 'Q · Meteor' : 'Q · Surge', 'ghost cpSwap', swapShot);
+          swap.title = 'Switch shot without spending chips';
+          kids.push(swap);
+        }
+        kids.push(el('span', 'bjAmt ico-chip', `${fmt(m.chips)} chips`), tokEl, btn('Stand up', 'ghost', () => send({ op: 'stand' })));
       }
       // (rebuilt only when what's in it changes: the views come often while the shelf pays, and rebuilding would drop the button
       // you're pressing)
@@ -658,7 +772,7 @@
         const show = () => {
           if (gen !== viewGen) return;
           v = nv; mode = m || ''; got = Date.now();
-          if (!v) { frames = []; cur = null; lastN = -1; off = null; fxT = 0; wonSeen = tokSeen = -1; holder.classList.remove('live'); return; }
+          if (!v) { wave = null; surge = false; clearRun(); frames = []; cur = null; lastN = -1; off = null; fxT = 0; wonSeen = tokSeen = -1; holder.classList.remove('live'); return; }
           draw();
         };
         if (!nv || !v) show(); else setTimeout(show, LAG);

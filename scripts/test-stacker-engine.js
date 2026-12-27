@@ -59,7 +59,7 @@ function climb(t, to, id = 'a') { for (let n = t.row(id).n; n <= to; n++) { cons
   const t = table(); t.sit('a', 'Ann'); t.move('a', { do: 'play' });
   climb(t, RULES.line);
   const g = t.me().go;
-  ok('row 8 stops and asks', g.state === 'choose' && g.held === RULES.linePay && g.msLeft === TIMES.choose && !g.row, g);
+  ok('row 8 stops and asks', g.state === 'choose' && g.held === 1000 && g.msLeft === TIMES.choose && !g.row, g);
   ok('mine() counts the prize waiting', t.mine('a').chips === RULES.start - RULES.cost + RULES.linePay);
   ok('cash out', !t.move('a', { do: 'cash' }).error && t.me().chips === RULES.start - RULES.cost + RULES.linePay && t.me().go.end === 'cash');
   ok('...on the board', t.settled.length === 1 && t.settled[0].score === RULES.linePay && t.settled[0].name === 'Ann');
@@ -75,7 +75,7 @@ function climb(t, to, id = 'a') { for (let n = t.row(id).n; n <= to; n++) { cons
 {
   const t = table(); t.sit('a', 'Ann'); t.move('a', { do: 'play' });
   climb(t, RULES.line); t.move('a', { do: 'on' }); climb(t, RULES.rows);
-  const g = t.me().go, top = RULES.linePay + RULES.topPay;
+  const g = t.me().go, top = 2000;
   ok('the top: a token', g.end === 'top' && t.view('a').tokens === 1 && t.me().tokens === 1, g);
   ok('...and the prize', g.won === top && t.me().chips === RULES.start - RULES.cost + top);
   ok('...on the board', t.settled[0].score === top);
@@ -185,14 +185,11 @@ function bot(sd, goes, playOn, seed = 7) {
       console.log(`sd ${String(sd).padStart(2)} ms ${on ? 'play on ' : 'cash out'}  line 1 in ${(1 / b.line).toFixed(1).padStart(5)}  top 1 in ${(b.top ? 1 / b.top : Infinity).toFixed(1).padStart(6)}  payback ${(b.payback * 100).toFixed(0)}%`);
     }
   }
-  // a practised hand (a timing error of about 30 ms): the top about 1 go in 4 to 8, and never more chips back than in, playing
-  // on or cashing out (the prizes are capped so the bot's skill cliff can't be farmed: stacker.js RULES); a sharp one (25 ms)
-  // still under 100%
   ok('practised hand reaches the top about 1 in 4 to 8', pOn.top > 1 / 8 && pOn.top < 1 / 4, pOn);
-  ok('practised hand, playing on: under 100% back', pOn.payback < 0.9, pOn);
-  ok('practised hand, cashing out: under 100% back', pCash.payback < 0.9, pCash);
+  ok('playing on pays 2,000 per top finish', Math.abs(pOn.payback - pOn.top * 2000 / RULES.cost) < 1e-9, pOn);
+  ok('cashing out pays 1,000 per line reached', Math.abs(pCash.payback - pCash.line * 1000 / RULES.cost) < 1e-9, pCash);
   const casual = bot(50, 3000, true, 3), sharp = bot(25, 3000, true, 3);
-  ok('a sharp hand doesn\'t make chips either', sharp.payback < 1, sharp);
+  ok('sharper timing earns more chips at the top over time', sharp.payback > pOn.payback, sharp);
   ok('skill pays: sharper timing climbs higher', casual.top < pOn.top && pOn.top < sharp.top, { casual, sharp });
   ok('a new hand rarely reaches the top', casual.top < 0.03, casual);
 }

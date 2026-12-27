@@ -79,6 +79,7 @@ function createTable(opts = {}) {
     s.chips += c.prize;
     s.cards++; s.won += c.prize;
     if (c.token) tokens.set(s.id, (tokens.get(s.id) || 0) + 1);
+    opts.onHouse?.([{ id: s.id, net: c.prize - R.cost, detail: c.token ? 'token' : '' }]);
     if (c.prize > 0) {
       feed.unshift({ id: s.id, name: s.name, sym: c.sym, prize: c.prize, token: c.token, at: now() });
       feed = feed.slice(0, R.feed);

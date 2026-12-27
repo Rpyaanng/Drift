@@ -138,6 +138,8 @@ function createTable(opts = {}) {
     if (n > 0) flying.set(b.at, n);
     else { flying.delete(b.at); changed(); } // A final drain has no wallet update to refresh the seat.
     const streak = kind === 's' || kind === 'u' || kind === 'g' || kind === 'r' ? linkHit(b) : 0;
+    const prize = kind === 's' ? R.startPay : kind === 'u' ? R.tulipPay : kind === 'g' ? R.gatePay : 0;
+    if (kind !== 'f' && seats[b.at]) opts.onHouse?.([{ id: seats[b.at].id, net: prize - R.cost, detail: kind }]);
     const event = [kind, b.at, Math.round(b.x), Math.round(b.y), streak];
     if (kind === 'r') {
       event.push(tulips.some((t) => !t.open));

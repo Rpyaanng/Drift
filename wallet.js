@@ -14,6 +14,13 @@ function createWallet(opts = {}) {
   const owns = opts.owns || (() => true);
   const all = new Map();       // id -> { chips, outUntil }
   let rev = 0;
+  // Transient cues for Mr. House. Keep these out of saved balances and hub transfers.
+  const refills = new Map(), now = opts.now || Date.now;
+  function refill(id, amount) {
+    if (amount <= 0) return;
+    refills.set(id, { amount, at: now() });
+    opts.onRefill?.(id, amount);
+  }
   const clean = (q) => ({ chips: Math.max(0, Math.floor(+(q && q.chips)) || 0), outUntil: Math.max(0, +(q && q.outUntil) || 0) });
   function get(id) {
     id = String(id);
@@ -30,17 +37,39 @@ function createWallet(opts = {}) {
     if (!s || !owns(s.id)) return false;
     const w = get(s.id), id = s.id;
     // the seat as the table made it is the truth once: a table that refilled a short wallet, or started a wait, says so
-    if (s.chips !== w.chips || s.outUntil !== w.outUntil) { w.chips = Math.max(0, Math.floor(+s.chips) || 0); w.outUntil = +s.outUntil || 0; changed(id); }
-    Object.defineProperty(s, 'chips', { configurable: true, enumerable: true, get: () => w.chips, set: (v) => { v = Math.max(0, Math.floor(+v) || 0); if (v !== w.chips) { w.chips = v; changed(id); } } });
-    Object.defineProperty(s, 'outUntil', { configurable: true, enumerable: true, get: () => w.outUntil, set: (v) => { v = +v || 0; if (v !== w.outUntil) { w.outUntil = v; changed(id); } } });
+    if (s.chips !== w.chips || s.outUntil !== w.outUntil) {
+      const chips = Math.max(0, Math.floor(+s.chips) || 0);
+      if (!s.outUntil) refill(id, chips - w.chips);
+      w.chips = chips;
+      w.outUntil = +s.outUntil || 0;
+      changed(id);
+    }
+    // Each table ends a timeout by clearing outUntil and crediting this seat.
+    // A regular payout, refund or remote wallet sync never ends a timeout.
+    let returning = false;
+    Object.defineProperty(s, 'chips', { configurable: true, enumerable: true, get: () => w.chips, set: (v) => {
+      v = Math.max(0, Math.floor(+v) || 0);
+      if (returning) refill(id, v - w.chips);
+      returning = false;
+      if (v !== w.chips) { w.chips = v; changed(id); }
+    } });
+    Object.defineProperty(s, 'outUntil', { configurable: true, enumerable: true, get: () => w.outUntil, set: (v) => {
+      v = +v || 0;
+      returning = w.outUntil > 0 && !v;
+      if (v !== w.outUntil) { w.outUntil = v; changed(id); }
+    } });
     return true;
   }
   // What a table seats someone with: the wallet's chips and wait (for sit's `keep`), or null for someone it isn't theirs
   const keep = (id) => (owns(String(id)) ? { ...get(id) } : null);
   return {
     bind, keep, owns: (id) => owns(String(id)), has: (id) => all.has(String(id)),
+    recentRefill(id) {
+      const r = refills.get(String(id));
+      return r && now() - r.at < 4000 ? { ...r } : undefined;
+    },
     peek: (id) => ({ ...get(id) }),
-    set(id, q) { const w = get(id), c = clean(q); if (c.chips !== w.chips || c.outUntil !== w.outUntil) { Object.assign(w, c); changed(String(id)); } },
+    set(id, q) { refills.delete(String(id)); const w = get(id), c = clean(q); if (c.chips !== w.chips || c.outUntil !== w.outUntil) { Object.assign(w, c); changed(String(id)); } },
     get rev() { return rev; },
   };
 }

@@ -170,6 +170,13 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     me = { key: Buffer.from(seal(Buffer.from(key.export({ type: 'pkcs8', format: 'pem' })))).toString('base64'), name: me && me.name || '' };
     writeJson('identity.json', me);
   }
+  const earnedTitles = () => opts.cardTitles?.() || [];
+  function ownCard(card) {
+    const clean = createHub.cleanCard(card);
+    if (clean.badge && !earnedTitles().some(t => t.id === clean.badge.id)) delete clean.badge;
+    return clean;
+  }
+  if (me.card) me.card = ownCard(me.card);
   const pub = rawKey(crypto.createPublicKey(key)), myId = memberId(pub);
   const sign = (b) => crypto.sign(null, b, key).toString('base64url');
   let myAvId = avatarId(me.avatar || '');
@@ -1339,7 +1346,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   }
   // Your picture: kept with your identity and given to every hub you're in.
   function setAvatar(data) {
-    const clean = data ? cleanAvatar(data) : '';
+    const clean = data ? cleanAvatar(data, true) : '';
     if (clean === null) return { error: 'That picture can\'t be used.' };
     me.avatar = clean; myAvId = avatarId(clean); infoCache = null; writeJsonAsync('identity.json', me);
     for (const c of conns.values()) if (c.status === 'connected' && c.wire) c.wire.send({ t: 'avatar', re: 'av', data: clean });
@@ -1379,7 +1386,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
     if (faces.has(av)) return { data: faces.get(av) };
     if (member === myId && avatarId(me.avatar || '') === av) return { data: me.avatar };
     const r = await ask(id, { t: 'avatar-get', member });
-    const data = r && r.data && cleanAvatar(r.data) && avatarId(r.data) === av ? r.data : '';
+    const data = r && r.data && cleanAvatar(r.data, true) && avatarId(r.data) === av ? r.data : '';
     if (data) { faces.set(av, data); if (faces.size > 500) faces.delete(faces.keys().next().value); }
     return { data };
   }
@@ -1409,7 +1416,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   }
   function setFlair(o = {}) {
     if (o.accent !== undefined) { myAccent = /^#[0-9a-f]{6}$/i.test(String(o.accent)) ? String(o.accent).toLowerCase() : ''; infoCache = null; }
-    if (o.card !== undefined) me.card = createHub.cleanCard(o.card);
+    if (o.card !== undefined) me.card = ownCard(o.card);
     if (o.status !== undefined) me.status = String(o.status || '').replace(/[\x00-\x1f\x7f<>]/g, '').trim().slice(0, 60);
     if (o.status !== undefined || o.card !== undefined) {
       writeJsonAsync('identity.json', me);
@@ -1431,7 +1438,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
   function info() {
     if (infoCache) return infoCache;
     infoCache = {
-      me: { id: myId, name: me.name, av: myAvId, mic: myMic, status: me.status || '', card: me.card, accent: myAccent, balances: opts.cardBalances?.() },
+      me: { id: myId, name: me.name, av: myAvId, mic: myMic, status: me.status || '', card: me.card, titles: earnedTitles(), accent: myAccent, balances: opts.cardBalances?.() },
       canHost: !hub, hostName: (hosting && hosting.name) || '',       // Host starts this PC's hub (making one if there's none)
       hosting: hub ? { id: hub.pin.toString('base64url'), name: hub.name(), port: hub.port(), voicePort: hub.voicePort(), note: hostNote, internet: !!(hosting && hosting.internet) } : null,
       blocked: [...blocked],
@@ -1486,7 +1493,7 @@ module.exports = function createChat(opts) {       // (module.exports.decodeInvi
 
   return {
     start, stop, info, clearHistory, isBlocked: (id) => blocked.has(id), ssHostInfo: () => (ssHost ? { hub: hostedId(), on: ssHost.on, watchers: ssHost.watchers } : null),
-    join, leave, host, unhost, setName, block, announce, setAvatar, avatar, setMic, setWhere, setFlair, balancesChanged, setLook, banner: bannerOf,
+    join, leave, host, unhost, setName, block, announce, setAvatar, avatar, setMic, setWhere, setFlair, titlesChanged: changed, balancesChanged, setLook, banner: bannerOf,
     setVoice, voiceSignal, voiceCert, safety, setVerified, inRoom: () => (call ? call.hub : ''), disconnect, reconnect,
     bcStart, bcUpdate, bcStop, bcHostStop, bcWatch, bcUnwatch, bcSignal, bcCert, bcThumb,
     ssSet, ssRelay, ssWatch, ssUnwatch, ssSignal, ssCert, hostedHub: hostedId,
