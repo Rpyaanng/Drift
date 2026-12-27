@@ -1,6 +1,8 @@
 // Test all 13 Drift game UIs across multiple display resolutions and DPI scalings.
 // Usage:
 //   node scripts/test-game-ui.js
+//   node scripts/test-game-ui.js --sync
+//   node scripts/test-game-ui.js --autoplay --profile=1080p-100,1080p-150,small-win
 //   node scripts/test-game-ui.js --game=blackjack,poker --profile=1080p-150,portrait-100
 const fs = require('fs');
 const os = require('os');
@@ -151,7 +153,7 @@ function auditGameUI(rootSel, gameId) {
     }
 
     // Occlusion check (center point hit-test)
-    if (!inScroll && r.left >= 0 && r.top >= 0 && r.right <= vw && r.bottom <= vh && cs.pointerEvents !== 'none') {
+    if (!root.inert && !inScroll && r.left >= 0 && r.top >= 0 && r.right <= vw && r.bottom <= vh && cs.pointerEvents !== 'none') {
       const cx = r.left + r.width / 2;
       const cy = r.top + r.height / 2;
       const hit = document.elementFromPoint(cx, cy);
@@ -203,7 +205,7 @@ function auditGameUI(rootSel, gameId) {
 }
 
 // Runs inside main.js when DRIFT_TESTGAMEUI=1
-exports.run = async function run({ visWins, pageRun, patch, gm, bjAt }) {
+exports.run = async function run({ visWins, pageRun, patch, gm, bjAt, sfxSent }) {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const until = async (fn, ms = 12000) => {
     for (let t = 0; t < ms; t += 200) {
@@ -253,6 +255,118 @@ exports.run = async function run({ visWins, pageRun, patch, gm, bjAt }) {
 
   const report = { ok: true, totalIssues: 0, games: {} };
 
+  if (process.env.DRIFT_TESTGAMEUI_SYNC) {
+    const all = (fn, ...args) => Promise.all(visWins.map(x => pageRun(x.win.webContents, fn, ...args)));
+    await all(() => {
+      window.seenGames = {};
+      window.drift.on('cmd', c => {
+        if (c.pulseDisplay?.pose) window.lastPulse = c.pulseDisplay;
+        if (!c.demo || (!c.v && !c.won)) return;
+        const key = c.g || 'slots';
+        const seen = window.seenGames[key] ||= [];
+        seen.push(JSON.stringify(c.v || c.won));
+        if (seen.length > 6) seen.shift();
+      });
+    });
+    const record = (game, ok, msg) => {
+      const issues = report.games[game] ||= { sync: { issues: [] } };
+      if (ok) return;
+      report.ok = false;
+      report.totalIssues++;
+      issues.sync.issues.push({ kind: 'sync', msg });
+    };
+    patch({ gameAutoplay: true, mode: 'span', sfx: { table: true } });
+    for (const game of gamesToRun) {
+      sfxSent.length = 0;
+      patch({ scene: game.id });
+      const ready = await until(async () => {
+        const data = await all((sel, id) => {
+          const root = document.querySelector(sel);
+          const live = id === 'slots' ? root.querySelector('.slStage.on') : root.classList.contains('live');
+          return root.inert && live ? window.seenGames[id] || [] : [];
+        }, game.root, game.id);
+        return data.length > 1 && data[0].some(value => data.every(rows => rows.includes(value)));
+      }, 6500);
+      record(game.id, ready, 'No shared view across active monitors');
+      const prefix = { blackjack: 'bj', roulette: 'rl', poker: 'pk', sketch: 'sk', pachinko: 'pa', crane: 'cr',
+        pusher: 'cp', stacker: 'st', scratch: 'sc', derby: 'dy', mines: 'mn', pulse: 'pl', slots: 'sl' };
+      record(game.id, await until(() => sfxSent.some(n => n.startsWith(prefix[game.id])), 6500), 'Missing game audio');
+      if (game.id === 'slots') {
+        record(game.id, sfxSent.filter(n => n === 'slReels').length === 1, 'Expected a single reel cue');
+        const reels = await all(() => [...document.querySelectorAll('.slFace')].map(card => card.dataset.id).join(','));
+        record(game.id, reels.every(r => r && r === reels[0]), 'Reel order differs');
+        const [a, b] = visWins;
+        patch({ mode: 'mix', perDisplay: { [a.key]: 'slots', [b.key]: 'mines' } });
+        const second = b.win.webContents;
+        record(game.id, await until(() => pageRun(second, () => !!document.querySelector('#mnTable.on.live'))), 'Mix switch failed');
+        patch({ perDisplay: { [b.key]: 'slots' } });
+        record(game.id, await until(() => pageRun(second, expected => {
+          const faces = [...document.querySelectorAll('#slTable.on .slFace')];
+          return faces.some(f => f.classList.contains('win')) && faces.map(f => f.dataset.id).join(',') === expected;
+        }, reels[0]), 4000), 'Rejoining display missed the active spin');
+        patch({ mode: 'mirror', scene: 'slots' });
+        record(game.id, await until(async () => {
+          const names = await all(() => document.querySelector('#slTable.on .slStage.show .slBName')?.textContent);
+          return names.every(n => n && n === names[0]);
+        }), 'Mirrored results differ');
+        record(game.id, sfxSent.filter(n => n === 'slReels').length === 1, 'Rejoin duplicated sound');
+      }
+    }
+    patch({ scene: 'scratch', mode: 'mirror', sfx: { table: false } });
+    await wait(600);
+    sfxSent.length = 0;
+    await wait(1600);
+    record('scratch', !sfxSent.some(n => n.startsWith('sc')), 'Game sounds switch ignored');
+    patch({ sfx: { table: true } });
+    record('scratch', await until(() => sfxSent.some(n => n.startsWith('sc')), 3000), 'Unmute failed');
+    patch({ gameAutoplay: false, mode: 'mirror' });
+    for (const game of gamesToRun) {
+      patch({ scene: game.id });
+      const manual = await until(async () => (await all(sel => {
+        const root = document.querySelector(sel);
+        return root.classList.contains('on') && !root.inert && !!root.children.length;
+      }, game.root)).every(Boolean), 5000);
+      record(game.id, manual, 'Manual game missing on a display');
+      if (game.id !== 'pulse' || !manual) continue;
+      const pulse = gm.pulse;
+      await pageRun(visWins[0].win.webContents, () => window.drift.cmd({ type: 'game', g: 'pulse', op: 'move', m: { do: 'start', key: 'solo' } }));
+      record('pulse', await until(() => pulse.last?.v.phase === 'playing'), 'Manual round did not start');
+      await wait(500);
+      const next = visWins.find(w => w.key !== pulse.driver);
+      await pageRun(next.win.webContents, () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft' }));
+      });
+      record('pulse', await until(async () => (await all(() => window.lastPulse?.driver)).every(k => k === next.key), 3000), 'Control did not follow the second monitor');
+    }
+    patch({ scene: 'aurora' });
+    return report;
+  }
+
+  const demo = !!process.env.DRIFT_TESTGAMEUI_AUTOPLAY;
+  if (demo) {
+    // Verify idle attract mode starts automatically without any toggle, and wakes on table click.
+    patch({ scene: 'blackjack' });
+    let bjWin = null;
+    await until(async () => !!(bjWin = await findGameWin('#bjTable')), 10000);
+    const bjWc = (bjWin || visWins[0]).win.webContents;
+    const autoStarted = await until(() => pageRun(bjWc, () => {
+      const root = document.querySelector('#bjTable');
+      return root.inert && !document.querySelector('#playGame').hidden && root.classList.contains('live');
+    }), 8000);
+    const wokeByTableClick = autoStarted && await pageRun(bjWc, () => {
+      const felt = document.querySelector('#bjTable .bjFelt');
+      const r = felt.getBoundingClientRect();
+      document.body.dispatchEvent(new MouseEvent('mousedown', { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true }));
+      return true;
+    }) && await until(() => pageRun(bjWc, () => !document.querySelector('#bjTable').inert && document.querySelector('#playGame').hidden), 4000);
+    if (!autoStarted || !wokeByTableClick) {
+      report.games._idleAttract = { idle: { issues: [{ kind: 'idle', msg: !autoStarted ? 'Idle attract mode did not start automatically' : 'Clicking table did not wake from autoplay' }] } };
+      report.ok = false;
+      report.totalIssues++;
+    }
+    patch({ gameAutoplay: true });
+  }
   for (const game of gamesToRun) {
     patch({ scene: game.id });
     let activeWin = null;
@@ -261,6 +375,18 @@ exports.run = async function run({ visWins, pageRun, patch, gm, bjAt }) {
     await wait(350);
 
     const gameRes = {};
+    if (demo) {
+      const ready = await until(() => pageRun(wc, sel => {
+        const root = document.querySelector(sel);
+        return root.inert && !document.querySelector('#playGame').hidden &&
+          (sel === '#slTable' ? !!root.querySelector('.slStage.on') : root.classList.contains('live'));
+      }, game.root), 5000);
+      if (!ready || gm[game.id]?.screens.size || bjAt()) {
+        gameRes.autoplay = { issues: [{ kind: 'demo', msg: 'Missing demo view or connected to a live table' }] };
+        report.ok = false;
+        report.totalIssues++;
+      }
+    }
     for (const prof of profilesToRun) {
       wc.enableDeviceEmulation({
         screenPosition: 'desktop',
@@ -281,6 +407,35 @@ exports.run = async function run({ visWins, pageRun, patch, gm, bjAt }) {
       }
     }
     wc.disableDeviceEmulation();
+    if (demo) {
+      if (game.id === 'slots') {
+        const stage = cls => pageRun(wc, c => !!document.querySelector('#slTable .slStage.' + c), cls);
+        if (!await until(() => stage('end'), 18000) || !await until(() => stage('clear'), 13000)) {
+          gameRes.repeat = { issues: [{ kind: 'demo', msg: 'Slots did not repeat' }] };
+          report.ok = false;
+          report.totalIssues++;
+        }
+      }
+      const accessible = await pageRun(wc, () => {
+        document.body.classList.remove('idle');
+        const button = document.querySelector('#playGame');
+        const r = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        button.click();
+        return hit === button;
+      });
+      const manual = await until(async () => {
+        const playing = await pageRun(wc, sel => !document.querySelector(sel).inert && document.querySelector('#playGame').hidden, game.root);
+        return playing && (game.id === 'slots' || (game.id === 'blackjack' ? bjAt() : gm[game.id].screens.size));
+      }, 4000);
+      if (!manual || !accessible) {
+        gameRes.manual = { issues: [{ kind: 'manual', msg: 'Unable to resume play' }] };
+        report.ok = false;
+        report.totalIssues++;
+      }
+      patch({ gameAutoplay: true });
+      await until(() => pageRun(wc, sel => document.querySelector(sel).inert, game.root));
+    }
     report.games[game.id] = gameRes;
   }
 
@@ -311,6 +466,14 @@ if (require.main === module) {
     DRIFT_BJ_FAST: '1',
     DRIFT_TESTGAMEUI: '1',
   };
+  if (args.includes('--sync')) {
+    env.DRIFT_TESTGAMEUI_SYNC = '1';
+    env.DRIFT_FAKE_DISPLAYS = '2';
+  }
+  if (args.includes('--autoplay')) {
+    env.DRIFT_TESTGAMEUI_AUTOPLAY = '1';
+    env.DRIFT_GAME_IDLE_MS = '1500';
+  }
   if (gamesArg) env.DRIFT_TESTGAMEUI_GAMES = gamesArg;
   if (profilesArg) env.DRIFT_TESTGAMEUI_PROFILES = profilesArg;
   delete env.ELECTRON_RUN_AS_NODE;
@@ -346,6 +509,7 @@ if (require.main === module) {
 
     for (const [gameId, profs] of Object.entries(report.games)) {
       const badProfs = Object.entries(profs).filter(([, r]) => r.issues.length > 0);
+      if (args.includes('--sync') && !badProfs.length) { console.log('ok   ' + gameId + ' (monitor sync and audio)'); continue; }
       if (badProfs.length === 0) {
         console.log(`ok   ${gameId} (${Object.keys(profs).length} display profiles clean)`);
       } else {

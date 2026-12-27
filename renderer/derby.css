@@ -102,7 +102,7 @@
 #dyTable .dyOdd:active:not(:disabled), #dyTable .dyPick:active:not(:disabled) { transform: translateY(.2cqh); }
 #dyTable .dyOdd:disabled, #dyTable .dyPick:disabled { cursor: default; filter: saturate(.75) brightness(.85); }
 #dyTable .dyOdd.p { font-size: 1cqw; }
-#dyTable .dyOdd .mine { position: absolute; right: -.4cqw; top: -.9cqh; min-width: 1.6cqw; padding: .25cqh .3cqw; border-radius: 999px; font-size: .7cqw;
+#dyTable .dyOdd .mine { position: absolute; right: 0; top: -.9cqh; min-width: 1.6cqw; padding: .25cqh .3cqw; border-radius: 999px; font-size: .7cqw;
   color: #16161c; background: color-mix(in srgb, var(--bjAccent) 60%, #fff); box-shadow: 0 .2cqh .6cqh rgba(0,0,0,.5); }
 #dyTable .dyOdd .oth { position: absolute; left: .3cqw; bottom: .3cqh; font-size: .6cqw; font-weight: 700; color: rgba(255,255,255,.6); }
 #dyTable .dyOdd.on { box-shadow: 0 .4cqh 0 color-mix(in srgb, var(--bjFeltDeep) 60%, #000), inset 0 0 0 .2cqh color-mix(in srgb, var(--bjAccent) 85%, #fff); }

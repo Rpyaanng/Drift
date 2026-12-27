@@ -56,7 +56,7 @@
     glass.addEventListener('pointerdown', (e) => { if (e.button === 0 && sweeping()) { e.preventDefault(); drop(); } });
     // The keys are the machine's while the claw is sweeping for you (otherwise they do what they always do)
     addEventListener('keydown', (e) => {
-      if (!holder.classList.contains('on') || !sweeping() || typing(e.target) || document.querySelector('#panel.open.show')) return;
+      if (holder.inert || !holder.classList.contains('on') || !sweeping() || typing(e.target) || document.querySelector('#panel.open.show')) return;
       if (e.key === ' ' || e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) drop(); }
     }, true);
 

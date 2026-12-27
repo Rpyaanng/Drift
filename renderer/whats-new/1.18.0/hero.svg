@@ -1,0 +1,374 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 640" width="1600" height="640" role="img" aria-label="Drift 1.18.0 hero banner showing the Music Maker sequencer grid, live Aurora and Scope visualizers, four new algorithm scenes, and Drift's cats">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#070b18"/>
+      <stop offset=".45" stop-color="#0d142c"/>
+      <stop offset=".8" stop-color="#140f2e"/>
+      <stop offset="1" stop-color="#1b0e2a"/>
+    </linearGradient>
+    <linearGradient id="aurora1" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22c08a" stop-opacity="0"/>
+      <stop offset=".2" stop-color="#22c08a" stop-opacity=".55"/>
+      <stop offset=".5" stop-color="#38d6f0" stop-opacity=".55"/>
+      <stop offset=".8" stop-color="#a78bfa" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#f472b6" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="aurora2" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#38d6f0" stop-opacity="0"/>
+      <stop offset=".28" stop-color="#22c08a" stop-opacity=".35"/>
+      <stop offset=".62" stop-color="#f472b6" stop-opacity=".35"/>
+      <stop offset=".88" stop-color="#fbbf24" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#fbbf24" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="glowCenter" cx=".5" cy=".48" r=".48">
+      <stop offset="0" stop-color="#22c08a" stop-opacity=".36"/>
+      <stop offset=".5" stop-color="#6d5ef6" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#0d142c" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowLeft" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#22c08a" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#22c08a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowRight" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#b58cff" stop-opacity=".34"/>
+      <stop offset="1" stop-color="#b58cff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="panelBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#111a34" stop-opacity=".96"/>
+      <stop offset="1" stop-color="#0a1024" stop-opacity=".98"/>
+    </linearGradient>
+    <linearGradient id="panelBorder" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3ee0a6" stop-opacity=".7"/>
+      <stop offset=".5" stop-color="#7c8cff" stop-opacity=".5"/>
+      <stop offset="1" stop-color="#f472b6" stop-opacity=".65"/>
+    </linearGradient>
+    <linearGradient id="cardBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#121b38" stop-opacity=".92"/>
+      <stop offset="1" stop-color="#0a0f22" stop-opacity=".95"/>
+    </linearGradient>
+    <linearGradient id="playhead" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5ef2c0" stop-opacity=".05"/>
+      <stop offset=".25" stop-color="#5ef2c0" stop-opacity=".55"/>
+      <stop offset=".75" stop-color="#38d6f0" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#38d6f0" stop-opacity=".05"/>
+    </linearGradient>
+    <linearGradient id="scopeGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22c08a"/>
+      <stop offset=".35" stop-color="#38d6f0"/>
+      <stop offset=".7" stop-color="#a78bfa"/>
+      <stop offset="1" stop-color="#f472b6"/>
+    </linearGradient>
+    <linearGradient id="nChime" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4ef0b6"/>
+      <stop offset="1" stop-color="#1aa878"/>
+    </linearGradient>
+    <linearGradient id="nKeys" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#60e6ff"/>
+      <stop offset="1" stop-color="#2496cc"/>
+    </linearGradient>
+    <linearGradient id="nBells" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fcd34d"/>
+      <stop offset="1" stop-color="#d97706"/>
+    </linearGradient>
+    <linearGradient id="nBass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c4b5fd"/>
+      <stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+    <linearGradient id="nRobot" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f9a8d4"/>
+      <stop offset="1" stop-color="#db2777"/>
+    </linearGradient>
+    <filter id="blur24" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="24"/></filter>
+    <filter id="blur8" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="8"/></filter>
+    <filter id="blur3" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="3"/></filter>
+    <!-- Drift's cat (#coCat in renderer/index.html), flat green: its outline, ears, paws and face. Bottom of the paws at y 858 -->
+    <g id="catFlat" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M1150 800C1300 812 1452 730 1456 590C1459 494 1400 440 1335 448C1284 455 1266 502 1284 532C1300 558 1334 582 1327 640C1319 702 1268 742 1196 762Z" fill="#22c08a" stroke="#1a1230" stroke-width="34"/>
+      <path d="M345 355C340 250 380 150 440 125C510 105 590 160 645 225C710 205 790 205 845 225C900 160 980 105 1050 125C1110 150 1145 250 1140 355C1220 430 1260 560 1245 660C1230 760 1170 820 1080 835C900 860 600 860 420 835C320 820 250 740 240 620C235 520 270 420 345 355Z" fill="#22c08a" stroke="#1a1230" stroke-width="34"/>
+      <path d="M425 335C425 262 445 205 468 198C508 194 552 224 580 258C524 274 474 300 425 335Z" fill="#128a62"/>
+      <path d="M1059 335C1059 262 1039 205 1016 198C976 194 932 224 904 258C960 274 1010 300 1059 335Z" fill="#128a62"/>
+      <path d="M408 820C400 760 450 722 512 722C576 722 620 762 618 812C616 850 560 858 510 858C450 858 412 852 408 820Z" fill="#22c08a" stroke="#1a1230" stroke-width="30"/>
+      <path d="M918 820C910 760 960 722 1022 722C1086 722 1130 762 1128 812C1126 850 1070 858 1020 858C960 858 922 852 918 820Z" fill="#22c08a" stroke="#1a1230" stroke-width="30"/>
+      <path d="M478 790v40M548 790v40M988 790v40M1058 790v40" fill="none" stroke="#1a1230" stroke-width="12" opacity=".7"/>
+      <ellipse cx="470" cy="630" rx="58" ry="30" fill="#ff8fb8" opacity=".45"/><ellipse cx="1025" cy="630" rx="58" ry="30" fill="#ff8fb8" opacity=".45"/>
+      <path d="M690 552C690 594 738 596 750 562C762 596 810 594 810 552" fill="none" stroke="#1a1230" stroke-width="22"/>
+    </g>
+    <g id="catOpen"><circle cx="545" cy="530" r="70" fill="#f4fff4" stroke="#1a1230" stroke-width="26"/><circle cx="950" cy="530" r="70" fill="#f4fff4" stroke="#1a1230" stroke-width="26"/><circle cx="553" cy="536" r="32" fill="#1b1030"/><circle cx="958" cy="536" r="32" fill="#1b1030"/><circle cx="541" cy="522" r="10" fill="#fff"/><circle cx="946" cy="522" r="10" fill="#fff"/></g>
+    <g id="catShut" fill="none" stroke="#1a1230" stroke-width="28" stroke-linecap="round"><path d="M478 522Q545 586 612 522"/><path d="M883 522Q950 586 1017 522"/></g>
+  </defs>
+
+  <!-- Night sky -->
+  <rect width="1600" height="640" fill="url(#sky)"/>
+
+  <!-- Starfield -->
+  <g fill="#ffffff">
+    <circle cx="95" cy="62" r="1.5" opacity=".7"/><circle cx="218" cy="118" r="1.1" opacity=".45"/><circle cx="344" cy="48" r="1.6" opacity=".65"/>
+    <circle cx="486" cy="84" r="1.2" opacity=".5"/><circle cx="624" cy="42" r="1.8" opacity=".75"/><circle cx="770" cy="68" r="1.1" opacity=".5"/>
+    <circle cx="912" cy="40" r="1.5" opacity=".7"/><circle cx="1068" cy="76" r="1.3" opacity=".55"/><circle cx="1210" cy="52" r="1.7" opacity=".7"/>
+    <circle cx="1364" cy="96" r="1.2" opacity=".5"/><circle cx="1512" cy="58" r="1.6" opacity=".65"/><circle cx="1488" cy="186" r="1.1" opacity=".4"/>
+    <circle cx="68" cy="240" r="1.1" opacity=".4"/><circle cx="1540" cy="390" r="1.2" opacity=".45"/><circle cx="420" cy="596" r="1.2" opacity=".4"/>
+    <circle cx="1180" cy="602" r="1.3" opacity=".45"/><circle cx="805" cy="614" r="1.1" opacity=".35"/>
+  </g>
+
+  <!-- Ambient palette glows -->
+  <ellipse cx="800" cy="310" rx="540" ry="280" fill="url(#glowCenter)"/>
+  <circle cx="230" cy="320" r="260" fill="url(#glowLeft)"/>
+  <circle cx="1370" cy="320" r="260" fill="url(#glowRight)"/>
+
+  <!-- Flowing Aurora ribbons reacting to the loop -->
+  <path d="M-40 190 C 260 70, 520 260, 820 140 S 1340 40, 1640 165" fill="none" stroke="url(#aurora1)" stroke-width="58" stroke-linecap="round" filter="url(#blur24)" opacity=".85"/>
+  <path d="M-40 245 C 310 155, 580 315, 920 195 S 1360 120, 1640 230" fill="none" stroke="url(#aurora2)" stroke-width="44" stroke-linecap="round" filter="url(#blur24)" opacity=".8"/>
+  <path d="M-20 186 C 260 88, 520 244, 820 136 S 1340 52, 1620 162" fill="none" stroke="url(#aurora1)" stroke-width="3" opacity=".65"/>
+
+  <!-- Subtle distant alpine ridge silhouette (refreshed landscapes) -->
+  <path d="M0 570 L170 495 L320 538 L520 470 L680 545 L930 520 L1140 468 L1310 530 L1470 486 L1600 545 L1600 640 L0 640 Z" fill="#091022" opacity=".75"/>
+  <path d="M0 595 L230 542 L450 582 L760 554 L1040 586 L1320 540 L1600 588 L1600 640 L0 640 Z" fill="#060a16" opacity=".88"/>
+
+  <!-- LEFT TOP CARD: Prim's Circuit -->
+  <g transform="translate(86 116)">
+    <rect width="276" height="196" rx="18" fill="url(#cardBg)" stroke="#22c08a" stroke-opacity=".42" stroke-width="2"/>
+    <rect x="14" y="14" width="248" height="140" rx="11" fill="#081224"/>
+    <!-- spanning tree circuit paths -->
+    <g stroke="#22c08a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path d="M44 126 H96 V86 H144 V46 H212" opacity=".95"/>
+      <path d="M96 86 V46 H56" opacity=".75"/>
+      <path d="M144 86 H198 V126 H232" stroke="#38d6f0" opacity=".85"/>
+      <path d="M144 86 V126 H112" opacity=".65"/>
+      <path d="M180 46 V72" stroke="#5ef2c0" opacity=".8"/>
+    </g>
+    <g stroke="#22c08a" stroke-width="10" stroke-linecap="round" fill="none" opacity=".2" filter="url(#blur3)">
+      <path d="M44 126 H96 V86 H144 V46 H212"/>
+      <path d="M144 86 H198 V126 H232" stroke="#38d6f0"/>
+    </g>
+    <g fill="#5ef2c0">
+      <circle cx="44" cy="126" r="5.5"/><circle cx="96" cy="86" r="6"/><circle cx="56" cy="46" r="5"/>
+      <circle cx="144" cy="46" r="6"/><circle cx="212" cy="46" r="5.5"/><circle cx="144" cy="86" r="7" fill="#ffffff"/>
+      <circle cx="198" cy="126" r="5.5" fill="#60e6ff"/><circle cx="232" cy="126" r="5" fill="#60e6ff"/>
+      <circle cx="112" cy="126" r="4.5"/>
+    </g>
+    <rect x="20" y="168" width="108" height="10" rx="5" fill="#22c08a" opacity=".55"/>
+    <rect x="228" y="168" width="30" height="10" rx="5" fill="#38d6f0" opacity=".35"/>
+  </g>
+
+  <!-- LEFT BOTTOM CARD: Quadtree -->
+  <g transform="translate(114 352)">
+    <rect width="248" height="176" rx="18" fill="url(#cardBg)" stroke="#38d6f0" stroke-opacity=".42" stroke-width="2"/>
+    <g transform="translate(14 14)">
+      <rect width="220" height="122" rx="10" fill="#081224"/>
+      <!-- recursive quadtree cells -->
+      <rect x="6" y="6" width="102" height="54" rx="4" fill="#13314f" stroke="#38d6f0" stroke-width="1.6" stroke-opacity=".75"/>
+      <rect x="112" y="6" width="50" height="26" rx="3" fill="#18475e" stroke="#5ef2c0" stroke-width="1.5" stroke-opacity=".85"/>
+      <rect x="166" y="6" width="48" height="26" rx="3" fill="#102542" stroke="#38d6f0" stroke-width="1.4" stroke-opacity=".55"/>
+      <rect x="112" y="36" width="24" height="24" rx="3" fill="#22c08a" fill-opacity=".45" stroke="#5ef2c0" stroke-width="1.5"/>
+      <rect x="139" y="36" width="23" height="24" rx="3" fill="#13314f" stroke="#38d6f0" stroke-width="1.4"/>
+      <rect x="166" y="36" width="48" height="24" rx="3" fill="#1c3c63" stroke="#60e6ff" stroke-width="1.5"/>
+      <rect x="6" y="64" width="50" height="52" rx="4" fill="#102542" stroke="#38d6f0" stroke-width="1.5" stroke-opacity=".6"/>
+      <rect x="60" y="64" width="48" height="25" rx="3" fill="#1b4d5a" stroke="#5ef2c0" stroke-width="1.5"/>
+      <rect x="60" y="92" width="23" height="24" rx="3" fill="#22c08a" fill-opacity=".55" stroke="#5ef2c0" stroke-width="1.5"/>
+      <rect x="86" y="92" width="22" height="24" rx="3" fill="#38d6f0" fill-opacity=".35" stroke="#60e6ff" stroke-width="1.4"/>
+      <rect x="112" y="64" width="102" height="52" rx="4" fill="#12274a" stroke="#a78bfa" stroke-width="1.6" stroke-opacity=".7"/>
+      <circle cx="124" cy="48" r="3.5" fill="#ffffff"/>
+      <circle cx="71" cy="104" r="3" fill="#ffffff"/>
+    </g>
+    <rect x="20" y="150" width="84" height="10" rx="5" fill="#38d6f0" opacity=".55"/>
+    <rect x="202" y="150" width="28" height="10" rx="5" fill="#22c08a" opacity=".35"/>
+  </g>
+
+  <!-- RIGHT TOP CARD: Fourier Waves -->
+  <g transform="translate(1238 116)">
+    <rect width="276" height="196" rx="18" fill="url(#cardBg)" stroke="#a78bfa" stroke-opacity=".45" stroke-width="2"/>
+    <rect x="14" y="14" width="248" height="140" rx="11" fill="#110b26"/>
+    <!-- epicycles -->
+    <g transform="translate(76 84)" fill="none">
+      <circle r="38" stroke="#a78bfa" stroke-width="2" opacity=".65"/>
+      <circle cx="24" cy="-16" r="16" stroke="#f472b6" stroke-width="2" opacity=".8"/>
+      <circle cx="34" cy="-26" r="6" stroke="#fbbf24" stroke-width="1.8" opacity=".9"/>
+      <path d="M0 0 L24 -16 L34 -26 L38 -22" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="0" cy="0" r="3.5" fill="#a78bfa"/>
+      <circle cx="38" cy="-22" r="4" fill="#fbbf24"/>
+      <line x1="38" y1="-22" x2="66" y2="-22" stroke="#fbbf24" stroke-width="1.6" stroke-dasharray="3 4" opacity=".8"/>
+    </g>
+    <!-- harmonic waveform -->
+    <path d="M142 62 C 154 34, 166 124, 180 86 S 206 38, 220 90 S 240 120, 250 74" fill="none" stroke="url(#scopeGrad)" stroke-width="4" stroke-linecap="round"/>
+    <path d="M142 62 C 154 34, 166 124, 180 86 S 206 38, 220 90 S 240 120, 250 74" fill="none" stroke="#f472b6" stroke-width="9" stroke-linecap="round" opacity=".22" filter="url(#blur3)"/>
+    <rect x="20" y="168" width="116" height="10" rx="5" fill="#a78bfa" opacity=".6"/>
+    <rect x="228" y="168" width="30" height="10" rx="5" fill="#f472b6" opacity=".4"/>
+  </g>
+
+  <!-- RIGHT BOTTOM CARD: Rule Engine -->
+  <g transform="translate(1238 352)">
+    <rect width="248" height="176" rx="18" fill="url(#cardBg)" stroke="#f472b6" stroke-opacity=".42" stroke-width="2"/>
+    <g transform="translate(14 14)">
+      <rect width="220" height="122" rx="10" fill="#130b24"/>
+      <!-- Rule 30 / cellular automata cascade -->
+      <g>
+        <rect x="104" y="12" width="12" height="12" rx="2" fill="#fbbf24"/>
+        <rect x="90" y="27" width="12" height="12" rx="2" fill="#f472b6"/>
+        <rect x="104" y="27" width="12" height="12" rx="2" fill="#fbbf24"/>
+        <rect x="118" y="27" width="12" height="12" rx="2" fill="#f472b6"/>
+        <rect x="76" y="42" width="12" height="12" rx="2" fill="#a78bfa"/>
+        <rect x="104" y="42" width="12" height="12" rx="2" fill="#f472b6"/>
+        <rect x="132" y="42" width="12" height="12" rx="2" fill="#a78bfa"/>
+        <rect x="62" y="57" width="12" height="12" rx="2" fill="#a78bfa"/>
+        <rect x="76" y="57" width="12" height="12" rx="2" fill="#f472b6"/>
+        <rect x="90" y="57" width="12" height="12" rx="2" fill="#fbbf24"/>
+        <rect x="118" y="57" width="12" height="12" rx="2" fill="#fbbf24"/>
+        <rect x="132" y="57" width="12" height="12" rx="2" fill="#f472b6"/>
+        <rect x="146" y="57" width="12" height="12" rx="2" fill="#a78bfa"/>
+        <rect x="48" y="72" width="12" height="12" rx="2" fill="#7c3aed"/>
+        <rect x="76" y="72" width="12" height="12" rx="2" fill="#fbbf24"/>
+        <rect x="104" y="72" width="12" height="12" rx="2" fill="#f472b6"/>
+        <rect x="132" y="72" width="12" height="12" rx="2" fill="#fbbf24"/>
+        <rect x="160" y="72" width="12" height="12" rx="2" fill="#7c3aed"/>
+        <rect x="34" y="87" width="12" height="12" rx="2" fill="#7c3aed"/>
+        <rect x="48" y="87" width="12" height="12" rx="2" fill="#a78bfa"/>
+        <rect x="62" y="87" width="12" height="12" rx="2" fill="#f472b6"/>
+        <rect x="90" y="87" width="12" height="12" rx="2" fill="#a78bfa"/>
+        <rect x="118" y="87" width="12" height="12" rx="2" fill="#a78bfa"/>
+        <rect x="146" y="87" width="12" height="12" rx="2" fill="#f472b6"/>
+        <rect x="160" y="87" width="12" height="12" rx="2" fill="#a78bfa"/>
+        <rect x="174" y="87" width="12" height="12" rx="2" fill="#7c3aed"/>
+        <rect x="20" y="102" width="12" height="12" rx="2" fill="#5b21b6"/>
+        <rect x="62" y="102" width="12" height="12" rx="2" fill="#fbbf24"/>
+        <rect x="76" y="102" width="12" height="12" rx="2" fill="#f472b6"/>
+        <rect x="104" y="102" width="12" height="12" rx="2" fill="#fbbf24"/>
+        <rect x="132" y="102" width="12" height="12" rx="2" fill="#f472b6"/>
+        <rect x="146" y="102" width="12" height="12" rx="2" fill="#fbbf24"/>
+        <rect x="188" y="102" width="12" height="12" rx="2" fill="#5b21b6"/>
+      </g>
+    </g>
+    <rect x="20" y="150" width="94" height="10" rx="5" fill="#f472b6" opacity=".55"/>
+    <rect x="202" y="150" width="28" height="10" rx="5" fill="#fbbf24" opacity=".45"/>
+  </g>
+
+  <!-- CENTERPIECE: Music Maker Console -->
+  <g transform="translate(422 92)">
+    <!-- outer soft glow -->
+    <rect x="-8" y="-8" width="772" height="476" rx="30" fill="#22c08a" opacity=".08" filter="url(#blur24)"/>
+    <!-- main frame -->
+    <rect width="756" height="460" rx="24" fill="url(#panelBg)" stroke="url(#panelBorder)" stroke-width="2.5"/>
+
+    <!-- top toolbar: instrument pills & transport -->
+    <g transform="translate(26 24)">
+      <!-- Play button -->
+      <circle cx="18" cy="18" r="18" fill="#22c08a"/>
+      <path d="M14 11 L26 18 L14 25 Z" fill="#071a13"/>
+      <!-- 5 instrument chips: Chime, Keys, Bells, Bass, Robot -->
+      <rect x="52" y="4" width="76" height="28" rx="14" fill="url(#nChime)" opacity=".95"/>
+      <rect x="138" y="4" width="72" height="28" rx="14" fill="#162344" stroke="#38d6f0" stroke-width="1.6"/>
+      <rect x="220" y="4" width="72" height="28" rx="14" fill="#162344" stroke="#fbbf24" stroke-width="1.6"/>
+      <rect x="302" y="4" width="72" height="28" rx="14" fill="#162344" stroke="#a78bfa" stroke-width="1.6"/>
+      <rect x="384" y="4" width="80" height="28" rx="14" fill="#162344" stroke="#f472b6" stroke-width="1.6"/>
+      <!-- inner pill dots -->
+      <circle cx="68" cy="18" r="4.5" fill="#071a13"/><rect x="80" y="14" width="34" height="8" rx="4" fill="#071a13" opacity=".8"/>
+      <circle cx="154" cy="18" r="4.5" fill="#38d6f0"/><rect x="166" y="14" width="30" height="8" rx="4" fill="#9bd8f0" opacity=".7"/>
+      <circle cx="236" cy="18" r="4.5" fill="#fbbf24"/><rect x="248" y="14" width="30" height="8" rx="4" fill="#fde68a" opacity=".7"/>
+      <circle cx="318" cy="18" r="4.5" fill="#a78bfa"/><rect x="330" y="14" width="30" height="8" rx="4" fill="#ddd6fe" opacity=".7"/>
+      <circle cx="400" cy="18" r="4.5" fill="#f472b6"/><rect x="412" y="14" width="36" height="8" rx="4" fill="#fbcfe8" opacity=".7"/>
+
+      <!-- Auto-tune & Smart mix badges on right -->
+      <rect x="522" y="6" width="84" height="24" rx="12" fill="#182a4c" stroke="#5ef2c0" stroke-opacity=".55" stroke-width="1.4"/>
+      <rect x="536" y="14" width="56" height="8" rx="4" fill="#5ef2c0" opacity=".75"/>
+      <rect x="616" y="6" width="88" height="24" rx="12" fill="#1e224a" stroke="#a78bfa" stroke-opacity=".55" stroke-width="1.4"/>
+      <rect x="630" y="14" width="60" height="8" rx="4" fill="#c4b5fd" opacity=".75"/>
+    </g>
+
+    <!-- Sequencer grid area -->
+    <g transform="translate(26 78)">
+      <rect width="704" height="248" rx="14" fill="#070d1e" stroke="#1e2d52" stroke-width="1.5"/>
+      <!-- 6 rows x 8 beat columns subtle cells -->
+      <g fill="#101a34" opacity=".9">
+        <!-- row 0 -->
+        <rect x="16" y="16" width="76" height="30" rx="7"/><rect x="101" y="16" width="76" height="30" rx="7"/><rect x="186" y="16" width="76" height="30" rx="7"/><rect x="271" y="16" width="76" height="30" rx="7"/>
+        <rect x="356" y="16" width="76" height="30" rx="7"/><rect x="441" y="16" width="76" height="30" rx="7"/><rect x="526" y="16" width="76" height="30" rx="7"/><rect x="611" y="16" width="76" height="30" rx="7"/>
+        <!-- row 1 -->
+        <rect x="16" y="54" width="76" height="30" rx="7"/><rect x="101" y="54" width="76" height="30" rx="7"/><rect x="186" y="54" width="76" height="30" rx="7"/><rect x="271" y="54" width="76" height="30" rx="7"/>
+        <rect x="356" y="54" width="76" height="30" rx="7"/><rect x="441" y="54" width="76" height="30" rx="7"/><rect x="526" y="54" width="76" height="30" rx="7"/><rect x="611" y="54" width="76" height="30" rx="7"/>
+        <!-- row 2 -->
+        <rect x="16" y="92" width="76" height="30" rx="7"/><rect x="101" y="92" width="76" height="30" rx="7"/><rect x="186" y="92" width="76" height="30" rx="7"/><rect x="271" y="92" width="76" height="30" rx="7"/>
+        <rect x="356" y="92" width="76" height="30" rx="7"/><rect x="441" y="92" width="76" height="30" rx="7"/><rect x="526" y="92" width="76" height="30" rx="7"/><rect x="611" y="92" width="76" height="30" rx="7"/>
+        <!-- row 3 -->
+        <rect x="16" y="130" width="76" height="30" rx="7"/><rect x="101" y="130" width="76" height="30" rx="7"/><rect x="186" y="130" width="76" height="30" rx="7"/><rect x="271" y="130" width="76" height="30" rx="7"/>
+        <rect x="356" y="130" width="76" height="30" rx="7"/><rect x="441" y="130" width="76" height="30" rx="7"/><rect x="526" y="130" width="76" height="30" rx="7"/><rect x="611" y="130" width="76" height="30" rx="7"/>
+        <!-- row 4 -->
+        <rect x="16" y="168" width="76" height="30" rx="7"/><rect x="101" y="168" width="76" height="30" rx="7"/><rect x="186" y="168" width="76" height="30" rx="7"/><rect x="271" y="168" width="76" height="30" rx="7"/>
+        <rect x="356" y="168" width="76" height="30" rx="7"/><rect x="441" y="168" width="76" height="30" rx="7"/><rect x="526" y="168" width="76" height="30" rx="7"/><rect x="611" y="168" width="76" height="30" rx="7"/>
+        <!-- row 5 -->
+        <rect x="16" y="206" width="76" height="30" rx="7"/><rect x="101" y="206" width="76" height="30" rx="7"/><rect x="186" y="206" width="76" height="30" rx="7"/><rect x="271" y="206" width="76" height="30" rx="7"/>
+        <rect x="356" y="206" width="76" height="30" rx="7"/><rect x="441" y="206" width="76" height="30" rx="7"/><rect x="526" y="206" width="76" height="30" rx="7"/><rect x="611" y="206" width="76" height="30" rx="7"/>
+      </g>
+
+      <!-- Active playhead highlight column (column 4) -->
+      <rect x="352" y="8" width="84" height="232" rx="10" fill="url(#playhead)" opacity=".45"/>
+      <rect x="392" y="6" width="4" height="236" rx="2" fill="#7fffe0" opacity=".95"/>
+
+      <!-- Lit musical notes (melody + chords across 5 instruments) -->
+      <!-- Chime (emerald) -->
+      <rect x="16" y="92" width="76" height="30" rx="7" fill="url(#nChime)"/>
+      <rect x="186" y="54" width="76" height="30" rx="7" fill="url(#nChime)"/>
+      <rect x="356" y="16" width="76" height="30" rx="7" fill="url(#nChime)"/>
+      <rect x="356" y="16" width="76" height="30" rx="7" fill="#ffffff" opacity=".28"/>
+      <rect x="526" y="54" width="76" height="30" rx="7" fill="url(#nChime)"/>
+      <!-- Keys (cyan) -->
+      <rect x="101" y="130" width="76" height="30" rx="7" fill="url(#nKeys)"/>
+      <rect x="271" y="92" width="76" height="30" rx="7" fill="url(#nKeys)"/>
+      <rect x="356" y="92" width="76" height="30" rx="7" fill="url(#nKeys)"/>
+      <rect x="441" y="130" width="76" height="30" rx="7" fill="url(#nKeys)"/>
+      <rect x="611" y="92" width="76" height="30" rx="7" fill="url(#nKeys)"/>
+      <!-- Bells (amber) -->
+      <rect x="101" y="16" width="76" height="30" rx="7" fill="url(#nBells)"/>
+      <rect x="441" y="54" width="76" height="30" rx="7" fill="url(#nBells)"/>
+      <rect x="611" y="16" width="76" height="30" rx="7" fill="url(#nBells)"/>
+      <!-- Bass (violet) -->
+      <rect x="16" y="206" width="76" height="30" rx="7" fill="url(#nBass)"/>
+      <rect x="186" y="206" width="76" height="30" rx="7" fill="url(#nBass)"/>
+      <rect x="356" y="168" width="76" height="30" rx="7" fill="url(#nBass)"/>
+      <rect x="526" y="206" width="76" height="30" rx="7" fill="url(#nBass)"/>
+      <!-- Robot vowel (magenta) -->
+      <rect x="271" y="168" width="76" height="30" rx="7" fill="url(#nRobot)"/>
+      <rect x="526" y="130" width="76" height="30" rx="7" fill="url(#nRobot)"/>
+
+      <!-- Spark glow on active playhead notes -->
+      <circle cx="394" cy="31" r="24" fill="#5ef2c0" opacity=".32" filter="url(#blur8)"/>
+      <circle cx="394" cy="107" r="22" fill="#38d6f0" opacity=".28" filter="url(#blur8)"/>
+      <circle cx="394" cy="183" r="22" fill="#a78bfa" opacity=".3" filter="url(#blur8)"/>
+    </g>
+
+    <!-- Bottom live Scope visualizer (frequency bars + stereo waveform) -->
+    <g transform="translate(26 344)">
+      <rect width="704" height="92" rx="14" fill="#070d1e" stroke="#1e2d52" stroke-width="1.5"/>
+      <!-- frequency bars -->
+      <g opacity=".45">
+        <rect x="24" y="54" width="12" height="24" rx="4" fill="#22c08a"/>
+        <rect x="44" y="42" width="12" height="36" rx="4" fill="#22c08a"/>
+        <rect x="64" y="28" width="12" height="50" rx="4" fill="#2cd0a6"/>
+        <rect x="84" y="38" width="12" height="40" rx="4" fill="#38d6f0"/>
+        <rect x="104" y="22" width="12" height="56" rx="4" fill="#38d6f0"/>
+        <rect x="124" y="44" width="12" height="34" rx="4" fill="#50c4f8"/>
+        <rect x="144" y="32" width="12" height="46" rx="4" fill="#7c8cff"/>
+        <rect x="164" y="18" width="12" height="60" rx="4" fill="#a78bfa"/>
+        <rect x="184" y="36" width="12" height="42" rx="4" fill="#a78bfa"/>
+        <rect x="204" y="48" width="12" height="30" rx="4" fill="#c084fc"/>
+        <rect x="224" y="26" width="12" height="52" rx="4" fill="#f472b6"/>
+        <rect x="244" y="40" width="12" height="38" rx="4" fill="#f472b6"/>
+        <rect x="264" y="52" width="12" height="26" rx="4" fill="#fbbf24"/>
+      </g>
+      <!-- glowing stereo scope waveform -->
+      <path d="M296 48 C 318 14, 336 82, 360 44 S 404 12, 430 50 S 474 84, 504 42 S 548 16, 576 52 S 618 80, 646 42 S 672 28, 686 48" fill="none" stroke="url(#scopeGrad)" stroke-width="8" stroke-linecap="round" opacity=".25" filter="url(#blur3)"/>
+      <path d="M296 48 C 318 14, 336 82, 360 44 S 404 12, 430 50 S 474 84, 504 42 S 548 16, 576 52 S 618 80, 646 42 S 672 28, 686 48" fill="none" stroke="url(#scopeGrad)" stroke-width="3.2" stroke-linecap="round"/>
+      <!-- subtle horizon line -->
+      <line x1="296" y1="48" x2="686" y2="48" stroke="#ffffff" stroke-opacity=".12" stroke-width="1"/>
+    </g>
+  </g>
+
+  <!-- Floating musical sparks rising into the aurora -->
+  <g fill="#5ef2c0" opacity=".8">
+    <circle cx="792" cy="76" r="4"/><circle cx="826" cy="54" r="3" fill="#38d6f0"/><circle cx="754" cy="60" r="2.8" fill="#a78bfa"/>
+    <circle cx="866" cy="74" r="3.2" fill="#f472b6"/><circle cx="718" cy="78" r="2.5" fill="#fbbf24"/>
+  </g>
+
+  <!-- Drift's cats: one perched on the Music Maker console watching the notes, one snoozing on the Fourier card, and a tiny one on Prim's Circuit -->
+  <g transform="translate(816 94) scale(.094) translate(-742 -858)"><use href="#catFlat"/><use href="#catOpen"/></g>
+  <g transform="translate(1376 118) scale(-.082 .082) translate(-742 -858)"><use href="#catFlat"/><use href="#catShut"/></g>
+  <g transform="translate(224 118) scale(.068) translate(-742 -858)"><use href="#catFlat"/><use href="#catOpen"/></g>
+</svg>

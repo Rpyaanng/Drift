@@ -61,7 +61,7 @@
     glass.addEventListener('pointerdown', (e) => { if (e.button === 0 && canDrop()) { e.preventDefault(); drop(); } });
     // The keys are the machine's while your row is moving (otherwise they do what they always do)
     addEventListener('keydown', (e) => {
-      if (!holder.classList.contains('on') || !v || typing(e.target) || document.querySelector('#panel.open.show')) return;
+      if (holder.inert || !holder.classList.contains('on') || !v || typing(e.target) || document.querySelector('#panel.open.show')) return;
       const g = myGo();
       if (!g || g.state !== 'play' || !g.row) return;
       if (e.key === ' ' || e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) drop(); }

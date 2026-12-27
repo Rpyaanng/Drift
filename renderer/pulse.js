@@ -154,7 +154,7 @@
   }
 
   // ---------- Multi-Layer Procedural Electronic Soundtrack (100% Web Audio, C minor / Dorian) ----------
-  function createMusicEngine() {
+  function createMusicEngine(holder, isDriver) {
     let ac = null, master = null, noiseBuf = null, enabled = true, lastStep = -1;
     // 4-bar progression: Cm9 -> AbMaj7 -> Bb6 -> Gm7
     const ROOTS = [65.41, 51.91, 58.27, 49.00];
@@ -167,7 +167,7 @@
     const ARP_PATTERN = [0, 2, 3, 4, 2, 3, 1, 4, 0, 3, 2, 4, 3, 1, 2, 0];
 
     function ctx() {
-      if (!enabled) return null;
+      if (!enabled || holder.inert || !isDriver()) return null;
       if (!ac && (window.AudioContext || window.webkitAudioContext)) {
         try {
           ac = new (window.AudioContext || window.webkitAudioContext)();
@@ -472,7 +472,8 @@
     let v = null, mode = '', off = 0, noteTimer = 0, shoutTimer = 0, myTokens = 0;
     let colorOf = () => '#9fe3c8', selfColor = '#22c08a';
     let look = { acc: '#22c08a', hi: '#b58cff', lamp: '#a8f0d2', dark: '#040816' };
-    const music = createMusicEngine();
+    let driver = true, mirrored = false, lastPose = 0;
+    const music = createMusicEngine(holder, () => driver);
 
     const local = {
       roundN: -1,
@@ -881,8 +882,9 @@
         local.lockResets = 0;
         local.lastActionSpin = false;
         const pc = pieceAt(v.round.seed, mp.activeIdx, local.activeBonus);
-        const rp = rotatePiece(pc, 0);
-        local.col = Math.floor((COLS - rp.w) / 2);
+        if (holder.inert && v.aim) local.rot = v.aim.rot;
+        const rp = rotatePiece(pc, local.rot);
+        local.col = holder.inert && v.aim ? v.aim.col : Math.floor((COLS - rp.w) / 2);
         local.y = -rp.h;
       }
     }
@@ -921,6 +923,12 @@
       }
     }
 
+    function sharePose(input = true) {
+      if (!mirrored || holder.inert || !v?.round || local.activeIdx < 0) return;
+      lastPose = performance.now();
+      const { roundN, activeIdx, col, rot, y, softDrop, lastActionSpin, lockMs } = local;
+      send({ op: 'pose', input, pose: { roundN, activeIdx, col, rot, y, softDrop, lastActionSpin, lockMs } });
+    }
     function tryShift(dir) {
       const rp = currentRotated(); if (!rp) return false;
       const rNow = Math.max(-4, Math.floor(local.y));
@@ -929,6 +937,7 @@
         local.col = nc;
         local.lastActionSpin = false;
         touchLockReset();
+        sharePose();
         music.note(local.col + (dir > 0 ? 1 : 0), false, false);
         return true;
       }
@@ -948,6 +957,7 @@
           if (dy !== 0) local.y = nr;
           local.lastActionSpin = true;
           touchLockReset();
+          sharePose();
           music.note(4 + local.rot, false, false);
           return true;
         }
@@ -956,6 +966,7 @@
     }
 
     function commitDrop(hard) {
+      if (holder.inert || (!hard && !driver)) return;
       const mp = myPlayer();
       if (!v || v.phase !== 'playing' || !mp || !mp.alive) return;
       if (local.activeIdx < 0 || local.lockedIdx === local.activeIdx) return;
@@ -985,7 +996,7 @@
 
     // Keyboard controls with smooth DAS/ARR + Wall-Kick rotation (and Left/Right spectator cycling!)
     addEventListener('keydown', (e) => {
-      if (!holder.classList.contains('on') || !v || typing(e.target) || document.querySelector('#panel.open.show')) return;
+      if (holder.inert || !holder.classList.contains('on') || !v || typing(e.target) || document.querySelector('#panel.open.show')) return;
       const k = e.key;
       if (v.phase === 'playing' && isLostBannerUp() && (k === ' ' || k === 'Enter')) {
         e.preventDefault(); e.stopImmediatePropagation();
@@ -1022,7 +1033,7 @@
         if (!e.repeat && !mp.usedHold) { send({ op: 'move', m: { do: 'hold' } }); music.note(6, false, false); }
       } else if (k === 'ArrowDown' || k === 's' || k === 'S') {
         e.preventDefault(); e.stopImmediatePropagation();
-        local.softDrop = true;
+        local.softDrop = true; sharePose();
       } else if (k === ' ' || k === 'Enter') {
         e.preventDefault(); e.stopImmediatePropagation();
         if (!e.repeat) commitDrop(true);
@@ -1037,7 +1048,7 @@
 
     addEventListener('keyup', (e) => {
       const k = e.key;
-      if (k === 'ArrowDown' || k === 's' || k === 'S') local.softDrop = false;
+      if (local.softDrop && (k === 'ArrowDown' || k === 's' || k === 'S')) { local.softDrop = false; sharePose(); }
       if ((k === 'ArrowLeft' || k === 'a' || k === 'A') && local.moveDir === -1) local.moveDir = 0;
       if ((k === 'ArrowRight' || k === 'd' || k === 'D') && local.moveDir === 1) local.moveDir = 0;
     }, true);
@@ -1049,6 +1060,7 @@
       if (!rect.width) return;
       const target = Math.max(0, Math.min(COLS - rp.w, Math.floor(((e.clientX - rect.left) / rect.width) * COLS - rp.w / 2 + 0.5)));
       const rowFloor = Math.max(-4, Math.floor(local.y));
+      const previous = local.col;
       while (local.col !== target) {
         const nextC = local.col + (target > local.col ? 1 : -1);
         if (!fitsAt(local.lastBoard, rp, nextC, rowFloor)) break;
@@ -1056,6 +1068,7 @@
         local.lastActionSpin = false;
         touchLockReset();
       }
+      if (local.col !== previous) sharePose();
     });
     well.addEventListener('pointerdown', (e) => {
       if (!v || v.phase !== 'playing') return;
@@ -1817,6 +1830,7 @@
 
       // Active falling Chord (with dynamic score/time gravity, DAS/ARR glide, and 520 ms Lock Delay for tuck/spins!)
       if (v && v.phase === 'playing' && mp && mp.alive && local.activeIdx >= 0 && local.lockedIdx !== local.activeIdx) {
+        if (driver && mirrored && !holder.inert && nowMs - lastPose > 150) sharePose(false);
         // Process held Left/Right DAS/ARR smoothly
         if (local.moveDir !== 0) {
           local.dasMs += dt * 1000;
@@ -1841,7 +1855,7 @@
             commitDrop(false);
           } else {
             if (local.y < pv.landRow) {
-              local.y = Math.min(pv.landRow, local.y + fallSpeed * dt);
+              local.y = Math.min(pv.landRow, local.y + (holder.inert ? Math.max(12, fallSpeed) : fallSpeed) * dt);
               local.grounded = false;
             }
             if (local.y >= pv.landRow) {
@@ -2352,9 +2366,19 @@
     if (window.driftFrame && window.driftFrame.onUncover) window.driftFrame.onUncover(() => { if (holder.classList.contains('on') && v) startLoop(); });
 
     return {
+      display({ driver: key, mirrored: multi, pose }, ownKey) {
+        driver = ownKey === key;
+        mirrored = multi;
+        if (driver) return;
+        local.moveDir = 0;
+        if (!pose || local.roundN !== pose.roundN || local.activeIdx !== pose.activeIdx) return;
+        const { col, rot, y, softDrop, lastActionSpin, lockMs } = pose;
+        Object.assign(local, { col, rot, y, softDrop, lastActionSpin, lockMs });
+      },
       view(nv, m) {
         v = nv; mode = m || '';
         if (!v) {
+          local.activeIdx = -1; local.moveDir = 0; local.softDrop = false;
           if (raf) { cancelAnimationFrame(raf); raf = 0; }
           music.reset();
           lastFeedKey = ''; lastBoardKey = ''; lastCtrlKey = '';

@@ -73,6 +73,85 @@ exports.measure = async function measure(app, windows, pageRun, patch, setVideos
   if (!windows.length) throw Error('No scene windows');
   if (mode === '--startup') return { windowsCreatedMs, startup, ok: true };
   await wait(1500);
+  if (mode === '--lsd-mirror') {
+    patch({ mode: 'mirror', palette: 'content', sysShader: 'lsd', sysShaderStrength: 1, sysShaderScope: 'all', cat: false, quality: 1 });
+    try {
+      for (const { win } of windows) { win.setIgnoreMouseEvents(true); win.showInactive(); }
+      setVideos([process.env.DRIFT_PERF_CLIP]);
+      await wait(2500);
+      await all(() => {
+        window.__lsdTimes = [];
+        window.__lsdUploads = 0;
+        window.__rootMut = 0;
+        window.__playEvs = [];
+        const v = document.querySelector('#v');
+        const t0 = performance.now();
+        for (const tp of ['playing', 'seeking', 'seeked', 'waiting', 'stalled']) {
+          v.addEventListener(tp, () => window.__playEvs.push([tp, Math.round(performance.now() - t0), +v.currentTime.toFixed(3)]));
+        }
+        for (const P of [WebGLRenderingContext.prototype, typeof WebGL2RenderingContext !== 'undefined' ? WebGL2RenderingContext.prototype : null]) {
+          if (!P || P.__lsdHooked) continue;
+          P.__lsdHooked = true;
+          const origDraw = P.drawArrays;
+          P.drawArrays = function (...a) {
+            if (this.canvas && this.canvas.id === 'sysShaderMotion' && window.__lsdTimes) window.__lsdTimes.push(performance.now());
+            return origDraw.apply(this, a);
+          };
+          const origSub = P.texSubImage2D;
+          P.texSubImage2D = function (...a) {
+            if (this.canvas && this.canvas.id === 'sysShaderMotion') window.__lsdUploads++;
+            return origSub.apply(this, a);
+          };
+        }
+        window.__mo = new MutationObserver(() => { window.__rootMut++; });
+        window.__mo.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+      });
+      app.getAppMetrics();
+      const t0 = Date.now();
+      const perWin = await all(async () => {
+        const v = document.querySelector('#v'), mCv = document.querySelector('#sysShaderMotion');
+        const start = performance.now(), q0 = v.getVideoPlaybackQuality();
+        window.__lsdTimes = []; window.__lsdUploads = 0; window.__rootMut = 0; window.__playEvs = [];
+        await new Promise((r) => setTimeout(r, 6000));
+        const ms = performance.now() - start, q1 = v.getVideoPlaybackQuality();
+        const times = window.__lsdTimes.slice();
+        window.__lsdTimes = null;
+        let maxGap = 0, maxGapAt = 0;
+        const gaps = [];
+        for (let i = 1; i < times.length; i++) {
+          const g = times[i] - times[i - 1];
+          gaps.push(g);
+          if (g > maxGap) { maxGap = g; maxGapAt = Math.round(times[i] - start); }
+        }
+        gaps.sort((a, b) => a - b);
+        return {
+          win: [innerWidth, innerHeight],
+          glCanvas: mCv ? [mCv.width, mCv.height] : null,
+          glEngaged: document.documentElement.dataset.sysShaderGl === '1',
+          video: [v.videoWidth, v.videoHeight],
+          vidFrames: q1.totalVideoFrames - q0.totalVideoFrames,
+          vidDropped: q1.droppedVideoFrames - q0.droppedVideoFrames,
+          lsdFps: +(times.length * 1000 / ms).toFixed(1),
+          lsdUploads: window.__lsdUploads,
+          p95GapMs: gaps.length ? +gaps[Math.ceil(gaps.length * 0.95) - 1].toFixed(1) : null,
+          maxGapMs: +maxGap.toFixed(1),
+          maxGapAtMs: maxGapAt,
+          gapsOver33ms: gaps.filter((g) => g > 33.5).length,
+          gapsOver50ms: gaps.filter((g) => g > 50).length,
+          rootStyleMuts: window.__rootMut,
+          playEvs: window.__playEvs,
+        };
+      });
+      const metrics = app.getAppMetrics();
+      const ms = Date.now() - t0;
+      const cpu = (type) => +metrics.reduce((sum, m) => sum + (!type || type === m.type ? m.cpu.percentCPUUsage : 0), 0).toFixed(2);
+      const workingSetMiB = Math.round(metrics.reduce((sum, m) => sum + m.memory.workingSetSize, 0) / 1024);
+      return {
+        ms, cpu: cpu(), rendererCpu: cpu('Tab'), gpuProcessCpu: cpu('GPU'), workingSetMiB, windows: perWin,
+        ok: perWin.every((w) => w.glEngaged && w.video[0] === 1920 && w.vidFrames > 0 && w.lsdFps > 0),
+      };
+    } finally { for (const { win } of windows) if (!win.isDestroyed()) win.hide(); }
+  }
   if (mode === '--native' || mode === '--4k') {
     const sample = async () => {
       await wait(1500);
@@ -263,10 +342,11 @@ if (require.main === module) {
     DRIFT_FAKE_DISPLAYS: args.includes('2') ? '2' : '0', DRIFT_HIDDEN: '1', DRIFT_MUTE: '1' };
   fs.mkdirSync(env.DRIFT_USERDATA);
   const folders = [];
-  if (['--native', '--4k'].includes(env.DRIFT_RENDER_MODE)) {
+  if (['--native', '--4k', '--lsd-mirror'].includes(env.DRIFT_RENDER_MODE)) {
     const size = env.DRIFT_RENDER_MODE === '--4k' ? '3840x2160' : '1920x1080';
     env.DRIFT_PERF_CLIP = path.join(dir, 'motion.mp4');
-    require('child_process').execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=' + size + ':r=60:d=15',
+    const vf = env.DRIFT_RENDER_MODE === '--lsd-mirror' ? 'testsrc2=s=' + size + ':r=60:d=15,hue=H=t*1.2' : 'testsrc2=s=' + size + ':r=60:d=15';
+    require('child_process').execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', vf,
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', env.DRIFT_PERF_CLIP], { windowsHide: true });
   }
   if (['--clips', '--reload', '--heavy'].includes(env.DRIFT_RENDER_MODE)) {

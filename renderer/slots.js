@@ -119,17 +119,19 @@
       return g;
     }
     const pool = () => Object.keys(names);
-    const any = () => { const p = pool(); return p[Math.floor(Math.random() * p.length)]; };
+    // Identical filler cards on every monitor, even when a window joins mid-spin.
+    const faces = pool();
+    const filler = (x, i) => faces[(reels.indexOf(x) * FACES + i + 3) % faces.length];
     // a drum's cards (FACES of them, `at` face carrying `id`), and its turn (to `deg`, over `ms`, or at once)
     function fill(x, id, at) {
-      x.drum.replaceChildren(...Array.from({ length: FACES }, (_, i) => { const f = card(i === at ? id : any()); f.classList.add('slFace'); f.style.transform = `rotateX(${i * STEP}deg) translateZ(var(--rr))`; return f; }));
+      x.drum.replaceChildren(...Array.from({ length: FACES }, (_, i) => { const f = card(i === at ? id : filler(x, i)); f.classList.add('slFace'); f.style.transform = `rotateX(${i * STEP}deg) translateZ(var(--rr))`; return f; }));
     }
     function turn(x, deg, ms, ease) {
       x.drum.style.transition = 'none'; if (!ms) { x.drum.style.transform = `rotateX(${deg}deg)`; return; }
       void x.drum.offsetWidth; x.drum.style.transition = `transform ${ms}ms ${ease}`; x.drum.style.transform = `rotateX(${deg}deg)`;
     }
     function rest(ids) { reels.forEach((x, i) => { fill(x, ids[i % ids.length], 0); turn(x, 0, 0); }); }       // (at rest: each drum's front card)
-    rest([any(), any(), any()]);
+    rest(reels.map(x => filler(x, 0)));
     // The pull's start, kept light (it hitched): the drums' cards are made once and reused, only the one card that comes round
     // to the scene won changed (its picture, its glow); then one layout for all three, and all three set turning.
     function setCard(f, id, win) {
@@ -139,8 +141,8 @@
     }
     function spinAll(lead, col, stops) {
       reels.forEach((x) => {
-        if (x.drum.children.length !== FACES) fill(x, any(), 0);
-        [...x.drum.children].forEach((f, i) => { if (i === 5) { f.style.setProperty('--rc', col); setCard(f, lead, true); } else if (f.classList.contains('win')) setCard(f, any(), false); });
+        if (x.drum.children.length !== FACES) fill(x, filler(x, 0), 0);
+        [...x.drum.children].forEach((f, i) => { if (i === 5) { f.style.setProperty('--rc', col); setCard(f, lead, true); } else if (i === 0 || f.classList.contains('win')) setCard(f, filler(x, i), false); });
         x.drum.style.transition = 'none'; x.drum.style.transform = 'rotateX(0deg)';
       });
       void reels[0].drum.offsetWidth;       // (one layout, for the three)
@@ -261,26 +263,35 @@
     function pull() {
       if (spinning || backing || !v.tokens || !v.locked.length) return;
       reset(); spinning = true; shown = []; holder.classList.add('busy');
-      sfx('slCoin'); sfx('slLever'); sfx('slPower'); slot.classList.add('in'); setTimeout(() => slot.classList.remove('in'), 600);
-      lever.classList.remove('pull'); void lever.offsetWidth; lever.classList.add('pull');       // (the lever yanked down)
       send({ op: 'spin', n: 1 });
       later(() => { if (spinning && !finish) { spinning = false; holder.classList.remove('busy'); controls(); note('The machine didn\'t answer. Try again.'); } }, 5000);
       controls();
     }
     function result(m) {       // main.js's answer: the scenes won (the summon plays out to them), or why not
       if (!m) return;
+      if (m.action === 'skip') { if (spinning && finish) finish(); return; }
+      if (m.action === 'back') { if (spinning && finish) finish(); back(); return; }
       if (m.error) { spinning = false; holder.classList.remove('busy'); note(m.error); controls(); return; }
       const ids = (Array.isArray(m.won) ? m.won : [m.won]).map(String).filter(Boolean); if (!ids.length) return;
       // Reflect unlocked scenes immediately so the client cannot re-pull if that was the final locked scene
-      v = { ...v, locked: m.left === 0 ? [] : (v.locked || []).filter((id) => !ids.includes(id)) };
-      info0();
-      summon(ids);
+      if (!m.demo) {
+        v = { ...v, locked: m.left === 0 ? [] : (v.locked || []).filter((id) => !ids.includes(id)) };
+        info0();
+      }
+      backing = false;
+      shown = [];
+      if (!m.joining) {
+        sfx('slCoin'); sfx('slLever'); sfx('slPower');
+        slot.classList.add('in'); setTimeout(() => slot.classList.remove('in'), 600);
+        lever.classList.remove('pull'); void lever.offsetWidth; lever.classList.add('pull');
+      }
+      summon(ids, m);
     }
     function slamIt(r) {       // the rarity, huge, slammed across the screen
       slam.textContent = r === 2 ? 'SSR!!' : r === 1 ? 'SR!' : 'R';
       slam.className = 'slSlam'; void slam.offsetWidth; slam.className = 'slSlam on r' + r;
     }
-    function summon(ids) {
+    function summon(ids, round) {
       reset(); spinning = true; holder.classList.add('busy'); measure();
       const best = Math.max(...ids.map(rarity)), lead = ids.slice().sort((a, b) => rarity(b) - rarity(a))[0], d = best === 2 ? T.dark : 0;
       const cards = ids.map(gcard);
@@ -290,7 +301,7 @@
       const showcase = () => {
         if (showing) return; showing = true;
         const r = rarity(lead), t = TIER[r];
-        banner.replaceChildren(el('b', 'slBTag', t.tag), el('span', 'slBStars', '★'.repeat(t.stars)), el('div', 'slBName', names[lead] || lead), el('div', 'slBSub', ids.length > 1 ? `UNLOCKED · and ${ids.length - 1} more` : 'NEW SCENE UNLOCKED'));
+        banner.replaceChildren(el('b', 'slBTag', t.tag), el('span', 'slBStars', '★'.repeat(t.stars)), el('div', 'slBName', names[lead] || lead), el('div', 'slBSub', holder.inert ? 'SCENE PREVIEW' : ids.length > 1 ? `UNLOCKED · and ${ids.length - 1} more` : 'NEW SCENE UNLOCKED'));
         banner.className = 'slBanner on r' + r; stage.classList.add('show');
         if (r === 2) { sparkleUntil = performance.now() + t.show; fxOn(); }
         later(() => finish && finish(), t.show);
@@ -311,11 +322,12 @@
         spinning = false; shown = ids; ended = true; holder.classList.remove('busy');
         holder.classList.remove('fWin'); void holder.offsetWidth; holder.classList.add('fWin');
         later(() => holder.classList.remove('fWin'), 2600);
-        note(ids.length > 1 ? `${ids.length} scenes unlocked. Click to see them all.` : `${names[ids[0]] || ids[0]} is unlocked. It's in the Scenes tab now.`);
+        if (!holder.inert) note(ids.length > 1 ? `${ids.length} scenes unlocked. Click to see them all.` : `${names[ids[0]] || ids[0]} is unlocked. It's in the Scenes tab now.`);
         controls();
       };
       stage.classList.add('on', 'clear', 'r' + best);       // (clear: the machine in plain sight, the camera fixed on it)
-      if (calm) { finish(); banner.classList.add('fade'); return; }
+      const elapsed = round.started ? Math.max(0, Date.now() - round.started) : 0;
+      if (calm || round.skipped || elapsed >= 6300) { finish(); banner.classList.add('fade'); return; }
       // The pull, all from the one angle: the drums whirl and the machine hops (up, a thud, up again, smaller, each landing
       // squashing it a little and its shadow shrinking under it while it's up), then settles. Then the drums wind down onto
       // the scene won, one after another (the card it's on put round the back, so it isn't seen coming), the middle row lit
@@ -326,11 +338,16 @@
       // glowing before the zoom. The sounds are timed to these: sfx.js slReels, slTense)
       const S = { hop: 1900, stop: [2100, 3000, 4400], zoom: 5300, white: 5750, show: 6300 };
       const glow = (x) => { const f = x.drum.children[5]; if (f) { f.style.setProperty('--rc', TIER[best].col); f.classList.add('win'); } };       // (the card it stopped on: the scene won)
-      spinAll(lead, TIER[best].col, S.stop);       // (the winning card glowing as it rolls, asked for: a flash of its colour each time it comes round)
+      spinAll(lead, TIER[best].col, S.stop);
+      if (elapsed) {
+        for (const reel of reels) reel.drum.style.transitionDelay = -elapsed + 'ms';
+        for (const k of ['hop', 'zoom', 'white', 'show']) S[k] = Math.max(0, S[k] - elapsed);
+        S.stop = S.stop.map(ms => Math.max(0, ms - elapsed));
+      }       // (the winning card glowing as it rolls, asked for: a flash of its colour each time it comes round)
       if (opts.warm) opts.warm(lead);       // (the scene won starts building now, in the background, so the reveal doesn't stall on it)
-      sfx('slReels');
+      if (!round.joining) sfx('slReels');
       shake.classList.add('hop'); holder.classList.add('hopping');       // (reset() took 'hop' off: no layout forced to restart it)
-      [570, 970, 1310].forEach((ms) => later(() => sfx('slThud'), ms));       // (each landing: a thud, as style.css slHop lands it: 30%, 51%, 69% of 1.9 s)
+      [570, 970, 1310].forEach(ms => { if (ms > elapsed) later(() => sfx('slThud'), ms - elapsed); });       // (each landing: a thud, as style.css slHop lands it: 30%, 51%, 69% of 1.9 s)
       later(() => { shake.classList.remove('hop'); holder.classList.remove('hopping'); }, S.hop);
       S.stop.slice(0, 2).forEach((ms, i) => later(() => { sfx('slReelStop'); jolt(); glow(reels[i]); }, ms));
       later(() => sfx('slTense'), S.stop[1] + 150);       // (two down, one to go)
@@ -349,13 +366,21 @@
     function back() {       // from the scene won to the machine: down to dark (0.35 s), the scene let go, the dark fading off the machine (0.4 s)
       if (backing) return; backing = true;
       stage.classList.add('out');
-      setTimeout(() => { preview(''); banner.className = 'slBanner'; stage.classList.remove('show', 'end', 'on'); ended = false; controls(); setTimeout(() => { reset(); backing = false; controls(); }, 450); }, 380);
+      later(() => {
+        preview(''); banner.className = 'slBanner'; stage.classList.remove('show', 'end', 'on'); ended = false; controls();
+        later(() => {
+          reset(); backing = false; controls();
+        }, 450);
+      }, 380);
     }
     stage.addEventListener('click', () => {
-      if (spinning && finish) finish();
-      else if (!spinning && stage.classList.contains('on')) back();
+      if (spinning && finish) send({ op: 'skip' });
+      else if (!spinning && stage.classList.contains('on')) send({ op: 'back' });
     });
 
+    function demo(ids) {
+      view({ tokens: 1, locked: ids, unlocked: [], total: ids.length });
+    }
     function view(n) {
       if (!n) { reset(); spinning = false; backing = false; shown = []; cancelAnimationFrame(raf); raf = 0; return; }
       v = n;
@@ -372,12 +397,12 @@
     if (window.driftKit && window.driftKit.onDprChange) window.driftKit.onDprChange(() => measure());
     // Space or Enter pulls once while the machine is up (and skips a summon that's playing)
     addEventListener('keydown', (e) => {
-      if (!holder.classList.contains('on') || e.repeat || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '') || document.querySelector('#panel.open.show')) return;
+      if (holder.inert || !holder.classList.contains('on') || e.repeat || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '') || document.querySelector('#panel.open.show')) return;
       if (e.key !== ' ' && e.key !== 'Enter') return;
-      if (spinning && finish) { e.preventDefault(); e.stopImmediatePropagation(); finish(); }
-      else if (ended) { e.preventDefault(); e.stopImmediatePropagation(); back(); }       // (on the scene won: back to the machine, not another pull)
+      if (spinning && finish) { e.preventDefault(); e.stopImmediatePropagation(); send({ op: 'skip' }); }
+      else if (ended) { e.preventDefault(); e.stopImmediatePropagation(); send({ op: 'back' }); }       // (on the scene won: back to the machine, not another pull)
       else if (!spinning && !backing && v.tokens && v.locked.length) { e.preventDefault(); e.stopImmediatePropagation(); pull(); }
     }, true);
-    return { view, result, colors, pull, state: () => ({ spinning, shown }) };
+    return { view, demo, result, colors, pull, state: () => ({ spinning, shown }) };
   };
 })();

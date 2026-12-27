@@ -233,3 +233,119 @@ Each final sequence had HTTP 200 responses and neither trace showed a 403. The r
 1. Profile sustained 4K playback with audio, multiple independent Surf tabs and the startup buffering interval.
 2. Separate folder listing, DOM layout and thumbnail time on real mixed media. Investigate the 395 ms reopen and the variation at 160 clips.
 3. Trace slow launches before navigation, time the first presented scene, and test memory retention across longer Surf and Broadcast sessions.
+
+---
+
+## Second pass, 2026-12-24
+
+Drift 1.17.4 on `d15aaed` (Windows 64-bit, Intel Core Ultra 7 265KF, NVIDIA GeForce RTX 4070 SUPER driver `32.0.16.2147`, 16 GB RAM, Electron `45.2.1+wvcus`, Node `v24.13.0`).
+
+Focus: full-app performance audit covering all 48 unique WebGL scene shaders ([renderer/shaders.js](../renderer/shaders.js)), both WebGL2 system/overlay shader engines ([renderer/shader-overlay.js](../renderer/shader-overlay.js), [renderer/sys-shaders.js](../renderer/sys-shaders.js)), renderer hot loops ([renderer/app.js](../renderer/app.js)), settings UI compositor layers ([renderer/sys-shaders.css](../renderer/sys-shaders.css)), and Electron main-process state patching ([main.js](../main.js)).
+
+### Benchmark harness & methodology
+
+Run the standalone GPU-synced benchmark with:
+
+```powershell
+node --check main.js renderer/shaders.js renderer/shader-overlay.js renderer/sys-shaders.js renderer/app.js
+node scripts/test-shader-perf.js
+node scripts/test-render-perf.js --startup
+node scripts/test-render-perf.js
+node scripts/test-library-perf.js
+```
+
+**Measurement rules for future agents comparing against these numbers:**
+
+1. **GPU synchronization:** Chromium/ANGLE's `gl.finish()` on offscreen canvases can return before GPU execution drains (~0.00 ms false readings). [scripts/test-shader-perf.js](../scripts/test-shader-perf.js) forces a 1×1 `gl.readPixels()` barrier after warm-up and after each timed batch (`--iters=12` for scenes, `--sys-iters=24` for system shaders) at native 4K (`3840×2160`).
+2. **GPU boost clocks:** The harness runs a 20-frame 4K `fog` warm-up before timed measurements so early scenes are not skewed by idle GPU clocks (~300 MHz vs ~2 GHz boost).
+3. **Shader compilation coverage:** Every non-game scene is verified to compile and link under both `SHADER_TAIL_PLAIN` (default `overlay === 'none'`) and `SHADER_TAIL` (active audio visualizer). All 30 system shaders in [renderer/sys-shaders.js](../renderer/sys-shaders.js) are also applied and drawn with `gl.getError() === 0`.
+4. **System shader test conditions:** System/overlay benchmarks execute the full multi-pass `drawFrame(false)` path of [renderer/shader-overlay.js](../renderer/shader-overlay.js) at full 4K (without the runtime resolution caps) against a high-frequency RGBA test texture, so `oil` includes Pass 1 (`OIL_H_FRAG` into `RGBA16F`) + Pass 2, `superhot` includes 1/8-res `SUPERHOT_MASK_FRAG` + 2× `BLUR_FRAG` + main pass, and `censored` includes the block-grid `CENSOR_BLOCK_FRAG` + main pass.
+5. **Compile-time note:** ANGLE caches compiled D3D/DXBC shader binaries on disk per shader source hash. Cold `compMs` figures below reflect uncached first compilation; repeated runs hit the shader cache (`1–8 ms`).
+
+### 4K Scene Shaders (3840×2160, GPU ms/frame)
+
+| Scene | Baseline (ms) | Optimized (ms) | Delta | Speedup | Primary optimizations |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `fog` | 14.15 | **3.75** | −10.40 ms | **3.77×** | Early-reject valley mist above ridge horizon; skip crest AA slope deep below crest; skip `fgTrees` when `cov >= 1.0`; hoist sun pos/color; 6-step jittered god-rays with early occlusion break |
+| `wallpaper` *(all FX on)* | 8.83 | **1.72** | −7.11 ms | **5.14×** | Hoist `wpTransform` out of all 19 taps; split image-only `wpFetchTex` from `wpBackdrop` (1 backdrop call site instead of 19); incremental rotation-matrix loops (zero per-tap trig); lighter second ray octave |
+| `rain` | 5.79 | **2.37** | −3.42 ms | **2.45×** | Guard `rnLamps` (`p.y < 0.38`), `rnCars` (`p.y < -0.10`), and building loop (`p.y < 0.44 + w` + `cov <= 0.001` skip); skip mist noise when `clear >= 0.999` and use `fbm3` |
+| `lattice` | 4.36 | **1.45** | −2.91 ms | **3.01×** | 1 `sqrt` per raymarch step instead of 3; skip `lnode()` when `uReact < 0.001`; guard `exp` glow (`d < 0.35`); hoist rod radius; 68 steps |
+| `mystify` | 3.60 | **1.47** | −2.13 ms | **2.45×** | Squared segment distance `sdSeg2` (1 `sqrt` per quad instead of 4); tightened bbox/distance cull (`0.16` → `0.095`) |
+| `storm` | 3.52 | **1.31** | −2.21 ms | **2.69×** | `fbm3` for cloud domain warp; guard `stSplash` (`z < 0.2`); hoist `rot(0.13) * p` once outside `stRain` |
+| `menger` | 3.22 | **1.37** | −1.85 ms | **2.36×** | Replace `mod` and division with `fract(q * 0.5) * 2.0 - 1.0` and incremental `q *= 3.0; invS *= 0.33333333`; 64 steps |
+| `pines` | 3.14 | **1.18** | −1.96 ms | **2.65×** | Guard `pnTree` with `if (gm < 1.0 && p.y < g + 1.45 / sc)`; early-reject fireflies via `d2 < 0.0012` before `sqrt`/`exp`/`spec` |
+| `meadow` | 3.01 | **1.06** | −1.95 ms | **2.84×** | Early-reject drifting seeds via `d2 < 0.0008` before `sqrt`/`exp`/`spec` |
+| `dunes` | 2.91 | **1.18** | −1.73 ms | **2.46×** | Reduced register pressure via `SHADER_TAIL_PLAIN` (omits 90-line visualizer overlay code when `overlay === 'none'`) |
+| `snow` | 2.89 | **1.12** | −1.77 ms | **2.59×** | Reduced register pressure via `SHADER_TAIL_PLAIN` |
+| `canyon` | 2.80 | **1.04** | −1.76 ms | **2.69×** | Guard starlight `fbm` + dual `stars` layers behind `if (p.y > -0.05)` |
+| `cubes` | 2.49 | **<0.91** | >−1.58 ms | **>2.74×** | Jump rays directly to `y = 2.5` ceiling plane before DDA; hoist `invRd`; 72 steps |
+
+**Cold compile time reduction (`SHADER_TAIL_PLAIN` vs `SHADER_TAIL`):**
+- `nebula`: `242 ms` → **`106.6 ms`** (2.27× faster)
+- `aurora`: `185 ms` → **`63.0 ms`** (2.94× faster)
+- `stars`: `175 ms` → **`58.2 ms`** (3.01× faster)
+- `mandala`: `174 ms` → **`69.3 ms`** (2.51× faster)
+
+### 4K System & Overlay Shaders (3840×2160, full multi-pass GPU ms/frame)
+
+| Shader / Preset | Baseline (ms) | Optimized (ms) | Delta | Speedup | Primary optimizations |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `halftone` *(overlap: `spread=1.5, detail=0.8`)* | 2.705 | **0.350** | −2.355 ms | **7.73×** | Branch-free closest 2×2 cell quad (4 taps vs 10, exact for `spread <= 1.65`); skip 2nd octave outside `0.12..0.88` & `1.12..1.88`; 4-tap forward-diff contrast estimator (vs 8) |
+| `superhot` *(`glow=1.0`)* | 0.890 | **0.258** | −0.632 ms | **3.45×** | 1/8-res `SUPERHOT_MASK` + separable `progBlur` halo; precomputed `tNorm` in `u_colB`; 2-tap forward-diff edge luma (4 fetches + 1 `matchScore` vs 13 + 9) |
+| `superhot` *(`mode='hue', glow=1.0`)* | 0.865 | **0.233** | −0.632 ms | **3.71×** | Same multi-pass halo + CPU-precomputed `u_colB` normal vector |
+| `oil` *(5×5 Kuwahara, full 4K)* | 0.805 | **0.550** | −0.255 ms | **1.46×** | Exact 2-pass separable Kuwahara via `RGBA16F` FBO (`OIL_H` 3-tap + vertical 10-tap = 13 fetches vs 26, scalar `dot(c,c)` variance); single-pass scalar fallback if float FBO unsupported. Runtime caps to `0.75×` / `1920 px` (~0.18 ms effective) |
+| `halftone` *(default)* | 0.780 | **0.192** | −0.588 ms | **4.06×** | Octave short-circuit + 4-tap contrast + skip `orig` fetch when `u_strength >= 0.995` & `adapt <= 0.01` |
+| `censored` | 0.595 | **0.192** | −0.403 ms | **3.10×** | 1-texel-per-block FBO (`CENSOR_BLOCK`, `<2k` px at default `34 px` blocks, `GL_NEAREST`); full-res pass drops from 10 fetches + 5 `censorScore` calls to 2 fetches + 0 scoring |
+| `manga` | 0.405 | **0.158** | −0.247 ms | **2.56×** | Reuse center `orig` luma instead of duplicate `(0,0)` fetch |
+| `flat` | 0.325 | **0.196** | −0.129 ms | **1.66×** | Reuse `orig` as `(0,0)` (8 taps vs 9); fast rational weight `(1 + 2.5·d²)^-4` replacing `exp()` |
+| `lsd` | 0.280 | **0.129** | −0.151 ms | **2.17×** *(harness + uniform cache)* | GLSL itself unchanged (already 3-tap, no `atan`); benchmark drop is mainly warm GPU boost clocks + uniform dirty-checking. Real-world 4K scene+LSD wins come from `sceneCap('lsd')` (4× fewer pixels rendered & uploaded to WebGL) and eliminating per-frame `getBoundingClientRect()` in `sys-shaders.js` |
+| `sketch` | 0.205 | **0.142** | −0.063 ms | **1.44×** | Reuse center `orig` luma instead of duplicate `(0,0)` fetch |
+
+### App-wide runtime, renderer & main-process findings
+
+| Suite / Metric | Baseline | After | Notes |
+| --- | --- | --- | --- |
+| `test-render-perf.js --startup` (`windowsCreatedMs`) | 1132 ms | **540 ms** | Fresh profile, 3 displays (`1680×1050`, `1920×1080`, `1920×1080`) |
+| `test-render-perf.js --startup` (`loadMs` per window) | 1890, 1894, 1882 ms | **1098, 1098, 1097 ms** | Warm-OS consecutive runs vary with Electron init; both `ok: true` |
+| `test-render-perf.js` active (4s, 3 windows) | `draws:[4,4,4]`, `cpu:0.68%`, `996 MiB` | **`draws:[4,4,4]`, `cpu:0.57%`, `gpuProcessCpu:0.04%`, `1000 MiB`** | `ok: true` |
+| `test-render-perf.js` covered (4s, 3 windows) | `draws:[0,0,0]`, `cpu:1.35%`, `1058 MiB` | **`draws:[0,0,0]`, `cpu:1.15%`, `1058 MiB`** | Zero covered scene draws; `ok: true` |
+| `test-library-perf.js` (160 clips, 5 reopens) | — | **`reopenMs:[16,14,16,14,13]`, `reopenWrites:0`, `dashGlDraws:0`, `thumbSwitchMs:10`** | Zero frame copies on reopen; `ok: true` |
+
+### Triple-monitor Mirror + 1080p60 video + LSD Trip + Content-Aware coloring
+
+Run `node scripts/test-render-perf.js --lsd-mirror` (requires `ffmpeg`; briefly shows muted click-through windows across all displays for ~9 s playing a hue-shifting 1080p60 H.264 clip in Mirror mode with `sysShader: 'lsd'` and `palette: 'content'`).
+
+| Metric (6 s sample across 3 displays) | Baseline | After |
+| --- | --- | --- |
+| LSD WebGL fps per monitor | `59.5, 55.3, 55.3` | **`59.9, 59.9, 59.9`** |
+| Video frames shaded (`lsdUploads` / 360) | `357, 332, 331` | **`360, 360, 360`** |
+| p95 frame gap | `17.0, 16.9, 16.9 ms` | **`16.9, 16.9, 16.9 ms`** |
+| Worst frame stall (`maxGapMs`) | `59.1, 483.5, 483.7 ms` | **`17.6, 17.6, 17.3 ms`** |
+| Gaps > 33 ms / > 50 ms (sum across 3 screens) | `4 / 3` | **`0 / 0`** |
+| Automatic mid-playback seeks | `0, 1, 1` (`457 ms` stall) | **`0, 0, 0`** |
+| Total CPU / GPU process CPU | `3.31% / 1.86%` | **`3.25% / 1.72%`** |
+| Working set (all Electron processes) | `1600 MiB` | **`1462 MiB` (−138 MiB)** |
+
+**Fixes applied for this workload:**
+1. **Async off-main-thread content-aware video sampling ([renderer/app.js](../renderer/app.js#L5060-L5100)):** Replaced synchronous `vidPicCtx.drawImage(video, 0, 0, 32, 18)` (which forced a full 1080p/4K GPU→CPU frame download on the main thread because `<128×129` `willReadFrequently` canvases run on CPU) with `createImageBitmap(video, { resizeWidth: 32, resizeHeight: 18, resizeQuality: 'low' })` + in-flight guard and 3 s Mirror/Span cadence.
+2. **Deferred `:root` accent invalidation & IPC dedup ([renderer/app.js](../renderer/app.js#L555-L590)):** Defers `:root --accent` CSS mutation while fullscreen video plays with no chrome/overlays visible (flushed immediately on `showPanel()` or video exit), skips `Cats.sync()` when cats are off, and sends `accent` / `flair` IPC only from the primary monitor.
+3. **Skip redundant DXGI desktop capture during local video ([main.js](../main.js#L2910-L2925)):** `contentTick()` skips `WIN_HELPER` `GAME 1` captures while fullscreen Drift video is actively supplying `contentPics.video`.
+4. **Eliminated Mirror follower seek storm ([renderer/app.js](../renderer/app.js#L991-L1002)):** Muted follower monitors (`!lead`) now catch up smoothly at `1.10×` over a 10 s window instead of tripping a hard ~480 ms seek at the 6 s cutoff. (The 27–28 `vidDropped` reported on follower monitors during initial catch-up are `387 - 360 = 27` decoded frames from `1.10×` playback on a 60 Hz screen, with all 360/360 display refreshes shaded.)
+5. **Wall-clock synced LSD + seek continuity + inter-frame cap ([renderer/sys-shaders.js](../renderer/sys-shaders.js#L3565-L3705)):** Synced `u_time` to `(Date.now() % 86400000) * 0.001` across all monitors, capped inter-video-frame LSD redraws to `Math.min(60, driftFrame.fps())` (preventing 144–240 Hz GPU queue flooding), and kept `#sysShaderMotion` active across brief video seeks. (Note: do **not** put an opaque CSS `background: #000` on `#sysShaderMotion` — Chromium's Viz compositor treats `<video id="v">` as occluded and throttles `requestVideoFrameCallback`, causing real dropped frames.)
+
+**Non-shader bottlenecks resolved in this pass:**
+
+1. **Main-process state patch storm ([main.js](../main.js#L6941-L6951), [main.js](../main.js#L7089-L7092)):** `prev` inside `patch()` previously omitted `sysShader`, `sysShaderStrength`, and `sysShaderOpts`, so `prev.sysShader !== state.sysShader` evaluated `true` on *every* state patch (volume, playback, scene switch), running `JSON.stringify`, `shOvSync()`, and `gameShOvSyncAll()` unnecessarily. Fixed by snapshotting all three fields and short-circuiting `JSON.stringify` on reference equality.
+2. **In-app `motionEngine` idle churn & forced layout ([renderer/sys-shaders.js](../renderer/sys-shaders.js#L2615-L2700), [renderer/sys-shaders.js](../renderer/sys-shaders.js#L3355-L3475)):** `tick()` previously ran a permanent 60–240 Hz `requestAnimationFrame` loop whenever any system shader was enabled (even non-`liveGl` SVG/CSS shaders over static scenes), running 6 DOM queries and `getBoundingClientRect()` every frame. Fixed by caching DOM refs (`isConnected`-checked), caching `getBoundingClientRect()` (200 ms TTL + resize/video-dim invalidation), dropping idle `tick()` to a 250 ms timer with instant `DriftSysShaders.wake()` hooks from `syncWeb()`/`syncVideo()`/`onGameState()`, adding `HEAVY_SHADERS` resolution caps (`oil`: 0.75×/1920 px, `lsd`: 1920 px, others: 2560 px), and caching uniforms in `runSinglePass()`.
+3. **Renderer WebGL & GC overhead ([renderer/app.js](../renderer/app.js#L73-L235), [renderer/app.js](../renderer/app.js#L484-L600)):** `makeRenderer` now compiles `SHADER_TAIL_PLAIN` when `overlay === 'none'`, dirty-checks per-program uniforms, skips unused `dataTex`/`specTex` binds, reuses pre-allocated buffers in `currentColors(at, true)` and `viewParams()` inside `frame()`, and caps `#c` backing resolution in `resize()` to match `DriftSysShaders.sceneCap(S.sysShader)` so `#c` is never shaded at 4K only to be immediately downsampled.
+4. **Settings UI & IPC overhead ([renderer/app.js](../renderer/app.js#L6324-L6455), [renderer/sys-shaders.css](../renderer/sys-shaders.css#L565-L601)):** Added a `sysShaderUiKey` guard in `syncSysShadersUI()` so unrelated state broadcasts skip walking all 30+ shader cards, debounced shader option slider IPC patches by 50 ms (keeping instant local preview), and removed `backdrop-filter: blur(6px)` from `.shPrevTag` / `.shPrevOpts` across all shader cards.
+
+### Regression budgets for future agents
+
+When modifying shaders, WebGL pipelines, or renderer loops, run the commands under *Benchmark harness & methodology* above and verify:
+
+1. **Zero errors:** `test-shader-perf.js`, `test-render-perf.js --startup`, `test-render-perf.js`, and `test-library-perf.js` all exit `0` with `"ok": true` and `errors: []`.
+2. **4K scene ceiling (RTX 4070 SUPER reference):** No scene shader exceeds **4.5 ms/frame** at `3840×2160` (heaviest currently `fog` at `3.75 ms`); `wallpaper` with all effects enabled stays under **2.5 ms/frame**; no cold compile exceeds **250 ms** (beware manual loop unrolling over helper functions that inline `wpBackdrop` or `fbm`, which caused a 14.9 s FXC compile explosion before being fixed).
+3. **4K system/overlay shader ceiling (RTX 4070 SUPER reference):** Every shader in `sysShaders` stays under **0.70 ms/frame** at unscaled 4K (`oil` with `sepFloat: true` ≤ 0.65 ms; `halftone_overlap` ≤ 0.45 ms; `superhot` / `censored` ≤ 0.35 ms).
+4. **Covered / idle invariants:** Covered `draws` remain `[0, 0, 0]`, `dashGlDraws === 0`, and `reopenWrites === 0`.
+

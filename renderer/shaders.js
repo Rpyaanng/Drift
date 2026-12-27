@@ -32,6 +32,10 @@ window.SCENES = [
   { id: 'julia',      name: 'Julia Set',       group: 'algo' },
   { id: 'hilbert',    name: 'Hilbert Curve',   group: 'algo' },
   { id: 'voronoi',    name: 'Voronoi',         group: 'algo' },
+  { id: 'prim',       name: 'Prim’s Circuit',  group: 'algo' },
+  { id: 'automata',   name: 'Rule Engine',     group: 'algo' },
+  { id: 'quadtree',   name: 'Quadtree',        group: 'algo' },
+  { id: 'fourier',    name: 'Fourier Waves',   group: 'algo' },
   { id: 'polyhedra',  name: 'Platonic Solids', group: '3d' },
   { id: 'globe',      name: 'Wire Globe',      group: '3d' },
   { id: 'tunnel',     name: 'Hex Tunnel',      group: '3d' },
@@ -88,7 +92,7 @@ uniform float uTime;
 uniform vec3 uAudio;
 uniform float uBright;
 uniform vec3 uC0, uC1, uC2, uC3;
-uniform sampler2D uData;   // simulation state for Sorting / Life / Maze
+uniform sampler2D uData;   // algorithm simulation state
 uniform vec2 uDataSize;
 uniform sampler2D uSpec;   // row 0: 64-band spectrum (low -> high), row 1: waveform
 uniform float uReact;      // sound reactivity
@@ -141,6 +145,17 @@ float stars(vec2 p, float scale){
   return smoothstep(0.085, 0.0, d) * step(0.7, h) * tw;
 }
 `;
+
+window.SHADER_TAIL_PLAIN = `
+void main(){
+  vec2 uv = uView.xy + (gl_FragCoord.xy / uRes) * uView.zw;
+  vec2 p = (uv - 0.5) * vec2(uAspect, 1.0);
+  vec3 col = scene(uv, p);
+  col *= uBright * (1.0 + 0.22 * uAudio.x + 0.12 * uBeat * uReact);
+  col = col / (1.0 + 0.18 * col);                         // gentle roll-off, no harsh clipping
+  col += (hash21(gl_FragCoord.xy + fract(uTime)) - 0.5) / 255.0; // dither: no banding in dark gradients
+  gl_FragColor = vec4(max(col, 0.0), 1.0);
+}`;
 
 window.SHADER_TAIL = `
 // ---- visualizer overlays: drawn over the scene, in its palette, and lighting it up a little where they glow ----
@@ -658,6 +673,110 @@ vec3 scene(vec2 uv, vec2 p){
   return col + pal(0.9) * beatRings(p, vec2(0.0), 0.5) * 0.3;
 }`,
 
+prim: `
+vec3 scene(vec2 uv, vec2 p){
+  vec2 g = uv * uDataSize, f = fract(g) - 0.5;
+  vec4 node = floor(texture2D(uData, (floor(g)+0.5)/uDataSize)*255.0+0.5);
+  vec4 bits = vec4(1.0,2.0,4.0,8.0);
+  vec4 links = mod(floor(node.r/bits),2.0);
+  vec4 arms = vec4(f,-f).xzyw;
+  float along = max(max(arms.x*links.x,arms.y*links.y),max(arms.z*links.z,arms.w*links.w));
+  float back = max(0.0,dot(arms,mod(floor(node.b/bits),2.0)));
+  float depth = node.g + along - 2.0*back;
+  float d = sqrt(max(0.0,dot(f,f)-along*along));
+  float r = length(f);
+  float aa = min(0.15,0.7*uDataSize.y*uView.w/uRes.y);
+  float t = mod(uTime,32.0);
+  float wave = fract((depth-t*6.0)/24.0);
+  float pulse = exp(-wave*10.0) + exp((wave-1.0)*60.0);
+  float terminal = 1.0-step(1.5,dot(links,vec4(1.0)));
+  float pad = 1.0-smoothstep(0.13-aa,0.13+aa,abs(r-0.16)+0.08);
+  float wire = 1.0-smoothstep(0.044-aa,0.044+aa,d);
+  vec3 ink = pal(0.46+0.22*sin(depth*0.12-t*0.55)+0.28*pulse);
+  vec3 col = ink*(wire+0.34*exp(-9.0*d)) + uC2*terminal*pad;
+  col += uC3*(pulse*(1.7+uAudio.x)*exp(-5.0*d)+exp(-12.0*r)*(0.65+terminal));
+  float fade = smoothstep(0.0,1.0,t)*smoothstep(0.0,1.0,32.0-t);
+  return pal(0.06+0.06*exp(-3.0*length(p))) + col*fade;
+}`,
+
+automata: `
+vec3 scene(vec2 uv, vec2 p){
+  float t = mod(uTime,36.0), r = length(p);
+  float angle = atan(p.y,p.x+0.000001)/6.2831853;
+  float radius = max(0.075,r);
+  vec2 g = vec2(fract(angle+0.5+0.011*t+0.035*log(radius))*uDataSize.x,
+                31.0*log(radius/0.075)+t*9.0);
+  vec2 f = abs(fract(g)-0.5);
+  vec2 state = texture2D(uData,(floor(g)+0.5)/uDataSize).rg;
+  float aa = clamp(20.0*uView.w/(uRes.y*radius),0.01,0.35);
+  float tile = 1.0-smoothstep(0.41-aa,0.41+aa,max(f.x,f.y));
+  float band = 0.5+0.5*cos(0.17*g.y-2.3*t);
+  vec3 ink = pal(0.36+0.34*state.g+0.26*band);
+  vec3 col = ink*state.r*(0.23+tile*(0.74+uAudio.y+0.38*band));
+  col += uC1*tile*(0.09+0.25*state.g);
+  float rim = abs(r-0.084);
+  col *= smoothstep(0.078,0.115,r);
+  col += uC3*(0.95*exp(-420.0*rim)+0.35*exp(-36.0*rim))*(1.0+uAudio.x);
+  return uC0 + col*smoothstep(0.0,1.2,t)*smoothstep(0.0,1.2,36.0-t);
+}`,
+
+quadtree: `
+vec3 scene(vec2 uv, vec2 p){
+  float t = uTime*0.32;
+  vec2 q = rot(0.12*sin(t*0.27))*p + vec2(0.08*t,0.07*sin(t));
+  float scale = 5.0, weight = 1.0;
+  vec3 col = uC0;
+  for(int i=0;i<5;i++){
+    vec2 cell = floor(q*scale), f = fract(q*scale)-0.5;
+    vec2 c = (cell+0.5)/scale;
+    float field = sin(7.0*c.x+t)+sin(8.0*c.y-t)+cos(9.0*length(c-vec2(0.08*t,0.0))-t*1.6);
+    float level = float(i);
+    float split = i==4 ? 0.0 : smoothstep(-0.23,0.23,field+1.7-0.88*level);
+    float aa = min(0.17,scale*uView.w/uRes.y);
+    float d = length(f), rad = 0.38+0.045*sin(field*3.0+t)+0.045*uAudio.x;
+    float disc = 1.0-smoothstep(rad-aa,rad+aa,d);
+    float ring = 1.0-smoothstep(0.012,0.016+aa,abs(d-rad));
+    float h = hash21(cell+level*17.0);
+    vec3 tint = pal(0.22+0.12*level+0.25*h);
+    float light = 0.68+dot(f,vec2(-0.55,0.75));
+    vec3 bead = tint*(disc*light+0.16*exp(-5.0*d));
+    bead += uC3*(ring*0.4+exp(-95.0*dot(f+vec2(0.12,-0.16),f+vec2(0.12,-0.16)))*0.6);
+    col += weight*(1.0-split)*bead;
+    weight *= split;
+    if(weight<0.001) break;
+    scale *= 2.0;
+  }
+  return col;
+}`,
+
+fourier: `
+vec3 scene(vec2 uv, vec2 p){
+  float x = p.x*6.5-uTime*0.55;
+  // Advance each layer by two harmonics, retaining the partial sum.
+  vec2 z = vec2(cos(x),sin(x));
+  mat2 advance = rot(2.0*x);
+  float sum = 0.0, slope = 0.0;
+  vec3 col = pal(0.035+0.09*uv.y);
+  float amp = 0.112+0.024*uAudio.x;
+  float aa = uView.w/uRes.y;
+  for(int i=0;i<13;i++){
+    float k = float(i), h = k/12.0;
+    sum += z.y/(2.0*k+1.0);
+    slope += z.x;
+    float y = 0.32-0.64*h+amp*sum;
+    float dy = abs(p.y-y);
+    float d = dy*inversesqrt(1.0+42.25*amp*amp*slope*slope);
+    float glow = max(d,0.58*dy);
+    float flash = pow(0.5+0.5*cos(6.2831853*h-uTime*0.85+p.x*2.5),6.0);
+    vec3 ink = pal(0.34+0.48*h+0.17*flash);
+    col *= 1.0-0.28*smoothstep(-aa,aa,y-p.y);
+    col += ink*(0.31*exp(-85.0*glow)+0.13*exp(-25.0*glow));
+    col += (ink+uC3*flash*0.6)*(1.0-smoothstep(0.001-aa,0.001+aa,d))*(1.0+uAudio.y);
+    z = advance*z;
+  }
+  return col;
+}`,
+
 polyhedra: `
 // The five Platonic solids, intersected exactly (no ray marching): each is a set of face planes.
 vec4 faceN(int i, float k){
@@ -815,28 +934,33 @@ vec3 scene(vec2 uv, vec2 p){
   // individual columns readable instead of merging into a solid height field.
   vec2 d2 = vec2(abs(rd.x) < 0.0001 ? (rd.x < 0.0 ? -0.0001 : 0.0001) : rd.x,
                  abs(rd.z) < 0.0001 ? (rd.z < 0.0 ? -0.0001 : 0.0001) : rd.z);
-  vec2 cell = floor(ro.xz), stp = sign(d2), inv = 1.0 / abs(d2);
-  vec2 tMax = (cell + 0.5 + 0.5 * stp - ro.xz) / d2;
-  float floorT = -ro.y / rd.y, hitT = floorT, hTop = 0.0;
+  vec3 invRd = 1.0 / vec3(d2.x, rd.y, d2.y);
+  // Jump directly to the ceiling plane (y = 2.5, above all columns) to skip empty-air DDA steps.
+  float tJump = max(0.0, (2.5 - ro.y) * invRd.y);
+  vec2 startXZ = ro.xz + d2 * tJump;
+  vec2 cell = floor(startXZ), stp = sign(d2), inv = abs(invRd.xz);
+  vec2 tMax = vec2(tJump) + (cell + 0.5 + 0.5 * stp - startXZ) * invRd.xz;
+  float floorT = -ro.y * invRd.y, maxT = min(floorT, 60.0), hitT = floorT, hTop = 0.0;
   vec3 nrm = vec3(0.0, 1.0, 0.0); vec2 hitCell = cell;
   bool hitBox = false;
-  for (int i = 0; i < 90; i++){
+  for (int i = 0; i < 72; i++){
+    if (tJump > maxT) break;
     float t1 = min(tMax.x, tMax.y), hc = colH(cell);
     vec3 lo = vec3(cell.x + 0.09, 0.0, cell.y + 0.09);
     vec3 hi = vec3(cell.x + 0.91, hc, cell.y + 0.91);
-    vec3 ta = (lo - ro) / vec3(d2.x, rd.y, d2.y);
-    vec3 tb = (hi - ro) / vec3(d2.x, rd.y, d2.y);
+    vec3 ta = (lo - ro) * invRd;
+    vec3 tb = (hi - ro) * invRd;
     vec3 nearT = min(ta, tb), farT = max(ta, tb);
     float enter = max(max(nearT.x, nearT.y), nearT.z);
     float leave = min(min(farT.x, farT.y), farT.z);
     if (leave >= max(enter, 0.0) && enter < hitT){
       hitT = max(enter, 0.0); hTop = hc; hitCell = cell; hitBox = true;
       if (nearT.y >= nearT.x && nearT.y >= nearT.z) nrm = vec3(0.0, 1.0, 0.0);
-      else if (nearT.x >= nearT.z) nrm = vec3(-sign(d2.x), 0.0, 0.0);
-      else nrm = vec3(0.0, 0.0, -sign(d2.y));
+      else if (nearT.x >= nearT.z) nrm = vec3(-stp.x, 0.0, 0.0);
+      else nrm = vec3(0.0, 0.0, -stp.y);
       break;
     }
-    if (t1 > min(floorT, 60.0)) break;
+    if (t1 > maxT) break;
     if (tMax.x < tMax.y){ tMax.x += inv.x; cell.x += stp.x; }
     else { tMax.y += inv.y; cell.y += stp.y; }
   }
@@ -864,11 +988,12 @@ vec3 scene(vec2 uv, vec2 p){
 
 lattice: `
 // An endless cubic lattice of rods and nodes; each node listens to its own frequency band.
-float lnode(vec3 p){ vec3 id = floor(p + 0.5); return spec(hash21(id.xy + id.z * 7.31) * 0.9); }
-float lmap(vec3 p){
-  vec3 q = mod(p + 0.5, 1.0) - 0.5;
-  float rods = min(length(q.xy), min(length(q.yz), length(q.zx))) - 0.022 - 0.012 * uAudio.x * uReact;
-  float d2 = dot(q, q);
+float lnode(vec3 p){ if (uReact < 0.001) return 0.0; vec3 id = floor(p + 0.5); return spec(hash21(id.xy + id.z * 7.31) * 0.9); }
+float lmap(vec3 p, float rodR){
+  vec3 q = fract(p + 0.5) - 0.5;
+  vec3 q2 = q * q;
+  float rods = sqrt(min(q2.x + q2.y, min(q2.y + q2.z, q2.z + q2.x))) - rodR;
+  float d2 = q2.x + q2.y + q2.z;
   float nd = d2 < 0.09 ? sqrt(d2) - 0.085 - 0.09 * lnode(p) : sqrt(d2) - 0.175;
   return min(rods, nd);
 }
@@ -877,18 +1002,19 @@ vec3 scene(vec2 uv, vec2 p){
   vec3 ro = vec3(0.5 + 0.18 * sin(uTime * 0.07), 0.5 + 0.18 * cos(uTime * 0.09), z);
   vec3 rd = normalize(vec3(p * rot(uTime * 0.03), 1.15));
   rd.xz *= rot(0.45 * sin(uTime * 0.05)); rd.yz *= rot(0.3 * sin(uTime * 0.041));
+  float rodR = 0.022 + 0.012 * uAudio.x * uReact;
   float t = 0.0, glow = 0.0; bool hit = false;
-  for (int i = 0; i < 80; i++){
-    float d = lmap(ro + rd * t);
-    glow += exp(-d * 22.0) * 0.02;
+  for (int i = 0; i < 68; i++){
+    float d = lmap(ro + rd * t, rodR);
+    if (d < 0.35) glow += exp(-d * 22.0) * 0.02;
     if (d < 0.0008 * t + 0.0004){ hit = true; break; }
-    t += d * 0.95;
-    if (t > 16.0) break;
+    t += d * 0.96;
+    if (t > 15.5) break;
   }
   vec3 fog = mix(uC0 * 0.8, pal(0.16), 0.5), col = fog;
   if (hit){
-    vec3 q = ro + rd * t, lq = mod(q + 0.5, 1.0) - 0.5; vec2 e = vec2(0.002, -0.002);
-    vec3 n = normalize(e.xyy * lmap(q + e.xyy) + e.yyx * lmap(q + e.yyx) + e.yxy * lmap(q + e.yxy) + e.xxx * lmap(q + e.xxx));
+    vec3 q = ro + rd * t, lq = fract(q + 0.5) - 0.5; vec2 e = vec2(0.002, -0.002);
+    vec3 n = normalize(e.xyy * lmap(q + e.xyy, rodR) + e.yyx * lmap(q + e.yyx, rodR) + e.yxy * lmap(q + e.yxy, rodR) + e.xxx * lmap(q + e.xxx, rodR));
     float diff = 0.25 + 0.75 * max(dot(n, -rd), 0.0), rim = pow(1.0 - max(dot(n, -rd), 0.0), 3.0);
     float lvl = lnode(q), isNode = smoothstep(0.24, 0.12, length(lq));
     col = mix(pal(0.4 + 0.25 * sin(q.z * 0.6)) * 0.55, pal(0.55 + 0.4 * lvl) * (0.7 + 3.0 * lvl), isNode) * diff;
@@ -901,11 +1027,13 @@ vec3 scene(vec2 uv, vec2 p){
 
 menger: `
 float mmap(vec3 p){
-  float d = -1e5, s = 1.0;
+  float d = -1e5, invS = 1.0;
+  vec3 q = p;
   for (int m = 0; m < 4; m++){
-    vec3 a = mod(p * s, 2.0) - 1.0; s *= 3.0;
+    vec3 a = fract(q * 0.5) * 2.0 - 1.0;
+    q *= 3.0; invS *= 0.33333333;
     vec3 r = abs(1.0 - 3.0 * abs(a));
-    float c = (min(max(r.x, r.y), min(max(r.y, r.z), max(r.z, r.x))) - 1.0) / s;
+    float c = (min(max(r.x, r.y), min(max(r.y, r.z), max(r.z, r.x))) - 1.0) * invS;
     d = max(d, c);
   }
   return d;
@@ -917,9 +1045,9 @@ vec3 scene(vec2 uv, vec2 p){
   vec3 rd = normalize(vec3(pr, 1.2));
   rd.xz *= rot(0.3 * sin(uTime * 0.06)); rd.yz *= rot(0.2 * sin(uTime * 0.045));
   float t = 0.0, steps = 0.0; bool hit = false;
-  for (int i = 0; i < 72; i++){
+  for (int i = 0; i < 64; i++){
     float d = mmap(ro + rd * t);
-    if (d < 0.0006 * t + 0.0003){ hit = true; break; }
+    if (d < 0.0007 * t + 0.00035){ hit = true; break; }
     t += d; steps += 1.0;
     if (t > 14.0) break;
   }
@@ -927,13 +1055,13 @@ vec3 scene(vec2 uv, vec2 p){
   if (hit){
     vec3 q = ro + rd * t; vec2 e = vec2(0.0015, -0.0015);
     vec3 n = normalize(e.xyy * mmap(q + e.xyy) + e.yyx * mmap(q + e.yyx) + e.yxy * mmap(q + e.yxy) + e.xxx * mmap(q + e.xxx));
-    float ao = 1.0 - steps / 72.0, diff = 0.3 + 0.7 * max(dot(n, -rd), 0.0);
+    float ao = 1.0 - steps / 64.0, diff = 0.3 + 0.7 * max(dot(n, -rd), 0.0);
     float lvl = spec(fract(q.z * 0.25) * 0.9);
     col = pal(0.3 + 0.3 * abs(n.x) + 0.15 * abs(n.y) + 0.2 * sin(q.z * 0.8)) * diff * ao * (0.9 + 1.5 * lvl);
     col += pal(0.95) * exp(-abs(fract(q.z * 0.5 - uTime * 0.1) - 0.5) * 26.0) * (0.2 + 1.8 * lvl + 0.8 * uBeat * uReact) * ao;
     col = mix(fog, col, exp(-t * 0.2));
   }
-  return col + pal(0.75) * (steps / 72.0) * (steps / 72.0) * 0.35 * (0.6 + uAudio.x);
+  return col + pal(0.75) * (steps / 64.0) * (steps / 64.0) * 0.35 * (0.6 + uAudio.x);
 }`,
 
 // ---- mathematical geometry ----
@@ -1125,93 +1253,247 @@ vec3 scene(vec2 uv, vec2 p){
 // ---- natural landscapes: layered silhouettes, far to near, with haze between them ----
 
 lake: `
-float lkPeak(float x){
-  return (1.0 - abs(noise(vec2(x, 1.7)) * 2.0 - 1.0)) * 0.6 + (1.0 - abs(noise(vec2(x * 2.9, 6.3)) * 2.0 - 1.0)) * 0.27 + noise(vec2(x * 8.3, 2.9)) * 0.13;
+// A cut-paper alpine panorama. Each summit fans into separate planes of
+// rock and snow. All depths share the same ripples but have their own waterline.
+float lkRidge(float x, float seed){
+  float k = floor(x);
+  return mix(hash21(vec2(k, seed)), hash21(vec2(k + 1.0, seed)), fract(x)) - 0.5;
 }
-vec3 lkLand(vec2 q, float t){                       // everything above the waterline: sky, sun, peaks
-  vec3 sky = mix(pal(0.66), pal(0.2), smoothstep(0.0, 0.6, q.y));
-  float sd = length(q - vec2(0.0, 0.17));
-  float sr = 0.05 * (1.0 + 0.3 * uAudio.x + 0.25 * uBeat * uReact);
-  vec3 col = sky + pal(0.97) * (smoothstep(sr + 0.004, sr, sd) * 0.9 + 0.26 * exp(-sd * 4.5) * (1.0 + 1.4 * uAudio.x));
-  col += vec3(1.0) * stars(q, 40.0) * smoothstep(0.2, 0.55, q.y) * 0.5;
-  float cl = fbm(vec2(q.x * 1.3 + t * 0.5, q.y * 6.0 + 3.0));
-  col += pal(0.82) * smoothstep(0.5, 0.85, cl) * smoothstep(0.03, 0.25, q.y) * 0.16;
-  float valley = 0.35 + 0.65 * smoothstep(0.0, 0.5, abs(q.x));     // the peaks part in the middle, where the sun sits
-  for (int i = 0; i < 4; i++){
-    float fi = float(i), near = fi / 3.0;
-    float h = mix(0.06, 0.0, near) + lkPeak(q.x * (1.3 + fi * 0.6) + fi * 17.0) * mix(0.34, 0.1, near) * valley;
-    float m = smoothstep(h + 0.002, h - 0.002, q.y);
-    vec3 lc = mix(mix(sky, pal(0.34), 0.5), uC0 * 0.6, near);
-    float snow = (1.0 - step(0.5, fi)) * smoothstep(0.27, 0.32, q.y + (noise(vec2(q.x * 30.0, 4.0)) - 0.5) * 0.07);
-    lc = mix(lc, pal(0.92), snow * 0.55);
-    float mist = exp(-(h - q.y) * 10.0) * (1.0 - near) * 0.3;
-    col = mix(col, lc + sky * mist, m);
-  }
-  return col;
+vec3 lkPeak(vec3 back, vec2 p, vec2 summit, float span, float seed, float haze, float px){
+  float x = (p.x - summit.x) / span;
+  float drop = (summit.y - p.y) / summit.y;
+  if (drop < -0.02 || abs(x) > 1.3) return back;
+  float shoulder = abs(x) * (x < 0.0 ? 1.28 : 0.88);
+  shoulder += 0.10 * sin(seed * 2.8) * smoothstep(0.04, 0.35, abs(x));
+  float contour = 0.18 * lkRidge(x * 6.0, seed) + 0.068 * lkRidge(x * 19.0, seed)
+                + 0.023 * lkRidge(x * 54.0, seed);
+  float inside = drop - shoulder + contour * smoothstep(0.0, 0.21, abs(x));
+  float aa = px / summit.y;
+  if (inside < -aa) return back;
+  // The seams radiate from the summit, then bend into long spurs.
+  float run = max(0.04, drop);
+  float u = x / run + 0.19 * sin(5.1 * run + seed) + 0.07 * lkRidge(drop * 16.0, seed);
+  float seam = lkRidge(u * 4.6, seed + 7.0);
+  float chip = lkRidge(u * 15.0, seed + 2.0);
+  float face = smoothstep(-0.024, 0.024, u + 0.48 * seam + 0.09 * chip);
+  if (summit.x > 0.0) face = 1.0 - face;
+  float facet = smoothstep(-0.026, 0.026, seam + 0.17 * chip);
+  float light = clamp(0.07 + 0.53 * face + 0.20 * facet + 0.32 * seam + 0.17 * chip, 0.0, 1.0);
+  vec3 stone = mix(pal(0.18), pal(0.54), light) * (0.72 + 0.21 * light);
+  float snowline = 0.73 * summit.y + 0.41 * seam + 0.15 * chip + 0.09 * lkRidge(u * 39.0, seed);
+  float snow = 1.0 - smoothstep(snowline - aa, snowline + aa, drop - 0.12 * abs(x));
+  vec3 ice = mix(mix(pal(0.84), vec3(0.71,0.80,1.0), 0.46), vec3(1.0,0.96,0.85), light);
+  vec3 rock = mix(stone, ice, snow);
+  rock = mix(rock, pal(0.72), haze + (1.0 - haze) * 0.66 * smoothstep(0.44, 1.06, drop));
+  return mix(back, rock, smoothstep(-aa, aa, inside));
+}
+// A narrow trunk and irregular, drooping sprays of needles.
+float lkFir(vec2 p, float seed, float px){
+  float v = p.y;
+  float dx = p.x - 0.048 * v * v * sin(seed);
+  float tier = v * 12.0 + abs(dx) * 4.0 + 0.28 * lkRidge(v * 38.0, seed);
+  float bough = hash21(vec2(floor(tier), seed + sign(dx)));
+  float width = (1.0 - v) * (0.11 + 0.13 * bough) * (1.0 - 0.64 * fract(tier));
+  width *= smoothstep(0.09, 0.25, v);
+  width = max(width, 0.016 * (1.0 - v));
+  return (1.0 - smoothstep(width - px, width + px, abs(dx))) * (1.0 - smoothstep(0.95, 1.0, v));
 }
 vec3 scene(vec2 uv, vec2 p){
-  float t = uTime * 0.02, y = p.y + 0.1;
-  if (y >= 0.0) return lkLand(vec2(p.x, y), t) + pal(0.75) * exp(-y * 45.0) * 0.1;
-  float d = -y;                                                      // how far below the waterline
-  float amp = (0.25 + d * 3.0) * (1.0 + 1.2 * uAudio.y);
-  float n1 = noise(vec2(p.x * 5.0 + t * 3.0, d * 110.0 - uTime * 0.45)) - 0.5;
-  float n2 = noise(vec2(p.x * 13.0 - t * 5.0, d * 170.0 + uTime * 0.3)) - 0.5;
-  vec2 q = vec2(p.x + n2 * 0.012 * amp, max(0.0, d + (n1 * 0.035 + n2 * 0.012) * amp));   // the mirror image, broken up by ripples
-  vec3 col = lkLand(q, t);
-  col = mix(col, pal(0.1), 0.3 + 0.35 * smoothstep(0.0, 0.4, d));
-  col += pal(0.97) * pow(max(n1 + 0.5, 0.0), 5.0) * exp(-abs(p.x) * 9.0 / (1.0 + d * 10.0)) * 0.5 * (1.0 + 2.0 * spec(0.3));
-  col += pal(0.75) * exp(-d * 45.0) * 0.1;
-  return col + pal(0.85) * beatRings(vec2(p.x, d * 3.2), vec2(0.0, 0.75), 0.5) * 0.22;
+  float px = uView.w / uRes.y;
+  float frame = min(1.0, uAspect * 0.78);
+  float y = p.y + 0.042;
+  float depth = max(-y, 0.0);
+  float t = uTime * 0.12;
+  vec2 ripple = vec2(0.0);
+  float glitter = 0.0;
+  if (y < 0.0){
+    vec2 w = vec2(p.x / (0.32 + depth), log(1.0 + 7.0 * depth));
+    float a = noise(w * vec2(5.0, 45.0) + vec2(t, -t * 2.7));
+    float b = noise(w * vec2(18.0, 102.0) + vec2(-t, t * 4.0));
+    glitter = 0.64 * a + 0.36 * b;
+    ripple = vec2(b - 0.5, glitter - 0.5) * vec2(0.028, 0.135) * (0.14 + 2.4 * depth) * (1.0 + uAudio.y);
+  }
+  vec2 q = vec2(p.x, abs(y)) + ripple;
+  vec2 sun = vec2(0.305 * frame, 0.246);
+  float sd = length(q - sun);
+  float radius = 0.074 * (1.0 + 0.16 * uAudio.x + 0.14 * uBeat * uReact);
+  vec3 gold = mix(pal(0.96), vec3(1.0, 0.85, 0.59), 0.65);
+  vec3 col = mix(pal(0.73), pal(0.16), smoothstep(0.0, 0.61, q.y));
+  col += gold * (0.29 * exp(-sd * 4.8) + 0.14 * exp(-q.y * 6.0));
+  col += stars(q, 46.0) * smoothstep(0.29, 0.54, q.y) * 0.46;
+  col = mix(col, vec3(1.0, 0.97, 0.84), 1.0 - smoothstep(radius - px, radius + px, sd));
+  float cloud = fbm3(vec2(q.x * 2.3 + t * 0.09, q.y * 19.0));
+  col += gold * smoothstep(0.47, 0.76, cloud) * 0.23;
+  float distant = 0.124 + 0.105 * lkRidge(q.x * 7.0, 42.0) + 0.042 * lkRidge(q.x * 27.0, 5.0);
+  col = mix(col, mix(pal(0.55), gold, 0.24), smoothstep(-px, px, distant - q.y));
+  col = lkPeak(col, q, vec2(-0.69 * frame, 0.275), 0.48, 4.0, 0.42, px);
+  col = lkPeak(col, q, vec2(0.71 * frame, 0.367), 0.56, 8.0, 0.36, px);
+  col = lkPeak(col, q, vec2(0.535 * frame, 0.224), 0.36, 6.2, 0.23, px);
+  col = lkPeak(col, q, vec2(-0.024 * frame, 0.292), 0.38, 2.8, 0.28, px);
+  col = lkPeak(col, q, vec2(-0.237 * frame, 0.471), 0.54, 1.3, 0.09, px);
+  // Receding headlands. Their projected widths and heights shrink together.
+  float water = step(y, 0.0);
+  for (int i = 0; i < 5; i++){
+    float row = floor(t * 0.12) + float(i);
+    float z = 4.0 + t * 0.12 - row;
+    float scale = 1.0 / (0.75 + z);
+    float side = mod(row, 2.0) * 2.0 - 1.0;
+    float shore = 0.072 * scale;
+    float reflected = step(y, -shore);
+    float x = (p.x + ripple.x * reflected) * side / scale;
+    float base = 0.34 + 0.31 * hash21(vec2(row, 1.4));
+    float v = abs(y + shore) + ripple.y * reflected;
+    float fir = (1.0 - 2.0 * abs(fract(x * 76.0) - 0.5)) * hash21(vec2(floor(x * 76.0), row));
+    float h = scale * (0.23 * smoothstep(base, base + 0.85, x)
+            + 0.075 * noise(vec2(x * 4.2, row)) + 0.012 * lkRidge(x * 105.0, row) + 0.026 * fir);
+    float mask = smoothstep(base, base + 0.28, x);
+    float fade = smoothstep(0.0, 0.66, z) * (1.0 - smoothstep(4.0, 5.0, z));
+    vec3 land = mix(pal(0.14) * 0.64, pal(0.66), 0.16 * z);
+    float cover = smoothstep(-px, px, h * mask - v) * step(base, x) * fade;
+    col = mix(col, land, cover);
+    water = mix(water, reflected, cover);
+  }
+  if (y < 0.0){
+    vec3 dry = col;
+    col = mix(col, pal(0.13), 0.16 + depth * 0.86);
+    float shine = exp(-abs(p.x - sun.x) / (0.038 + depth * 0.16));
+    col += gold * shine * smoothstep(0.52, 0.8, glitter) * (0.94 + spec(0.28));
+    col += pal(0.75) * (glitter - 0.5) * 0.11;
+    col += pal(0.85) * beatRings(vec2(p.x, depth * 3.2), vec2(sun.x, 0.75), 0.5) * 0.18;
+    col = mix(dry, col, water);
+  }
+  // A small rocky island and its reflection share the same tree silhouettes.
+  float waterline = y + 0.118;
+  vec2 island = vec2(p.x - 0.14 * frame, abs(waterline));
+  if (waterline < 0.0) island += ripple * 0.88;
+  if (abs(island.x) < 0.24 && island.y < 0.24){
+    float rock = (0.033 + 0.013 * lkRidge(island.x * 38.0, 5.1)) * (1.0 - smoothstep(0.024, 0.21, abs(island.x)));
+    float mask = smoothstep(-px, px, rock - island.y) * step(abs(island.x), 0.21);
+    for (int i = 0; i < 7; i++){
+      float fi = float(i);
+      float x = (fi - 3.0) * 0.039 + 0.018 * lkRidge(fi, 7.0);
+      float ht = (0.06 + 0.125 * hash21(vec2(fi, 3.0))) * (1.0 - 5.0 * abs(x));
+      vec2 tree = vec2(island.x - x, island.y - 0.011) / ht;
+      if (abs(tree.x) < 0.28 && tree.y > 0.0 && tree.y < 1.0) mask = max(mask, lkFir(tree, fi + 2.0, px / ht));
+    }
+    col = mix(col, pal(0.09) * 0.58, mask * (waterline < 0.0 ? 0.72 : 1.0));
+  }
+  return col;
 }`,
 
 pines: `
-float pnTree(vec2 q, float seed, float aa){          // one pine per cell: stacked tiers, narrowing to the tip
-  float id = floor(q.x), fx = fract(q.x) - 0.5;
-  float h1 = hash21(vec2(id, seed)), h2 = hash21(vec2(id + 9.7, seed + 2.3));
-  float ht = 0.6 + 0.8 * h1, v = q.y / ht;
-  float tier = fract(v * (5.0 + floor(h2 * 4.0)));
-  float w = (1.0 - v) * (0.34 - 0.19 * tier) + 0.014;
-  float sway = sin(uTime * 0.7 + id * 1.9) * 0.03 * v * v * (1.0 + 2.0 * uAudio.x);
-  float x = abs(fx - (h2 - 0.5) * 0.2 - sway);
-  return smoothstep(w + aa, w - aa, x) * step(0.0, v) * step(v, 1.0) * step(0.12, h1);
+// Each bank is a separate painted layer. Sample its height at the trunk
+// so the boughs stay upright as the camera glides across the slope.
+float pnBank(float x, float layer){
+  return 0.18 * sin(x * 2.8 + layer * 1.31) + 0.11 * (noise(vec2(x * 3.0, layer + 9.0)) - 0.5);
 }
 vec3 scene(vec2 uv, vec2 p){
-  float t = uTime * 0.03;
-  vec2 lp = p - vec2(0.0, 0.16);                                      // the light behind the trees
-  float glow = exp(-length(lp * vec2(0.55, 1.0)) * 2.6);
-  vec3 fog = mix(pal(0.3), pal(0.8), glow);
-  vec3 col = mix(pal(0.24), pal(0.5), smoothstep(-0.5, 0.5, p.y)) * 0.6 + pal(0.9) * glow * (0.7 + 0.5 * uAudio.x);
-  for (int i = 0; i < 5; i++){
-    float fi = float(i), near = fi / 4.0, sc = mix(9.0, 2.1, near);
-    float x = p.x + fi * 7.3 + t * (0.15 + near * 0.5);              // nearer rows slide past faster
-    float g = mix(-0.06, -0.47, near) + (noise(vec2(x * (0.9 + fi * 0.2), fi * 3.1)) - 0.5) * 0.09;
-    float m = max(pnTree(vec2(x * sc, (p.y - g) * sc), fi * 5.7, 0.0015 * sc), smoothstep(g + 0.003, g - 0.003, p.y));
-    col = mix(col, mix(fog, uC0 * 0.45, 0.25 + 0.75 * near), m);
-    if (i == 1){                                                      // shafts of light, in front of the far rows only
-      float a = atan(lp.x, -lp.y), r = length(lp);
-      float rays = noise(vec2(a * 7.0, t * 0.8)) * 0.6 + noise(vec2(a * 19.0 + 4.0, -t * 1.1)) * 0.4;
-      rays = smoothstep(0.35, 0.8, rays) * smoothstep(1.5, 0.2, abs(a)) * smoothstep(0.02, 0.3, r);
-      col += pal(0.88) * rays * exp(-r * 1.3) * 0.3 * (1.0 + 1.5 * uAudio.y);
+  float px = uView.w / uRes.y;
+  float t = uTime * 0.024;
+  vec2 lamp = vec2(-0.035, 0.217);
+  vec2 lp = p - lamp;
+  float glow = exp(-length(lp * vec2(0.72, 1.0)) * 3.8);
+  vec3 ivory = mix(pal(0.95), vec3(0.95, 1.0, 0.87), 0.61);
+  vec3 fog = mix(pal(0.68), ivory, glow * 0.67);
+  vec3 col = mix(pal(0.71), pal(0.235), smoothstep(-0.06, 0.54, p.y));
+  float sr = 0.064 * (1.0 + 0.18 * uAudio.x);
+  col += pal(0.98) * (0.36 * glow + 0.85 * (1.0 - smoothstep(sr - px, sr + px, length(lp))));
+  float cloud = fbm(vec2(p.x * 1.6 + t, p.y * 6.2) + 2.0);
+  col = mix(col, fog, smoothstep(0.45, 0.74, cloud) * 0.61);
+  float angle = atan(lp.x, -lp.y);
+  float rays = noise(vec2(angle * 6.0, t)) + 0.46 * noise(vec2(angle * 21.0, -t));
+  rays = smoothstep(0.5, 1.17, rays) * (1.0 - smoothstep(0.55, 1.52, abs(angle)))
+       * smoothstep(0.055, 0.25, length(lp));
+  // Project the stands about the horizon. Each passing row shrinks into
+  // the fog while new trees enter below the camera.
+  float travel = uTime * 0.117;
+  for (int i = 0; i < 16; i++){
+    float layer = floor(travel) + float(i);
+    float f = (layer + 1.0 - travel) / 16.0;
+    float scale = 0.07 + 1.58 * f * f * f;
+    float scroll = 0.16 * sin(t * 1.7) + 0.4 * layer;
+    float x = p.x / scale + scroll;
+    float y = (p.y - 0.018) / scale + 0.83;
+    float ground = pnBank(x, layer);
+    float aa = px / scale;
+    float fade = smoothstep(0.0, 0.12, f) * (1.0 - smoothstep(0.91, 1.0, f));
+    col += ivory * rays * glow * 0.17 * max(0.0, 1.0 - abs(f - 0.52) * 8.0) * (1.0 + uAudio.y);
+    if (y > 1.42) continue;
+    float brush = noise(vec2(x * 93.0, layer)) * noise(vec2(x * 237.0, layer + 3.0));
+    float mask = smoothstep(-aa, aa, ground + brush * 0.06 - y);
+    float slope = (pnBank(x + 0.04, layer) - pnBank(x - 0.04, layer)) * 12.5;
+    float sun = smoothstep(-0.37, 0.37, slope * clamp((p.x - lamp.x) * 6.0, -1.0, 1.0));
+    vec3 pine = pal(0.34 - 0.13 * f + 0.064 * sun) * (0.48 + 0.35 * sun + 0.22 * brush * exp(-abs(y - ground) * 28.0));
+    // Overlapping crowns, shaded by the curvature of each branch tier.
+    float spacing = 0.174;
+    for (int k = -1; k <= 1; k++){
+      float id = floor(x / spacing) + float(k);
+      vec2 seed = vec2(id, layer + 1.0);
+      float a = hash21(seed), b = hash21(seed + 7.3);
+      float base = (id + 0.5 + 0.48 * (a - 0.5)) * spacing;
+      float height = (0.42 + 0.61 * b) * (0.73 + 0.27 * smoothstep(0.04, 0.62, abs(base - scroll)));
+      float v = (y - pnBank(base, layer) + 0.04) / height;
+      if (v < 0.0 || v > 1.0 || a < 0.075) continue;
+      float sway = sin(uTime * 0.87 - base * 5.0 + layer) * (0.014 + 0.02 * uAudio.x);
+      float dx = (x - base) / height - (sway + 0.035 * (a - 0.5)) * v * v;
+      float r = abs(dx), edge = aa / height;
+      float crown = (0.131 + 0.068 * a) * pow(1.0 - v, 0.68 + 0.28 * b);
+      if (r > crown + edge) continue;
+      float trunk = 1.0 - smoothstep(-edge, edge, r - (0.008 + 0.005 * b) * (1.0 - v));
+      float toward = clamp((lamp.x - (base - scroll) * scale) * 4.0, -1.0, 1.0);
+      float nx = clamp(dx / max(crown, edge), -1.0, 1.0);
+      float front = sqrt(max(0.0, 1.0 - nx * nx));
+      // Trace the bowed spine of each bough. Short side shoots hang from
+      // the spine, with a softer solid core once they are smaller than a pixel.
+      float count = 17.0 + floor(a * 9.0);
+      float curl = r * (0.64 - 1.65 * r + 0.17 * sin(16.0 * v + a * 9.0));
+      float tier = (v + curl + sway * r * 1.7) * count + 0.21 * sign(dx);
+      float detail = 1.0 - smoothstep(0.004, 0.021, edge);
+      float tuft = noise(vec2(dx * 58.0, v * 96.0) + seed);
+      float needles = noise(vec2(dx * 263.0, v * 310.0) + seed);
+      float sprig = r * (97.0 + 45.0 * b) + tier * 0.35 + 0.68 * tuft;
+      float tip = 1.0 - abs(2.0 * fract(sprig) - 1.0);
+      float branch = hash21(vec2(floor(tier) + 31.0 * layer, id + sign(dx)));
+      float len = crown * (0.55 + 0.4 * branch + 0.05 * tuft) * smoothstep(0.04 + a * 0.09, 0.22, v);
+      float reach = r / max(len, 0.0001);
+      float h = fract(tier) - 0.5 + (tuft - 0.5) * 0.23 + (branch - 0.5) * 0.16;
+      float spray = (0.15 * tip + 0.21 * needles + 0.07) * detail;
+      float width = mix(0.56, 0.34, detail) + spray + 0.26 * (tuft - 0.5);
+      float d = min((1.0 - reach) * len, (width - abs(h) - 0.36 * reach) / count);
+      float foliage = smoothstep(-edge, edge, d) * smoothstep(0.03, 0.14, v);
+      float tree = max(trunk, foliage) * smoothstep(0.0, 0.075, v) * (1.0 - smoothstep(0.97, 1.0, v));
+      float diffuse = max(0.0, nx * toward * 0.64 + front * 0.38 + 0.17);
+      float light = diffuse * smoothstep(-0.48, 0.39, h + 0.12) * (0.48 + 0.72 * tuft + 0.36 * needles);
+      float rim = (1.0 - front) * (0.23 + 0.77 * max(0.0, nx * toward));
+      vec3 leaves = pal(0.23 + 0.23 * light) * (0.37 + 0.48 * light + 0.16 * v);
+      leaves += pal(0.74) * (rim * 0.21 + light * light * 0.12) * (0.64 + glow);
+      vec3 bark = pal(0.14) * (0.34 + 0.28 * smoothstep(-0.007, 0.007, dx * toward));
+      pine = mix(pine, mix(bark, leaves, 1.0 - trunk * (1.0 - foliage)), tree);
+      mask = max(mask, tree);
     }
-    float mistW = exp(-max(p.y - g, 0.0) * 5.0) * (1.0 - near);
-    if (mistW > 0.005){
-      float mist = fbm3(vec2(p.x * 1.2 - t * (1.0 + fi * 0.4), p.y * 3.5 + fi * 4.0));
-      col += fog * mist * mistW * 0.22 * (1.0 + 1.5 * spec(0.2 + 0.15 * fi));
-    }
+    float haze = 0.89 * (1.0 - f) * (1.0 - f);
+    col = mix(col, mix(pine, fog, haze), mask * fade);
+    float mist = fbm3(vec2(x * 1.75 - t * 1.55, y * 9.0 + layer * 3.7));
+    float veil = exp(-abs(y - ground - 0.21 * mist) * 4.6);
+    col = mix(col, fog, fade * veil * (0.15 + 0.56 * mist) * (1.0 - f * f) * (1.0 + 0.32 * spec(f)));
   }
-  for (int i = 0; i < 12; i++){                                       // fireflies
+  for (int i = 0; i < 18; i++){
     float fi = float(i);
-    vec2 c = vec2(sin(t * (2.1 + fi * 0.37) + fi * 4.1) * uAspect * 0.46, -0.22 + 0.2 * sin(t * (3.3 + fi * 0.5) + fi * 2.7));
-    float d = length(p - c);
-    col += pal(0.95) * exp(-d * d * 9000.0) * (0.5 + 0.5 * sin(uTime * (1.1 + fi * 0.3) + fi * 9.0)) * (0.9 + 2.0 * spec(fi / 12.0));
+    vec2 c = vec2(sin(t * (1.4 + fi * 0.16) + fi * 4.1) * uAspect * 0.46,
+                  -0.22 + 0.24 * sin(t * (2.1 + fi * 0.31) + fi * 2.7));
+    float d = dot(p - c, p - c);
+    float pulse = 0.5 + 0.5 * sin(uTime * (0.85 + fi * 0.06) + fi * 9.0);
+    col += ivory * (exp(-d * 145000.0) + 0.25 * exp(-d * 5900.0)) * pulse * (0.84 + spec(fi / 18.0));
   }
-  return col + pal(0.85) * beatRings(p, vec2(0.0, 0.16), 0.5) * 0.2;
+  return col + pal(0.85) * beatRings(p, lamp, 0.5) * 0.2;
 }`,
 
 dunes: `
+// Unequal windward and slip faces meet along a wandering knife edge.
 float dnH(float x, float fi){
-  float a = noise(vec2(x * 0.9 + fi * 9.1, fi * 2.3)), b = noise(vec2(x * 2.1 + fi * 4.7, 7.7 + fi));
-  return mix(a, 1.0 - abs(a * 2.0 - 1.0), 0.45) * 0.8 + b * 0.2;     // smooth slopes meeting in soft crests
+  float a = x * 3.6 + fi * 4.3 + 0.85 * sin(x * 1.9 + fi);
+  float ridge = sin(a) + 0.29 * sin(2.0 * a + 0.6);
+  return 0.56 * ridge + 0.44 * (noise(vec2(x * 2.2, fi + 1.7)) - 0.5);
 }
 vec3 scene(vec2 uv, vec2 p){
   float t = uTime * 0.01;
@@ -1220,21 +1502,48 @@ vec3 scene(vec2 uv, vec2 p){
   float sr = 0.1 * (1.0 + 0.2 * uAudio.x + 0.2 * uBeat * uReact);
   vec3 col = sky + pal(0.98) * (smoothstep(sr + 0.004, sr, sd) * 0.8 + 0.3 * exp(-sd * 3.5) * (1.0 + 1.3 * uAudio.x));
   col += vec3(1.0) * stars(p, 44.0) * smoothstep(0.2, 0.5, p.y) * 0.35;
+  float px = uView.w / uRes.y;
+  vec3 glow = mix(pal(0.96), vec3(1.0, 0.85, 0.58), 0.36);
+  col += glow * 0.18 * exp(-abs(p.y - 0.04) * 6.0);
   for (int i = 0; i < 6; i++){
     float fi = float(i), near = fi / 5.0;
-    float x = p.x * (0.9 + fi * 0.28) + t * (0.6 + fi * 0.8);
-    float h = 0.03 - near * 0.5 + dnH(x, fi) * (0.12 + near * 0.1);
-    float m = smoothstep(h + 0.002, h - 0.002, p.y), below = h - p.y;
-    if (m > 0.0){
-      float xs = x + max(below, 0.0) * 1.2;                              // the shadow edge runs down the dune at a slant
-      float sl = (dnH(xs + 0.08, fi) - dnH(xs - 0.08, fi)) * 4.5;       // slope: one side of every dune catches the light
-      vec3 lc = mix(pal(0.28), pal(0.66), mix(smoothstep(-0.7, 0.7, sl), 0.5, smoothstep(0.0, 0.3, below)));
-      lc *= 1.0 + 0.07 * near * sin(below * (480.0 - 230.0 * near) + noise(vec2(x * 6.0, fi)) * 12.0);   // wind ripples in the sand
-      lc = mix(mix(sky, lc, 0.45), lc, near) * mix(1.0, 0.75, near);
-      lc += pal(0.9) * exp(-below * 60.0) * 0.18 * (1.0 + 2.5 * spec(uv.x * 0.8 + 0.1));
-      col = mix(col, lc, m);
+    float x = p.x * (0.94 + near * 0.82) + t * (0.45 + fi * 0.58);
+    float amp = 0.055 + near * 0.12;
+    float h = 0.035 - 0.37 * near + amp * dnH(x, fi);
+    float d = h - p.y;
+    if (d > -px){
+      float z = max(0.0, d);
+      float xs = x + z * (1.3 + 0.48 * sin(x * 4.0 + fi));
+      float slope = (dnH(xs + 0.014, fi) - dnH(xs - 0.014, fi)) * 9.0;
+      float sun = smoothstep(-0.18, 0.24, slope) * 0.64 + 0.36 * smoothstep(-1.0, 1.0, slope);
+      vec3 sand = mix(pal(0.29), pal(0.72), sun);
+      sand = mix(sand, mix(vec3(0.44,0.23,0.18), vec3(1.0,0.74,0.39), sun), 0.48);
+      sand *= (1.0 - near * 0.24) * (0.73 + 0.27 * exp(-z * 8.0));
+      if (i >= 2){
+        // Compress the ripple spacing at the crest. Filter out subpixel furrows.
+        vec2 q = vec2(x, z + 0.38 * p.y);
+        float warp = noise(q * vec2(6.0, 13.0) + fi) + 0.22 * noise(q * 32.0);
+        float freq = 490.0 / (0.45 + near * near);
+        float phase = freq * (q.y + 0.07 * x + 0.024 * warp + 0.04 * log(1.0 + z * 17.0));
+        float ripple = sin(phase) + 0.42 * sin(phase * 2.0 + 0.8);
+        float resolve = 1.0 - smoothstep(0.8, 2.5, px * freq * (1.0 + 0.68 / (1.0 + z * 17.0)));
+        sand *= 1.0 + ripple * resolve * near * (0.035 + 0.11 * sun) * (0.35 + 0.75 * warp);
+        // Fixed grains move with the dune. Only the glints change in the breeze.
+        vec2 grain = vec2(x * 0.6, p.y) * 480.0;
+        float g = noise(grain) + 0.55 * noise(grain * 1.93);
+        sand *= 1.0 + (g - 0.775) * near * 0.36;
+        sand += glow * smoothstep(1.25, 1.51, g) * near * sun * (0.24 + 0.14 * sin(uTime * 2.0 + x * 91.0));
+      }
+      sand = mix(sand, sky, 0.55 * (1.0 - near));
+      sand += glow * exp(-z * 130.0) * 0.19 * (1.0 + 2.5 * spec(uv.x * 0.8 + 0.1));
+      col = mix(col, sand, smoothstep(-px, px, d));
     }
-    if (abs(below) < 0.22) col += pal(0.85) * noise(vec2(x * 3.0 - uTime * 0.12, p.y * 20.0 + fi * 3.0)) * exp(-abs(below) * 28.0) * 0.1 * (1.0 + 2.0 * uAudio.y);   // sand blowing off the crest
+    if (abs(d) < 0.09){
+      float drift = x - uTime * 0.19;
+      float plume = noise(vec2(drift * 4.0, fi * 3.0 + p.y * 18.0));
+      float dust = noise(vec2(drift * 15.0, p.y * 155.0 + 3.0 * plume));
+      col += glow * plume * plume * (0.08 + 0.38 * dust) * exp(-abs(d) * (d > 0.0 ? 150.0 : 38.0)) * (1.0 + uAudio.y);
+    }
   }
   return col + pal(0.85) * beatRings(p, vec2(0.0, 0.12), 0.5) * 0.2;
 }`,
@@ -1302,6 +1611,48 @@ vec3 scene(vec2 uv, vec2 p){
 
 meadow: `
 float mdHill(float x, float fi){ return noise(vec2(x * 0.8 + fi * 5.3, fi * 1.9)) * 0.7 + noise(vec2(x * 2.2 + fi * 2.1, 4.4)) * 0.3; }
+// Project overlapping rows onto the slope. Exponential spacing keeps the number
+// of rows covering a pixel bounded as the blades get larger towards the camera.
+vec3 mdGrass(vec3 col, float x, float below, float fi, float px, float light){
+  float size = fi == 4.0 ? 0.048 : 0.022;
+  float row = log2(1.0 + max(below, 0.0) * 0.36 / size) * 8.0;
+  float start = floor(row);
+  float haze = fi == 3.0 ? 0.33 : 0.035;
+  vec3 mist = pal(0.68) * (0.76 + 0.24 * exp(-max(below, 0.0) * 14.0));
+  vec3 root = pal(0.29) * light, leaf = pal(0.59) * light;
+  vec3 sun = pal(0.93);
+  for (int j = 0; j < 8; j++){
+    float id = start + float(j);
+    float scale = size * exp2(id * 0.125);
+    float depth = (scale - size) / 0.36;
+    float y = (depth - below) / scale;
+    if (y < -0.18 || y > 1.32) continue;
+    // A slow travelling front, followed by shorter ripples and tip flutter.
+    float phase = x * 8.0 - uTime * 2.3 + depth * 13.0 + fi * 4.0;
+    float gust = smoothstep(-0.65, 0.95, sin(phase + 1.4 * sin(phase * 0.47 + depth * 19.0)));
+    float ripple = sin(x * 24.0 - uTime * 5.2 + depth * 54.0);
+    float bend = (0.09 + 0.48 * gust + 0.105 * ripple) * (1.0 + 0.25 * uAudio.x);
+    float v = max(y, 0.0);
+    float cell = (x / scale - bend * v * (0.35 + 0.65 * v)) * 7.0 + id * 13.71;
+    float aa = px / scale * (0.65 + abs(bend) * v);
+    for (int k = -1; k <= 1; k++){
+      float index = floor(cell) + float(k);
+      vec2 seed = vec2(index, id + fi * 37.0);
+      float a = hash21(seed), b = hash21(seed + 13.2), c = hash21(seed + 41.7);
+      float h = (y + 0.29 * (a - 0.5)) / ((0.58 + 0.52 * b) * (1.0 - 0.22 * gust));
+      float lean = (c - 0.5) * 0.16 + 0.018 * sin(6.28 * b + uTime * 6.0);
+      float d = (cell - index - 0.15 - 0.7 * b) / 7.0 - lean * v;
+      float width = (0.032 + 0.04 * a) * max(0.0, 1.0 - h * h);
+      float mask = smoothstep(-aa, aa, width - abs(d)) * smoothstep(0.0, 0.23, h)
+                 * (1.0 - smoothstep(0.93, 1.0, h)) * min(1.0, width / aa);
+      float fold = clamp(d / max(width, aa), -1.0, 1.0);
+      vec3 blade = mix(root, leaf, clamp(h, 0.0, 1.0)) * (0.79 + 0.26 * c - 0.13 * fold);
+      blade += sun * (0.055 + 0.21 * gust + 0.04 * ripple) * h * h * (0.5 + b);
+      col = mix(col, mix(blade, mist, haze), mask);
+    }
+  }
+  return col;
+}
 vec3 scene(vec2 uv, vec2 p){
   float t = uTime * 0.02;
   vec3 sky = mix(pal(0.7), pal(0.3), smoothstep(-0.1, 0.5, p.y));
@@ -1310,66 +1661,214 @@ vec3 scene(vec2 uv, vec2 p){
   vec3 col = sky + pal(0.98) * (smoothstep(sr + 0.004, sr, sd) * 0.9 + 0.3 * exp(-sd * 4.0) * (1.0 + 1.2 * uAudio.x));
   float cl = fbm(vec2(p.x * 1.45 + t * 1.1, p.y * 4.2) + 2.0);
   col = mix(col, mix(pal(0.6), pal(0.97), smoothstep(0.5, 0.85, cl)), smoothstep(0.52, 0.7, cl) * smoothstep(0.02, 0.16, p.y) * 0.75);
+  float px = uView.w / uRes.y;
   for (int i = 0; i < 5; i++){
     float fi = float(i), near = fi / 4.0;
-    float x = p.x * (0.7 + fi * 0.3) + t * (0.3 + fi * 0.5) + fi * 3.0;
-    float h = 0.04 - near * 0.42 + (mdHill(x, fi) - 0.5) * (0.2 - near * 0.04);
-    if (i > 2){                                                         // blades of grass on the two nearest hills, leaning in the wind
-      float gx = p.x * (i == 3 ? 230.0 : 150.0) + fi * 31.0;
-      float lean = sin(uTime * 1.2 + p.x * 5.0 + fi) * max(p.y - h, 0.0) * 12.0 * (1.0 + 2.0 * uAudio.x);
-      float tip = 1.0 - abs(fract(gx + lean) - 0.5) * 2.0;
-      h += tip * (0.02 + 0.045 * hash21(vec2(floor(gx + lean), fi))) * near * near;
-    }
-    float m = smoothstep(h + 0.002, h - 0.002, p.y), below = h - p.y;
-    if (m > 0.0){
-      float shade = noise(vec2(x * 1.3 - t * 2.0, fi * 7.0 + below * 6.0));          // cloud shadows crossing the hills
-      vec3 lc = pal(mix(0.5, 0.36, near) + 0.16 * shade);
-      lc *= 0.9 + 0.2 * noise(vec2(x * 8.0 - uTime * 0.25, below * 40.0));          // wind moving through the grass
-      lc = mix(sky, lc, 0.4 + 0.6 * near) * mix(1.0, 0.55, near * near);
-      lc += pal(0.85) * exp(-below * 30.0) * 0.12 * (1.0 + 2.0 * spec(uv.x * 0.8 + 0.1));
-      col = mix(col, lc, m);
+    float groundX = p.x + t * (0.3 + fi * 0.5) / (0.7 + fi * 0.3);
+    float x = groundX * (0.7 + fi * 0.3) + fi * 3.0;
+    float h = 0.07 - near * 0.36 + (mdHill(x, fi) - 0.5) * (0.29 - near * 0.08);
+    float below = h - p.y;
+    if (below > -0.07){
+      float shade = noise(vec2(x * 1.3 - uTime * 0.09, fi * 7.0 + below * 5.0));
+      float rim = exp(-max(below, 0.0) * 16.0);
+      float light = (0.73 + 0.35 * shade + 0.19 * rim) * (1.0 - 0.42 * near * near);
+      vec3 lc = pal(0.53 - 0.21 * near + 0.10 * shade) * light;
+      lc += pal(0.85) * rim * 0.09 * (1.0 + 2.0 * spec(uv.x * 0.8 + 0.1));
+      lc = mix(lc, sky, 0.58 * (1.0 - near));
+      col = mix(col, lc, smoothstep(-px, px, below));
+      if (i > 2) col = mdGrass(col, groundX, below, fi, px, light);
     }
   }
   for (int i = 0; i < 10; i++){                                         // drifting seeds catching the light
     float fi = float(i);
     vec2 c = vec2(sin(t * (1.7 + fi * 0.41) + fi * 3.7) * uAspect * 0.47, -0.12 + 0.24 * sin(t * (2.9 + fi * 0.6) + fi * 1.9));
-    float d = length(p - c);
-    col += pal(0.97) * exp(-d * d * 14000.0) * (0.45 + 0.4 * sin(uTime * (0.9 + fi * 0.2) + fi * 5.0)) * (0.8 + 2.0 * spec(fi / 10.0));
+    vec2 dp = p - c;
+    float d2 = dot(dp, dp);
+    if (d2 < 0.0008) col += pal(0.97) * exp(-d2 * 14000.0) * (0.45 + 0.4 * sin(uTime * (0.9 + fi * 0.2) + fi * 5.0)) * (0.8 + 2.0 * spec(fi / 10.0));
   }
   return col + pal(0.85) * beatRings(p, vec2(0.0, 0.26), 0.5) * 0.2;
 }`,
 
 canyon: `
-float cyMesa(float x, float fi){
-  float n = noise(vec2(x * 0.55 + fi * 6.1, fi * 2.7)) * 3.2;
-  return (floor(n) + smoothstep(0.42, 0.58, fract(n))) / 3.2 + (noise(vec2(x * 9.0, fi)) - 0.5) * 0.035;   // flat tops, steep sides
+// Broad outcrops, smaller shelves and broken caprock share one fixed profile.
+float cyMesa(float x, float seed){
+  float field = 0.64 * noise(vec2(x, seed)) + 0.26 * noise(vec2(x * 2.7, seed + 4.0))
+              + 0.10 * noise(vec2(x * 7.1, seed + 9.0));
+  float beds = field * 4.6;
+  float ledges = floor(beds) + smoothstep(0.34, 0.66, fract(beds));
+  return 0.16 * field + 0.17 * ledges + 0.038 * noise(vec2(x * 21.0, seed));
+}
+// A shallow relief map for the cliff faces. Broad folds carry most of the lighting.
+float cyRock(vec2 q){
+  float fold = noise(q);
+  float detail = noise(q * vec2(2.5, 1.8) + 8.4);
+  return 0.86 * fold + 0.14 * detail;
 }
 vec3 scene(vec2 uv, vec2 p){
-  float t = uTime * 0.008;
-  vec3 sky = mix(pal(0.6), pal(0.12), smoothstep(-0.15, 0.5, p.y));
-  float band = fbm(rot(0.5) * p * vec2(1.2, 3.0) + 3.0);                // a faint band of starlight
-  vec3 col = sky + pal(0.7) * band * band * 0.25 * smoothstep(0.0, 0.4, p.y);
-  col += vec3(1.0, 0.97, 0.92) * (stars(p, 36.0) + 0.7 * stars(p + 4.1, 63.0)) * smoothstep(-0.05, 0.3, p.y) * (0.8 + 2.0 * uAudio.z);
-  vec2 mp = p - vec2(0.0, 0.3);
-  float mr = 0.04 * (1.0 + 0.2 * uBeat * uReact);
-  float moon = smoothstep(mr + 0.003, mr, length(mp)) * (1.0 - 0.94 * smoothstep(mr + 0.003, mr, length(mp - vec2(0.02, 0.011))));
-  col += pal(0.98) * (moon + 0.16 * exp(-length(mp) * 6.0) * (1.0 + 1.4 * uAudio.x));
-  for (int i = 0; i < 5; i++){
-    float fi = float(i), near = fi / 4.0;
-    float x = p.x * (0.8 + fi * 0.35) + t * (0.5 + fi) + fi * 11.0;
-    float h = -0.02 - near * 0.4 + cyMesa(x, fi) * (0.34 - near * 0.1);
-    float m = smoothstep(h + 0.002, h - 0.002, p.y), below = h - p.y;
-    if (m > 0.0){
-      float lit = mix(smoothstep(-0.2, 0.2, cyMesa(x + 0.02, fi) - cyMesa(x - 0.02, fi)), 0.5, smoothstep(0.0, 0.2, below));
-      float sn = noise(vec2((p.y + 0.012 * noise(vec2(x * 3.0, fi))) * 90.0 + fi * 9.0, fi)) * 5.0;
-      float strata = (floor(sn) + smoothstep(0.35, 0.65, fract(sn))) / 5.0;                             // layers of rock
-      vec3 lc = pal(mix(0.5, 0.3, near) + 0.16 * (strata - 0.5)) * (0.85 + 0.3 * lit);
-      lc = mix(sky, lc, 0.3 + 0.7 * near) * mix(1.0, 0.45, near * near);
-      lc += pal(0.9) * exp(-below * 70.0) * 0.14 * (1.0 + 2.0 * spec(uv.x * 0.8 + 0.1));
-      col = mix(col, lc + sky * exp(-below * 7.0) * (1.0 - near) * 0.3, m);
+  float px = uView.w / uRes.y;
+  float span = min(1.0, uAspect * 0.78);
+  // Pan the entire view together, including the sky and the valley floor.
+  p.x += span * 0.118 * sin(uTime * 0.048);
+  vec2 moon = vec2(0.17 * span, 0.247);
+  vec2 mp = p - moon;
+  vec3 silver = mix(pal(0.95), vec3(0.91), 0.64);
+  vec3 mist = mix(pal(0.59), pal(0.93), 0.34);
+  vec3 col = mix(mist, pal(0.055), smoothstep(-0.125, 0.51, p.y));
+  float band = fbm(rot(0.68) * p * vec2(2.0, 5.0) + 2.0);
+  col += silver * band * band * 0.29 * smoothstep(0.0, 0.46, p.y);
+  col += silver * (stars(p, 39.0) + 0.46 * stars(p + 1.8, 78.0)) * smoothstep(-0.04, 0.25, p.y) * (0.53 + uAudio.z);
+  float mr = 0.074;
+  float disc = 1.0 - smoothstep(mr - px, mr + px, length(mp));
+  float crescent = smoothstep(mr - px, mr + px, length(mp - vec2(0.029,0.016)));
+  float halo = exp(-max(0.0, length(mp) - mr) * 15.0);
+  float glow = 0.31 * exp(-length(mp) * 4.5) + 0.19 * halo;
+  col += silver * (glow * (1.0 + uAudio.x + 0.35 * uBeat * uReact) + disc * (0.07 + crescent));
+  float cloud = fbm3(vec2(p.x * 1.8 + uTime * 0.009, p.y * 9.0));
+  col = mix(col, silver, smoothstep(0.52, 0.81, cloud) * (0.1 + 0.38 * glow));
+  float x = p.x / span;
+  float beam = exp(-abs(x - moon.x / span) * 6.0);
+  mist += silver * 0.21 * beam;
+  col += silver * 0.18 * beam * exp(-abs(p.y + 0.06) * 9.0);
+
+  // Pools of moonlit dust settle between low sandstone shelves.
+  if (p.y < -0.115){
+    float z = max(0.0, -p.y - 0.115);
+    vec3 dust = mix(mist, silver, 0.25);
+    col = mix(pal(0.15), dust, (0.53 + 0.26 * beam) * exp(-z * 6.0));
+    for (int j = 0; j < 3; j++){
+      float row = float(j);
+      float u = x * (5.0 - row) + 4.7 * row;
+      float tilt = (j == 1 ? 0.19 : -0.16) * x;
+      float ridge = -0.32 - 0.105 * row + tilt + (0.16 + 0.038 * row) * cyMesa(u, 3.4 + row);
+      float below = ridge - p.y;
+      float fog = exp(-max(0.0, below) * 15.0);
+      vec3 shelf = mix(pal(0.14), dust, (0.45 - 0.13 * row) * (1.0 - 0.66 * fog));
+      col = mix(col, shelf, smoothstep(-px, px, below));
     }
+    float veil = noise(vec2(x * 3.0 + 0.012 * uTime, z * 15.0));
+    col += dust * (0.07 + 0.25 * beam) * veil * exp(-z * 2.0);
   }
-  return col + pal(0.85) * beatRings(p, vec2(0.0, 0.3), 0.5) * 0.2;
+
+  // Layer distant mesas behind the basin, then frame the overlook with two near shelves.
+  for (int i = 0; i < 6; i++){
+    float layer = float(i);
+    float near = layer / 5.0;
+    float seed = 7.3 * layer + 2.8;
+    float u = x * (6.0 - 4.3 * near) + seed;
+    float foot = -0.15 - 0.043 * layer;
+    float h, outline;
+    float edge = 1.0;
+    float facing = 0.0;
+    float shoulder = 1.0;
+    float bed = 0.0;
+    if (i < 2){
+      h = -0.105 - layer * 0.06 + (0.18 + layer * 0.055) * cyMesa(u, seed);
+      outline = h - p.y;
+    } else {
+      // Flat resistant caprock over a near-vertical wall and a talus skirt.
+      // The width grows down the face, with steps at softer sediment beds.
+      float center = i == 2 ? 0.38 : i == 3 ? -0.21 : i == 4 ? -0.95 : 1.03;
+      float radius = i == 2 ? 0.145 : i == 3 ? 0.106 : 0.33;
+      float summit = i == 2 ? 0.045 : i == 3 ? 0.148 : i == 4 ? 0.19 : 0.095;
+      if (i >= 4) foot = -0.56;
+      float dx = x - center;
+      h = summit + 0.012 * (noise(vec2(u * 5.0, seed)) - 0.5) + 0.004 * noise(vec2(u * 28.0, seed));
+      if (p.y > h + px) continue;
+      float down = max(0.0, summit - p.y);
+      float drop = down / (summit - foot);
+      // Follow the same tilted sediment beds through the ledges and their colour.
+      bed = drop + 0.055 * dx + 0.038 * (noise(vec2(u * 2.4, seed)) - 0.5)
+                 + 0.009 * (noise(vec2(u * 12.0, seed)) - 0.5);
+      float ledge = 0.014 * smoothstep(0.14, 0.16, bed) + 0.023 * smoothstep(0.48, 0.52, bed);
+      float skirt = max(0.0, drop - 0.58);
+      float width = radius + 0.09 * down + ledge + 0.95 * skirt * skirt;
+      width += 0.013 * noise(vec2(p.y * 18.0, seed + sign(dx)));
+      edge = width - abs(dx);
+      // A narrow remnant spire on the shoulder of the central butte.
+      if (i == 3){
+        float spire = 0.016 + 0.048 * down - abs(dx - 0.186);
+        if (spire > edge){
+          h = mix(h, 0.092 + 0.005 * noise(vec2(u * 11.0, seed)), smoothstep(-0.18, -0.03, p.y));
+          dx -= 0.186;
+          shoulder = smoothstep(0.0, 0.045, spire - edge) * smoothstep(-0.18, -0.075, p.y);
+          edge = min(spire, h - p.y);
+        } else {
+          shoulder = smoothstep(0.0, 0.045, edge - spire);
+        }
+      }
+      outline = min(h - p.y, edge);
+      float corner = 0.027 + 0.012 * noise(vec2(u, seed)) + 0.16 * skirt;
+      facing = -clamp(dx * 82.0, -1.0, 1.0) * clamp(mp.x * 14.0, -1.0, 1.0)
+             * shoulder * (1.0 - smoothstep(0.02, 0.36, skirt)) * (1.0 - smoothstep(corner - 0.005, corner + 0.005, edge));
+    }
+    foot -= 0.032 * noise(vec2(u * 2.0, seed));
+    if (outline < -px || p.y < foot - 0.06) continue;
+    if (p.y < foot + 0.04){
+      col *= 1.0 - 0.38 * smoothstep(0.0, 0.055, outline) * exp(-abs(p.y - foot) * 78.0);
+      if (p.y < foot) continue;
+    }
+    float depth = max(0.0, h - p.y);
+    // Vertical fluting breaks up the faces. Horizontal seams follow the rock beds.
+    float beds = p.y + 0.018 * noise(vec2(u * 1.7, seed)) + 0.026 * x;
+    float ribs = u + 0.18 * beds + 0.028 * noise(vec2(u * 4.0, beds * 8.0));
+    vec2 q = vec2(ribs * 3.6, beds * 3.4 + seed);
+    float face = cyRock(q);
+    float left = cyRock(q - vec2(0.12, 0.0));
+    float right = cyRock(q + vec2(0.12, 0.0));
+    float above = cyRock(q + vec2(0.0, 0.16));
+    float strata = noise(vec2(u * 2.0, beds * 52.0 + 1.7 * face + seed));
+    vec3 normal = normalize(vec3(left - right, 0.62 * (face - above) + 0.045 * (strata - 0.5), 0.25));
+    vec3 lightDir = normalize(vec3(-mp, 0.13));
+    float diffuse = max(0.0, dot(normal, lightDir));
+    // Approximate sky visibility from higher neighbours and overhanging beds.
+    float cavity = max(0.0, left - face) + max(0.0, right - face) + max(0.0, above - face);
+    float ao = exp(-2.3 * cavity) * (0.46 + 0.54 * smoothstep(0.08, 0.65, face));
+    if (i < 4) ao *= 0.52 + 0.48 * smoothstep(0.0, 0.066, p.y - foot);
+    float exposure = 0.28 + 0.72 * exp(-depth * 5.5);
+    vec3 rock = mix(pal(0.095), pal(0.41), 0.42 * face);
+    rock += mix(pal(0.63), silver, 0.43) * diffuse * exposure * 0.65;
+    rock *= ao * (0.91 + 0.14 * strata);
+    // Thin sandstone diffuses the moonlight below the rim.
+    float scatter = exp(-depth * (23.0 + 24.0 * face)) * (0.35 + 0.65 * ao);
+    vec3 sandstone = mix(pal(0.55), silver, 0.32);
+    rock += sandstone * scatter * (0.10 + 0.15 * beam + 0.09 * diffuse);
+    rock += silver * exp(-depth * 175.0) * (0.05 + 0.10 * beam + 0.08 * diffuse) * (1.0 + spec(uv.x));
+    if (i >= 2){
+      // Trace towards the moon in the relief map. Raised ribs shade the
+      // recessed face behind them, leaving a base level of ambient light.
+      vec2 ray = lightDir.xy * vec2(0.38, 0.14);
+      float blocker = max(cyRock(q + ray) - 0.075, cyRock(q + 2.0 * ray) - 0.16);
+      float visibility = smoothstep(-0.035, 0.035, face - blocker);
+      float plane = smoothstep(0.42, 0.48, face + 0.19 * facing);
+      // Vary the reflectance of each bed while preserving the selected palette.
+      float seam = bed + 0.018 * (face - 0.5);
+      float lens = noise(vec2(u * 1.4, seed + 6.0));
+      float band = seam + 0.085 * (lens - 0.5);
+      float reflectance = mix(0.81, 1.06, smoothstep(0.11, 0.155, bed));
+      reflectance = mix(reflectance, 1.27, (0.48 + 0.44 * lens) * smoothstep(0.235, 0.259, band));
+      reflectance = mix(reflectance, 0.82, smoothstep(0.267 + 0.052 * lens, 0.303 + 0.052 * lens, band));
+      reflectance = mix(reflectance, 1.04, smoothstep(0.46, 0.51, bed));
+      reflectance = mix(reflectance, 0.85, smoothstep(0.59, 0.78, seam));
+      float bedding = noise(vec2(u * 0.8, seam * 43.0));
+      vec3 stone = mix(pal(0.31), silver, 0.14) * (0.42 + 0.50 * ao + 0.40 * diffuse);
+      rock = mix(rock, stone, 0.62) * reflectance * (0.91 + 0.17 * bedding);
+      rock *= 0.46 + 0.32 * plane + 0.22 * facing + 0.23 * visibility;
+      rock += silver * max(0.0, facing) * (0.075 + 0.16 * diffuse) * (0.45 + 0.55 * visibility);
+      float lip = 0.005 + 0.012 * near * noise(vec2(u * 3.0, seed));
+      float shadowEnd = lip + 0.004 + 0.011 * (1.0 - lightDir.y) + 0.007 * (1.0 - face);
+      float penumbra = max(px, 0.002);
+      float capShadow = 1.0 - smoothstep(shadowEnd - penumbra, shadowEnd + penumbra, depth);
+      float ledgeShadow = smoothstep(0.15, 0.16, bed) * (1.0 - smoothstep(0.17, 0.19, bed))
+                        + smoothstep(0.50, 0.51, bed) * (1.0 - smoothstep(0.53, 0.55, bed));
+      rock *= 1.0 - 0.50 * capShadow - 0.28 * ledgeShadow;
+      rock = mix(rock, mix(pal(0.36), silver, 0.24) * (0.55 + 0.26 * face),
+                 1.0 - smoothstep(lip - px, lip + px, depth));
+    }
+    float haze = (1.0 - near) * (0.49 + 0.17 * smoothstep(0.0, 0.23, depth)) * (0.9 + 0.1 * ao);
+    float mask = smoothstep(foot, foot + 0.054, p.y);
+    col = mix(col, mix(rock, mist, haze), mask * smoothstep(-px, px, outline));
+  }
+  return col + pal(0.85) * beatRings(p, moon, 0.5) * 0.2;
 }`,
 
 // Weather. Rain on a window at night, the camera focused on the glass. Outside, a street: buildings with lit windows, lamps,
@@ -1431,25 +1930,30 @@ vec3 rnCity(vec2 p, float blur){                     // the street outside, ever
   vec3 col = mix(pal(0.17), pal(0.04), smoothstep(-0.1, 0.5, p.y)) + pal(0.45) * exp(-abs(p.y + 0.1) * 6.0) * 0.16;   // the night sky, lit by the town
   float bw = 0.19, bid0 = floor(p.x / bw), m = 0.0;  // the buildings across the street: blocks against the sky, windows lit here and there
   vec3 lit = vec3(0.0);
-  for (int k = -1; k <= 1; k++){
-    float b = bid0 + float(k), top = 0.0 + 0.42 * hash21(vec2(b, 2.0));
-    float cov = rnBox(p.x, b * bw + 0.004, (b + 1.0) * bw - 0.004, w) * smoothstep(top + w, top - w, p.y);
-    m += cov;
-    vec2 cw = vec2(0.024, 0.034) * (0.8 + 0.4 * hash21(vec2(b, 4.0)));
-    vec2 g = (p - vec2(b * bw, 0.0)) / cw, wid = floor(g), f = fract(g);
-    float thr = 0.45 + 0.4 * hash21(vec2(b, 6.0)), on = smoothstep(thr - 0.02, thr + 0.02, hash21(wid + b * 13.0));
-    float win = rnBox(f.x, 0.22, 0.78, 0.02) * rnBox(f.y, 0.25, 0.75, 0.02) * on;
-    float dens = (1.0 - thr) * 0.4;                  // (the share of the wall that's lit window, on average)
-    float k2 = clamp(blur / 0.025, 0.0, 1.0);        // out of focus, the windows run together into a glow
-    lit += pal(mix(0.66 + 0.28 * hash21(wid + b * 7.0 + 1.0), 0.8, k2)) * cov * mix(win, dens, k2) * 1.1;
+  if (p.y < 0.44 + w){
+    for (int k = -1; k <= 1; k++){
+      float b = bid0 + float(k), top = 0.0 + 0.42 * hash21(vec2(b, 2.0));
+      float cov = rnBox(p.x, b * bw + 0.004, (b + 1.0) * bw - 0.004, w) * smoothstep(top + w, top - w, p.y);
+      if (cov <= 0.001) continue;
+      m += cov;
+      vec2 cw = vec2(0.024, 0.034) * (0.8 + 0.4 * hash21(vec2(b, 4.0)));
+      vec2 g = (p - vec2(b * bw, 0.0)) / cw, wid = floor(g), f = fract(g);
+      float thr = 0.45 + 0.4 * hash21(vec2(b, 6.0)), on = smoothstep(thr - 0.02, thr + 0.02, hash21(wid + b * 13.0));
+      float win = rnBox(f.x, 0.22, 0.78, 0.02) * rnBox(f.y, 0.25, 0.75, 0.02) * on;
+      float dens = (1.0 - thr) * 0.4;                  // (the share of the wall that's lit window, on average)
+      float k2 = clamp(blur / 0.025, 0.0, 1.0);        // out of focus, the windows run together into a glow
+      lit += pal(mix(0.66 + 0.28 * hash21(wid + b * 7.0 + 1.0), 0.8, k2)) * cov * mix(win, dens, k2) * 1.1;
+    }
   }
   col = mix(col, pal(0.06) * 0.8, clamp(m, 0.0, 1.0)) + lit;
-  col += rnLamps(p, blur);
+  if (p.y < 0.38) col += rnLamps(p, blur);
   float road = smoothstep(-0.245 + w, -0.245 - w, p.y);       // the wet road below
   col = mix(col, pal(0.07) * 0.7 + pal(0.4) * 0.05, road);
-  for (int i = 0; i < 2; i++){                       // headlights coming, tail lights going (a loop: see scene())
-    bool on = i == 0;
-    col += rnCars(p, blur, on ? -0.262 : -0.3, on ? -1.0 : 1.0, on ? 3.0 : 8.0, on ? pal(0.98) * 0.5 + vec3(0.5) : pal(0.62));
+  if (p.y < -0.10){
+    for (int i = 0; i < 2; i++){                       // headlights coming, tail lights going (a loop: see scene())
+      bool on = i == 0;
+      col += rnCars(p, blur, on ? -0.262 : -0.3, on ? -1.0 : 1.0, on ? 3.0 : 8.0, on ? pal(0.98) * 0.5 + vec3(0.5) : pal(0.62));
+    }
   }
   return col;
 }
@@ -1591,7 +2095,7 @@ vec3 scene(vec2 uv, vec2 p){
   rnTake(q4, m4, r4, qa, ma, ra, qb, mb, rb);
   // the glass: misted, but clear where a drop has run, and round each bead
   float clear = clamp(trail + max(c3, c4), 0.0, 1.0);
-  float mist = (1.0 - clear) * (0.7 + 0.3 * fbm(p * 2.5 + 1.7));
+  float mist = clear < 0.999 ? (1.0 - clear) * (0.7 + 0.3 * fbm3(p * 2.5 + 1.7)) : 0.0;
   // the street is looked at three times: through the glass, then through the drop behind and the one in front, over it.
   // (One loop, so the street is written once: the compiler copies a function into every place it's called, and four
   // copies of the street took seconds to build.)
@@ -1634,7 +2138,7 @@ vec3 stSky(vec2 p, float t, float flash, vec2 sp){   // sp: where on the deck th
   float a = max(p.y - ST_YH, 0.0), z = ST_DECK / (a + 0.03);   // (the deck curves down to meet the far sea)
   vec2 w = vec2(p.x * z, z);                         // the point on the cloud deck this line of sight meets
   vec2 wd = w * vec2(0.6, 0.45) + vec2(t * 0.5, -t * 0.3);
-  vec2 warp = vec2(fbm(wd + 3.1), fbm(wd * 1.3 + 7.7));
+  vec2 warp = vec2(fbm3(wd + 3.1), fbm3(wd * 1.3 + 7.7));
   float d = fbm(wd + warp * 1.7);
   float d2 = fbm(wd + warp * 1.7 + vec2(0.04, 0.06));
   float lump = smoothstep(0.25, 0.8, d);
@@ -1701,8 +2205,7 @@ vec3 stScene(vec2 p, float t, float flash, vec2 sp, float bolt, float bx, float 
 // leaning with the wind as the shafts do. cw: the columns' width, lc: a column's repeat, sl: a streak's length, v: how fast it
 // falls (all in the picture's units); wpx: how wide, in pixels (a near drop is out of focus: wider and fainter); dens: how
 // many. A layer whose columns are finer than a pixel fades out rather than shimmer.
-float stRain(vec2 p, float cw, float lc, float sl, float v, float wpx, float dens, float seed){
-  vec2 q = rot(0.13) * p;
+float stRain(vec2 q, float cw, float lc, float sl, float v, float wpx, float dens, float seed){
   float px = uView.w / uRes.y, refPx = uView.w / 1080.0, cx = floor(q.x / cw), w = max(wpx * refPx, px * 0.9);
   float y = (q.y + uTime * v) / lc + hash21(vec2(cx, seed)) * 9.0, iy = floor(y), fy = fract(y);
   float on = smoothstep(1.0 - dens - 0.03, 1.0 - dens + 0.03, hash21(vec2(cx, iy + seed)));
@@ -1744,7 +2247,7 @@ vec3 scene(vec2 uv, vec2 p){
   float sea = step(p.y, ST_YH - 1e-6), dd = max(ST_YH - p.y, 1e-6), ring = 0.0;
   if (sea > 0.0){
     float z = ST_EYE / dd;
-    ring = stSplash(vec2(p.x * z, z)) * smoothstep(0.2, 0.07, z);   // (only close by: farther off a ring is finer than a pixel)
+    if (z < 0.2) ring = stSplash(vec2(p.x * z, z)) * smoothstep(0.2, 0.07, z);   // (only close by: farther off a ring is finer than a pixel)
     vec2 w = vec2(p.x * z, z) * vec2(1.0, 2.5) + vec2(t * 2.0, -t * 6.0), g = vec2(0.0);
     float e = 0.05, h0 = 0.0;
     for (int j = 0; j < 3; j++){                     // the waves' height here, and a little across and along (a loop: see above)
@@ -1766,9 +2269,10 @@ vec3 scene(vec2 uv, vec2 p){
   // into the light, so it shows against the clear strip and the lit sea and hardly at all against the dark deck, and every
   // drop lights up with a flash.
   float gust = 0.35 + 0.65 * smoothstep(0.3, 0.75, noise(vec2(p.x * 1.4 - uTime * 0.45, p.y * 0.7 + uTime * 0.12)));
-  float r = stRain(p, 1.0 / 250.0, 0.35, 0.07, 1.0, 1.0, 0.3, 1.0) * 0.32
-          + stRain(p, 1.0 / 130.0, 0.6, 0.14, 1.7, 1.2, 0.22, 4.0) * 0.4
-          + stRain(p, 1.0 / 55.0, 1.1, 0.26, 2.7, 2.6, 0.14, 8.0) * 0.55;
+  vec2 rq = mat2(0.9915619, -0.1296341, 0.1296341, 0.9915619) * p;
+  float r = stRain(rq, 1.0 / 250.0, 0.35, 0.07, 1.0, 1.0, 0.3, 1.0) * 0.32
+          + stRain(rq, 1.0 / 130.0, 0.6, 0.14, 1.7, 1.2, 0.22, 4.0) * 0.4
+          + stRain(rq, 1.0 / 55.0, 1.1, 0.26, 2.7, 2.6, 0.14, 8.0) * 0.55;
   vec3 lit = col * 1.1 + pal(0.88) * 0.12 * exp(-abs(p.y - ST_YH) * 5.0) + pal(0.6) * 0.025 + (pal(0.9) * 0.6 + vec3(0.3)) * flash * 0.45;
   col += lit * r * gust * (1.0 + 1.5 * spec(0.6));
   return col * (1.0 - 0.35 * smoothstep(0.45, 1.0, length(p * vec2(0.8, 1.2))));
@@ -2161,6 +2665,8 @@ vec3 fgSky(vec2 p){                                  // the sky, and the colour 
 // (It's looked up where the line of sight comes down to the fog, so its billows lie flat and recede, not hang in columns.)
 float fgFog(vec2 p, float za, float zb, float t){
   float k = p.y - FG_Y0, H = 0.2;
+  // High above the horizon, valley fog attenuation is negligible: skip fbm3 completely.
+  if (k > 0.002 && (-k * za / H) < -6.5) return 0.0;
   float zs = k < -1e-3 ? clamp((0.15 - FG_CAM) / k, za, zb) : za;
   float n = fbm3(vec2(p.x * zs * 0.3 - t * 6.0, zs * 0.6 + t * 2.0));
   float floorH = 0.12 + 0.6 * (n - 0.5) + 0.1 * uAudio.x;
@@ -2170,10 +2676,10 @@ float fgFog(vec2 p, float za, float zb, float t){
 }
 vec3 scene(vec2 uv, vec2 p){
   float t = uTime * 0.01, px = uView.w / uRes.y, refPx = uView.w / 1080.0;
-  vec2 sv = p - fgSun();
-  vec3 sky = fgSky(p);
-  vec3 fogc = pal(0.75) * 0.5 + vec3(0.32) + fgSunCol() * exp(-length(sv) * 3.0) * 0.5;   // the fog, lit by the sun, brightest towards it
-  vec3 col = sky + fgSunCol() * smoothstep(0.03 + px, 0.03, length(sv)) * 1.2;   // the sun, low and soft
+  vec2 sun = fgSun(), sv = p - sun;
+  vec3 sky = fgSky(p), sunCol = fgSunCol();
+  vec3 fogc = pal(0.75) * 0.5 + vec3(0.32) + sunCol * exp(-length(sv) * 3.0) * 0.5;   // the fog, lit by the sun, brightest towards it
+  vec3 col = sky + sunCol * smoothstep(0.03 + px, 0.03, length(sv)) * 1.2;   // the sun, low and soft
   // far to near: the fog in front of each ridge laid over it, then the next ridge over that, and last the fog this side of
   // the nearest ridge. (Everything looked up once, in the loop: the compiler copies a function into every place it's
   // called, and the copies took seconds to build.)
@@ -2181,32 +2687,27 @@ vec3 scene(vec2 uv, vec2 p){
   for (int i = 5; i >= -1; i--){
     float fi = float(i), z = i < 0 ? 0.0 : fgZ(fi);
     fogA = fgFog(p, z, zb, t);
-    col = mix(col, fogc, fogA);
+    if (fogA > 0.0005) col = mix(col, fogc, fogA);
     if (i < 0) break;
     zb = z;
     // quick vertical bound: above the tallest possible crest + canopy + trees, this ridge cannot cover p.y
     float yMax = -0.21 + 0.06 * fi + (0.1 + 0.025 * fi) + (fi < 2.5 ? 0.13 / z : 0.0) + px * 2.0;
     if (p.y > yMax) continue;
-    // its line here; its slope over a pixel either side; then how far below the line we are, square to it (so steep crests
-    // are smooth too); and its slope over a wider span, for the light on its face (which spreads further down it)
-    float ys = 0.0, sl = 0.0, sw = 0.0, dd = 0.0, e = px, ga = 0.0;
-    for (int k = 0; k < 5; k++){
-      float o = k == 0 ? 0.0 : (k == 1 || k == 3 ? e : -e);
-      float g = fgGround(p.x + o, fi);
-      if (k == 0){
-        ys = g;
-        if (p.y > ys + 0.04) break;
-      } else if (k == 1 || k == 3) ga = g;
-      else if (k == 2){
-        sl = (ga - g) / (2.0 * e);
-        dd = (ys - p.y) / sqrt(1.0 + sl * sl);
-        if (dd < -px * 0.6) break;
-        e = px + max(dd, 0.0) * 0.6;
-      } else sw = (ga - g) / (2.0 * e);
+    // its line here; its slope over a pixel either side (skipped when well below crest); and wide slope for face light
+    float ys = fgGround(p.x, fi), dd = ys - p.y, sw = 0.0;
+    if (p.y <= ys + 0.04){
+      if (dd < 0.015){
+        float sl = (fgGround(p.x + px, fi) - fgGround(p.x - px, fi)) / (2.0 * px);
+        dd = dd / sqrt(1.0 + sl * sl);
+      }
+      if (dd >= -px * 0.6){
+        float e = px + max(dd, 0.0) * 0.6;
+        sw = (fgGround(p.x + e, fi) - fgGround(p.x - e, fi)) / (2.0 * e);
+      }
     }
-    if (p.y > ys + 0.04) dd = ys - p.y;
     float cov = smoothstep(-px * 0.6, px * 0.6, dd), din = dd;
-    if (fi < 2.5){
+    // Trees only rise above the canopy: when the pixel is already fully inside the ridge body (cov >= 1), skip fgTrees!
+    if (fi < 2.5 && cov < 1.0){
       float tdin, tc = fgTrees(p, fi, px, tdin);
       if (tc > cov){ cov = tc; din = tdin; }
     }
@@ -2216,24 +2717,28 @@ vec3 scene(vec2 uv, vec2 p){
     vec3 rc = mix(pal(0.3), pal(0.1) * 0.7, near) * (0.85 + clamp(-sw * 0.5, -0.25, 0.3) * face);
     rc *= 0.9 + 0.2 * noise(vec2(x * 2.0, p.y * z * 5.0));   // gullies and spurs down the face
     if (fi < 2.5) rc *= 0.8 + 0.25 * noise(vec2(x * 45.0, p.y * z * 45.0)) * smoothstep(refPx * 3.0, refPx * 8.0, max(dd, 0.0)) + 0.1 * smoothstep(refPx * 8.0, refPx * 3.0, max(dd, 0.0));
-    rc += fgSunCol() * exp(-max(din, 0.0) / refPx * 0.35) * exp(-length(sv) * 2.5) * 0.35 * (1.0 - near * 0.3);   // backlit: the sun catching every edge
+    rc += sunCol * exp(-max(din, 0.0) / refPx * 0.35) * exp(-length(sv) * 2.5) * 0.35 * (1.0 - near * 0.3);   // backlit: the sun catching every edge
     rc = mix(rc, sky, 1.0 - exp(-z * 0.075));        // far off, the air's own colour
     col = mix(col, rc, cov);
   }
   // shafts of sunlight through the trees on the near ridges, out through the haze towards us
   float svLen = length(sv);
-  if (svLen < 1.35){
+  if (svLen < 1.2){
     float lit = 0.0, j0 = hash21(p * 517.0 + fract(uTime));
-    for (int j = 0; j < 8; j++){
-      vec2 q = mix(p, fgSun(), (float(j) + j0) / 8.0);
+    for (int j = 0; j < 6; j++){
+      vec2 q = mix(p, sun, (float(j) + j0) / 6.0);
       float open = 1.0;
-      for (int i = 0; i < 3; i++) open *= step(fgYs(q.x, float(i)), q.y);   // (a loop: see the ridges above)
+      for (int i = 0; i < 3; i++){
+        float fi = float(i), zi = fgZ(fi);
+        float yMaxI = -0.21 + 0.06 * fi + (0.1 + 0.025 * fi) + 0.13 / zi;
+        if (q.y <= yMaxI && q.y < fgYs(q.x, fi)){ open = 0.0; break; }
+      }
       lit += open;
     }
-    float rays = lit / 8.0;
-    col += fgSunCol() * rays * exp(-svLen * 2.2) * 0.35 * (0.5 + 0.7 * fogA) * (1.0 + 0.6 * uAudio.y);
+    float rays = lit / 6.0;
+    col += sunCol * rays * exp(-svLen * 2.2) * 0.35 * (0.5 + 0.7 * fogA) * (1.0 + 0.6 * uAudio.y);
   }
-  return col + pal(0.85) * beatRings(p, fgSun(), 0.5) * 0.12;
+  return col + pal(0.85) * beatRings(p, sun, 0.5) * 0.12;
 }`,
 
 // Wallpaper Maker: user-uploaded image (uWpTex) with stackable real-time GPU effects (raindrops, particles, ripples,
@@ -2289,8 +2794,8 @@ vec3 wpBackdrop(vec2 uv, vec2 p, float t){
   return col;
 }
 
-// Compute image-space UV with cover/contain/stretch, zoom, pan, Ken Burns drift, and bass breathe
-vec2 wpMapUv(vec2 uv, float fit, float t){
+// Precomputed per-frame UV transform (hoisted once per pixel instead of recomputing sin/cos on all 19 taps)
+vec4 wpTransform(float fit, float t){
   float imgAsp = max(uWp0.y, 0.05);
   float zoom = max(uWp0.w, 0.2);
   float drift = uWp1.z;
@@ -2300,19 +2805,14 @@ vec2 wpMapUv(vec2 uv, float fit, float t){
   else if (fit < 1.5) scale = r > 1.0 ? vec2(r, 1.0) : vec2(1.0, 1.0 / r);   // contain
   float dZoom = 1.0 + drift * (0.065 + 0.045 * sin(t * 0.15)) + uAudio.x * 0.022;
   vec2 dPan = vec2(sin(t * 0.11), cos(t * 0.085)) * 0.028 * drift + uWpMouse * 0.022 * drift;
-  return (uv - 0.5) * scale / (zoom * dZoom) + 0.5 - uWp1.xy - dPan;
+  return vec4(scale / (zoom * dZoom), vec2(0.5) - uWp1.xy - dPan);
 }
 
-// Sample image (or backdrop) at screen uv with optional blur and chromatic aberration
-vec3 wpFetchRaw(vec2 uv, float t, float extraBlur){
-  if (uWp0.x < 0.5) return wpBackdrop(uv, (uv - 0.5) * vec2(uAspect, 1.0), t);
-  float fit = uWp0.z;
-  vec2 iuv = wpMapUv(uv, fit, t);
-  bool inBox = iuv.x >= 0.0 && iuv.x <= 1.0 && iuv.y >= 0.0 && iuv.y <= 1.0;
-  if (!inBox){
-    // Soft ambient blurred backdrop behind contained or zoomed-out image.
-    // When called inside a blur/bloom pass (extraBlur > 0), take 1 tap to avoid nested O(N*M) texture stalls.
-    vec2 buv = clamp(wpMapUv(uv, 0.0, t), 0.002, 0.998);
+// Fast image-only fetch (no wpBackdrop inlining across 19 blur/bloom taps -> fast compile & low register pressure)
+vec3 wpFetchTex(vec2 uv, float extraBlur, vec4 xform, vec4 bgXform){
+  vec2 iuv = (uv - 0.5) * xform.xy + xform.zw;
+  if (iuv.x < 0.0 || iuv.x > 1.0 || iuv.y < 0.0 || iuv.y > 1.0){
+    vec2 buv = clamp((uv - 0.5) * bgXform.xy + bgXform.zw, 0.002, 0.998);
     if (extraBlur > 0.001) return texture2D(uWpTex, buv).rgb * 0.42;
     vec2 r = vec2(0.022 / max(uWp0.y, 0.2), 0.022);
     vec3 bg = texture2D(uWpTex, clamp(buv + vec2(r.x, r.y), 0.002, 0.998)).rgb
@@ -2321,42 +2821,56 @@ vec3 wpFetchRaw(vec2 uv, float t, float extraBlur){
             + texture2D(uWpTex, clamp(buv + vec2(-r.x, -r.y), 0.002, 0.998)).rgb;
     return bg * 0.105;
   }
-  vec4 tex = texture2D(uWpTex, clamp(iuv, 0.001, 0.999));
-  if (tex.a < 0.999) {
+  return texture2D(uWpTex, clamp(iuv, 0.001, 0.999)).rgb;
+}
+
+// Sample image (or backdrop) at screen uv — single wpBackdrop call site keeps compile time fast
+vec3 wpFetchRaw(vec2 uv, float t, float extraBlur, vec4 xform, vec4 bgXform){
+  vec4 tex = vec4(0.0);
+  bool needBg = uWp0.x < 0.5;
+  if (!needBg){
+    vec2 iuv = (uv - 0.5) * xform.xy + xform.zw;
+    if (iuv.x < 0.0 || iuv.x > 1.0 || iuv.y < 0.0 || iuv.y > 1.0){
+      return wpFetchTex(uv, extraBlur, xform, bgXform);
+    }
+    tex = texture2D(uWpTex, clamp(iuv, 0.001, 0.999));
+    needBg = tex.a < 0.999;
+  }
+  if (needBg){
     vec3 bg = wpBackdrop(uv, (uv - 0.5) * vec2(uAspect, 1.0), t);
-    return mix(bg, tex.rgb, tex.a);
+    return uWp0.x < 0.5 ? bg : mix(bg, tex.rgb, tex.a);
   }
   return tex.rgb;
 }
 
-vec3 wpSample(vec2 uv, float t, float blurAmt, float chromaAmt){
+vec3 wpSample(vec2 uv, float t, float blurAmt, float chromaAmt, vec4 xform, vec4 bgXform){
   float cAmt = chromaAmt * (0.026 + 0.014 * uBeat * uReact);
   vec2 dir = (uv - 0.5) * cAmt;
+  vec3 center = wpFetchRaw(uv, t, blurAmt < 0.004 ? 0.0 : blurAmt, xform, bgXform);
+  if (uWp0.x < 0.5) return center;
   if (blurAmt < 0.004){
-    if (cAmt < 0.0002) return wpFetchRaw(uv, t, 0.0);
-    float r = wpFetchRaw(uv + dir, t, 1.0).r;
-    float g = wpFetchRaw(uv, t, 0.0).g;
-    float b = wpFetchRaw(uv - dir, t, 1.0).b;
-    return vec3(r, g, b);
+    if (cAmt < 0.0002) return center;
+    float r = wpFetchTex(uv + dir, 1.0, xform, bgXform).r;
+    float b = wpFetchTex(uv - dir, 1.0, xform, bgXform).b;
+    return vec3(r, center.g, b);
   }
-  // 8-tap dual-ring golden-angle bokeh blur (avoids multiplying taps by 3x for chroma)
-  float rad = blurAmt * 0.036;
-  vec2 asp = vec2(1.0 / max(uAspect, 0.2), 1.0);
-  vec3 acc = wpFetchRaw(uv, t, blurAmt) * 1.4;
+  // 8-tap dual-ring golden-angle bokeh blur via incremental rotation matrix (zero trig, compact loop)
+  vec2 sc = vec2(blurAmt * 0.036 / max(uAspect, 0.2), blurAmt * 0.036);
+  vec3 acc = center * 1.4;
   float wSum = 1.4;
+  mat2 stepRot = mat2(-0.73736888, 0.67549029, -0.67549029, -0.73736888);
+  vec2 tap = vec2(1.0, 0.0);
   for (int i = 0; i < 8; i++){
-    float fi = float(i);
-    float ring = fi < 3.0 ? 0.52 : 1.0;
-    float ang = fi * 2.3999632;       // golden angle
-    vec2 off = vec2(cos(ang), sin(ang)) * rad * ring * asp;
-    float w = fi < 3.0 ? 1.0 : 0.75;
-    acc += wpFetchRaw(uv + off, t, blurAmt) * w;
+    float rad = i < 3 ? 0.52 : 1.0;
+    float w = i < 3 ? 1.0 : 0.75;
+    acc += wpFetchTex(uv + tap * (rad * sc), blurAmt, xform, bgXform) * w;
     wSum += w;
+    tap = stepRot * tap;
   }
   vec3 col = acc / wSum;
   if (cAmt >= 0.0002){
-    float cr = wpFetchRaw(uv + dir, t, 1.0).r;
-    float cb = wpFetchRaw(uv - dir, t, 1.0).b;
+    float cr = wpFetchTex(uv + dir, 1.0, xform, bgXform).r;
+    float cb = wpFetchTex(uv - dir, 1.0, xform, bgXform).b;
     col.r = mix(col.r, cr, 0.72);
     col.b = mix(col.b, cb, 0.72);
   }
@@ -2573,9 +3087,11 @@ vec3 scene(vec2 uv, vec2 p){
   }
 
   // 6. Effective blur (user blur + foggy glass condensation where rain hasn't cleared a trail)
+  vec4 wpXform = wpTransform(uWp0.z, t);
+  vec4 wpBgXform = uWp0.z < 0.5 ? wpXform : wpTransform(0.0, t);
   float effBlur = clamp(blurAmt + rain * 0.24 * (1.0 - rainTrail), 0.0, 1.0);
   float effChroma = clamp(chroma + glitchChroma, 0.0, 1.5);
-  vec3 col = wpSample(suv, t, effBlur, effChroma);
+  vec3 col = wpSample(suv, t, effBlur, effChroma, wpXform, wpBgXform);
 
   // Subtle wet specular glint on raindrops
   if (rain > 0.005){
@@ -2583,19 +3099,24 @@ vec3 scene(vec2 uv, vec2 p){
     col += mix(vec3(0.82, 0.92, 1.0), pal(0.92), 0.35) * glint * 0.24 * rain;
   }
 
-  // 7. Bloom / dreamy highlight glow (8 alternating inner/outer taps, never nested blur)
+  // 7. Bloom / dreamy highlight glow (8 alternating inner/outer taps via incremental rotation matrix, zero trig)
   if (bloom > 0.005){
-    vec3 bAcc = vec3(0.0);
-    vec2 asp = vec2(1.0 / max(uAspect, 0.2), 1.0);
-    float bRad = 0.018 + 0.014 * bloom;
-    for (int i = 0; i < 8; i++){
-      float fi = float(i);
-      float a = fi * 0.78539816 + 0.39;
-      float rMul = mod(fi, 2.0) < 0.5 ? 1.0 : 2.1;
-      vec3 s = wpFetchRaw(suv + vec2(cos(a), sin(a)) * bRad * rMul * asp, t, 1.0);
-      bAcc += max(s - 0.46, 0.0) * (rMul < 1.5 ? 1.3 : 0.7);
+    if (uWp0.x < 0.5){
+      col += max(col - 0.42, 0.0) * bloom * (0.95 + 0.35 * uAudio.y + 0.2 * uBeat * uReact);
+    } else {
+      vec3 bAcc = vec3(0.0);
+      vec2 bSc = vec2((0.018 + 0.014 * bloom) / max(uAspect, 0.2), 0.018 + 0.014 * bloom);
+      mat2 rot45 = mat2(0.70710678, -0.70710678, 0.70710678, 0.70710678);
+      vec2 tap = vec2(0.924909, 0.380188);
+      for (int i = 0; i < 8; i++){
+        float odd = mod(float(i), 2.0);
+        float rMul = odd < 0.5 ? 1.0 : 2.1;
+        vec3 s = wpFetchTex(suv + tap * (bSc * rMul), 1.0, wpXform, wpBgXform);
+        bAcc += max(s - 0.46, 0.0) * (odd < 0.5 ? 1.3 : 0.7);
+        tap = rot45 * tap;
+      }
+      col += (bAcc * 0.125) * bloom * (1.35 + 0.45 * uAudio.y + 0.25 * uBeat * uReact);
     }
-    col += (bAcc / 8.0) * bloom * (1.35 + 0.45 * uAudio.y + 0.25 * uBeat * uReact);
   }
 
   // 8. Volumetric sunbeams / light rays
@@ -2605,7 +3126,7 @@ vec3 scene(vec2 uv, vec2 p){
     float ang = atan(rel.y, rel.x);
     float dist = length(rel);
     float beam = fbm3(vec2(ang * 7.5 + t * 0.08, dist * 1.4 - t * 0.06));
-    float beam2 = fbm3(vec2(ang * 14.0 - t * 0.05, 2.3));
+    float beam2 = noise(vec2(ang * 14.0 - t * 0.05, 2.3)) * 0.65 + noise(vec2(ang * 28.0 - t * 0.1, 6.7)) * 0.35;
     float shafts = pow(clamp(beam * 0.7 + beam2 * 0.45, 0.0, 1.0), 2.1);
     float falloff = exp(-dist * 1.15) * smoothstep(-0.55, 0.35, p.y);
     vec3 rayCol = mix(vec3(1.0, 0.93, 0.78), pal(0.9), 0.45);
@@ -3010,6 +3531,7 @@ vec3 scene(vec2 uv, vec2 p){
 
 SCENE_SRC.mystify = retro + `
 vec2 vertexSpeed(float i){ return vec2(0.164+0.093*sin(i*4.32),0.25+0.13*cos(i*1.72)); }
+float sdSeg2(vec2 p, vec2 a, vec2 b){ vec2 pa = p - a, ba = b - a; vec2 d = pa - ba * clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0); return dot(d, d); }
 vec3 scene(vec2 uv,vec2 p){
   vec3 col=uC0*0.09;
   float t=uTime+0.43*uATime;
@@ -3026,10 +3548,11 @@ vec3 scene(vec2 uv,vec2 p){
       float age=float(k), at=t-age*0.073;
       vec2 a=(bounceAt(s0*at+o0)-0.5)*asp, b=(bounceAt(s1*at+o1)-0.5)*asp;
       vec2 d=(bounceAt(s2*at+o2)-0.5)*asp, e=(bounceAt(s3*at+o3)-0.5)*asp;
-      vec2 lo=min(min(a,b),min(d,e))-0.16, hi=max(max(a,b),max(d,e))+0.16;
+      vec2 lo=min(min(a,b),min(d,e))-0.095, hi=max(max(a,b),max(d,e))+0.095;
       if(p.x>=lo.x && p.x<=hi.x && p.y>=lo.y && p.y<=hi.y){
-        float dist=min(min(sdSeg(p,a,b),sdSeg(p,b,d)),min(sdSeg(p,d,e),sdSeg(p,e,a)));
-        if(dist<0.16){
+        float d2=min(min(sdSeg2(p,a,b),sdSeg2(p,b,d)),min(sdSeg2(p,d,e),sdSeg2(p,e,a)));
+        if(d2<0.009025){
+          float dist=sqrt(d2);
           float line=ink(dist-lw);
           float halo=0.22*exp(-dist*254.0)+0.054*exp(-dist*59.0);
           vec3 trail=mix(c,alt,age*0.047);

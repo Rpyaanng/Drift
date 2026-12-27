@@ -1208,6 +1208,7 @@ function createTable(opts = {}) {
 }
 
 module.exports = {
+  chooseBotDrop,
   createTable,
   RULES,
   TIMES,

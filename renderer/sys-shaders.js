@@ -1050,7 +1050,7 @@
         f.appendChild(svgEl('feColorMatrix', { type: 'matrix', values: mixMatrix(lum, t), result: 'lum' }));
         f.appendChild(svgEl('feConvolveMatrix', {
           in: 'lum', order: '3',
-          kernelMatrix: '-1.2 -1.2 -1.2 -1.2 9.6 -1.2 -1.2 -1.2 -1.2',
+          kernelMatrix: '1.2 1.2 1.2 1.2 -9.6 1.2 1.2 1.2 1.2',
           preserveAlpha: 'true', result: 'edge',
         }));
         const invM = [
@@ -1487,11 +1487,17 @@
           p.colA = new Float32Array(hexToRgb(opts.ink, [0, 0, 0]));
           p.colB = new Float32Array(hexToRgb(opts.paper, [1, 1, 1]));
           break;
-        case 'superhot':
-          p.colA = new Float32Array(hexToRgb(opts.color, [1.0, 0.071, 0.039]));
+        case 'superhot': {
+          const col = hexToRgb(opts.color, [1.0, 0.071, 0.039]);
+          p.colA = new Float32Array(col);
+          const m = (col[0] + col[1] + col[2]) / 3;
+          const dx = col[0] - m + 0.0001, dy = col[1] - m + 0.0001, dz = col[2] - m + 0.0001;
+          const len = Math.hypot(dx, dy, dz) || 1;
+          p.colB = new Float32Array([dx / len, dy / len, dz / len]);
           p.opt2 = opts.mode === 'hue' ? 1.0 : 0.0;
           p.opt3 = opts.glow ?? 1.0;
           break;
+        }
         case 'duotone':
           p.colA = new Float32Array(hexToRgb(opts.dark, [0.071, 0.106, 0.290]));
           p.colB = new Float32Array(hexToRgb(opts.mid, [1.000, 0.302, 0.427]));
@@ -1613,6 +1619,158 @@
         float edge = (1.0 - smoothstep(0.0, 0.09, min(cell.x, cell.y))) * 0.14;
         pix = mix(pix, pix * 0.84, edge * mask);
         gl_FragColor = vec4(pix * mask, mask);
+      }
+    `;
+    const SUPERHOT_MASK = `
+      precision mediump float;
+      uniform sampler2D u_tex;
+      uniform vec3 u_colB;
+      uniform float u_opt2;
+      varying vec2 v_uv;
+      void main() {
+        vec3 col = texture2D(u_tex, v_uv).rgb;
+        float maxC = max(col.r, max(col.g, col.b));
+        float minC = min(col.r, min(col.g, col.b));
+        float span = max(maxC - minC, 0.001);
+        float sat = (maxC - minC) / max(maxC, 0.001);
+        float m;
+        if (u_opt2 > 0.5) {
+          vec3 cNorm = normalize(col - vec3((col.r + col.g + col.b) * 0.33333333) + vec3(0.0001));
+          float align = dot(cNorm, u_colB);
+          m = smoothstep(0.68, 0.90, align) * smoothstep(0.32, 0.56, sat) * smoothstep(0.06, 0.16, maxC);
+        } else {
+          float redDom = (col.r - max(col.g, col.b)) / max(col.r, 0.001);
+          float orangeHue = max(0.0, col.g - col.b) / span;
+          float notOrange = 1.0 - smoothstep(0.16, 0.28, orangeHue);
+          m = smoothstep(0.56, 0.72, redDom) * smoothstep(0.45, 0.65, sat) * notOrange * smoothstep(0.06, 0.14, col.r);
+        }
+        gl_FragColor = vec4(m, m, m, 1.0);
+      }
+    `;
+    const OIL_H = `
+      precision mediump float;
+      uniform sampler2D u_tex;
+      uniform float u_stepX;
+      varying vec2 v_uv;
+      void main() {
+        vec3 cL = texture2D(u_tex, vec2(clamp(v_uv.x - u_stepX, 0.0, 1.0), v_uv.y)).rgb;
+        vec3 c0 = texture2D(u_tex, v_uv).rgb;
+        vec3 cR = texture2D(u_tex, vec2(clamp(v_uv.x + u_stepX, 0.0, 1.0), v_uv.y)).rgb;
+        vec3 m = (cL + c0 + cR) * 0.33333333;
+        float s = (dot(cL, cL) + dot(c0, c0) + dot(cR, cR)) * 0.33333333;
+        gl_FragColor = vec4(m, s);
+      }
+    `;
+    const OIL_SEP = `
+      precision mediump float;
+      uniform sampler2D u_tex;
+      uniform sampler2D u_aux;
+      uniform vec2 u_res;
+      uniform vec2 u_texel;
+      uniform float u_strength;
+      varying vec2 v_uv;
+      void main() {
+        vec2 uv = v_uv;
+        vec2 stepUv = u_texel * mix(1.0, 1.8, u_strength);
+        vec2 oUv = vec2(uv.x, 1.0 - uv.y);
+        float lx = clamp(oUv.x - stepUv.x, 0.0, 1.0);
+        float rx = clamp(oUv.x + stepUv.x, 0.0, 1.0);
+        float y0 = clamp(oUv.y + 2.0 * stepUv.y, 0.0, 1.0);
+        float y1 = clamp(oUv.y + stepUv.y, 0.0, 1.0);
+        float y2 = oUv.y;
+        float y3 = clamp(oUv.y - stepUv.y, 0.0, 1.0);
+        float y4 = clamp(oUv.y - 2.0 * stepUv.y, 0.0, 1.0);
+
+        vec4 l0 = texture2D(u_aux, vec2(lx, y0));
+        vec4 l1 = texture2D(u_aux, vec2(lx, y1));
+        vec4 l2 = texture2D(u_aux, vec2(lx, y2));
+        vec4 l3 = texture2D(u_aux, vec2(lx, y3));
+        vec4 l4 = texture2D(u_aux, vec2(lx, y4));
+
+        vec4 r0 = texture2D(u_aux, vec2(rx, y0));
+        vec4 r1 = texture2D(u_aux, vec2(rx, y1));
+        vec4 r2 = texture2D(u_aux, vec2(rx, y2));
+        vec4 r3 = texture2D(u_aux, vec2(rx, y3));
+        vec4 r4 = texture2D(u_aux, vec2(rx, y4));
+
+        vec4 q0 = (l0 + l1 + l2) * 0.33333333;
+        vec4 q1 = (r0 + r1 + r2) * 0.33333333;
+        vec4 q2 = (l2 + l3 + l4) * 0.33333333;
+        vec4 q3 = (r2 + r3 + r4) * 0.33333333;
+
+        float v0 = abs(q0.a - dot(q0.rgb, q0.rgb));
+        float v1 = abs(q1.a - dot(q1.rgb, q1.rgb));
+        float v2 = abs(q2.a - dot(q2.rgb, q2.rgb));
+        float v3 = abs(q3.a - dot(q3.rgb, q3.rgb));
+
+        vec3 best = q0.rgb; float minV = v0;
+        if (v1 < minV) { minV = v1; best = q1.rgb; }
+        if (v2 < minV) { minV = v2; best = q2.rgb; }
+        if (v3 < minV) { best = q3.rgb; }
+
+        float lum = dot(best, vec3(0.2126, 0.7152, 0.0722));
+        best = clamp(mix(vec3(lum), best, 1.28), 0.0, 1.0);
+        vec2 px = uv * u_res;
+        float weave = (sin(px.x * 1.57) * 0.5 + sin(px.y * 1.57) * 0.5) * 0.024;
+        best = clamp(best + vec3(weave), 0.0, 1.0);
+        float vig = smoothstep(0.36, 0.76, length((uv - 0.5) * vec2(1.0, 1.05)));
+        best = mix(best, vec3(0.08, 0.05, 0.025), 0.26 * vig);
+        vec3 c = u_strength < 0.995 ? mix(texture2D(u_tex, uv).rgb, best, u_strength) : best;
+        gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+      }
+    `;
+    const CENSOR_BLOCK = `
+      precision mediump float;
+      uniform sampler2D u_tex;
+      uniform vec2 u_step;
+      uniform float u_opt2;
+      varying vec2 v_uv;
+
+      float censorScore(vec3 col, vec3 wb, float mode) {
+        vec3 c = clamp(col * wb, 0.0, 1.0);
+        float y  = dot(c, vec3( 0.299,  0.587,  0.114));
+        float cb = dot(c, vec3(-0.168736, -0.331264,  0.500)) + 0.5;
+        float cr = dot(c, vec3( 0.500, -0.418688, -0.081312)) + 0.5;
+        float yellowRatio = max(0.0, c.g - c.b) / max(c.r - c.b, 0.001);
+        float notYellow = 1.0 - smoothstep(0.48, 0.66, yellowRatio);
+        float notPurple = smoothstep(-0.025, 0.005, c.g - c.b);
+        float rLead = smoothstep(0.020, 0.055, c.r - c.g);
+        float warmSkin = smoothstep(0.32, 0.36, cb) * (1.0 - smoothstep(0.48, 0.515, cb))
+                       * smoothstep(0.518, 0.542, cr) * (1.0 - smoothstep(0.66, 0.71, cr))
+                       * smoothstep(0.15, 0.25, y) * rLead * notYellow * notPurple;
+        if (mode > 0.5 && mode < 1.5) return warmSkin;
+        float oCr = dot(col, vec3( 0.500, -0.418688, -0.081312)) + 0.5;
+        float oCb = dot(col, vec3(-0.168736, -0.331264,  0.500)) + 0.5;
+        float oYel = max(0.0, col.g - col.b) / max(col.r - col.b, 0.001);
+        float blood = smoothstep(0.60, 0.66, oCr) * (1.0 - smoothstep(0.43, 0.48, oCb))
+                    * smoothstep(0.09, 0.17, col.r) * (1.0 - smoothstep(0.18, 0.30, oYel));
+        if (mode > 1.5) return blood;
+        return max(warmSkin, blood);
+      }
+
+      void main() {
+        vec2 blockUv = v_uv;
+        vec2 q = 0.28 * u_step;
+        vec3 sc = texture2D(u_tex, clamp(blockUv, 0.0, 1.0)).rgb;
+        vec3 s0 = texture2D(u_tex, clamp(blockUv + vec2(-q.x, -q.y), 0.0, 1.0)).rgb;
+        vec3 s1 = texture2D(u_tex, clamp(blockUv + vec2( q.x, -q.y), 0.0, 1.0)).rgb;
+        vec3 s2 = texture2D(u_tex, clamp(blockUv + vec2(-q.x,  q.y), 0.0, 1.0)).rgb;
+        vec3 s3 = texture2D(u_tex, clamp(blockUv + vec2( q.x,  q.y), 0.0, 1.0)).rgb;
+        vec3 blockCol = (sc + s0 + s1 + s2 + s3) * 0.2;
+
+        float mask = 1.0;
+        if (u_opt2 <= 2.5) {
+          vec3 avgCol = (
+            texture2D(u_tex, vec2(0.25, 0.25)).rgb + texture2D(u_tex, vec2(0.75, 0.25)).rgb +
+            texture2D(u_tex, vec2(0.25, 0.75)).rgb + texture2D(u_tex, vec2(0.75, 0.75)).rgb
+          ) * 0.25;
+          float avgM = (avgCol.r + avgCol.g + avgCol.b) * 0.33333333;
+          vec3 wbRaw = clamp(vec3(avgM) / max(avgCol, vec3(0.03)), 0.78, 1.32);
+          vec3 wb = mix(vec3(1.0), wbRaw, 0.78);
+          float mSelf = (censorScore(sc, wb, u_opt2) + censorScore(s0, wb, u_opt2) + censorScore(s1, wb, u_opt2) + censorScore(s2, wb, u_opt2) + censorScore(s3, wb, u_opt2)) * 0.2;
+          mask = smoothstep(0.18, 0.38, mSelf);
+        }
+        gl_FragColor = vec4(blockCol, mask);
       }
     `;
 
@@ -1815,13 +1973,16 @@
           vec2 uv = v_uv;
           vec3 orig = texture2D(u_tex, uv).rgb;
           vec2 stepUv = u_texel * mix(1.0, 2.6, u_strength);
-          vec3 acc = vec3(0.0);
-          float wSum = 0.0;
+          vec3 acc = orig;
+          float wSum = 1.0;
           for (int y = -1; y <= 1; y++) {
             for (int x = -1; x <= 1; x++) {
+              if (x == 0 && y == 0) continue;
               vec3 s = texture2D(u_tex, clamp(uv + vec2(float(x), float(y)) * stepUv, 0.0, 1.0)).rgb;
               vec3 d = s - orig;
-              float w = exp(-dot(d, d) * 10.0);
+              float t = 1.0 + dot(d, d) * 2.5;
+              float w = 1.0 / (t * t);
+              w *= w;
               acc += s * w;
               wSum += w;
             }
@@ -1843,65 +2004,19 @@
       censored: `
         precision mediump float;
         uniform sampler2D u_tex;
-        uniform vec2 u_res;
-        uniform float u_opt1;
-        uniform float u_opt2;
+        uniform sampler2D u_aux;
+        uniform vec2 u_auxGrid;
         uniform float u_strength;
         varying vec2 v_uv;
-
-        float censorScore(vec3 col, vec3 wb, float mode) {
-          if (mode > 2.5) return 1.0;
-          vec3 c = clamp(col * wb, 0.0, 1.0);
-          float y  = dot(c, vec3( 0.299,  0.587,  0.114));
-          float cb = dot(c, vec3(-0.168736, -0.331264,  0.500)) + 0.5;
-          float cr = dot(c, vec3( 0.500, -0.418688, -0.081312)) + 0.5;
-          float yellowRatio = max(0.0, c.g - c.b) / max(c.r - c.b, 0.001);
-          float notYellow = 1.0 - smoothstep(0.48, 0.66, yellowRatio);
-          float notPurple = smoothstep(-0.025, 0.005, c.g - c.b);
-          float rLead = smoothstep(0.020, 0.055, c.r - c.g);
-          float warmSkin = smoothstep(0.32, 0.36, cb) * (1.0 - smoothstep(0.48, 0.515, cb))
-                         * smoothstep(0.518, 0.542, cr) * (1.0 - smoothstep(0.66, 0.71, cr))
-                         * smoothstep(0.15, 0.25, y) * rLead * notYellow * notPurple;
-          if (mode > 0.5 && mode < 1.5) return warmSkin;
-          float oCr = dot(col, vec3( 0.500, -0.418688, -0.081312)) + 0.5;
-          float oCb = dot(col, vec3(-0.168736, -0.331264,  0.500)) + 0.5;
-          float oYel = max(0.0, col.g - col.b) / max(col.r - col.b, 0.001);
-          float blood = smoothstep(0.60, 0.66, oCr) * (1.0 - smoothstep(0.43, 0.48, oCb))
-                      * smoothstep(0.09, 0.17, col.r) * (1.0 - smoothstep(0.18, 0.30, oYel));
-          if (mode > 1.5) return blood;
-          return max(warmSkin, blood);
-        }
 
         void main() {
           vec2 uv = v_uv;
           vec3 orig = texture2D(u_tex, uv).rgb;
-          vec3 avgCol = (
-            texture2D(u_tex, vec2(0.25, 0.25)).rgb + texture2D(u_tex, vec2(0.75, 0.25)).rgb +
-            texture2D(u_tex, vec2(0.25, 0.75)).rgb + texture2D(u_tex, vec2(0.75, 0.75)).rgb
-          ) * 0.25;
-          float avgM = (avgCol.r + avgCol.g + avgCol.b) / 3.0;
-          vec3 wbRaw = clamp(vec3(avgM) / max(avgCol, vec3(0.03)), 0.78, 1.32);
-          vec3 wb = mix(vec3(1.0), wbRaw, 0.78);
+          vec4 blk = texture2D(u_aux, vec2(uv.x, 1.0 - uv.y));
+          vec3 blockCol = blk.rgb;
+          float mask = blk.a;
 
-          float maxB = u_opt1 > 4.0 ? u_opt1 : 34.0;
-          float blockSize = mix(10.0, maxB, u_strength);
-          vec2 grid = max(vec2(1.0), u_res / blockSize);
-          vec2 cellId = floor(uv * grid);
-          vec2 blockUv = (cellId + 0.5) / grid;
-          vec2 stepB = 1.0 / grid;
-
-          vec2 q = 0.28 * stepB;
-          vec3 sc = texture2D(u_tex, clamp(blockUv, 0.0, 1.0)).rgb;
-          vec3 s0 = texture2D(u_tex, clamp(blockUv + vec2(-q.x, -q.y), 0.0, 1.0)).rgb;
-          vec3 s1 = texture2D(u_tex, clamp(blockUv + vec2( q.x, -q.y), 0.0, 1.0)).rgb;
-          vec3 s2 = texture2D(u_tex, clamp(blockUv + vec2(-q.x,  q.y), 0.0, 1.0)).rgb;
-          vec3 s3 = texture2D(u_tex, clamp(blockUv + vec2( q.x,  q.y), 0.0, 1.0)).rgb;
-          vec3 blockCol = (sc + s0 + s1 + s2 + s3) * 0.2;
-
-          float mSelf = (censorScore(sc, wb, u_opt2) + censorScore(s0, wb, u_opt2) + censorScore(s1, wb, u_opt2) + censorScore(s2, wb, u_opt2) + censorScore(s3, wb, u_opt2)) * 0.2;
-          float mask = smoothstep(0.18, 0.38, mSelf);
-
-          vec2 cell = fract(uv * grid);
+          vec2 cell = fract(uv * u_auxGrid);
           float edge = (1.0 - smoothstep(0.0, 0.07, min(cell.x, cell.y))) * 0.11;
           vec3 mosaic = mix(blockCol, blockCol * 0.82, edge);
 
@@ -1921,61 +2036,95 @@
         uniform float u_strength;
         varying vec2 v_uv;
 
-        vec3 halftoneOctave(vec2 p, float gridPitch, mat2 invRot, float inv, float spread) {
-          vec2 baseCell = floor(p / gridPitch);
-          float aa = clamp(0.65 / gridPitch, 0.06, 0.22);
+        vec3 halftoneOctave(vec2 p, float gridPitch, mat2 invRot, vec2 invRes, float inv, float spread) {
+          float invPitch = 1.0 / gridPitch;
+          vec2 pGrid = p * invPitch;
+          vec2 baseCell = floor(pGrid);
+          vec2 f = pGrid - (baseCell + 0.5);
+          float aa = clamp(0.65 * invPitch, 0.06, 0.22);
 
-          if (spread <= 1.02) {
-            vec2 cell = (baseCell + 0.5) * gridPitch;
-            vec2 sampleUv = clamp((invRot * cell) / u_res, 0.0, 1.0);
-            vec3 col = texture2D(u_tex, sampleUv).rgb;
-            float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-            vec3 ink = clamp(mix(vec3(lum), col, 1.42), 0.0, 1.0);
-            float dist = length((p - cell) / gridPitch);
-            if (inv > 0.5) {
-              float energy = max(lum, max(col.r, max(col.g, col.b)) * 0.75);
-              float dotRadius = sqrt(clamp(energy, 0.0, 1.0)) * 0.56 * spread;
-              float dotMask = 1.0 - smoothstep(dotRadius - aa, dotRadius + aa, dist);
-              vec3 bg = mix(vec3(0.045, 0.045, 0.06), ink * 0.10, 0.35);
-              vec3 dotCol = clamp(ink * 1.12 + vec3(0.03), 0.0, 1.0);
-              return mix(bg, dotCol, dotMask);
-            }
-            float dotRadius = sqrt(clamp(1.0 - lum, 0.0, 1.0)) * 0.54 * spread;
-            float dotMask = 1.0 - smoothstep(dotRadius - aa, dotRadius + aa, dist);
-            vec3 paper = mix(ink * vec3(1.04, 1.02, 0.94) + vec3(0.10, 0.09, 0.05), vec3(0.97, 0.94, 0.88), 0.28);
-            return mix(paper, ink * 0.24, dotMask * 0.82);
-          }
-
-          // 3x3 cell neighborhood so oversized dots stay round and intersect neighbors cleanly
           vec2 centerCell = (baseCell + 0.5) * gridPitch;
-          vec3 cCol = texture2D(u_tex, clamp((invRot * centerCell) / u_res, 0.0, 1.0)).rgb;
+          vec2 baseUv = (invRot * centerCell) * invRes;
+          vec3 cCol = texture2D(u_tex, clamp(baseUv, 0.0, 1.0)).rgb;
           float cLum = dot(cCol, vec3(0.2126, 0.7152, 0.0722));
           vec3 cInk = clamp(mix(vec3(cLum), cCol, 1.42), 0.0, 1.0);
+
+          if (spread <= 1.02) {
+            float dist = length(f);
+            if (inv > 0.5) {
+              float energy = max(cLum, max(cCol.r, max(cCol.g, cCol.b)) * 0.75);
+              float dotRadius = sqrt(clamp(energy, 0.0, 1.0)) * 0.56 * spread;
+              float dotMask = 1.0 - smoothstep(dotRadius - aa, dotRadius + aa, dist);
+              vec3 bg = mix(vec3(0.045, 0.045, 0.06), cInk * 0.10, 0.35);
+              vec3 dotCol = clamp(cInk * 1.12 + vec3(0.03), 0.0, 1.0);
+              return mix(bg, dotCol, dotMask);
+            }
+            float dotRadius = sqrt(clamp(1.0 - cLum, 0.0, 1.0)) * 0.54 * spread;
+            float dotMask = 1.0 - smoothstep(dotRadius - aa, dotRadius + aa, dist);
+            vec3 paper = mix(cInk * vec3(1.04, 1.02, 0.94) + vec3(0.10, 0.09, 0.05), vec3(0.97, 0.94, 0.88), 0.28);
+            return mix(paper, cInk * 0.24, dotMask * 0.82);
+          }
+
+          // Branch-free closest 2x2 cell quad (4 taps instead of 10): exact for spread <= 1.65 and zero warp divergence
+          vec2 stepX = (invRot * vec2(gridPitch, 0.0)) * invRes;
+          vec2 stepY = (invRot * vec2(0.0, gridPitch)) * invRes;
+          float sx = f.x >= 0.0 ? 1.0 : -1.0;
+          float sy = f.y >= 0.0 ? 1.0 : -1.0;
 
           vec3 colSum = vec3(0.0);
           float wSum = 0.0;
           float cov = 0.0;
 
-          for (int oy = -1; oy <= 1; oy++) {
-            for (int ox = -1; ox <= 1; ox++) {
-              vec2 nCell = (baseCell + vec2(float(ox), float(oy)) + 0.5) * gridPitch;
-              float dist = length((p - nCell) / gridPitch);
-              vec3 col = texture2D(u_tex, clamp((invRot * nCell) / u_res, 0.0, 1.0)).rgb;
-              float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-              vec3 ink = clamp(mix(vec3(lum), col, 1.42), 0.0, 1.0);
-              float r = inv > 0.5
-                ? sqrt(clamp(max(lum, max(col.r, max(col.g, col.b)) * 0.75), 0.0, 1.0)) * 0.56 * spread
-                : sqrt(clamp(1.0 - lum, 0.0, 1.0)) * 0.54 * spread;
-              float m = 1.0 - smoothstep(r - aa, r + aa, dist);
-              if (m > 0.001) {
-                colSum += ink * m;
-                wSum += m;
-                cov = inv > 0.5
-                  ? max(cov, m)
-                  : clamp(1.0 - (1.0 - cov) * (1.0 - m * 0.82), 0.0, 1.0);
-              }
-            }
+          {
+            float dist = length(f);
+            float r = inv > 0.5
+              ? sqrt(clamp(max(cLum, max(cCol.r, max(cCol.g, cCol.b)) * 0.75), 0.0, 1.0)) * 0.56 * spread
+              : sqrt(clamp(1.0 - cLum, 0.0, 1.0)) * 0.54 * spread;
+            float m = 1.0 - smoothstep(r - aa, r + aa, dist);
+            colSum += cInk * m;
+            wSum += m;
+            cov = inv > 0.5 ? m : m * 0.82;
           }
+          {
+            float dist = length(vec2(sx, 0.0) - f);
+            vec3 col = texture2D(u_tex, clamp(baseUv + sx * stepX, 0.0, 1.0)).rgb;
+            float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+            vec3 ink = clamp(mix(vec3(lum), col, 1.42), 0.0, 1.0);
+            float r = inv > 0.5
+              ? sqrt(clamp(max(lum, max(col.r, max(col.g, col.b)) * 0.75), 0.0, 1.0)) * 0.56 * spread
+              : sqrt(clamp(1.0 - lum, 0.0, 1.0)) * 0.54 * spread;
+            float m = 1.0 - smoothstep(r - aa, r + aa, dist);
+            colSum += ink * m;
+            wSum += m;
+            cov = inv > 0.5 ? max(cov, m) : 1.0 - (1.0 - cov) * (1.0 - m * 0.82);
+          }
+          {
+            float dist = length(vec2(0.0, sy) - f);
+            vec3 col = texture2D(u_tex, clamp(baseUv + sy * stepY, 0.0, 1.0)).rgb;
+            float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+            vec3 ink = clamp(mix(vec3(lum), col, 1.42), 0.0, 1.0);
+            float r = inv > 0.5
+              ? sqrt(clamp(max(lum, max(col.r, max(col.g, col.b)) * 0.75), 0.0, 1.0)) * 0.56 * spread
+              : sqrt(clamp(1.0 - lum, 0.0, 1.0)) * 0.54 * spread;
+            float m = 1.0 - smoothstep(r - aa, r + aa, dist);
+            colSum += ink * m;
+            wSum += m;
+            cov = inv > 0.5 ? max(cov, m) : 1.0 - (1.0 - cov) * (1.0 - m * 0.82);
+          }
+          {
+            float dist = length(vec2(sx, sy) - f);
+            vec3 col = texture2D(u_tex, clamp(baseUv + sx * stepX + sy * stepY, 0.0, 1.0)).rgb;
+            float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+            vec3 ink = clamp(mix(vec3(lum), col, 1.42), 0.0, 1.0);
+            float r = inv > 0.5
+              ? sqrt(clamp(max(lum, max(col.r, max(col.g, col.b)) * 0.75), 0.0, 1.0)) * 0.56 * spread
+              : sqrt(clamp(1.0 - lum, 0.0, 1.0)) * 0.54 * spread;
+            float m = 1.0 - smoothstep(r - aa, r + aa, dist);
+            colSum += ink * m;
+            wSum += m;
+            cov = inv > 0.5 ? max(cov, m) : 1.0 - (1.0 - cov) * (1.0 - m * 0.82);
+          }
+          cov = clamp(cov, 0.0, 1.0);
 
           vec3 blendInk = wSum > 0.001 ? colSum / wSum : cInk;
           float overlap = clamp(wSum - 1.0, 0.0, 1.0);
@@ -1991,7 +2140,6 @@
 
         void main() {
           vec2 uv = v_uv;
-          vec3 orig = texture2D(u_tex, uv).rgb;
           float maxP = u_opt1 > 2.0 ? u_opt1 : 7.5;
           float pitch = mix(3.5, maxP, u_strength);
           float adapt = clamp(u_opt2, 0.0, 1.0);
@@ -2000,25 +2148,25 @@
           if (spread < 0.1) spread = 1.0;
           mat2 rot = mat2(0.8660254, -0.5, 0.5, 0.8660254);
           mat2 invRot = mat2(0.8660254, 0.5, -0.5, 0.8660254);
+          vec2 invRes = 1.0 / u_res;
           vec2 p = rot * (uv * u_res);
 
+          vec3 orig = vec3(0.0);
           vec3 printed;
           if (adapt <= 0.01) {
-            printed = halftoneOctave(p, pitch, invRot, inv, spread);
+            if (u_strength < 0.995) orig = texture2D(u_tex, uv).rgb;
+            printed = halftoneOctave(p, pitch, invRot, invRes, inv, spread);
           } else {
-            vec2 tFine = u_texel * 1.4;
-            vec3 cL = texture2D(u_tex, clamp(uv - vec2(tFine.x, 0.0), 0.0, 1.0)).rgb;
+            orig = texture2D(u_tex, uv).rgb;
+            vec2 tFine = u_texel * 1.8;
             vec3 cR = texture2D(u_tex, clamp(uv + vec2(tFine.x, 0.0), 0.0, 1.0)).rgb;
-            vec3 cU = texture2D(u_tex, clamp(uv - vec2(0.0, tFine.y), 0.0, 1.0)).rgb;
             vec3 cD = texture2D(u_tex, clamp(uv + vec2(0.0, tFine.y), 0.0, 1.0)).rgb;
-            float fineC = length(cR - cL) + length(cD - cU);
+            float fineC = (length(cR - orig) + length(cD - orig)) * 1.35;
 
             vec2 tWide = u_texel * max(2.4, pitch * 0.42);
-            vec3 w1 = texture2D(u_tex, clamp(uv + vec2(-tWide.x, -tWide.y), 0.0, 1.0)).rgb;
-            vec3 w2 = texture2D(u_tex, clamp(uv + vec2( tWide.x, -tWide.y), 0.0, 1.0)).rgb;
-            vec3 w3 = texture2D(u_tex, clamp(uv + vec2(-tWide.x,  tWide.y), 0.0, 1.0)).rgb;
-            vec3 w4 = texture2D(u_tex, clamp(uv + vec2( tWide.x,  tWide.y), 0.0, 1.0)).rgb;
-            float wideC = length(w2 - w3) + length(w4 - w1);
+            vec3 w1 = texture2D(u_tex, clamp(uv + vec2( tWide.x, tWide.y), 0.0, 1.0)).rgb;
+            vec3 w2 = texture2D(u_tex, clamp(uv + vec2(-tWide.x, tWide.y), 0.0, 1.0)).rgb;
+            float wideC = (length(w1 - orig) + length(w2 - orig)) * 1.25;
 
             float contrast = max(fineC * 1.35, wideC * 0.95);
             float gain = mix(1.0, 3.2, adapt);
@@ -2028,14 +2176,20 @@
             float pMid = max(2.6, pitch * 0.5);
             float pFine = max(1.85, pitch * 0.25);
 
-            if (level < 1.0) {
-              vec3 c0 = halftoneOctave(p, pCoarse, invRot, inv, spread);
-              vec3 c1 = halftoneOctave(p, pMid, invRot, inv, spread);
+            if (level <= 0.12) {
+              printed = halftoneOctave(p, pCoarse, invRot, invRes, inv, spread);
+            } else if (level < 0.88) {
+              vec3 c0 = halftoneOctave(p, pCoarse, invRot, invRes, inv, spread);
+              vec3 c1 = halftoneOctave(p, pMid, invRot, invRes, inv, spread);
               printed = mix(c0, c1, smoothstep(0.12, 0.88, level));
-            } else {
-              vec3 c1 = halftoneOctave(p, pMid, invRot, inv, spread);
-              vec3 c2 = halftoneOctave(p, pFine, invRot, inv, spread);
+            } else if (level <= 1.12) {
+              printed = halftoneOctave(p, pMid, invRot, invRes, inv, spread);
+            } else if (level < 1.88) {
+              vec3 c1 = halftoneOctave(p, pMid, invRot, invRes, inv, spread);
+              vec3 c2 = halftoneOctave(p, pFine, invRot, invRes, inv, spread);
               printed = mix(c1, c2, smoothstep(1.12, 1.88, level));
+            } else {
+              printed = halftoneOctave(p, pFine, invRot, invRes, inv, spread);
             }
           }
 
@@ -2043,7 +2197,7 @@
           printed = inv > 0.5
             ? printed * (1.0 - 0.22 * vig)
             : mix(printed, vec3(0.14, 0.08, 0.05), 0.22 * vig);
-          vec3 c = mix(orig, printed, u_strength);
+          vec3 c = u_strength < 0.995 ? mix(orig, printed, u_strength) : printed;
           gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
         }
       `,
@@ -2069,7 +2223,7 @@
           float tc = luma(uv + vec2( 0.0, -t.y));
           float tr = luma(uv + vec2( t.x, -t.y));
           float ml = luma(uv + vec2(-t.x,  0.0));
-          float mc = luma(uv);
+          float mc = dot(orig, vec3(0.299, 0.587, 0.114));
           float mr = luma(uv + vec2( t.x,  0.0));
           float bl = luma(uv + vec2(-t.x,  t.y));
           float bc = luma(uv + vec2( 0.0,  t.y));
@@ -2109,19 +2263,24 @@
         void main() {
           vec2 uv = v_uv;
           vec3 orig = texture2D(u_tex, uv).rgb;
-          vec2 t = u_texel * 1.15;
+          vec2 t = u_texel;
           float tl = luma(uv + vec2(-t.x, -t.y));
           float tc = luma(uv + vec2( 0.0, -t.y));
           float tr = luma(uv + vec2( t.x, -t.y));
           float ml = luma(uv + vec2(-t.x,  0.0));
-          float mc = luma(uv);
+          float mc = dot(orig, vec3(0.299, 0.587, 0.114));
           float mr = luma(uv + vec2( t.x,  0.0));
           float bl = luma(uv + vec2(-t.x,  t.y));
           float bc = luma(uv + vec2( 0.0,  t.y));
           float br = luma(uv + vec2( t.x,  t.y));
           float gx = -tl - 2.0 * ml - bl + tr + 2.0 * mr + br;
           float gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
-          float edge = smoothstep(0.16, 0.40, length(vec2(gx, gy)) * 1.35);
+          float ring = (2.0 * (tc + ml + mr + bc) + tl + tr + bl + br) / 12.0;
+          float valley = ring - mc;
+          float darkSide = smoothstep(-0.04, 0.02, valley);
+          float sobelEdge = smoothstep(0.16, 0.40, length(vec2(gx, gy)) * 1.35) * darkSide;
+          float strokeEdge = smoothstep(0.07, 0.20, valley);
+          float edge = max(sobelEdge, strokeEdge);
 
           float avgL = (tl + tc + tr + ml + mc * 2.0 + mr + bl + bc + br) * 0.1;
           float lit = pow(max(avgL, 0.0), 0.60);
@@ -2157,9 +2316,11 @@
       superhot: `
         precision mediump float;
         uniform sampler2D u_tex;
+        uniform sampler2D u_bloom;
         uniform vec2 u_res;
         uniform vec2 u_texel;
         uniform vec3 u_colA;
+        uniform vec3 u_colB;
         uniform float u_opt2;
         uniform float u_opt3;
         uniform float u_strength;
@@ -2171,9 +2332,8 @@
           float span = max(maxC - minC, 0.001);
           float sat = (maxC - minC) / max(maxC, 0.001);
           if (u_opt2 > 0.5) {
-            vec3 cNorm = normalize(col - vec3((col.r + col.g + col.b) / 3.0) + vec3(0.0001));
-            vec3 tNorm = normalize(u_colA - vec3((u_colA.r + u_colA.g + u_colA.b) / 3.0) + vec3(0.0001));
-            float align = dot(cNorm, tNorm);
+            vec3 cNorm = normalize(col - vec3((col.r + col.g + col.b) * 0.33333333) + vec3(0.0001));
+            float align = dot(cNorm, u_colB);
             return smoothstep(0.68, 0.90, align) * smoothstep(0.32, 0.56, sat) * smoothstep(0.06, 0.16, maxC);
           }
           float redDom = (col.r - max(col.g, col.b)) / max(col.r, 0.001);
@@ -2193,30 +2353,17 @@
           worldShade = mix(0.05, worldShade, deepBlack);
           vec3 world = vec3(worldShade * 0.96, worldShade * 0.985, worldShade);
 
-          vec2 t = u_texel * 1.25;
-          float lL = dot(texture2D(u_tex, clamp(uv + vec2(-t.x, 0.0), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
-          float lR = dot(texture2D(u_tex, clamp(uv + vec2( t.x, 0.0), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
-          float lU = dot(texture2D(u_tex, clamp(uv + vec2(0.0, -t.y), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
-          float lD = dot(texture2D(u_tex, clamp(uv + vec2(0.0,  t.y), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
-          float edge = clamp(length(vec2(lR - lL, lD - lU)) * 1.1, 0.0, 1.0);
+          vec2 t = u_texel * 1.4;
+          float lC = dot(orig, vec3(0.299, 0.587, 0.114));
+          float lR = dot(texture2D(u_tex, clamp(uv + vec2(t.x, 0.0), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
+          float lD = dot(texture2D(u_tex, clamp(uv + vec2(0.0, t.y), 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114));
+          float edge = clamp(length(vec2(lR - lC, lD - lC)) * 1.55, 0.0, 1.0);
           world = mix(world, world * 0.80, edge * 0.45 * deepBlack);
 
           float mMask = matchScore(orig);
-          vec2 g1 = u_texel * 3.0;
-          vec2 g2 = u_texel * 7.0;
-          float halo1 = (
-            matchScore(texture2D(u_tex, clamp(uv + vec2( g1.x,  0.0), 0.0, 1.0)).rgb) +
-            matchScore(texture2D(u_tex, clamp(uv + vec2(-g1.x,  0.0), 0.0, 1.0)).rgb) +
-            matchScore(texture2D(u_tex, clamp(uv + vec2( 0.0,  g1.y), 0.0, 1.0)).rgb) +
-            matchScore(texture2D(u_tex, clamp(uv + vec2( 0.0, -g1.y), 0.0, 1.0)).rgb)
-          ) * 0.25;
-          float halo2 = (
-            matchScore(texture2D(u_tex, clamp(uv + vec2( g2.x,  g2.y), 0.0, 1.0)).rgb) +
-            matchScore(texture2D(u_tex, clamp(uv + vec2(-g2.x,  g2.y), 0.0, 1.0)).rgb) +
-            matchScore(texture2D(u_tex, clamp(uv + vec2( g2.x, -g2.y), 0.0, 1.0)).rgb) +
-            matchScore(texture2D(u_tex, clamp(uv + vec2(-g2.x, -g2.y), 0.0, 1.0)).rgb)
-          ) * 0.25;
-          float glow = clamp(halo1 * 0.65 + halo2 * 0.45, 0.0, 1.0) * u_opt3;
+          float glow = u_opt3 > 0.005
+            ? clamp(texture2D(u_bloom, vec2(uv.x, 1.0 - uv.y)).r * 1.15, 0.0, 1.0) * u_opt3
+            : 0.0;
 
           float chMax = max(orig.r, max(orig.g, orig.b));
           float rLift = pow(clamp(chMax, 0.0, 1.0), 0.55);
@@ -2238,7 +2385,7 @@
           gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
         }
       `,
-      // Optimized 25-tap Kuwahara filter (each pixel in the 5x5 neighborhood is sampled once instead of 36 taps)
+      // Fallback single-pass 25-tap Kuwahara filter (used only if RGBA16F separable FBO is unavailable)
       oil: `
         precision mediump float;
         uniform sampler2D u_tex;
@@ -2251,25 +2398,25 @@
           vec2 uv = v_uv;
           vec3 orig = texture2D(u_tex, uv).rgb;
           vec2 stepUv = u_texel * mix(1.0, 1.8, u_strength);
-          vec3 m0 = vec3(0.0), s0 = vec3(0.0);
-          vec3 m1 = vec3(0.0), s1 = vec3(0.0);
-          vec3 m2 = vec3(0.0), s2 = vec3(0.0);
-          vec3 m3 = vec3(0.0), s3 = vec3(0.0);
+          float o2 = dot(orig, orig);
+          vec3 m0 = orig, m1 = orig, m2 = orig, m3 = orig;
+          float s0 = o2, s1 = o2, s2 = o2, s3 = o2;
           for (int y = -2; y <= 2; y++) {
             for (int x = -2; x <= 2; x++) {
+              if (x == 0 && y == 0) continue;
               vec3 c = texture2D(u_tex, clamp(uv + vec2(float(x), float(y)) * stepUv, 0.0, 1.0)).rgb;
-              vec3 c2 = c * c;
+              float c2 = dot(c, c);
               if (x <= 0 && y <= 0) { m0 += c; s0 += c2; }
               if (x >= 0 && y <= 0) { m1 += c; s1 += c2; }
               if (x <= 0 && y >= 0) { m2 += c; s2 += c2; }
               if (x >= 0 && y >= 0) { m3 += c; s3 += c2; }
             }
           }
-          float invN = 1.0 / 9.0;
-          m0 *= invN; s0 = abs(s0 * invN - m0 * m0); float v0 = s0.r + s0.g + s0.b;
-          m1 *= invN; s1 = abs(s1 * invN - m1 * m1); float v1 = s1.r + s1.g + s1.b;
-          m2 *= invN; s2 = abs(s2 * invN - m2 * m2); float v2 = s2.r + s2.g + s2.b;
-          m3 *= invN; s3 = abs(s3 * invN - m3 * m3); float v3 = s3.r + s3.g + s3.b;
+          float invN = 0.11111111;
+          m0 *= invN; float v0 = abs(s0 * invN - dot(m0, m0));
+          m1 *= invN; float v1 = abs(s1 * invN - dot(m1, m1));
+          m2 *= invN; float v2 = abs(s2 * invN - dot(m2, m2));
+          m3 *= invN; float v3 = abs(s3 * invN - dot(m3, m3));
           vec3 best = m0; float minV = v0;
           if (v1 < minV) { minV = v1; best = m1; }
           if (v2 < minV) { minV = v2; best = m2; }
@@ -2378,25 +2525,24 @@
 
           vec2 centered = (uv - 0.5) * vec2(u_res.x / max(1.0, u_res.y), 1.0);
           float r2 = dot(centered, centered);
-          float r = sqrt(r2);
-          vec2 dir = centered / max(r, 0.0001);
+          float invR = inversesqrt(max(r2, 1e-6));
+          float r = r2 * invR;
+          vec2 dir = centered * invR;
 
-          // 1. Fast vectorized organic liquid warp + radial breathing (no atan)
+          // 1. Domain-warped organic liquid flow + radial breathing (inversesqrt, no atan)
           vec2 p1 = centered.yx * vec2(7.5, 7.2) + vec2(t * 1.15, -t * 1.05);
-          vec2 p2 = centered * vec2(4.2, 4.5) + vec2(-t * 0.7, t * 0.8);
-          vec2 w1 = vec2(sin(p1.x + sin(p2.x)), cos(p1.y + cos(p2.y)));
-          vec2 w2 = vec2(sin(centered.y * 16.0 - t * 1.7 + centered.x * 9.0),
-                         cos(centered.x * 15.0 + t * 1.6 - centered.y * 9.5)) * 0.35;
+          vec2 w1 = sin(p1 + vec2(0.0, 1.5708));
+          vec2 w2 = sin(centered.yx * vec2(16.0, 15.0) + centered * vec2(9.0, -9.5) + vec2(-t * 1.7, t * 1.6) + w1 * 0.65 + vec2(0.0, 1.5708)) * 0.35;
           float petal = dir.x * dir.y * 2.0;
-          float breathe = sin(r * 11.0 - t * 1.6 + petal * 1.2) * 0.0055;
-          vec2 flow = (w1 + w2) * 0.0115 + dir * breathe;
-          vec2 wUv = clamp(uv + flow * warpAmt, 0.0, 1.0);
+          float breatheWave = sin(r * 11.0 - t * 1.6 + petal * 1.2);
+          vec2 flow = (w1 + w2) * 0.0115 + dir * (breatheWave * 0.0055);
+          vec2 wUv = uv + flow * warpAmt;
 
-          // 2. 3 texture taps total: prismatic RGB split + reused echo & edge contrast
+          // 2. 3 texture taps total (CLAMP_TO_EDGE handles bounds in hardware)
           vec2 disp = (vec2(-flow.y, flow.x) * 0.85 + (uv - 0.5) * 0.012) * (0.35 + 0.85 * hueAmt) * u_strength;
-          vec3 sR = texture2D(u_tex, clamp(wUv + disp, 0.0, 1.0)).rgb;
+          vec3 sR = texture2D(u_tex, wUv + disp).rgb;
           vec3 sG = texture2D(u_tex, wUv).rgb;
-          vec3 sB = texture2D(u_tex, clamp(wUv - disp, 0.0, 1.0)).rgb;
+          vec3 sB = texture2D(u_tex, wUv - disp).rgb;
           vec3 col = vec3(sR.r, sG.g, sB.b);
           col = mix(col, max(col, (sR + sB) * 0.48), 0.24 * u_strength);
 
@@ -2404,15 +2550,15 @@
           float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
           vec3 shifted = col;
           if (hueAmt > 0.005) {
-            float wavePhase = sin(r * 8.0 - t * 1.2 + petal * 1.5) * 0.55
-                            + sin((centered.x + centered.y) * 5.0 + t * 0.9) * 0.45;
+            float wavePhase = breatheWave * 0.55 + (w1.x + w1.y) * 0.32;
             float hueAngle = (t * 0.85 + wavePhase * 1.35 + lum * 1.6) * hueAmt * 1.75;
             shifted = hueRotate(col, hueAngle);
-            float sLum = dot(shifted, vec3(0.2126, 0.7152, 0.0722));
-            shifted = clamp(mix(vec3(sLum), shifted, 1.0 + 0.65 * hueAmt), 0.0, 1.0);
+            shifted = clamp(mix(vec3(lum), shifted, 1.0 + 0.65 * hueAmt), 0.0, 1.0);
 
-            float edge = clamp((length(sR - sG) + length(sB - sG)) * 1.55, 0.0, 1.0);
-            vec3 prism = 0.5 + 0.5 * cos(vec3(0.0, 2.094, 4.188) + t * 1.8 + r * 14.0 + petal * 2.5);
+            float edge = min(dot(abs(sR - sG) + abs(sB - sG), vec3(1.12)), 1.0);
+            float pPhase = t * 1.8 + r * 14.0 + petal * 2.5;
+            float pc = cos(pPhase), ps = sin(pPhase);
+            vec3 prism = 0.5 + 0.5 * vec3(pc, -0.5 * pc - 0.8660254 * ps, -0.5 * pc + 0.8660254 * ps);
             shifted = clamp(shifted + prism * edge * (0.30 * hueAmt), 0.0, 1.0);
           }
 
@@ -2428,6 +2574,7 @@
     };
 
     function buildMainFrag(id) {
+      if (id === 'oil' && oilFloatSupported) return OIL_SEP;
       if (SINGLE_FRAGS[id]) return SINGLE_FRAGS[id];
       const hasWarp = id === 'neonpink';
       const hasChroma = id === 'vhs' || id === 'cyber' || id === 'neonpink';
@@ -2535,6 +2682,11 @@
     let gl = null;
     let progDetect = null, progBlur = null, progComp = null, progExtract = null;
     let locD = null, locB = null, locC = null, locE = null;
+    let progSuperhotMask = null, locSuperhotMask = null;
+    let progOilH = null, locOilH = null;
+    let oilFbo = null, oilTex = null, oilW = 0, oilH = 0, oilFloatSupported = null;
+    let progCensorBlock = null, locCensorBlock = null;
+    let censorFbo = null, censorTex = null, censorW = 0, censorH = 0;
     const singleProgs = new Map();
     let curTex = null, prevTex = null;
     let curW = 0, curH = 0, prevW = 0, prevH = 0;
@@ -2545,11 +2697,23 @@
     let bloomFboA = null, bloomTexA = null, bloomFboB = null, bloomTexB = null;
     let bloomW = 0, bloomH = 0;
     let lastExtractRev = -1;
+    let lastMainProg = null, lastMainRev = -1, lastMainResW = 0, lastMainResH = 0, lastMainCurW = 0, lastMainCurH = 0;
     let lastSource = null;
     let lastFrameAt = 0;
     let lastDecayAt = 0;
+    let lastLsdDrawAt = 0;
     let rafId = 0;
+    let idleTimer = 0;
     let rectL = 0, rectT = 0, rectW = 0, rectH = 0;
+    // Cached DOM refs & bounding rect to avoid per-frame DOM queries and forced layout syncs
+    let elSysFx = null, elWebStream = null, elWebMirror = null, elWebGpu = null, elVideo = null;
+    let rectCacheEl = null, rectCacheAt = 0, rectCacheVal = null, rectCacheVw = 0, rectCacheVh = 0;
+    const HEAVY_SHADERS = new Set(['oil', 'halftone', 'flat', 'sketch', 'manga', 'superhot', 'lsd']);
+    const getSysFx = () => (elSysFx && elSysFx.isConnected ? elSysFx : (elSysFx = document.getElementById('sysShaderFx')));
+    const getByIdCached = (cur, id) => (cur && cur.isConnected ? cur : document.getElementById(id));
+    function invalidateRectCache() { rectCacheAt = 0; rectCacheEl = null; rectCacheVal = null; }
+    window.addEventListener('resize', () => { invalidateRectCache(); wake(); }, { passive: true });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
 
     // Frame deduplication state
     let gpuFrameSeq = 0;
@@ -2730,7 +2894,7 @@
       if (want === glEngaged) return;
       glEngaged = want;
       const root = document.documentElement;
-      const fx = document.getElementById('sysShaderFx');
+      const fx = getSysFx();
       root.dataset.sysShaderGl = want ? '1' : '0';
       if (canvas) canvas.hidden = !want;
       if (fx && active) {
@@ -2745,20 +2909,36 @@
     }
 
     // Match the centered picture, including any part cropped by object-fit: cover.
-    function videoRect(el) {
+    function cachedRect(el, isVideo) {
+      const now = performance.now();
+      const vw = isVideo ? (el.videoWidth || 0) : 0;
+      const vh = isVideo ? (el.videoHeight || 0) : 0;
+      if (rectCacheEl === el && rectCacheVal && now - rectCacheAt < 200 && vw === rectCacheVw && vh === rectCacheVh) {
+        return rectCacheVal;
+      }
       const r = el.getBoundingClientRect();
-      const fit = el.style.objectFit || 'contain'; // Surf streams use contain via CSS.
-      const vw = el.videoWidth || 0, vh = el.videoHeight || 0;
-      if (fit === 'fill' || !vw || !vh || r.width < 2 || r.height < 2) return r;
-      const k = (fit === 'cover' ? Math.max : Math.min)(r.width / vw, r.height / vh);
-      const w = vw * k, h = vh * k;
-      return {
-        left: r.left + (r.width - w) * 0.5,
-        top: r.top + (r.height - h) * 0.5,
-        width: w,
-        height: h,
-      };
+      let out = r;
+      if (isVideo) {
+        const fit = el.style.objectFit || 'contain'; // Surf streams use contain via CSS.
+        if (fit !== 'fill' && vw && vh && r.width >= 2 && r.height >= 2) {
+          const k = (fit === 'cover' ? Math.max : Math.min)(r.width / vw, r.height / vh);
+          const w = vw * k, h = vh * k;
+          out = {
+            left: r.left + (r.width - w) * 0.5,
+            top: r.top + (r.height - h) * 0.5,
+            width: w,
+            height: h,
+          };
+        }
+      }
+      rectCacheEl = el;
+      rectCacheAt = now;
+      rectCacheVw = vw;
+      rectCacheVh = vh;
+      rectCacheVal = out;
+      return out;
     }
+    function videoRect(el) { return cachedRect(el, true); }
 
     function applyCanvasRect(r) {
       if (!canvas) return { winW: 1, winH: 1 };
@@ -2851,6 +3031,14 @@
       gl = null;
       progDetect = progBlur = progComp = progExtract = null;
       locD = locB = locC = locE = null;
+      progSuperhotMask = locSuperhotMask = null;
+      progOilH = locOilH = null;
+      oilFbo = oilTex = null;
+      oilW = oilH = 0;
+      oilFloatSupported = null;
+      progCensorBlock = locCensorBlock = null;
+      censorFbo = censorTex = null;
+      censorW = censorH = 0;
       singleProgs.clear();
       curTex = prevTex = null;
       tex0 = tex1 = texTmp = texOut = null;
@@ -2858,6 +3046,9 @@
       bloomFboA = bloomFboB = bloomTexA = bloomTexB = null;
       bloomW = bloomH = mw = mh = curW = curH = prevW = prevH = 0;
       lastExtractRev = -1;
+      lastMainProg = null;
+      lastMainRev = -1;
+      lastMainResW = lastMainResH = lastMainCurW = lastMainCurH = 0;
       hasCur = hasPrev = false;
       lastSource = null;
     }
@@ -2939,6 +3130,95 @@
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
 
+    function ensureSuperhotMaskProg() {
+      if (progSuperhotMask) return;
+      progSuperhotMask = link(VERT, SUPERHOT_MASK);
+      locSuperhotMask = {
+        u_tex: gl.getUniformLocation(progSuperhotMask, 'u_tex'),
+        u_colB: gl.getUniformLocation(progSuperhotMask, 'u_colB'),
+        u_opt2: gl.getUniformLocation(progSuperhotMask, 'u_opt2'),
+      };
+    }
+
+    function ensureOilBuffers(cw, ch) {
+      if (oilFloatSupported === false) return false;
+      if (oilW === cw && oilH === ch && oilFbo && oilTex && oilFloatSupported === true) return true;
+      const isWebGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+      let internalFmt, type;
+      if (isWebGL2) {
+        if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) {
+          oilFloatSupported = false;
+          return false;
+        }
+        internalFmt = gl.RGBA16F;
+        type = gl.HALF_FLOAT;
+      } else {
+        const extHf = gl.getExtension('OES_texture_half_float');
+        const extLin = gl.getExtension('OES_texture_half_float_linear');
+        const extCb = gl.getExtension('EXT_color_buffer_half_float');
+        if (!extHf || !extLin || !extCb) {
+          oilFloatSupported = false;
+          return false;
+        }
+        internalFmt = gl.RGBA;
+        type = extHf.HALF_FLOAT_OES;
+      }
+      if (!oilTex) oilTex = makeTex();
+      if (!oilFbo) oilFbo = gl.createFramebuffer();
+      gl.bindTexture(gl.TEXTURE_2D, oilTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, internalFmt, cw, ch, 0, gl.RGBA, type, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, oilFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, oilTex, 0);
+      const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      if (!ok) {
+        gl.deleteFramebuffer(oilFbo); oilFbo = null;
+        gl.deleteTexture(oilTex); oilTex = null;
+        oilFloatSupported = false;
+        return false;
+      }
+      if (!progOilH) {
+        progOilH = link(VERT, OIL_H);
+        locOilH = {
+          u_tex: gl.getUniformLocation(progOilH, 'u_tex'),
+          u_stepX: gl.getUniformLocation(progOilH, 'u_stepX'),
+        };
+      }
+      oilW = cw;
+      oilH = ch;
+      oilFloatSupported = true;
+      return true;
+    }
+
+    function ensureCensorBuffers(gw, gh) {
+      if (!progCensorBlock) {
+        progCensorBlock = link(VERT, CENSOR_BLOCK);
+        locCensorBlock = {
+          u_tex: gl.getUniformLocation(progCensorBlock, 'u_tex'),
+          u_step: gl.getUniformLocation(progCensorBlock, 'u_step'),
+          u_opt2: gl.getUniformLocation(progCensorBlock, 'u_opt2'),
+        };
+      }
+      if (gw === censorW && gh === censorH && censorFbo && censorTex) return;
+      censorW = gw;
+      censorH = gh;
+      if (!censorTex) {
+        censorTex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, censorTex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      } else {
+        gl.bindTexture(gl.TEXTURE_2D, censorTex);
+      }
+      if (!censorFbo) censorFbo = gl.createFramebuffer();
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gw, gh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, censorFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, censorTex, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
     function ensureSize(targetRect, srcW, srcH) {
       const { winW, winH } = applyCanvasRect(targetRect);
       const dpr = window.devicePixelRatio || 1;
@@ -2950,7 +3230,7 @@
         w = Math.max(2, Math.round(w * s));
         h = Math.max(2, Math.round(h * s));
       }
-      // Oil Paint (Kuwahara) is painterly: 0.75x capped to 1920px stays sharp at 4K while cutting GPU fragment work ~44%
+      // Cap heavy multi-tap shaders so 4K stays crisp without wasting GPU fill rate
       if (mode === 'oil') {
         const oilScale = Math.min(0.75, 1920 / Math.max(w, h));
         if (oilScale < 1) {
@@ -2959,6 +3239,10 @@
         }
       } else if (mode === 'lsd' && Math.max(w, h) > 1920) {
         const s = 1920 / Math.max(w, h);
+        w = Math.max(2, Math.round(w * s));
+        h = Math.max(2, Math.round(h * s));
+      } else if (HEAVY_SHADERS.has(mode) && Math.max(w, h) > 2560) {
+        const s = 2560 / Math.max(w, h);
         w = Math.max(2, Math.round(w * s));
         h = Math.max(2, Math.round(h * s));
       }
@@ -3069,7 +3353,7 @@
         return null;
       }
       const names = [
-        'u_tex', 'u_bloom', 'u_res', 'u_texel', 'u_mat', 'u_off', 'u_sat',
+        'u_tex', 'u_bloom', 'u_aux', 'u_auxGrid', 'u_res', 'u_texel', 'u_mat', 'u_off', 'u_sat',
         'u_sharpen', 'u_poster', 'u_chroma', 'u_warp', 'u_colA', 'u_colB',
         'u_opt1', 'u_opt2', 'u_opt3', 'u_time', 'u_strength',
       ];
@@ -3085,6 +3369,9 @@
       const refH = 1080;
       const refW = Math.max(1, refH * (winW / Math.max(1, winH)));
       const useBloom = p.bloomRadius > 0.05 && (p.bloomGain[0] > 0.001 || p.bloomGain[1] > 0.001 || p.bloomGain[2] > 0.001);
+      const useSuperhotHalo = mode === 'superhot' && p.opt3 > 0.005;
+      let useOilSep = false;
+      let censorGridW = 0, censorGridH = 0;
 
       if (useBloom) {
         ensureBloomBuffers(w, h);
@@ -3120,6 +3407,61 @@
         gl.bindTexture(gl.TEXTURE_2D, bloomTexB);
         gl.uniform2f(locB.u_step, 0.0, stepScale / refH);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+      } else if (useSuperhotHalo) {
+        ensureBloomBuffers(w, h);
+        ensureSuperhotMaskProg();
+        gl.viewport(0, 0, bloomW, bloomH);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, bloomFboA);
+        gl.useProgram(progSuperhotMask);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, curTex);
+        gl.uniform1i(locSuperhotMask.u_tex, 0);
+        gl.uniform3fv(locSuperhotMask.u_colB, p.colB);
+        gl.uniform1f(locSuperhotMask.u_opt2, p.opt2);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, bloomFboB);
+        gl.useProgram(progBlur);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, bloomTexA);
+        gl.uniform1i(locB.u_tex, 0);
+        gl.uniform2f(locB.u_step, 2.2 / refW, 0.0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, bloomFboA);
+        gl.bindTexture(gl.TEXTURE_2D, bloomTexB);
+        gl.uniform2f(locB.u_step, 0.0, 2.2 / refH);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      } else if (mode === 'oil') {
+        useOilSep = ensureOilBuffers(w, h);
+        if (useOilSep) {
+          const texelScale = Math.max(1, curH / 1080);
+          const stepX = (texelScale / Math.max(1, curW)) * (1.0 + 0.8 * p.strength);
+          gl.viewport(0, 0, w, h);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, oilFbo);
+          gl.useProgram(progOilH);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, curTex);
+          gl.uniform1i(locOilH.u_tex, 0);
+          gl.uniform1f(locOilH.u_stepX, stepX);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+        }
+      } else if (mode === 'censored') {
+        const maxB = p.opt1 > 4.0 ? p.opt1 : 34.0;
+        const blockSize = 10.0 + (maxB - 10.0) * p.strength;
+        censorGridW = Math.max(1, Math.round(refW / blockSize));
+        censorGridH = Math.max(1, Math.round(refH / blockSize));
+        ensureCensorBuffers(censorGridW, censorGridH);
+        gl.viewport(0, 0, censorGridW, censorGridH);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, censorFbo);
+        gl.useProgram(progCensorBlock);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, curTex);
+        gl.uniform1i(locCensorBlock.u_tex, 0);
+        gl.uniform2f(locCensorBlock.u_step, 1.0 / censorGridW, 1.0 / censorGridH);
+        gl.uniform1f(locCensorBlock.u_opt2, p.opt2);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
 
       const entry = getMainEntry(mode);
@@ -3132,33 +3474,55 @@
       gl.bindTexture(gl.TEXTURE_2D, curTex);
       if (loc.u_bloom) {
         gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, useBloom ? bloomTexA : curTex);
-        gl.uniform1i(loc.u_bloom, 1);
+        gl.bindTexture(gl.TEXTURE_2D, (useBloom || useSuperhotHalo) ? bloomTexA : curTex);
       }
-      gl.uniform1i(loc.u_tex, 0);
-      if (loc.u_res) gl.uniform2f(loc.u_res, refW, refH);
-      const texelScale = Math.max(1, curH / 1080);
-      if (loc.u_texel) gl.uniform2f(loc.u_texel, texelScale / Math.max(1, curW), texelScale / Math.max(1, curH));
-      if (loc.u_mat) gl.uniformMatrix3fv(loc.u_mat, false, p.mat);
-      if (loc.u_off) gl.uniform3fv(loc.u_off, p.off);
-      if (loc.u_sat) gl.uniform1f(loc.u_sat, p.sat);
-      if (loc.u_sharpen) gl.uniform1f(loc.u_sharpen, p.sharpen);
-      if (loc.u_poster) gl.uniform1f(loc.u_poster, p.poster);
-      if (loc.u_chroma) gl.uniform1f(loc.u_chroma, p.chroma);
-      if (loc.u_warp) gl.uniform1f(loc.u_warp, p.warp);
-      if (loc.u_colA) gl.uniform3fv(loc.u_colA, p.colA);
-      if (loc.u_colB) gl.uniform3fv(loc.u_colB, p.colB);
-      if (loc.u_opt1) gl.uniform1f(loc.u_opt1, p.opt1);
-      if (loc.u_opt2) gl.uniform1f(loc.u_opt2, p.opt2);
-      if (loc.u_opt3) gl.uniform1f(loc.u_opt3, p.opt3);
-      if (loc.u_time) gl.uniform1f(loc.u_time, performance.now() * 0.001);
-      if (loc.u_strength) gl.uniform1f(loc.u_strength, p.strength);
+      if (loc.u_aux) {
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, useOilSep ? oilTex : (censorGridW > 0 ? censorTex : curTex));
+      }
+      const progChanged = prog !== lastMainProg;
+      if (progChanged || lastMainRev !== paramsRev) {
+        lastMainProg = prog;
+        lastMainRev = paramsRev;
+        gl.uniform1i(loc.u_tex, 0);
+        if (loc.u_bloom) gl.uniform1i(loc.u_bloom, 1);
+        if (loc.u_aux) gl.uniform1i(loc.u_aux, 1);
+        if (loc.u_mat) gl.uniformMatrix3fv(loc.u_mat, false, p.mat);
+        if (loc.u_off) gl.uniform3fv(loc.u_off, p.off);
+        if (loc.u_sat) gl.uniform1f(loc.u_sat, p.sat);
+        if (loc.u_sharpen) gl.uniform1f(loc.u_sharpen, p.sharpen);
+        if (loc.u_poster) gl.uniform1f(loc.u_poster, p.poster);
+        if (loc.u_chroma) gl.uniform1f(loc.u_chroma, p.chroma);
+        if (loc.u_warp) gl.uniform1f(loc.u_warp, p.warp);
+        if (loc.u_colA) gl.uniform3fv(loc.u_colA, p.colA);
+        if (loc.u_colB) gl.uniform3fv(loc.u_colB, p.colB);
+        if (loc.u_opt1) gl.uniform1f(loc.u_opt1, p.opt1);
+        if (loc.u_opt2) gl.uniform1f(loc.u_opt2, p.opt2);
+        if (loc.u_opt3) gl.uniform1f(loc.u_opt3, p.opt3);
+        if (loc.u_strength) gl.uniform1f(loc.u_strength, p.strength);
+      }
+      if (loc.u_auxGrid && censorGridW > 0) {
+        gl.uniform2f(loc.u_auxGrid, censorGridW, censorGridH);
+      }
+      if (progChanged || lastMainResW !== refW || lastMainResH !== refH) {
+        lastMainResW = refW;
+        lastMainResH = refH;
+        if (loc.u_res) gl.uniform2f(loc.u_res, refW, refH);
+      }
+      if (progChanged || lastMainCurW !== curW || lastMainCurH !== curH) {
+        lastMainCurW = curW;
+        lastMainCurH = curH;
+        const texelScale = Math.max(1, curH / 1080);
+        if (loc.u_texel) gl.uniform2f(loc.u_texel, texelScale / Math.max(1, curW), texelScale / Math.max(1, curH));
+      }
+      if (loc.u_time) gl.uniform1f(loc.u_time, (Date.now() % 86400000) * 0.001);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (mode === 'lsd') lastLsdDrawAt = performance.now();
     }
 
     function pushSource(src, targetRect, upload = true) {
       if (!active || !src) return;
-      const fx = document.getElementById('sysShaderFx');
+      const fx = getSysFx();
       if (!ensureInit(fx)) return;
       const sw = src.videoWidth || src.width || 0;
       const sh = src.videoHeight || src.height || 0;
@@ -3205,13 +3569,19 @@
       }
     }
 
+    function lsdReadyToDraw(now) {
+      const capFps = Math.max(24, Math.min(60, (window.driftFrame && window.driftFrame.fps ? window.driftFrame.fps() : 60) || 60));
+      return now - lastLsdDrawAt >= (1000 / capFps) - 2;
+    }
+
     function pushVideo(el, rect) {
       const m = watchVideo(el);
       const isNewSource = lastSource !== el;
       const hasNewFrame = !m || m.seq !== lastVidSeq || isNewSource;
       if (!hasNewFrame && !paramsDirty) {
         if (mode === 'lsd' && curParams.opt3 > 0.001 && hasCur && glEngaged) {
-          runSinglePass(rect);
+          if (lsdReadyToDraw(performance.now())) runSinglePass(rect);
+          else applyCanvasRect(rect);
         } else {
           applyCanvasRect(rect);
         }
@@ -3221,61 +3591,94 @@
       pushSource(el, rect, hasNewFrame);
     }
 
+    function scheduleNext(fast) {
+      if (!active) return;
+      if (fast) {
+        if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
+        if (!rafId) rafId = requestAnimationFrame(tick);
+      } else {
+        if (!rafId && !idleTimer) {
+          idleTimer = setTimeout(() => { idleTimer = 0; if (active && !rafId) tick(); }, 250);
+        }
+      }
+    }
+
+    function wake() {
+      if (!active) return;
+      if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
+      if (!rafId) rafId = requestAnimationFrame(tick);
+    }
+
     function tick() {
       rafId = 0;
       if (!active) return;
-      rafId = requestAnimationFrame(tick);
-      if (document.hidden) return;
+      if (document.hidden || (window.driftFrame && window.driftFrame.covered && window.driftFrame.covered())) { scheduleNext(false); return; }
 
       // 1. Surf views (hub stream, local mirror, GPU offscreen canvas, or active <webview>)
-      const webStream = document.getElementById('webStream');
-      if (webStream && !webStream.classList.contains('parked') && webStream.readyState >= 2 && webStream.videoWidth > 0) {
+      elWebStream = getByIdCached(elWebStream, 'webStream');
+      if (elWebStream && !elWebStream.classList.contains('parked') && elWebStream.readyState >= 2 && elWebStream.videoWidth > 0) {
         if (gameOvWanted) setGameOverlayWanted(false);
         if (wvStream || wvTarget) stopWvCapture();
-        pushVideo(webStream, videoRect(webStream));
+        pushVideo(elWebStream, videoRect(elWebStream));
+        scheduleNext(true);
         return;
       }
-      const webMirror = document.getElementById('webMirror');
-      if (webMirror && webMirror.readyState >= 2 && webMirror.videoWidth > 0) {
+      elWebMirror = getByIdCached(elWebMirror, 'webMirror');
+      if (elWebMirror && elWebMirror.readyState >= 2 && elWebMirror.videoWidth > 0) {
         if (gameOvWanted) setGameOverlayWanted(false);
         if (wvStream || wvTarget) stopWvCapture();
-        pushVideo(webMirror, videoRect(webMirror));
+        pushVideo(elWebMirror, videoRect(elWebMirror));
+        scheduleNext(true);
         return;
       }
-      const webGpu = document.getElementById('webGpu');
-      if (webGpu && webGpu.width > 1 && webGpu.height > 1) {
+      elWebGpu = getByIdCached(elWebGpu, 'webGpu');
+      if (elWebGpu && elWebGpu.width > 1 && elWebGpu.height > 1) {
         if (gameOvWanted) setGameOverlayWanted(false);
         if (wvStream || wvTarget) stopWvCapture();
-        const rect = webGpu.getBoundingClientRect();
-        const isNewSource = lastSource !== webGpu;
+        const rect = cachedRect(elWebGpu, false);
+        const isNewSource = lastSource !== elWebGpu;
         const hasNewFrame = isNewSource || gpuFrameSeq !== lastGpuFrameSeq;
-        if (hasNewFrame || paramsDirty || (mode === 'lsd' && curParams.opt3 > 0.001)) {
+        if (hasNewFrame || paramsDirty) {
           lastGpuFrameSeq = gpuFrameSeq;
-          pushSource(webGpu, rect, hasNewFrame);
+          pushSource(elWebGpu, rect, hasNewFrame);
+        } else if (mode === 'lsd' && curParams.opt3 > 0.001 && hasCur && glEngaged) {
+          if (lsdReadyToDraw(performance.now())) runSinglePass(rect);
+          else applyCanvasRect(rect);
         } else {
           applyCanvasRect(rect);
         }
+        scheduleNext(true);
         return;
       }
-      const wv = document.querySelector('webview.web.on');
+      const wv = document.body.classList.contains('web') ? document.querySelector('webview.web.on') : null;
       if (wv) {
         if (gameOvWanted) setGameOverlayWanted(false);
         ensureWvCapture(wv);
         if (wvVid && wvStream && wvVid.readyState >= 2 && wvVid.videoWidth > 0) {
-          pushVideo(wvVid, wv.getBoundingClientRect());
-          return;
+          pushVideo(wvVid, cachedRect(wv, false));
         }
+        scheduleNext(true);
         return;
       } else if (wvStream || wvTarget) {
         stopWvCapture();
       }
 
       // 2. Media video player (#v)
-      const v = document.getElementById('v');
-      const vidVisible = !!(v && !v.hidden && v.style.display !== 'none' && v.readyState >= 2 && v.videoWidth > 0);
-      if (vidVisible && (!v.paused || mode !== 'motionpixel')) {
+      elVideo = getByIdCached(elVideo, 'v');
+      const vidShown = !!(elVideo && !elVideo.hidden && elVideo.style.display !== 'none');
+      const vidVisible = !!(vidShown && elVideo.readyState >= 2 && elVideo.videoWidth > 0);
+      if (vidVisible && (!elVideo.paused || mode !== 'motionpixel')) {
         if (gameOvWanted) setGameOverlayWanted(false);
-        pushVideo(v, videoRect(v));
+        pushVideo(elVideo, videoRect(elVideo));
+        scheduleNext(!elVideo.paused || (mode === 'lsd' && curParams.opt3 > 0.001));
+        return;
+      }
+      // Keep the shader canvas alive seamlessly across brief video seeks (readyState dips to 1) instead of flashing unshaded video
+      if (vidShown && elVideo.seeking && hasCur && lastSource === elVideo && glEngaged) {
+        if (mode === 'lsd' && curParams.opt3 > 0.001 && lsdReadyToDraw(performance.now())) {
+          runSinglePass(videoRect(elVideo));
+        }
+        scheduleNext(true);
         return;
       }
 
@@ -3294,6 +3697,7 @@
           resetHistory();
         }
         setGameOverlayWanted(isLiveGl);
+        scheduleNext(false);
         return;
       }
       if (gameOvWanted) setGameOverlayWanted(false);
@@ -3304,6 +3708,7 @@
           setGlEngaged(false);
           resetHistory();
         }
+        scheduleNext(false);
         return;
       }
 
@@ -3314,6 +3719,8 @@
           const dt = lastDecayAt > 0 ? Math.max(0.004, Math.min(0.1, (now - lastDecayAt) / 1000)) : 1 / 60;
           lastDecayAt = now;
           runPasses(false, dt, rectW > 0 ? { left: rectL, top: rectT, width: rectW, height: rectH } : null);
+          scheduleNext(true);
+          return;
         } else if (hasCur && lastFrameAt > 0 && now - lastFrameAt >= 650 && lastDecayAt > 0) {
           lastDecayAt = 0;
           if (gl && canvas) {
@@ -3323,9 +3730,17 @@
             gl.clear(gl.COLOR_BUFFER_BIT);
           }
         }
-      } else if (mode === 'lsd' && curParams.opt3 > 0.001 && hasCur && glEngaged && !document.body.classList.contains('dash-open') && performance.now() - lastFrameAt > 28) {
-        runSinglePass(rectW > 0 ? { left: rectL, top: rectT, width: rectW, height: rectH } : null);
+        scheduleNext(hasCur && lastFrameAt > 0 && now - lastFrameAt < 650);
+        return;
+      } else if (mode === 'lsd' && curParams.opt3 > 0.001 && hasCur && glEngaged && !document.body.classList.contains('dash-open')) {
+        const now = performance.now();
+        if (now - lastFrameAt > 28 && lsdReadyToDraw(now)) {
+          runSinglePass(rectW > 0 ? { left: rectL, top: rectT, width: rectW, height: rectH } : null);
+        }
+        scheduleNext(true);
+        return;
       }
+      scheduleNext(false);
     }
 
     return {
@@ -3349,7 +3764,7 @@
           ensureInit(fx);
           resetHistory();
           setGlEngaged(isLiveGl && !gameUp);
-          if (!rafId) rafId = requestAnimationFrame(tick);
+          wake();
         } else if (on && active) {
           ensureInit(fx);
           if (modeChanged && mode === 'motionpixel') resetHistory();
@@ -3362,9 +3777,11 @@
             paramsDirty = false;
             runSinglePass(rectW > 0 ? { left: rectL, top: rectT, width: rectW, height: rectH } : null);
           }
+          wake();
         } else if (!on && active) {
           active = false;
           if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+          if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
           stopWvCapture();
           setGlEngaged(false);
           resetHistory();
@@ -3383,6 +3800,7 @@
         }
         if (gameOvWanted) setGameOverlayWanted(false);
         pushSource(src, null, true);
+        if (mode === 'motionpixel' && !rafId) wake();
       },
       onGameState() {
         if (!active) return;
@@ -3395,6 +3813,15 @@
             resetHistory();
           }
         }
+        wake();
+      },
+      wake,
+      sceneCap(id) {
+        if (!id || !LIVE_GL_IDS.has(id)) return null;
+        if (id === 'oil') return { scale: 0.75, maxLong: 1920 };
+        if (id === 'lsd') return { scale: 1, maxLong: 1920 };
+        if (HEAVY_SHADERS.has(id)) return { scale: 1, maxLong: 2560 };
+        return null;
       },
     };
   })();
@@ -3502,5 +3929,7 @@
     apply,
     onSceneFrame: (src) => motionEngine.onSceneFrame(src),
     onGameState: () => motionEngine.onGameState(),
+    wake: () => motionEngine.wake(),
+    sceneCap: (id) => motionEngine.sceneCap(id),
   };
 })();

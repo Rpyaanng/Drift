@@ -484,7 +484,16 @@
       row.append(h('div.chRe', {}, '↪ ', to ? h('b', {}, nameOf(x, to.from)) : 'a deleted message', to ? ' ' + (to.text || picWord(to)).slice(0, 80) : ''));
     }
     if (head) row.append(Object.assign(face(x, m.from, '.msgFace'), { driftMenu: () => personMenu(x, m.from) }), h('div.chBy', {}, Object.assign(h('b', {}, nameOf(x, m.from)), { driftMenu: () => personMenu(x, m.from) }), h('time', { title: new Date(m.at).toLocaleString() }, when(m.at))));
-    if (m.text || m.edited) row.append(h('div.chText', {}, render(m.text), m.edited ? h('span.chEd', { title: 'Edited ' + new Date(m.edited).toLocaleString() }, ' (edited)') : null));
+    const sharedLoop = m.text && window.MusicLoop && window.MusicLoop.extractCode(m.text);
+    const plainText = sharedLoop ? m.text.replace(sharedLoop.code, '').trim() : m.text;
+    if (plainText || m.edited) row.append(h('div.chText', {}, render(plainText), m.edited ? h('span.chEd', { title: 'Edited ' + new Date(m.edited).toLocaleString() }, ' (edited)') : null));
+    if (sharedLoop) {
+      row.append(h('div.chLoopCard', {},
+        h('div.chLoopMeta', {}, h('b', {}, 'Music Maker loop'), h('span', {}, window.MusicLoop.summarize(sharedLoop.loop))),
+        h('div.chLoopBtns', {},
+          h('button.btn.primary', { type: 'button', onclick: () => window.driftLoadLoop && window.driftLoadLoop(sharedLoop.loop, true) }, 'Open & Play'),
+          h('button.btn.ghost', { type: 'button', onclick: () => { api.cmd({ type: 'clip', text: sharedLoop.code }); toast('Loop code copied'); } }, 'Copy code'))));
+    }
     if (m.file) row.append(pic(x, m.file));
     else if (m.offer) row.append(fileCard(x, m));
     else if (!m.text) row.append(h('div.chText.chGone', {}, 'This picture isn\'t available in this room any more.'));

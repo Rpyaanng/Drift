@@ -115,7 +115,7 @@
     const typing = (t) => !!(t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable));
     const isShootKey = (k) => k === ' ' || k === 'Enter' || k === 'ArrowDown';
     addEventListener('keydown', (e) => {
-      if (!holder.classList.contains('on') || !v || !me() || typing(e.target) || document.querySelector('#panel.open.show')) return;
+      if (holder.inert || !holder.classList.contains('on') || !v || !me() || typing(e.target) || document.querySelector('#panel.open.show')) return;
       if (!e.ctrlKey && !e.metaKey && !e.altKey && v.nudgeMs && /^[ad]$/i.test(e.key)) {
         e.preventDefault(); e.stopImmediatePropagation();
         if (!e.repeat) nudge(e.key.toLowerCase() === 'a' ? -1 : 1);

@@ -5,6 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; media-src 'self' file: http://127.0.0.1:*; img-src 'self' data: blob: https://*.giphy.com; style-src 'self' 'unsafe-inline'">
 <title>Drift</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="music-maker.css">
 <link rel="stylesheet" href="whatsnew.css">
 <link rel="stylesheet" href="wallpaper.css">
 <link rel="stylesheet" href="dashboard.css">
@@ -16,6 +17,7 @@
 <div id="stage"><canvas id="c"></canvas><canvas id="vbg"></canvas><video id="v" playsinline muted></video><canvas id="vStill" hidden aria-hidden="true"></canvas><div id="vNotice" hidden><span></span><progress></progress></div></div>
 <div id="sysShaderFx" aria-hidden="true" hidden></div>
 <div id="wpStudio"></div>
+<button id="playGame" type="button" hidden><i class="apDot" aria-hidden="true"></i><span class="apTag">Autoplay</span><span class="apSep" aria-hidden="true">·</span><span class="apHint">Demo mode — click to play</span></button>
 <div id="bjTable"></div><div id="bjPtrs"></div><div id="rlTable"></div><div id="pkTable"></div><div id="skTable"></div><div id="paTable"></div><div id="crTable"></div><div id="cpTable"></div><div id="stTable"></div><div id="scTable"></div><div id="dyTable"></div><div id="mnTable"></div><div id="plTable"></div><div id="slTable"></div><div id="gmPtrs"></div>
 <div id="mediaBack"><canvas class="mbBackLive" width="48" height="27" aria-hidden="true"></canvas><div class="mbBackArt" aria-hidden="true"></div><div class="mbOrb a" aria-hidden="true"></div><div class="mbOrb b" aria-hidden="true"></div><div class="mbFlash" aria-hidden="true"></div>
   <div class="mbBars" aria-hidden="true"></div>
@@ -134,6 +136,48 @@
 </div>
 <div id="sbStatus" aria-live="off" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="shaderQuick" role="dialog" aria-label="Quick shader menu" hidden>
+  <div class="shQHead" title="Drag to move · double-click to reset">
+    <div class="shQInfo">
+      <span class="shQDot" id="shQDot"></span>
+      <div class="shQTitle">
+        <b><span id="shQName">Off (Vanilla)</span><span class="shQTag" id="shQTag">Default</span></b>
+        <span class="shQCount" id="shQCount"></span>
+      </div>
+    </div>
+    <div class="shQActs">
+      <button type="button" class="shQToggle" id="shQToggle" aria-pressed="false" title="Toggle shader on or off"><svg data-icon="power" width="13" height="13" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></svg><span id="shQToggleText">Off</span></button>
+      <div class="shQStep" role="group" aria-label="Step shaders">
+        <button type="button" class="shQIconBtn" id="shQPrev" title="Previous shader" aria-label="Previous shader"><svg data-icon="left" width="14" height="14" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></svg></button>
+        <button type="button" class="shQIconBtn" id="shQNext" title="Next shader" aria-label="Next shader"><svg data-icon="right" width="14" height="14" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></svg></button>
+      </div>
+      <button type="button" class="shQIconBtn" id="shQSettings" title="Open shader settings" aria-label="Open shader settings"><svg data-icon="sliders" width="14" height="14" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg></button>
+      <button type="button" class="shQIconBtn" id="shQClose" title="Close (Esc)" aria-label="Close quick shader menu"><svg data-icon="close" width="14" height="14" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></svg></button>
+    </div>
+  </div>
+  <div class="shQCtrl">
+    <label class="shQStr" id="shQStrWrap">
+      <span>Strength</span>
+      <input type="range" id="shQStrength" min="0" max="1" step="0.05" value="1" aria-label="Shader strength">
+      <output id="shQStrengthVal">100%</output>
+    </label>
+    <div class="shQSeg" id="shQScope" role="group" aria-label="Apply shader to">
+      <button type="button" data-v="all" aria-pressed="true">All</button>
+      <button type="button" data-v="content" aria-pressed="false">Content</button>
+    </div>
+    <div class="shQFilter" id="shQFilter" role="tablist" aria-label="Filter shaders">
+      <button type="button" data-f="all" class="on" role="tab" aria-selected="true">All</button>
+      <button type="button" data-f="practical" role="tab" aria-selected="false">Practical</button>
+      <button type="button" data-f="cool" role="tab" aria-selected="false">Stylized</button>
+    </div>
+  </div>
+  <div class="shQOpts" id="shQOpts" hidden></div>
+  <div class="shQStrip" id="shQStrip" role="listbox" aria-label="System shaders"></div>
+  <div class="shQFoot">
+    <span><kbd data-keyof="shader">G</kbd> or <kbd>Esc</kbd> to close</span>
+    <span>Hover to keep open</span>
+  </div>
+</div>
 <div id="onlineToasts" aria-live="polite"></div>
 <!-- Shared by the title bar and the dashboard launcher. -->
 <svg id="driftMarkDefs" width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="wbmark-tealTop" x1="16" y1="0" x2="496" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0.000" stop-color="#03767c" stop-opacity="0"/><stop offset="0.113" stop-color="#03767c" stop-opacity="0.75"/><stop offset="0.211" stop-color="#018b85"/><stop offset="0.380" stop-color="#009a8d"/><stop offset="0.549" stop-color="#01a196"/><stop offset="0.662" stop-color="#00959f"/><stop offset="0.775" stop-color="#03728a"/><stop offset="0.887" stop-color="#054b5f" stop-opacity="0.8"/><stop offset="1.000" stop-color="#054b5f" stop-opacity="0"/></linearGradient><linearGradient id="wbmark-tealBottom" x1="16" y1="0" x2="496" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0.000" stop-color="#026c74" stop-opacity="0"/><stop offset="0.113" stop-color="#026c74" stop-opacity="0.75"/><stop offset="0.211" stop-color="#00a69c"/><stop offset="0.380" stop-color="#06dcbd"/><stop offset="0.479" stop-color="#11eacb"/><stop offset="0.592" stop-color="#05ddd6"/><stop offset="0.718" stop-color="#01bdd4"/><stop offset="0.831" stop-color="#0088aa"/><stop offset="0.915" stop-color="#01708f" stop-opacity="0.7"/><stop offset="1.000" stop-color="#01708f" stop-opacity="0"/></linearGradient><linearGradient id="wbmark-purpleTop" x1="16" y1="0" x2="496" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0.000" stop-color="#5c64a8" stop-opacity="0"/><stop offset="0.113" stop-color="#5c64a8" stop-opacity="0.7"/><stop offset="0.211" stop-color="#7583d3"/><stop offset="0.352" stop-color="#7c8ae2"/><stop offset="0.493" stop-color="#7171e3"/><stop offset="0.577" stop-color="#564bd7"/><stop offset="0.662" stop-color="#4732c9"/><stop offset="0.775" stop-color="#2c259d" stop-opacity="0.9"/><stop offset="0.915" stop-color="#2c259d" stop-opacity="0"/></linearGradient><linearGradient id="wbmark-purpleBottom" x1="16" y1="0" x2="496" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0.000" stop-color="#555b9d" stop-opacity="0"/><stop offset="0.113" stop-color="#555b9d" stop-opacity="0.7"/><stop offset="0.211" stop-color="#9fa4e5"/><stop offset="0.324" stop-color="#c4c6fa"/><stop offset="0.408" stop-color="#c9befc"/><stop offset="0.493" stop-color="#b895fe"/><stop offset="0.577" stop-color="#9c6cfb"/><stop offset="0.662" stop-color="#814ef9"/><stop offset="0.789" stop-color="#4d2fd1" stop-opacity="0.9"/><stop offset="0.915" stop-color="#4d2fd1" stop-opacity="0"/></linearGradient><filter id="wbmark-glow" x="-20%" y="-30%" width="140%" height="160%"><feGaussianBlur stdDeviation="9"/></filter><g id="wbmark-waves"><path d="M16.0 293.2 C26.0 284.3 56.0 256.6 76.0 240.1 C96.0 223.7 116.0 206.2 136.0 194.6 C156.0 183.1 176.0 173.2 196.0 170.9 C216.0 168.5 236.0 173.1 256.0 180.7 C276.0 188.3 296.0 204.8 316.0 216.4 C336.0 228.0 356.0 244.7 376.0 250.4 C396.0 256.2 416.0 257.2 436.0 251.0 C456.0 244.9 486.0 219.7 496.0 213.4 C486.0 220.4 456.0 246.5 436.0 255.4 C416.0 264.3 396.0 268.6 376.0 266.9 C356.0 265.1 336.0 254.3 316.0 245.0 C296.0 235.7 276.0 219.5 256.0 210.9 C236.0 202.3 216.0 194.0 196.0 193.5 C176.0 193.0 156.0 199.2 136.0 207.7 C116.0 216.2 96.0 230.4 76.0 244.7 C56.0 258.9 26.0 285.1 16.0 293.2 Z" fill="url(#wbmark-tealTop)"/><path d="M16.0 293.2 C26.0 285.1 56.0 258.9 76.0 244.7 C96.0 230.4 116.0 216.2 136.0 207.7 C156.0 199.2 176.0 193.0 196.0 193.5 C216.0 194.0 236.0 202.3 256.0 210.9 C276.0 219.5 296.0 235.7 316.0 245.0 C336.0 254.3 356.0 265.1 376.0 266.9 C396.0 268.6 416.0 264.3 436.0 255.4 C456.0 246.5 486.0 220.4 496.0 213.4 C486.0 221.5 456.0 250.2 436.0 261.7 C416.0 273.2 396.0 280.6 376.0 282.5 C356.0 284.4 336.0 279.8 316.0 273.0 C296.0 266.3 276.0 251.4 256.0 242.1 C236.0 232.8 216.0 220.6 196.0 217.2 C176.0 213.8 156.0 215.7 136.0 221.5 C116.0 227.4 96.0 240.5 76.0 252.4 C56.0 264.3 26.0 286.4 16.0 293.2 Z" fill="url(#wbmark-tealBottom)"/><path d="M16.0 340.5 C25.2 332.2 52.6 305.5 70.9 290.6 C89.2 275.6 107.5 259.5 125.9 250.9 C144.2 242.3 162.5 238.0 180.8 238.9 C199.1 239.9 217.4 248.6 235.7 256.7 C254.0 264.7 272.3 279.0 290.6 287.4 C309.0 295.8 327.3 304.9 345.6 306.9 C363.9 308.9 382.2 305.4 400.5 299.5 C418.8 293.6 446.3 276.2 455.4 271.5 C446.3 277.1 418.8 296.4 400.5 304.8 C382.2 313.3 363.9 320.8 345.6 322.3 C327.3 323.7 309.0 319.5 290.6 313.4 C272.3 307.3 254.0 294.1 235.7 285.7 C217.4 277.2 199.1 266.1 180.8 262.7 C162.5 259.4 144.2 260.1 125.9 265.5 C107.5 271.0 89.2 283.0 70.9 295.5 C52.6 308.0 25.2 333.0 16.0 340.5 Z" fill="url(#wbmark-purpleTop)"/><path d="M16.0 340.5 C25.2 333.0 52.6 308.0 70.9 295.5 C89.2 283.0 107.5 271.0 125.9 265.5 C144.2 260.1 162.5 259.4 180.8 262.7 C199.1 266.1 217.4 277.2 235.7 285.7 C254.0 294.1 272.3 307.3 290.6 313.4 C309.0 319.5 327.3 323.7 345.6 322.3 C363.9 320.8 382.2 313.3 400.5 304.8 C418.8 296.4 446.3 277.1 455.4 271.5 C446.3 278.2 418.8 300.6 400.5 311.4 C382.2 322.2 363.9 332.0 345.6 336.5 C327.3 341.1 309.0 342.1 290.6 338.7 C272.3 335.4 254.0 324.8 235.7 316.5 C217.4 308.2 199.1 294.9 180.8 289.1 C162.5 283.3 144.2 279.4 125.9 281.8 C107.5 284.2 89.2 293.8 70.9 303.6 C52.6 313.4 25.2 334.4 16.0 340.5 Z" fill="url(#wbmark-purpleBottom)"/></g></defs></svg>
@@ -297,6 +341,9 @@
       <div class="scPane" data-v="pick">
         <div class="scCats" id="scCats" role="tablist" aria-label="Scene categories"></div>
         <div id="tiles"></div>
+        <div id="gameMode" class="rotRow">
+          <span>Games start autoplaying automatically when left idle. Click the table anytime to play yourself.</span>
+        </div>
         <div class="rotRow">
           <span class="rotLabel">Change scene automatically</span>
           <select id="autoCycle" aria-label="Change scene automatically"><option value="0">Off</option><option value="1">Every minute</option><option value="5">Every 5 min</option><option value="10">Every 10 min</option><option value="30">Every 30 min</option></select>
@@ -337,23 +384,385 @@
            as a mixer of four tiles, and the games' sounds with one game's samples at a time (app.js and chat.js fill them) -->
       <div class="scPane sndPane" data-v="sound">
         <div class="optCard sndAmb">
-          <div class="sndHead"><h3>Ambient music</h3><p class="note ambNote" id="ambNote"></p></div>
+          <div class="sndHead">
+            <div class="sndHeadLeft">
+              <h3>Ambient music</h3>
+              <span class="ambNowPill" id="ambNow" hidden><i class="ambNowDot" aria-hidden="true"></i><span id="ambNowText"></span></span>
+              <p class="note ambNote" id="ambNote"></p>
+            </div>
+            <div class="sndHeadActs">
+              <button type="button" class="btn ghost" id="openMood" aria-expanded="false" aria-controls="moodBar" title="Shape tone, reverb, pace and tape drift">
+                <svg viewBox="0 0 20 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 4h14M3 8h14M3 12h14"/><circle cx="7" cy="4" r="1.6" fill="currentColor"/><circle cx="13" cy="8" r="1.6" fill="currentColor"/><circle cx="9" cy="12" r="1.6" fill="currentColor"/></svg>
+                <span>Shape</span><i class="moodDot" id="moodDot" aria-hidden="true" hidden></i>
+              </button>
+              <button type="button" class="btn" id="openMaker" aria-expanded="false" aria-controls="musicMaker">
+                <svg viewBox="0 0 20 16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M2 11h3m4-6h3m3 4h3"/></svg>
+                <span>Music maker</span>
+              </button>
+            </div>
+          </div>
           <div id="presets" role="radiogroup" aria-label="Ambient music"></div>
+          <div class="moodBar" id="moodBar" hidden>
+            <div class="moodTop">
+              <div class="moodChips" id="moodChips" role="group" aria-label="Quick sound shapes">
+                <button type="button" class="moodChip" data-mood="neutral">Neutral</button>
+                <button type="button" class="moodChip" data-mood="cozy">Cozy</button>
+                <button type="button" class="moodChip" data-mood="slowed">Slowed + Reverb</button>
+                <button type="button" class="moodChip" data-mood="lofi">Lo-Fi Tape</button>
+                <button type="button" class="moodChip" data-mood="airy">Airy</button>
+              </div>
+              <button type="button" class="btn ghost moodReset" id="moodReset" title="Reset sound shape to neutral">Reset</button>
+            </div>
+            <div class="moodGrid">
+              <label class="moodKnob"><span><b>Warmth</b><output id="o-moodWarmth">Neutral</output></span><input type="range" id="moodWarmth" min="0" max="1" step="0.01" aria-label="Warmth"></label>
+              <label class="moodKnob"><span><b>Space</b><output id="o-moodSpace">50%</output></span><input type="range" id="moodSpace" min="0" max="1" step="0.01" aria-label="Space"></label>
+              <label class="moodKnob"><span><b>Pace</b><output id="o-moodPace">1.00×</output></span><input type="range" id="moodPace" min="0" max="1" step="0.01" aria-label="Pace"></label>
+              <label class="moodKnob"><span><b>Tape drift</b><output id="o-moodDrift">Off</output></span><input type="range" id="moodDrift" min="0" max="1" step="0.01" aria-label="Tape drift"></label>
+            </div>
+            <div class="moodFoot">
+              <label class="chk" title="Apply Warmth, Space, Pace and Tape drift to your Media library music and local Drift videos too"><input type="checkbox" id="moodMedia"><i></i>Also shape Media (music &amp; videos)</label>
+            </div>
+          </div>
+          <div id="musicMaker" hidden>
+            <div class="dawTopBar">
+              <div class="dawTransport">
+                <button class="btn primary" id="loopPlay" type="button">Play loop</button>
+                <button class="btn ghost" id="loopRec" type="button" aria-pressed="false" title="Record live as the loop plays using keys A–H, the sky, or Z–V 404 drums">Rec</button>
+                <button class="dawChip" id="loopHere" type="button" title="Play from the first bar in view">Play here</button>
+                <button class="dawChip" id="loopFollow" type="button" aria-pressed="true" title="Follow the playhead as the song advances">Follow</button>
+              </div>
+              <div class="dawLcd" aria-label="Transport readout">
+                <span id="loopRange"></span>
+                <span class="dawSep" aria-hidden="true"></span>
+                <span id="loopDuration"></span>
+                <span class="dawSep" aria-hidden="true"></span>
+                <span id="loopStatus" role="status"></span>
+              </div>
+              <div class="dawRacks">
+                <button class="btn ghost" id="loopTracksBtn" type="button" aria-expanded="false" aria-controls="loopOrchestra" title="Open Multi-Track Orchestrator &amp; arrangement lanes (O)">Tracks</button>
+                <button class="btn ghost" id="loopVocalBtn" type="button" aria-expanded="false" aria-controls="loopVocal" title="Open Vocal Autotune track — live microphone input tuned to a specific note">Vocal</button>
+                <button class="btn ghost" id="loopDeckBtn" type="button" aria-expanded="false" aria-controls="loopDeck" title="Open SP-404 performance FX, drum pads and vinyl turntable">404 &amp; Vinyl</button>
+                <button class="btn ghost" id="loopMixerBtn" type="button" aria-expanded="false" aria-controls="loopMixer" title="Open per-instrument volume, stereo pan, stage depth, octave, mute and solo mixer">Mixer</button>
+                <button class="btn ghost" id="loopShareBtn" type="button" aria-expanded="false" aria-controls="loopShare" title="Share loop with friends or export/import a file">Share</button>
+              </div>
+            </div>
+            <div class="loopTools">
+              <div class="dawInstrumentBank">
+                <div id="loopVoices" role="group" aria-label="Instrument"></div>
+                <div id="loopVowels" role="group" aria-label="Robot vowel" hidden>
+                  <button type="button" data-vowel="5">Ah</button>
+                  <button type="button" data-vowel="6">Oh</button>
+                  <button type="button" data-vowel="7">Ee</button>
+                </div>
+              </div>
+              <div class="dawEditTools">
+                <button class="btn ghost" type="button" id="loopFocus" aria-pressed="false" title="Focus / Isolate selected instrument track (I) — layer freely with other tracks shown as ghost notes">Focus</button>
+                <button class="btn ghost" type="button" id="loopSelect" aria-pressed="false" title="Multi-select notes (M) — drag a box (or Ctrl+drag anytime) to select notes, drag to move together, Delete to remove">Select</button>
+                <button class="btn ghost" type="button" id="loopHold" aria-pressed="false" title="Hold / Combine notes (T) — drag across cells on a row (or Shift+drag / drag a note's right edge) to sustain">Hold</button>
+                <button class="btn ghost" type="button" id="loopEraser" aria-pressed="false" title="Eraser tool (E) — click or drag to erase notes">Eraser</button>
+              </div>
+              <div class="loopActions">
+                <button class="btn ghost" type="button" id="loopSpark" title="Generate a fresh musical idea in the visible bars">Spark</button>
+                <button class="btn ghost" type="button" id="loopRemix" title="Playfully vary the visible bars (Ctrl+Z to undo)">Remix</button>
+                <button class="btn ghost" type="button" id="loopDemo" title="Load a starter song (Ctrl+Z to undo)">Demo</button>
+                <button class="btn ghost" type="button" id="loopRepeat" title="Copy the first visible bar into the next empty bar">Repeat bar</button>
+                <button class="btn ghost" type="button" id="loopUndo" title="Undo grid edit (Ctrl+Z)">Undo</button>
+                <button class="btn ghost" type="button" id="loopRedo" title="Redo grid edit (Ctrl+Shift+Z or Ctrl+Y)">Redo</button>
+                <button class="btn ghost dangerBtn" type="button" id="loopClear" title="Clear the grid (Undo restores it)">Clear</button>
+              </div>
+            </div>
+            <div class="loopSong">
+              <div class="loopLength">
+                <label>Bars <input id="loopBars" type="number" min="1" max="512" step="1" value="2" title="Song length in bars (1–512). Shortening trims the end. Undo restores it."></label>
+                <button id="loopAdd" type="button" title="Append one empty bar">+ Bar</button>
+                <button id="loopDouble" type="button" title="Double the length by copying the entire song">Double</button>
+                <button id="loopCopy" type="button" title="Copy the bars in view">Copy</button>
+                <button id="loopPaste" type="button" title="Paste copied bars at the start of this view">Paste</button>
+              </div>
+              <div class="loopNavigate">
+                <button type="button" id="loopPrev" aria-label="Previous bars">‹</button>
+                <button type="button" id="loopNext" aria-label="Next bars">›</button>
+              </div>
+              <div class="loopZoom" role="group" aria-label="Track zoom">
+                <span class="loopZoomLbl">Zoom</span>
+                <button type="button" id="loopZoomOut" aria-label="Zoom out (show more notes)" title="Zoom out — see more bars &amp; notes (Ctrl+Scroll down or −)">−</button>
+                <input type="range" id="loopZoomSlider" min="1" max="2" step="1" value="1" aria-label="Track zoom level" title="Drag left to see more notes, right to zoom in (double-click to reset)">
+                <button type="button" id="loopZoomIn" aria-label="Zoom in (show fewer notes)" title="Zoom in — see fewer bars &amp; larger notes (Ctrl+Scroll up or +)">+</button>
+                <button type="button" id="loopScale" class="loopScaleBtn" title="Click to reset zoom to 100% (2 bars)"></button>
+                <button type="button" id="loopZoomFit" aria-pressed="false" title="Fit whole track in view (up to 32 bars)">Fit</button>
+              </div>
+              <div id="loopRail">
+                <canvas id="loopMap" width="2048" height="44" aria-hidden="true"></canvas>
+                <i id="loopWindow"></i><i id="loopCursor" hidden></i>
+                <input type="range" id="loopScroll" aria-label="First bar in view" min="1" max="1" step="1" value="1">
+              </div>
+            </div>
+            <div class="loopGuide">
+              <div role="group" aria-label="Grid detail" id="loopMode">
+                <button type="button" id="loopEasy" aria-pressed="true">Easy</button>
+                <button type="button" id="loopFull" aria-pressed="false">Full grid</button>
+              </div>
+              <div role="group" aria-label="Scale mood" id="loopScales">
+                <button type="button" data-scale="sunny" aria-pressed="true" title="Bright C major pentatonic">Sunny</button>
+                <button type="button" data-scale="dreamy" aria-pressed="false" title="Warm A minor pentatonic">Dreamy</button>
+                <button type="button" data-scale="starlight" aria-pressed="false" title="Floating Lydian pentatonic">Starlight</button>
+                <button type="button" data-scale="night" aria-pressed="false" title="Atmospheric Japanese Hirajoshi">Night</button>
+              </div>
+              <button type="button" id="loopMix" aria-pressed="true" title="Balance chords, soften peaks and blend nearby notes during playback">Smart mix</button>
+              <div class="loopCheck">
+                <span id="loopTip" role="status"></span>
+                <button type="button" id="loopTrim" hidden title="Remove only whole empty bars before and after the music. Undo restores them.">Trim ends</button>
+                <button type="button" id="loopGap" hidden>Show gap</button>
+              </div>
+              <div role="group" aria-label="Music visualizer" id="loopViews">
+                <button type="button" data-view="aurora" title="Northern lights and a live spectrum">Aurora</button>
+                <button type="button" data-view="ripples" title="Starry pond that ripples with every note">Ripples</button>
+                <button type="button" data-view="catwalk" title="Neon velvet runway and sweeping spotlights">Catwalk</button>
+                <button type="button" data-view="scope" title="Waveform and frequency spectrum">Scope</button>
+                <button type="button" data-view="off" title="Hide the visualizer and turn off extra motion">Off</button>
+              </div>
+            </div>
+            <div id="loopOrchestra" hidden>
+              <div class="orchHead">
+                <div class="orchTitle">
+                  <b>Multi-Track Orchestrator</b>
+                  <span id="loopOrchMeta"></span>
+                </div>
+                <div class="orchArrange">
+                  <select id="loopEnsemble" aria-label="Ensemble style" title="Choose an orchestral ensemble style">
+                    <option value="chamber">Chamber Orchestra</option>
+                    <option value="lofi">Lo-Fi Quartet</option>
+                    <option value="synth">Synthwave Band</option>
+                    <option value="choir">Celestial Choir</option>
+                    <option value="arcade">Chiptune Squad</option>
+                  </select>
+                  <button class="btn primary" type="button" id="loopOrchestrate" title="Arrange complementary multi-track parts around your music with stereo stage depth (Ctrl+Z to undo)">Orchestrate</button>
+                  <button class="dawChip" type="button" id="loopGhostBtn" aria-pressed="true" title="Show other tracks faintly as ghost notes while editing a focused track">Ghosts</button>
+                </div>
+              </div>
+              <div id="loopLanes" class="orchLanes" role="region" aria-label="Instrument track lanes"></div>
+              <div class="orchFooter">
+                <span class="orchAddLbl">Add track:</span>
+                <div id="loopAddTrack" class="orchAddBtns" role="group" aria-label="Add instrument track"></div>
+                <span class="orchHint">Click a bar to focus · Shift+click to copy previous bar · Right-click to clear bar</span>
+              </div>
+            </div>
+            <div class="dawWorkspace">
+              <canvas id="loopSky" role="img" aria-label="Live visualization of your loop. Click or drag to play notes."></canvas>
+              <div id="loopGrid" role="group" aria-label="Two bars of eighth notes" aria-describedby="loopHelp"></div>
+            </div>
+            <div class="loopControls">
+              <button class="btn ghost" type="button" id="loopSmooth" title="Slow to 54 BPM or less, raise sustain to at least 75% and turn on Smart mix">Slow &amp; smooth</button>
+              <label><span>Tempo</span><input type="range" id="loopTempo" min="30" max="240"><output for="loopTempo"></output></label>
+              <label title="Fine-tune notes together and reduce pitch drift in Keys and Chime. Slide left for the original sound."><span>Auto-tune</span><input type="range" id="loopTune" min="0" max="100"><output for="loopTune"></output></label>
+              <label title="How long each note rings. With Smart mix on, higher sustain also softens the start of each note."><span>Sustain</span><input type="range" id="loopSustain" min="0" max="100"><output for="loopSustain"></output></label>
+              <label title="Stereo echoes and reverb"><span>Space</span><input type="range" id="loopSpace" min="0" max="100"><output for="loopSpace"></output></label>
+            </div>
+            <div id="loopVocal" hidden>
+              <div class="vocalHead">
+                <div class="vocalTitle">
+                  <b>Vocal Autotune Track</b>
+                  <span id="loopVocalStatus">Mic off · Sing or speak to autotune to a specific note</span>
+                </div>
+                <div class="vocalActions">
+                  <button class="btn" type="button" id="loopVocalMic" aria-pressed="false" title="Enable live microphone input through the single-note autotuner">Mic On</button>
+                  <button class="btn ghost" type="button" id="loopVocalRec" aria-pressed="false" title="Record an autotuned vocal take synced to the loop">Record Take</button>
+                  <button class="btn ghost" type="button" id="loopVocalMonitor" aria-pressed="true" title="Hear your live autotuned voice through the Music Maker FX">Monitor</button>
+                  <button class="btn ghost" type="button" id="loopVocalBypass" aria-pressed="false" title="Bypass autotune pitch correction to hear raw microphone">Bypass</button>
+                  <button class="btn ghost dangerBtn" type="button" id="loopVocalClear" disabled title="Clear recorded vocal take">Clear Take</button>
+                </div>
+              </div>
+              <div class="vocalGrid">
+                <div class="vocalNoteBox">
+                  <div class="vocalSubHead">
+                    <span>Target Note</span>
+                    <div class="vocalTargetReadout">
+                      <strong id="loopVocalNoteLabel">C4 · 261.6 Hz</strong>
+                      <button type="button" class="dawChip" id="loopVocalAudition" title="Play a brief reference tone of the target note">Hear note</button>
+                    </div>
+                  </div>
+                  <div id="loopVocalNotes" class="vocalNotes" role="group" aria-label="Target autotune note"></div>
+                  <div class="vocalOctRow">
+                    <span>Octave</span>
+                    <div id="loopVocalOcts" class="vocalOcts" role="group" aria-label="Target octave">
+                      <button type="button" data-oct="2" aria-pressed="false">2 (Low)</button>
+                      <button type="button" data-oct="3" aria-pressed="false">3 (Mid)</button>
+                      <button type="button" data-oct="4" aria-pressed="true">4 (Std)</button>
+                      <button type="button" data-oct="5" aria-pressed="false">5 (High)</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="vocalTuneBox">
+                  <div class="vocalMeterWrap">
+                    <div class="vocalMeterTop">
+                      <span id="loopVocalDetected">Detected: —</span>
+                      <span id="loopVocalShift">Target: C4</span>
+                    </div>
+                    <div class="vocalLevelTrack" aria-hidden="true"><i id="loopVocalLevel"></i></div>
+                  </div>
+                  <label title="Boost or attenuate microphone input before autotune and recording (double-click to reset to 150%).">Mic Gain <input type="range" id="loopVocalGain" min="25" max="400" value="150"><output for="loopVocalGain">150%</output></label>
+                  <label title="How strongly your voice locks to the target note (100% = full lock).">Strength <input type="range" id="loopVocalStrength" min="0" max="100" value="100"><output for="loopVocalStrength">100%</output></label>
+                  <label title="0% = instant robotic T-Pain snap, 100% = smooth natural pitch glide.">Retune Speed <input type="range" id="loopVocalSpeed" min="0" max="100" value="15"><output for="loopVocalSpeed">15%</output></label>
+                  <label title="Blend between dry microphone (0%) and autotuned signal (100%).">Dry / Wet <input type="range" id="loopVocalMix" min="0" max="100" value="100"><output for="loopVocalMix">100%</output></label>
+                </div>
+              </div>
+              <div class="vocalBanner" id="loopVocalBanner" data-state="idle">
+                <span class="vocalDot" aria-hidden="true"></span>
+                <strong id="loopVocalBannerMain">Ready to record</strong>
+                <span id="loopVocalBannerSub">Click Record Take — it automatically turns on your mic, counts you in, and records 1 full loop from Bar 1</span>
+              </div>
+              <div class="vocalWaveRow" id="loopVocalWaveRow" data-state="idle">
+                <canvas id="loopVocalWave" width="640" height="72" role="img" aria-label="Recorded vocal loop spectrogram"></canvas>
+                <span id="loopVocalTakeInfo">No recorded take yet — click Record Take to capture a vocal loop</span>
+              </div>
+            </div>
+            <div id="loopDeck" hidden>
+              <div class="deck404">
+                <div class="deckHead">
+                  <b>SP-404 FX &amp; Pads</b>
+                  <div class="deckRecRow">
+                    <button type="button" id="loopRec404" aria-pressed="false" title="Record 404 drum hits (Z–V) and 404 FX into the loop">Rec 404</button>
+                    <button type="button" id="loopClear404" disabled title="Clear recorded 404 drums and FX (Undo restores them)">Clear 404</button>
+                  </div>
+                </div>
+                <div class="fx404" role="group" aria-label="SP-404 performance effects">
+                  <button type="button" data-fx="djfx" data-hold="1" aria-pressed="false" title="Hold for beat-synced DJFX stutter loop">DJFX</button>
+                  <button type="button" data-fx="stop" data-hold="1" aria-pressed="false" title="Hold for turntable tape-stop brake">Tape Stop</button>
+                  <button type="button" data-fx="crush" aria-pressed="false" title="Toggle 12-bit lo-fi SP-404 crunch">Crush</button>
+                  <button type="button" data-fx="vinyl" aria-pressed="false" title="Toggle warm vinyl crackle and pitch flutter">Vinyl Sim</button>
+                </div>
+                <div class="pads404" role="group" aria-label="SP-404 drum pads">
+                  <button type="button" data-pad="kick" data-key="Z"><span>Kick</span></button>
+                  <button type="button" data-pad="snare" data-key="X"><span>Snare</span></button>
+                  <button type="button" data-pad="hat" data-key="C"><span>Hat</span></button>
+                  <button type="button" data-pad="clap" data-key="V"><span>Clap</span></button>
+                </div>
+                <div id="loopDrums" class="drums404" role="group" aria-label="Recorded 404 drum pattern"></div>
+              </div>
+              <div class="deckVinyl">
+                <div class="vinylCol">
+                  <canvas id="loopVinyl" width="160" height="160" role="img" aria-label="Spinning vinyl record. Drag to scratch live audio."></canvas>
+                  <div class="vinylCuts" role="group" aria-label="DJ scratch cuts">
+                    <button type="button" data-scratch="baby" title="Baby scratch (back-and-forth wikka-wikka on live audio; records when Rec is on)">Baby</button>
+                    <button type="button" data-scratch="chirp" title="Chirp cut (crisp forward-back cut; records when Rec is on)">Chirp</button>
+                    <button type="button" id="loopSpinBack" data-scratch="spinback" title="DJ reverse spin-back (records when Rec is on)">Spin-back</button>
+                  </div>
+                </div>
+                <div class="vinylMix">
+                  <div class="deckHead"><b>Record Mixer</b><button type="button" id="loopDeckReset" title="Reset DJ filter, pitch, drum tuning and 404 FX">Reset</button></div>
+                  <label title="Slide left for warm low-pass, right for crisp high-pass. Double-click to center.">DJ Filter <input type="range" id="loopFilter" min="-100" max="100" value="0"><output for="loopFilter">Flat</output></label>
+                  <label title="Turntable varispeed: slows or speeds up tempo and pitch together. Double-click to center.">Pitch <input type="range" id="loopPitch" min="-25" max="25" value="0"><output for="loopPitch">0%</output></label>
+                  <label title="404 drum punch and transient snap (kick thump, snare crack, hat bite). Double-click to reset.">Drum Punch <input type="range" id="loopDrumPunch" min="0" max="100" value="65"><output for="loopDrumPunch">65%</output></label>
+                  <label title="Tune the entire 404 drum kit up or down in semitones. Double-click to center.">Drum Tune <input type="range" id="loopDrumTune" min="-6" max="6" value="0"><output for="loopDrumTune">0 st</output></label>
+                  <label title="Intensity of SP-404 Crush, Vinyl Sim, DJFX stutter and Tape Stop. Double-click to reset.">404 FX <input type="range" id="loopFxDepth" min="0" max="100" value="75"><output for="loopFxDepth">75%</output></label>
+                </div>
+              </div>
+            </div>
+            <div id="loopMixer" hidden>
+              <div class="deckHead"><b>Instrument Mixer</b><span>Per-track level, stereo pan, stage depth, octave, mute &amp; solo</span><button type="button" id="loopMixReset" title="Reset all track volumes, pan, depth, octave, mute and solo">Reset mix</button></div>
+              <div id="loopTracks" class="mixTracks"></div>
+            </div>
+            <div id="loopShare" hidden>
+              <div class="deckHead"><b>Share &amp; Export</b><span id="loopShareMsg">Share a code in Together chat or export a .driftloop file</span></div>
+              <div class="shareRow">
+                <button class="btn primary" type="button" id="loopCopyCode" title="Copy a compact share code to your clipboard">Copy code</button>
+                <button class="btn ghost" type="button" id="loopSendChat" title="Post this loop straight into your active Together chat room">Send to chat</button>
+                <button class="btn ghost" type="button" id="loopExport" title="Save this loop as a .driftloop.json file">Export file…</button>
+                <button class="btn ghost" type="button" id="loopImport" title="Open a saved .driftloop.json file (Ctrl+Z to undo)">Import file…</button>
+              </div>
+              <div class="shareCodeRow">
+                <input type="text" id="loopCodeIn" placeholder="Paste a DRIFTLOOP1:… share code from a friend" aria-label="Paste loop share code">
+                <button class="btn ghost" type="button" id="loopLoadCode" title="Load the pasted share code into Music Maker (Ctrl+Z to undo)">Load code</button>
+              </div>
+            </div>
+            <p class="note" id="loopHelp">Stamp notes on the staff, drag notes to move &amp; preview pitches, Select (M) or Ctrl+drag to multi-select notes (Delete removes, Esc clears), drag note keys to slide held previews, or drag the sky to play. Ctrl+scroll, −/+, the Zoom slider, or dragging the overview edges zooms the track in and out. Press O for Multi-Track Orchestrator or I to Focus one track with ghost notes. Hold (T), Shift+drag, or drag a note's right edge to sustain. Keys A–H (A–' in Full) jam, 1–9 pick instruments, E erases, Z–V play 404 drums, Space plays. Right-click erases. Ctrl+Z undoes.</p>
+          </div>
+          <div class="ambFileBar" id="ambFileBar" hidden>
+            <div class="ambFileTop">
+              <div class="ambNowTrack">
+                <span class="ambFileIcon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>
+                <div class="ambFileMeta">
+                  <div class="ambFileEyebrow"><span>Ambient songs</span><span class="ambFileCount" id="ambFileCount" hidden></span></div>
+                  <div class="ambFileLabel"><b id="ambFilePath"></b></div>
+                </div>
+              </div>
+              <div class="ambFileControls">
+                <div class="ambTransport" id="ambTransport" hidden>
+                  <button class="btn ghost ambIcoBtn" type="button" id="ambFilePrev" title="Previous ambient song" aria-label="Previous ambient song" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="19 20 9 12 19 4 19 20" fill="currentColor"/><line x1="5" y1="19" x2="5" y2="5"/></svg></button>
+                  <button class="btn ghost ambIcoBtn" type="button" id="ambFileNext" title="Next ambient song" aria-label="Next ambient song" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4" fill="currentColor"/><line x1="19" y1="5" x2="19" y2="19"/></svg></button>
+                  <button class="btn ghost ambIcoBtn" type="button" id="ambFileShuffle" aria-pressed="false" title="Shuffle ambient songs" aria-label="Shuffle ambient songs" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg></button>
+                </div>
+                <div class="ambFileBtns">
+                  <button class="btn ghost" type="button" id="ambFileXfade" aria-pressed="true" title="Crossfade loop seam (4s)">Crossfade 4s</button>
+                  <button class="btn ghost" type="button" id="ambFilePick" title="Add audio files">+ Files</button>
+                  <button class="btn ghost" type="button" id="ambFileFolder" title="Add all audio files from a folder">+ Folder</button>
+                  <button class="btn ghost dangerBtn" type="button" id="ambFileClear" title="Clear custom ambient files">Clear</button>
+                </div>
+              </div>
+            </div>
+            <div class="ambFileList" id="ambFileList" hidden></div>
+            <div class="ambFileHint" id="ambFileHint" hidden>Drop audio files here or click <b>+ Files</b> to build an ambient queue</div>
+          </div>
+          <div class="loopLibBar" id="loopLibBar" hidden>
+            <span class="loopLibLbl"><b>Saved loops:</b></span>
+            <select id="loopLibSelect" aria-label="Saved Music Maker loops"></select>
+            <input type="text" id="loopLibName" class="loopLibName" placeholder="Loop name…" maxlength="60" hidden>
+            <div class="ambFileBtns">
+              <button class="btn ghost" type="button" id="loopLibSave" title="Save current Music Maker pattern">Save</button>
+              <button class="btn ghost" type="button" id="loopLibSaveNew" title="Save current pattern as a new slot">Save as new</button>
+              <button class="btn ghost" type="button" id="loopLibRename" title="Rename active saved loop" hidden>Rename</button>
+              <button class="btn ghost dangerBtn" type="button" id="loopLibDel" title="Delete active saved loop" hidden>Delete</button>
+            </div>
+          </div>
           <div class="sndFoot">
             <div class="sndVol"><span class="sndVolIcon" aria-hidden="true"><svg data-icon="volume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg></span><b>Volume</b><input type="range" id="volume" min="0" max="1" step="0.01" aria-label="Ambient volume" title="The ambient music and the nature sounds together"><output id="o-volume"></output></div>
-            <span class="sndOpt"><label class="chk" title="While a video, a page in Surf, Spotify, or another music app plays. Off: the ambient music carries on underneath."><input type="checkbox" id="ambientYields"><i></i>Pause for other media</label><button class="infoBtn" type="button" data-info="info-ambyield" aria-expanded="false" aria-controls="info-ambyield" aria-label="More info about Pause for other media" title="More info"><svg data-icon="info" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg></button></span>
+            <div class="sndControls">
+              <span class="sndCtrlBox sndOpt">
+                <span class="sndLbl">Other media</span>
+                <span class="segMini" id="ambientYield" role="radiogroup" aria-label="Behavior during other media">
+                  <button type="button" role="radio" data-v="off" aria-checked="false">Off</button>
+                  <button type="button" role="radio" data-v="duck" aria-checked="false">Duck</button>
+                  <button type="button" role="radio" data-v="pause" aria-checked="true">Pause</button>
+                </span>
+                <button class="infoBtn" type="button" data-info="info-ambyield" aria-expanded="false" aria-controls="info-ambyield" aria-label="More info about Other media behavior" title="More info"><svg data-icon="info" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg></button>
+              </span>
+              <label class="sndCtrlBox sndMiniSel" id="ambRotateBox" title="Automatically rotate ambient music — at the end of each sound clip, loop, or musical phrase, or every 10–30 minutes">
+                <span class="sndLbl">Rotate</span>
+                <select id="ambRotate" aria-label="Rotate ambient music">
+                  <option value="0">Off</option>
+                  <option value="end">End of clip</option>
+                  <option value="10">10m</option>
+                  <option value="20">20m</option>
+                  <option value="30">30m</option>
+                </select>
+              </label>
+              <label class="sndCtrlBox sndMiniSel" id="ambFadeBox" title="Smoothly fade out and pause ambient audio without closing Drift">
+                <span class="sndLbl">Fade out</span>
+                <select id="ambFade" aria-label="Ambient fade-out timer">
+                  <option value="0">Off</option>
+                  <option value="15">15m</option>
+                  <option value="30">30m</option>
+                  <option value="60">60m</option>
+                </select>
+                <span class="ambFadeLeft" id="ambFadeLeft" hidden></span>
+              </label>
+            </div>
           </div>
-          <div class="infoBox" id="info-ambyield" role="region" aria-label="Pause for other media details" hidden>
+          <div class="infoBox" id="info-ambyield" role="region" aria-label="Other media behavior details" hidden>
             <ul>
-              <li><b>On</b> — Automatically pauses Drift's generated ambient music while a video, a Surf tab, Spotify, or another music app plays, and brings it back when they stop.</li>
-              <li><b>Off</b> — Ambient music keeps playing underneath videos, web pages, and other apps.</li>
+              <li><b>Pause</b> — Automatically pauses Drift's ambient music while a video, a Surf tab, Spotify, or another music app plays, and brings it back when they stop.</li>
+              <li><b>Duck</b> — Keeps ambient music playing gently in the background (~20% level) underneath other media, then swells back up when it stops.</li>
+              <li><b>Off</b> — Ambient music keeps playing at full level underneath videos, web pages, and other apps.</li>
             </ul>
-            <p>Nature sounds (rain, waves, wind, fireplace) aren't paused either way.</p>
+            <p>Nature sounds (rain, waves, wind, fireplace) aren't paused or ducked either way.</p>
           </div>
         </div>
         <div class="sndCols">
           <div class="optCard sndNature">
-            <h3>Nature sounds</h3>
+            <div class="natHead">
+              <h3>Nature sounds</h3>
+              <label class="natMaster" title="Master balance for all nature sounds"><span>Level</span><input type="range" id="natureVolume" min="0" max="1" step="0.01" aria-label="Nature sounds master volume"><output id="o-natureVolume">100%</output></label>
+            </div>
             <div class="natGrid">
               <div class="nat" data-nat="rain"><button class="natIcon" title="Rain on or off" aria-label="Rain on or off"><svg data-icon="weather" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg></button><div class="natBody"><b>Rain<output></output></b><input type="range" data-nature="rain" min="0" max="1" step="0.01" aria-label="Rain"></div></div>
               <div class="nat" data-nat="waves"><button class="natIcon" title="Ocean waves on or off" aria-label="Ocean waves on or off"><svg data-icon="waves" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"></svg></button><div class="natBody"><b>Ocean waves<output></output></b><input type="range" data-nature="waves" min="0" max="1" step="0.01" aria-label="Ocean waves"></div></div>
@@ -363,7 +772,7 @@
           </div>
           <div class="optCard sndGame">
             <h3>Game sounds</h3>
-            <label class="chk optRow"><span class="optText"><b>Play game sounds</b><em>In the casino and Sketch &amp; Guess. Their own switch: they still play when the room's sounds are off.</em></span><input type="checkbox" id="sfxTable"><i></i></label>
+            <label class="chk optRow"><span class="optText"><b>Play game sounds</b><em>Sound effects for manual play and autoplay. These work even when room sounds are off.</em></span><input type="checkbox" id="sfxTable"><i></i></label>
             <div class="optRow slideRow"><div class="optText"><b>Volume<output id="o-sfxVolGame"></output></b></div><input type="range" id="sfxVolGame" min="0" max="1" step="0.01" aria-label="Volume of the game sounds" title="The same level as the room's sounds (the mixer's Sounds row)"></div>
             <div class="sfxGames" id="sfxGames" role="tablist" aria-label="Hear a game's sounds"></div>
             <div class="sfxTry" id="sfxTryGame"></div>
@@ -881,6 +1290,13 @@
               <div id="iconPacks" role="group" aria-label="Icon pack"></div>
             </div>
           </div>
+          <div class="optCard" data-k="scenes unlock all temporary locked slots preview">
+            <h3>Scenes</h3>
+            <div class="optRow" data-k="unlock all scenes temporary locked slots preview">
+              <div class="optText"><b>Unlock all scenes</b><em id="tempUnlockNote">Temporarily try every locked scene until Drift restarts.</em></div>
+              <button type="button" class="btn" id="tempUnlockScenes">Unlock all</button>
+            </div>
+          </div>
           <div class="optCard" data-k="display screen window windows multimonitor fullscreen performance fps resolution">
             <h3>Monitors &amp; windows</h3>
             <div class="optRow" id="winRow">
@@ -931,7 +1347,7 @@
           </div>
         </div>
         <div class="setPane" data-cat="shaders">
-          <header class="setHead"><h2>System shaders</h2><p>Change the look of Drift in real time — practical comfort modes and stylized visual packs. Press <kbd data-keyof="shader">G</kbd> to cycle.</p></header>
+          <header class="setHead"><h2>System shaders</h2><p>Change the look of Drift in real time — practical comfort modes and stylized visual packs. Press <kbd data-keyof="shader">G</kbd> for the quick shader menu.</p></header>
           <div class="optCard solo" data-k="shader shaders pack filter post process custom studio universal stack bloom glow crt vhs retro cel shade flat tones posterize minimalist night warm blue light oled contrast crisp sharpen matte paper e-ink golden hour film noir cyber prism neon pink magenta synthwave gameboy lcd pixel art low res lowres chunky pixelate dither 8-bit 16-bit motion pixelize censored mosaic blur broadcast halftone dots comic print sketch ink manga screentone black white superhot crimson red pop drawing crosshatch oil paint painterly kuwahara risograph duotone thermal infrared heat lsd acid trip psychedelic rainbow warp kaleidoscope trippy">
             <h3>System shaders</h3>
             <div class="shBar" id="sysShaderBar">
@@ -1267,6 +1683,9 @@
 <script src="rtc-cert.js"></script>
 <script src="holiday-art.js"></script>
 <script src="holidays.js"></script>
+<script src="music-loop.js"></script>
+<script src="maker-visuals.js"></script>
+<script src="music-maker.js"></script>
 <script src="app.js"></script>
 <script src="emoji.js"></script>
 <script src="mic.js"></script>

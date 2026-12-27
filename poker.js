@@ -239,7 +239,7 @@ function createTable(opts = {}) {
   }
   function setTurn(j) {
     turn = j; deadline = now() + T.turn;
-    if (seats[j].bot) botAt = now() + T.think[0] + rnd() * (T.think[1] - T.think[0]);
+    if (seats[j].bot || opts.autoplay) botAt = now() + T.think[0] + rnd() * (T.think[1] - T.think[0]);
     changed();
   }
   function advance(i) {       // after the seat at i acted (or left)
@@ -361,7 +361,7 @@ function createTable(opts = {}) {
       else if (deadline) { deadline = 0; changed(); }
     } else if (betting()) {
       if (turn < 0) { if (deadline && t >= deadline) closeStreet(); }
-      else if (seats[turn].bot) { if (t >= botAt) botMove(turn); }
+      else if (seats[turn].bot || opts.autoplay) { if (t >= botAt) botMove(turn); }
       else if (t >= deadline) { const s = seats[turn]; act(turn, s.bet < current ? 'fold' : 'check'); }       // out of time: checks if it can, folds if not
     } else if (phase === 'showdown' && t >= deadline) nextHand();
     return version !== v0;

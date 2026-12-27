@@ -69,7 +69,7 @@
     }
     glass.addEventListener('pointerdown', (e) => { if (e.button === 0 && canDrop()) { e.preventDefault(); drop(); } });
     addEventListener('keydown', (e) => {
-      if (!holder.classList.contains('on') || !v || !canDrop() || typing(e.target) || document.querySelector('#panel.open.show')) return;
+      if (holder.inert || !holder.classList.contains('on') || !v || !canDrop() || typing(e.target) || document.querySelector('#panel.open.show')) return;
       if (e.key === ' ' || e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) drop(); }
     }, true);
 

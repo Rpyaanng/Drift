@@ -572,9 +572,8 @@ body.web #sysShaderFx.sh-live-gl {
   text-transform: uppercase;
   padding: 3px 6px;
   border-radius: 6px;
-  background: rgba(8, 10, 16, .62);
+  background: rgba(8, 10, 16, .76);
   color: rgba(255, 255, 255, .92);
-  backdrop-filter: blur(6px);
 }
 .shCard[aria-pressed="true"] .shPrevTag {
   background: var(--accent);
@@ -589,10 +588,9 @@ body.web #sysShaderFx.sh-live-gl {
   letter-spacing: .04em;
   padding: 3px 6px;
   border-radius: 6px;
-  background: rgba(8, 10, 16, .62);
+  background: rgba(8, 10, 16, .76);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16);
   color: rgba(255, 255, 255, .92);
-  backdrop-filter: blur(6px);
 }
 .shCard[aria-pressed="true"] .shPrevOpts {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 65%, rgba(255, 255, 255, .25));
@@ -921,4 +919,517 @@ body.theme-day .shFilterBar button {
 }
 body.theme-day .shFilterBar button.on {
   background: color-mix(in srgb, var(--accent) 16%, white);
+}
+
+/* ---- Quick shader overlay / switcher (#shaderQuick, opened by the shader shortcut key) ---- */
+#shaderQuick {
+  position: fixed;
+  z-index: 35;
+  left: 50%;
+  top: 22px;
+  width: min(700px, calc(100vw - 28px));
+  box-sizing: border-box;
+  padding: 12px 14px 10px;
+  border-radius: 16px;
+  background: rgba(12, 14, 21, .84);
+  backdrop-filter: none;
+  border: 1px solid rgba(255, 255, 255, .13);
+  box-shadow: 0 18px 54px rgba(0, 0, 0, .55);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  opacity: 0;
+  transform: translate(-50%, -10px) scale(.985);
+  pointer-events: none;
+  transition: opacity .18s var(--ease), transform .18s var(--ease);
+}
+#shaderQuick[hidden] {
+  display: none;
+}
+#shaderQuick.open {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+  pointer-events: auto;
+  backdrop-filter: blur(20px) saturate(150%);
+}
+#shaderQuick.placed {
+  transform: translate(0, -10px) scale(.985);
+}
+#shaderQuick.placed.open {
+  transform: translate(0, 0) scale(1);
+}
+#shaderQuick.moving {
+  transition: none;
+  user-select: none;
+}
+body.windowed:not(.surf-full) #shaderQuick:not(.placed) {
+  top: 50px;
+}
+body.idle:has(#shaderQuick.open:hover) {
+  cursor: auto;
+}
+
+.shQHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+#shaderQuick.moving .shQHead {
+  cursor: grabbing;
+}
+.shQHead button {
+  cursor: pointer;
+}
+.shQInfo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.shQDot {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, .2);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .3);
+}
+.shQTitle {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.shQTitle b {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font: 600 14px/1.2 var(--font-ui);
+  color: var(--ink);
+  min-width: 0;
+}
+.shQTag {
+  font: 600 9.5px/1 var(--font-ui);
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--ink);
+}
+.shQCount {
+  font: 500 11px/1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+}
+
+.shQActs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.shQToggle {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--dim);
+  font: 600 11.5px/1 var(--font-ui);
+  transition: background var(--t-quick) var(--ease), color var(--t-quick) var(--ease), border-color var(--t-quick) var(--ease);
+}
+.shQToggle:hover {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  color: var(--ink);
+}
+.shQToggle[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--on-accent);
+}
+.shQStep {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  overflow: hidden;
+}
+.shQStep .shQIconBtn {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  width: 26px;
+}
+.shQIconBtn {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  color: var(--dim);
+  display: grid;
+  place-items: center;
+  transition: background var(--t-quick) var(--ease), color var(--t-quick) var(--ease), border-color var(--t-quick) var(--ease);
+}
+.shQIconBtn:hover {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  color: var(--ink);
+}
+
+.shQCtrl {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.shQStr {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 200px;
+  min-width: 160px;
+  font: 500 11.5px/1 var(--font-ui);
+  color: var(--dim);
+}
+.shQStr.off {
+  opacity: .45;
+}
+.shQStr input[type="range"] {
+  flex: 1;
+  min-width: 80px;
+  margin: 0;
+}
+.shQStr output {
+  min-width: 34px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  font-weight: 600;
+}
+.shQSeg,
+.shQFilter {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+.shQSeg button,
+.shQFilter button {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font: 600 11px/1.1 var(--font-ui);
+  color: var(--dim);
+  transition: background var(--t-quick) var(--ease), color var(--t-quick) var(--ease);
+}
+.shQSeg button:hover,
+.shQFilter button:hover {
+  color: var(--ink);
+}
+.shQSeg button[aria-pressed="true"],
+.shQFilter button.on {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--ink);
+}
+
+/* Per-shader options inside #shaderQuick */
+.shQOpts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  max-height: 210px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, .2) transparent;
+}
+.shQOpts[hidden] {
+  display: none;
+}
+.shQOpts::-webkit-scrollbar {
+  width: 5px;
+}
+.shQOpts::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, .2);
+  border-radius: 999px;
+}
+.shQOptsHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.shQOptsTitle {
+  font: 600 10px/1.2 var(--font-ui);
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.shQOptsRight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.shQPresets {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.shQPresets .shPresetBtn {
+  padding: 3px 8px;
+  font-size: 10.5px;
+}
+.shQReset {
+  all: unset;
+  cursor: pointer;
+  font: 600 10.5px/1.1 var(--font-ui);
+  color: var(--dim);
+  padding: 3px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  transition: color var(--t-quick) var(--ease), border-color var(--t-quick) var(--ease), background var(--t-quick) var(--ease);
+}
+.shQReset:hover {
+  color: var(--ink);
+  border-color: rgba(255, 255, 255, .22);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.shQReset[hidden] {
+  display: none;
+}
+.shQOptsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+}
+.shQOptsGrid > :only-child,
+.shQOptRow.wide {
+  grid-column: 1 / -1;
+}
+@media (max-width: 560px) {
+  .shQOptsGrid {
+    grid-template-columns: 1fr;
+  }
+}
+.shQOptRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.shQOptRow.inline {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.shQOptTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font: 500 11.5px/1.2 var(--font-ui);
+  color: var(--dim);
+}
+.shQOptTop output {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--ink);
+}
+.shQOptRow input[type="range"] {
+  width: 100%;
+  margin: 0;
+}
+.shQOptRow .shSw {
+  width: 18px;
+  height: 18px;
+}
+.shQOptRow .shColorPick {
+  width: 24px;
+  height: 20px;
+}
+
+.shQStrip {
+  display: flex;
+  align-items: stretch;
+  gap: 7px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 1px 6px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, .2) transparent;
+}
+.shQStrip::-webkit-scrollbar {
+  height: 5px;
+}
+.shQStrip::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, .2);
+  border-radius: 999px;
+}
+.shQStrip::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.shQChip {
+  all: unset;
+  box-sizing: border-box;
+  flex: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 4.5%, transparent);
+  color: var(--ink);
+  font: 500 12px/1.2 var(--font-ui);
+  white-space: nowrap;
+  transition: background var(--t-quick) var(--ease), border-color var(--t-quick) var(--ease), transform var(--t-quick) var(--ease), box-shadow var(--t-quick) var(--ease);
+}
+.shQChip:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  border-color: rgba(255, 255, 255, .22);
+  transform: translateY(-1px);
+}
+.shQChip[aria-selected="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+  font-weight: 600;
+}
+.shQChipDot {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  flex: none;
+  border: 1px solid rgba(255, 255, 255, .18);
+}
+
+.shQFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font: 400 11px/1.2 var(--font-ui);
+  color: var(--dim);
+}
+.shQFoot kbd {
+  font: 600 10px/1 var(--font-ui);
+  padding: 2px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+}
+
+#shaderQuick :is(button, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Interface theme integration for #shaderQuick */
+body.theme-tint #shaderQuick {
+  background: color-mix(in srgb, var(--accent) 15%, rgba(12, 14, 20, .88));
+  border-color: color-mix(in srgb, var(--accent) 32%, rgba(255, 255, 255, .1));
+}
+body.theme-graphite #shaderQuick {
+  background: #202124;
+  backdrop-filter: none !important;
+  border-color: #3c4043;
+  border-radius: 12px;
+}
+body.theme-aurora #shaderQuick {
+  border: 1px solid transparent;
+  background: linear-gradient(rgba(13, 14, 20, .92), rgba(13, 14, 20, .92)) padding-box,
+    linear-gradient(100deg, var(--accent), var(--hi) 55%, #4fb3ff) border-box;
+  box-shadow: 0 0 34px -8px color-mix(in srgb, var(--accent) 44%, transparent), 0 18px 54px rgba(0, 0, 0, .55);
+}
+body.theme-min #shaderQuick {
+  background: rgba(10, 12, 18, .66);
+  border-color: rgba(255, 255, 255, .07);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .38);
+}
+body.theme-day #shaderQuick {
+  --ink: #1a1d24;
+  --dim: #555b66;
+  --line: rgba(0, 0, 0, .1);
+  color: #1a1d24;
+  background: rgba(244, 246, 250, .94);
+  border-color: rgba(0, 0, 0, .12);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .22);
+}
+body.theme-day #shaderQuick .shQChip {
+  background: rgba(255, 255, 255, .74);
+  border-color: rgba(0, 0, 0, .1);
+}
+body.theme-day #shaderQuick .shQChip:hover {
+  background: rgba(255, 255, 255, .96);
+  border-color: rgba(0, 0, 0, .18);
+}
+body.theme-day #shaderQuick .shQChip[aria-selected="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, white);
+}
+body.theme-day #shaderQuick .shQSeg,
+body.theme-day #shaderQuick .shQFilter,
+body.theme-day #shaderQuick .shQStep,
+body.theme-day #shaderQuick .shQIconBtn,
+body.theme-day #shaderQuick .shQToggle:not([aria-pressed="true"]) {
+  background: rgba(0, 0, 0, .045);
+  border-color: rgba(0, 0, 0, .1);
+}
+body.theme-day #shaderQuick .shQFoot kbd {
+  background: rgba(0, 0, 0, .06);
+  border-color: rgba(0, 0, 0, .14);
+}
+body.theme-day #shaderQuick .shQStrip::-webkit-scrollbar-thumb,
+body.theme-day #shaderQuick .shQOpts::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, .2);
+}
+body.theme-day #shaderQuick .shQOpts {
+  background: rgba(255, 255, 255, .62);
+  border-color: rgba(0, 0, 0, .09);
+}
+body.theme-day #shaderQuick .shQReset {
+  background: rgba(0, 0, 0, .04);
+  border-color: rgba(0, 0, 0, .12);
+}
+body.theme-day #shaderQuick input[type="range"]::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--accent) var(--fill, 50%), rgba(0, 0, 0, .14) var(--fill, 50%));
+}
+body.theme-day #shaderQuick input[type="range"]::-webkit-slider-thumb {
+  background: #fff;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, .3), 0 0 0 1px rgba(0, 0, 0, .12);
 }

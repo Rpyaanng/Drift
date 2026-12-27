@@ -32,7 +32,7 @@
     { id: 'volUp', name: 'Volume up', def: ['ArrowUp'] },
     { id: 'volDown', name: 'Volume down', def: ['ArrowDown'] },
     { id: 'colour', name: 'Next colour', def: ['p'] },
-    { id: 'shader', name: 'Next system shader', def: ['g'] },
+    { id: 'shader', name: 'Quick shader menu', def: ['g'] },
     { id: 'clock', name: 'Clock', def: ['c'] },
     { id: 'breathing', name: 'Breathing guide', def: ['b'] },
     { id: 'full', name: 'Full screen', def: ['f'], vid: true },
@@ -58,6 +58,8 @@
     { id: 'space', name: 'Deep Space', desc: 'Low drones, wide and dark' },
     { id: 'bells', name: 'Crystal Bells', desc: 'Sparse chimes with long echoes' },
     { id: 'dawn', name: 'Morning Light', desc: 'Bright, airy and hopeful' },
+    { id: 'dusk', name: 'Velvet Dusk', desc: 'Warm felt keys & drifting shimmer' },
+    { id: 'loop', name: 'My loop', desc: 'Made in Music maker' },
   ];
 
   // The cats: main.js decides which screen each one is on (they wander, get shooed, and gather); this shows the ones on this
@@ -95,20 +97,22 @@
       for (const n of ['uRes', 'uView', 'uAspect', 'uTime', 'uLocal', 'uAudio', 'uBright', 'uC0', 'uC1', 'uC2', 'uC3',
         'uData', 'uDataSize', 'uSpec', 'uReact', 'uBeat', 'uBeatAge', 'uATime', 'uOverlay',
         'uWpTex', 'uWp0', 'uWp1', 'uWp2', 'uWp3', 'uWp4', 'uWp5', 'uWp6', 'uWpMouse']) u[n] = gl.getUniformLocation(p, n);
-      return (progs[srcKey] = { p, u });
+      return (progs[srcKey] = { p, u, c: {} });
     };
-    const get = (id) => {
+    const get = (id, withOverlay = false) => {
       const src = SCENE_SRC[id];
       if (!src) return null;
-      if (src in progs) return progs[src];
-      if (!pending[src]) {
+      const tail = (!withOverlay && typeof SHADER_TAIL_PLAIN === 'string') ? SHADER_TAIL_PLAIN : SHADER_TAIL;
+      const srcKey = (withOverlay ? '1:' : '0:') + src;
+      if (srcKey in progs) return progs[srcKey];
+      if (!pending[srcKey]) {
         const mk = (type, s) => { const sh = gl.createShader(type); gl.shaderSource(sh, s); gl.compileShader(sh); return sh; };
-        const vs = vertSh || (vertSh = mk(gl.VERTEX_SHADER, SHADER_VERT)), fs = mk(gl.FRAGMENT_SHADER, SHADER_HEAD + src + SHADER_TAIL);
+        const vs = vertSh || (vertSh = mk(gl.VERTEX_SHADER, SHADER_VERT)), fs = mk(gl.FRAGMENT_SHADER, SHADER_HEAD + src + tail);
         const p = gl.createProgram(); gl.attachShader(p, vs); gl.attachShader(p, fs); gl.bindAttribLocation(p, 0, 'a'); gl.linkProgram(p);
-        pending[src] = { p, vs, fs };
+        pending[srcKey] = { p, vs, fs };
       }
-      if (par && !gl.getProgramParameter(pending[src].p, par.COMPLETION_STATUS_KHR)) return undefined;
-      return finish(src);
+      if (par && !gl.getProgramParameter(pending[srcKey].p, par.COMPLETION_STATUS_KHR)) return undefined;
+      return finish(srcKey);
     };
     let lastOk = null, lastProg = null, lastW = 0, lastH = 0;
     const mkTex = () => {
@@ -155,73 +159,88 @@
     return {
       gl,
       setWallpaper,
-      warm: (id) => { if (SCENE_SRC[id]) get(id); },       // (start building a scene now, in the background, to draw it later without a stall: Scene Slots' reveal)
+      warm: (id) => { if (SCENE_SRC[id]) get(id, S.overlay !== 'none'); },       // (start building a scene now, in the background, to draw it later without a stall: Scene Slots' reveal)
       // returns false when it couldn't draw this scene yet (still building); `exact` = draw nothing rather than the last scene
       draw(id, o, exact) {
-        let pr = get(id);
-        if (pr === null) pr = get('aurora');
+        const withOv = !!(o.overlay > 0);
+        let pr = get(id, withOv);
+        if (pr === null) pr = get('aurora', withOv);
         if (!pr) { if (exact || !lastOk) return false; pr = lastOk; } else lastOk = pr;
         if (canvas.width !== lastW || canvas.height !== lastH) { gl.viewport(0, 0, canvas.width, canvas.height); lastW = canvas.width; lastH = canvas.height; }
         if (pr.p !== lastProg) { gl.useProgram(pr.p); lastProg = pr.p; }
-        gl.uniform2f(pr.u.uRes, canvas.width, canvas.height);
-        gl.uniform4f(pr.u.uView, o.view[0], o.view[1], o.view[2], o.view[3]);
-        gl.uniform1f(pr.u.uAspect, o.aspect);
-        gl.uniform1f(pr.u.uTime, o.time);
-        if (pr.u.uLocal) {
+        const u = pr.u, c = pr.c;
+        if (u.uRes && (c.rw !== canvas.width || c.rh !== canvas.height)) { c.rw = canvas.width; c.rh = canvas.height; gl.uniform2f(u.uRes, canvas.width, canvas.height); }
+        const v0 = o.view[0], v1 = o.view[1], v2 = o.view[2], v3 = o.view[3];
+        if (u.uView && (c.v0 !== v0 || c.v1 !== v1 || c.v2 !== v2 || c.v3 !== v3)) { c.v0 = v0; c.v1 = v1; c.v2 = v2; c.v3 = v3; gl.uniform4f(u.uView, v0, v1, v2, v3); }
+        if (u.uAspect && c.asp !== o.aspect) { c.asp = o.aspect; gl.uniform1f(u.uAspect, o.aspect); }
+        if (u.uTime) gl.uniform1f(u.uTime, o.time);
+        if (u.uLocal) {
           const d = new Date(o.wall);
-          gl.uniform3f(pr.u.uLocal, d.getHours(), d.getMinutes(), d.getSeconds() + d.getMilliseconds() / 1000);
+          gl.uniform3f(u.uLocal, d.getHours(), d.getMinutes(), d.getSeconds() + d.getMilliseconds() / 1000);
         }
-        gl.uniform3f(pr.u.uAudio, o.audio[0], o.audio[1], o.audio[2]);
-        gl.uniform1f(pr.u.uBright, o.bright);
+        if (u.uAudio) {
+          const a0 = o.audio[0], a1 = o.audio[1], a2 = o.audio[2];
+          if (c.a0 !== a0 || c.a1 !== a1 || c.a2 !== a2) { c.a0 = a0; c.a1 = a1; c.a2 = a2; gl.uniform3f(u.uAudio, a0, a1, a2); }
+        }
+        if (u.uBright && c.br !== o.bright) { c.br = o.bright; gl.uniform1f(u.uBright, o.bright); }
         const cs = sceneColors(id, o.colors);
-        gl.uniform3f(pr.u.uC0, cs[0][0], cs[0][1], cs[0][2]);
-        gl.uniform3f(pr.u.uC1, cs[1][0], cs[1][1], cs[1][2]);
-        gl.uniform3f(pr.u.uC2, cs[2][0], cs[2][1], cs[2][2]);
-        gl.uniform3f(pr.u.uC3, cs[3][0], cs[3][1], cs[3][2]);
-        // simulation state (Sorting / Life / Maze) on texture unit 0
-        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, dataTex);
-        if (o.sim && (o.sim !== lastSim || o.sim.version !== lastVer)) {
-          if (o.sim.w === lastSimW && o.sim.h === lastSimH) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, o.sim.w, o.sim.h, gl.RGBA, gl.UNSIGNED_BYTE, o.sim.data);
-          else { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, o.sim.w, o.sim.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, o.sim.data); lastSimW = o.sim.w; lastSimH = o.sim.h; }
-          lastSim = o.sim; lastVer = o.sim.version;
-        }
-        gl.uniform1i(pr.u.uData, 0);
-        if (o.sim) gl.uniform2f(pr.u.uDataSize, o.sim.w, o.sim.h);
-        // live spectrum + waveform on unit 1 (skipped when reactivity & overlay are both off)
-        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, specTex);
-        if (!specSized || o.react > 0 || o.overlay) {
-          const sp = o.spec;
-          let specNew = !specSized;
-          for (let i = 0; i < 128; i++) {
-            const a = specBytes[i * 4], b = specBytes[i * 4 + 1];
-            specBytes[i * 4] = sp ? sp[i] : (i < 64 ? 0 : 128); specBytes[i * 4 + 1] = i < 64 && o.peak ? o.peak[i] : 0; specBytes[i * 4 + 3] = 255;
-            if (specBytes[i * 4] !== a || specBytes[i * 4 + 1] !== b) specNew = true;
+        if (u.uC0 && (c.c00 !== cs[0][0] || c.c01 !== cs[0][1] || c.c02 !== cs[0][2])) { c.c00 = cs[0][0]; c.c01 = cs[0][1]; c.c02 = cs[0][2]; gl.uniform3f(u.uC0, cs[0][0], cs[0][1], cs[0][2]); }
+        if (u.uC1 && (c.c10 !== cs[1][0] || c.c11 !== cs[1][1] || c.c12 !== cs[1][2])) { c.c10 = cs[1][0]; c.c11 = cs[1][1]; c.c12 = cs[1][2]; gl.uniform3f(u.uC1, cs[1][0], cs[1][1], cs[1][2]); }
+        if (u.uC2 && (c.c20 !== cs[2][0] || c.c21 !== cs[2][1] || c.c22 !== cs[2][2])) { c.c20 = cs[2][0]; c.c21 = cs[2][1]; c.c22 = cs[2][2]; gl.uniform3f(u.uC2, cs[2][0], cs[2][1], cs[2][2]); }
+        if (u.uC3 && (c.c30 !== cs[3][0] || c.c31 !== cs[3][1] || c.c32 !== cs[3][2])) { c.c30 = cs[3][0]; c.c31 = cs[3][1]; c.c32 = cs[3][2]; gl.uniform3f(u.uC3, cs[3][0], cs[3][1], cs[3][2]); }
+        // simulation state (Sorting / Life / Maze) on texture unit 0 — skipped for scenes that don't use uData
+        if (u.uData) {
+          gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, dataTex);
+          if (o.sim && (o.sim !== lastSim || o.sim.version !== lastVer)) {
+            if (o.sim.w === lastSimW && o.sim.h === lastSimH) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, o.sim.w, o.sim.h, gl.RGBA, gl.UNSIGNED_BYTE, o.sim.data);
+            else { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, o.sim.w, o.sim.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, o.sim.data); lastSimW = o.sim.w; lastSimH = o.sim.h; }
+            lastSim = o.sim; lastVer = o.sim.version;
           }
-          if (specNew && specSized) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, 2, gl.RGBA, gl.UNSIGNED_BYTE, specBytes);
-          else if (specNew) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 64, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, specBytes); specSized = true; }
+          if (!c.dataSet) { c.dataSet = true; gl.uniform1i(u.uData, 0); }
+          if (o.sim && u.uDataSize && (c.dsw !== o.sim.w || c.dsh !== o.sim.h)) { c.dsw = o.sim.w; c.dsh = o.sim.h; gl.uniform2f(u.uDataSize, o.sim.w, o.sim.h); }
         }
-        gl.uniform1i(pr.u.uSpec, 1);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.uniform1f(pr.u.uReact, o.react || 0);
-        gl.uniform1f(pr.u.uBeat, o.beat || 0);
-        const ba = o.beatAge;
-        gl.uniform4f(pr.u.uBeatAge, ba ? ba[0] : 99, ba ? ba[1] : 99, ba ? ba[2] : 99, ba ? ba[3] : 99);
-        gl.uniform1f(pr.u.uATime, o.atime || 0);
-        gl.uniform1f(pr.u.uOverlay, o.overlay || 0);
-        if (pr.u.uWpTex) {
+        // live spectrum + waveform on unit 1 (skipped when unused by shader or both reactivity & overlay are off)
+        if (u.uSpec) {
+          if (!specSized || o.react > 0 || o.overlay) {
+            gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, specTex);
+            const sp = o.spec;
+            let specNew = !specSized;
+            for (let i = 0; i < 128; i++) {
+              const a = specBytes[i * 4], b = specBytes[i * 4 + 1];
+              specBytes[i * 4] = sp ? sp[i] : (i < 64 ? 0 : 128); specBytes[i * 4 + 1] = i < 64 && o.peak ? o.peak[i] : 0; specBytes[i * 4 + 3] = 255;
+              if (specBytes[i * 4] !== a || specBytes[i * 4 + 1] !== b) specNew = true;
+            }
+            if (specNew && specSized) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, 2, gl.RGBA, gl.UNSIGNED_BYTE, specBytes);
+            else if (specNew) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 64, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, specBytes); specSized = true; }
+          }
+          if (!c.specSet) { c.specSet = true; gl.uniform1i(u.uSpec, 1); }
+        }
+        const reactVal = o.react || 0;
+        if (u.uReact && c.react !== reactVal) { c.react = reactVal; gl.uniform1f(u.uReact, reactVal); }
+        const beatVal = o.beat || 0;
+        if (u.uBeat && c.beat !== beatVal) { c.beat = beatVal; gl.uniform1f(u.uBeat, beatVal); }
+        if (u.uBeatAge) {
+          const ba = o.beatAge;
+          const b0 = ba ? ba[0] : 99, b1 = ba ? ba[1] : 99, b2 = ba ? ba[2] : 99, b3 = ba ? ba[3] : 99;
+          if (c.b0 !== b0 || c.b1 !== b1 || c.b2 !== b2 || c.b3 !== b3) { c.b0 = b0; c.b1 = b1; c.b2 = b2; c.b3 = b3; gl.uniform4f(u.uBeatAge, b0, b1, b2, b3); }
+        }
+        const atimeVal = o.atime || 0;
+        if (u.uATime && c.atime !== atimeVal) { c.atime = atimeVal; gl.uniform1f(u.uATime, atimeVal); }
+        const ovVal = o.overlay || 0;
+        if (u.uOverlay && c.ov !== ovVal) { c.ov = ovVal; gl.uniform1f(u.uOverlay, ovVal); }
+        if (u.uWpTex) {
           const wp = o.wp || {};
           gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, wpTex);
-          gl.uniform1i(pr.u.uWpTex, 2);
-          gl.activeTexture(gl.TEXTURE0);
-          gl.uniform4f(pr.u.uWp0, wpLoaded ? 1 : 0, wpAspect, WP_FIT[wp.fit] || 0, wp.zoom ?? 1);
-          gl.uniform4f(pr.u.uWp1, wp.panX ?? 0, wp.panY ?? 0, wp.drift ?? 0.15, wp.rain ?? 0);
-          gl.uniform4f(pr.u.uWp2, WP_PART[wp.particles] || 0, wp.particleAmt ?? 0.5, wp.ripple ?? 0, wp.rays ?? 0);
-          gl.uniform4f(pr.u.uWp3, wp.aurora ?? 0, wp.bloom ?? 0, wp.blur ?? 0, wp.chroma ?? 0);
-          gl.uniform4f(pr.u.uWp4, wp.crt ?? 0, wp.glitch ?? 0, wp.pixel ?? 0, wp.vignette ?? 0.2);
-          gl.uniform4f(pr.u.uWp5, wp.grain ?? 0, wp.tint ?? 0, wp.sat ?? 1, wp.contrast ?? 1);
-          gl.uniform4f(pr.u.uWp6, wp.exposure ?? 1, wp.temp ?? 0, wp.hue ?? 0, 0);
+          if (!c.wpSet) { c.wpSet = true; gl.uniform1i(u.uWpTex, 2); }
+          gl.uniform4f(u.uWp0, wpLoaded ? 1 : 0, wpAspect, WP_FIT[wp.fit] || 0, wp.zoom ?? 1);
+          gl.uniform4f(u.uWp1, wp.panX ?? 0, wp.panY ?? 0, wp.drift ?? 0.15, wp.rain ?? 0);
+          gl.uniform4f(u.uWp2, WP_PART[wp.particles] || 0, wp.particleAmt ?? 0.5, wp.ripple ?? 0, wp.rays ?? 0);
+          gl.uniform4f(u.uWp3, wp.aurora ?? 0, wp.bloom ?? 0, wp.blur ?? 0, wp.chroma ?? 0);
+          gl.uniform4f(u.uWp4, wp.crt ?? 0, wp.glitch ?? 0, wp.pixel ?? 0, wp.vignette ?? 0.2);
+          gl.uniform4f(u.uWp5, wp.grain ?? 0, wp.tint ?? 0, wp.sat ?? 1, wp.contrast ?? 1);
+          gl.uniform4f(u.uWp6, wp.exposure ?? 1, wp.temp ?? 0, wp.hue ?? 0, 0);
           const wm = o.wpMouse || [0, 0];
-          gl.uniform2f(pr.u.uWpMouse, wm[0], wm[1]);
+          gl.uniform2f(u.uWpMouse, wm[0], wm[1]);
         }
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         return true;
@@ -455,7 +474,27 @@
     return simObj;
   }
 
-  // colours: a fixed palette, or "Cycle" which blends through every palette on the wall clock (same on every monitor)
+  // Cycle has its own colours. The first entry on each line selects the closest pre-rendered game thumbnail.
+  const cycleStops = [
+    // Glacial blue through electric violet into a warm sunset.
+    ['ocean',    '#020d1c', '#064469', '#20d9ec', '#bcfff1'],
+    ['ocean',    '#040925', '#182e86', '#458aff', '#94f3ff'],
+    ['lavender', '#100628', '#432089', '#985aff', '#ffc1ff'],
+    ['rose',     '#1c0521', '#771460', '#fc50ae', '#ffcdc1'],
+    ['sunset',   '#200817', '#8d253b', '#ff6651', '#ffe094'],
+    ['ember',    '#190b05', '#773211', '#ffa42f', '#fff2af'],
+    // Spring greens cool into deep teal, then a second violet swell breaks into seafoam.
+    ['forest',   '#0b1306', '#405719', '#bade48', '#fff4a4'],
+    ['aurora',   '#03150f', '#09553d', '#36e694', '#c9ffcb'],
+    ['ocean',    '#02101b', '#064761', '#14b8ba', '#97eaff'],
+    ['lavender', '#080822', '#242775', '#7169f9', '#9bcfff'],
+    ['rose',     '#170821', '#64255f', '#ef77cb', '#ffe2bb'],
+    ['lavender', '#0d0c25', '#433675', '#ab97ff', '#ffdaef'],
+    ['mono',     '#060f1d', '#284568', '#83c8ff', '#edfaff'],
+    ['aurora',   '#021412', '#085050', '#30e4b5', '#c2ffe6'],
+  ].map(([game, ...colours]) => ({ game, colours: colours.map(hex) }));
+  // Highlights lead the accent, then the shadows follow. Offsets are fractions of one stop.
+  const cycleOffsets = [-0.18, -0.1, 0, 0.16];
   const PAL_IDS = Object.keys(PALETTES);
   const rgbOf = {}, rgb = (id) => rgbOf[id] || (rgbOf[id] = PALETTES[id].c.map(hex));       // (worked out once: it's asked for every frame. Read only)
   // "What's playing" (palette 'content'): the colours of whatever you're playing or watching (syncContentPal), eased in from the
@@ -480,21 +519,37 @@
     const audioBoost = S.reactivity > 0 ? Math.min(0.65, audioLevel * 0.42 + (beatVal || 0) * S.reactivity * 0.28) : 0;
     return S.brightness * (baseMul + audioBoost);
   }
-  function currentColors(at) {
-    if (S.palette === 'custom' && Array.isArray(S.customColors)) return S.customColors.map(hex);
+  const blendColorsBuf = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  let customColorsKey = '', customColorsCache = null;
+  function currentColors(at, reuse = false) {
+    if (S.palette === 'custom' && Array.isArray(S.customColors)) {
+      const ck = S.customColors.join(',');
+      if (ck !== customColorsKey) { customColorsKey = ck; customColorsCache = S.customColors.map(hex); }
+      return customColorsCache;
+    }
     if (S.palette === 'content') {
       if (!contentPal) return rgb('aurora');
       const k = Math.min(1, (performance.now() - contentAt) / 2000), e = k * k * (3 - 2 * k);
-      return e >= 1 || !contentFrom ? contentPal : contentFrom.map((c, j) => c.map((v, n) => v + (contentPal[j][n] - v) * e));
+      if (e >= 1 || !contentFrom) return contentPal;
+      if (reuse) {
+        for (let j = 0; j < 4; j++) for (let n = 0; n < 3; n++) blendColorsBuf[j][n] = contentFrom[j][n] + (contentPal[j][n] - contentFrom[j][n]) * e;
+        return blendColorsBuf;
+      }
+      return contentFrom.map((c, j) => c.map((v, n) => v + (contentPal[j][n] - v) * e));
     }
     if (S.palette !== 'cycle') return rgb(PALETTES[S.palette] ? S.palette : 'aurora');
-    const [pa, pb, k] = cycleAt(at), a = rgb(pa), b = rgb(pb);
-    return a.map((c, j) => c.map((v, n) => v + (b[j][n] - v) * k));
+    const phase = cyclePhase(at), out = reuse ? blendColorsBuf : [[], [], [], []];
+    for (let j = 0; j < 4; j++) {
+      const t = phase + cycleOffsets[j], i = Math.floor(t), k = cycleEase(t - i);
+      const a = cycleStop(i).colours[j], b = cycleStop(i + 1).colours[j];
+      for (let n = 0; n < 3; n++) out[j][n] = a[n] + (b[n] - a[n]) * k;
+    }
+    return out;
   }
-  function cycleAt(at) {       // Cycle, now: [the palette, the next, how far it's blended into the next (0..1)]
-    const T = (at || Date.now()) / 1000 / Math.max(5, S.cycleSecs || 30), i = Math.floor(T), f = T - i;
-    return [PAL_IDS[i % PAL_IDS.length], PAL_IDS[(i + 1) % PAL_IDS.length], f < 0.65 ? 0 : ((x) => x * x * (3 - 2 * x))((f - 0.65) / 0.35)];
-  }
+  // Use wall time to keep independent monitor windows in sync.
+  const cyclePhase = (at = Date.now()) => at / (1000 * Math.max(5, S.cycleSecs || 30)) % cycleStops.length;
+  const cycleStop = (i) => cycleStops[(i + cycleStops.length) % cycleStops.length];
+  const cycleEase = (t) => t * t * (3 - 2 * t);
   const customNow = () => (Array.isArray(S.customColors) ? [...S.customColors] : [...PALETTES.aurora.c]);
   function rgbToHsl([r, g, b]) {
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
@@ -518,30 +573,40 @@
   }
   // The accent goes to main too, for Surf's start page, which takes it by default (surf-home.js /api/accent), with the palette's
   // lightest colour as its second (Aurora's two are the start page's own green and lilac). Only a change is sent.
-  let accentSent = '', accentDomKey = '', accentLastRgb = null, contentAccentTimer = 0;
+  let accentSent = '', accentDomKey = '', accentLastRgb = null, contentAccentTimer = 0, accentPending = false;
   let coverPal = null;       // the cover's colours while Media's screen shows another app's song (coverColors): they're that screen's, in place of the palette
   function setAccent(force = false) {
     const pc = currentColors(), aRgb = driftAccentRGB(pc[2]), a = toHex(aRgb);
     const b = toHex(pc[3]);
     const mbCols = coverPal || [toHex(pc[0]), toHex(pc[1]), a, b];
     const domKey = a + '|' + mbCols.join(',');
+    // Defer :root CSS variable updates during fullscreen video when no chrome/overlays using --accent are visible
+    const deferDom = !force && S.palette === 'content' && videoOn() && !panel.classList.contains('show') && !settingsDialog.open && !S.clock && !S.breathing && !S.cat && !mbOn;
     if (domKey !== accentDomKey) {
       // In content-aware mode, ignore tiny per-tick color jitter so :root CSS recalcs don't stutter every few seconds
       const minorShift = !force && S.palette === 'content' && !coverPal && accentLastRgb
         && Math.max(Math.abs(aRgb[0] - accentLastRgb[0]), Math.abs(aRgb[1] - accentLastRgb[1]), Math.abs(aRgb[2] - accentLastRgb[2])) < 0.04;
       if (!minorShift) {
-        accentDomKey = domKey;
-        accentLastRgb = aRgb;
-        window.driftSetAccent(document.documentElement, a);
-        const mbSt = $('#mediaBack').style;
-        mbSt.setProperty('--mbr0', mbCols[0]); mbSt.setProperty('--mbr1', mbCols[1]); mbSt.setProperty('--mbr2', mbCols[2]); mbSt.setProperty('--mbr3', mbCols[3]);
-        if (window.Cats && window.Cats.sync) window.Cats.sync(false);
+        if (deferDom) {
+          accentPending = true;
+        } else {
+          accentPending = false;
+          accentDomKey = domKey;
+          accentLastRgb = aRgb;
+          window.driftSetAccent(document.documentElement, a);
+          const mbSt = $('#mediaBack').style;
+          mbSt.setProperty('--mbr0', mbCols[0]); mbSt.setProperty('--mbr1', mbCols[1]); mbSt.setProperty('--mbr2', mbCols[2]); mbSt.setProperty('--mbr3', mbCols[3]);
+          if (S.cat && window.Cats && window.Cats.sync) window.Cats.sync(false);
+        }
       }
     }
     if (a + b !== accentSent) {
-      if (!force && S.palette === 'content' && !coverPal && accentDomKey !== domKey) return;
-      accentSent = a + b; api.cmd({ type: 'accent', a, b });
-      api.chat('flair', { accent: a }).catch(() => {});       // (your card in friends' hub bars wears it too: chat.js setFlair)
+      if (!force && S.palette === 'content' && !coverPal && !deferDom && accentDomKey !== domKey) return;
+      accentSent = a + b;
+      if (me.index === 0 || isCenter) {
+        api.cmd({ type: 'accent', a, b });
+        api.chat('flair', { accent: a }).catch(() => {});       // (your card in friends' hub bars wears it too: chat.js setFlair)
+      }
       for (const el of document.querySelectorAll('.ptr')) if (el.lastChild) el.style.setProperty('--c', el.classList.contains('self') ? window.driftSelfColor(a) : window.driftPtrColor(el.lastChild.textContent, a));       // everyone's pointer takes the new palette (yours is the accent itself)
     }
   }
@@ -559,17 +624,33 @@
     if (algoEl.textContent !== txt) algoEl.textContent = txt;
   }
 
+  const vpOut = { view: [0, 0, 1, 1], aspect: 1 };
   function viewParams() {
     if (S.mode === 'span') {
       const b = me.bounds, U = me.union;
-      return { view: [(b.x - U.x) / U.width, (U.y + U.height - (b.y + b.height)) / U.height, b.width / U.width, b.height / U.height], aspect: U.width / U.height };
+      vpOut.view[0] = (b.x - U.x) / U.width;
+      vpOut.view[1] = (U.y + U.height - (b.y + b.height)) / U.height;
+      vpOut.view[2] = b.width / U.width;
+      vpOut.view[3] = b.height / U.height;
+      vpOut.aspect = U.width / U.height;
+      return vpOut;
     }
-    return { view: [0, 0, 1, 1], aspect: innerWidth / innerHeight };
+    vpOut.view[0] = 0; vpOut.view[1] = 0; vpOut.view[2] = 1; vpOut.view[3] = 1;
+    vpOut.aspect = innerWidth / innerHeight;
+    return vpOut;
   }
   function resize() {
     const dpr = window.devicePixelRatio || 1;
     const q = Number.isFinite(S.sceneQuality) ? S.sceneQuality : S.quality;
-    const w = Math.max(2, Math.round(innerWidth * dpr * q)), h = Math.max(2, Math.round(innerHeight * dpr * q));
+    let w = Math.max(2, Math.round(innerWidth * dpr * q)), h = Math.max(2, Math.round(innerHeight * dpr * q));
+    // When a heavy live-GL system shader caps its own backing resolution, avoid rendering #c higher only to downsample it
+    if (S.sysShader && S.sysShader !== 'off' && (S.sysShaderStrength ?? 1) > 0.005 && window.DriftSysShaders?.sceneCap) {
+      const cap = window.DriftSysShaders.sceneCap(S.sysShader);
+      if (cap) {
+        const s = Math.min(cap.scale, cap.maxLong / Math.max(w, h));
+        if (s < 1) { w = Math.max(2, Math.round(w * s)); h = Math.max(2, Math.round(h * s)); }
+      }
+    }
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; stillKey = ''; }
   }
   addEventListener('resize', resize);
@@ -620,6 +701,7 @@
     else {
       stillKey = ''; lastSceneStill = false;
       wakeFrame();
+      if (window.DriftSysShaders && window.DriftSysShaders.wake) window.DriftSysShaders.wake();
       for (const fn of uncoverCbs) try { fn(); } catch {}
     }
     syncBgTimer(); syncSubsTimer();
@@ -671,7 +753,7 @@
         }
         const vp = viewParams(), t = sceneTime(), sm = simFor(drawId, vp.aspect);
         if (sm) sm.update(t);
-        const wall = Date.now(), colors = currentColors();
+        const wall = Date.now(), colors = currentColors(undefined, true);
         for (let i = 0; i < 4; i++) frameAge[i] = beats[i] ? (wall - beats[i]) / 1000 : 99;
         const beatVal = Math.exp(-frameAge[0] * 4), effBright = effectiveBright(beatVal);
         let still = '';
@@ -888,7 +970,8 @@
     }
     syncCanvas();
     syncVideoTimer(on);
-    if (!on) { clearStill(); if (!video.paused) video.pause(); syncSound(false); if (vbg.style.display !== 'none') vbg.style.display = 'none'; bgOn = false; syncBgTimer(); vidStyleKey = ''; loadSetAt = 0; noPicAt = 0; loadRetries = 0; if (scrub.src || scrub.frames.size) scrubRelease(true); syncSubsTimer(); return; }
+    if (on && window.DriftSysShaders?.wake) window.DriftSysShaders.wake();
+    if (!on) { clearStill(); if (!video.paused) video.pause(); syncSound(false); if (vbg.style.display !== 'none') vbg.style.display = 'none'; bgOn = false; syncBgTimer(); vidStyleKey = ''; loadSetAt = 0; noPicAt = 0; loadRetries = 0; if (scrub.src || scrub.frames.size) scrubRelease(true); syncSubsTimer(); if (accentPending) { accentPending = false; setAccent(true); } return; }
     const x = useX(), url = x ? `${S.xc.base}&t=${S.xc.start}&e=${S.xc.epoch}` : S.videoUrl;
     if (curUrl !== url) {
       if (visible && x && sourceVideo === S.videoUrl) keepStill(); else clearStill();
@@ -903,6 +986,7 @@
     const converted = !xOn && S.videoAudio && S.videoAudio.mode === 'transcode' && !!S.audioBase;      // a converted stream carries its own sound
     video.muted = !lead || converted;
     video.volume = mixVideo();
+    syncVideoMood(lead && !converted && !S.video.paused, lead && converted && !S.video.paused);
     // Fit: Auto keeps the whole picture when its shape doesn't match the screen (vertical phone video), and fills when it nearly does.
     const spanIt = S.mode === 'span' && !mediaFull;
     const ta = spanIt ? me.union.width / me.union.height : innerWidth / innerHeight;
@@ -939,9 +1023,11 @@
       drift = video.currentTime - target;
       // A seek during a short decoder stall discards buffered frames and can
       // take longer than the stall itself on high-bitrate multi-screen video.
+      // Muted follower monitors (!lead) can smoothly catch up at 1.10x without audio pitch artifacts.
+      const recWin = lead ? 6000 : 10000;
       const recovering = S.localVideoClock && playing && !jumped && drift < -0.3 && drift > -1.5
-        && (now - loadSetAt < 6000 || now - bufferedAt < 2000);
-      if (recovering) rate = 1.06;
+        && (now - loadSetAt < recWin || now - bufferedAt < 2500);
+      if (recovering) rate = lead ? 1.06 : 1.10;
       else if (jumped ? Math.abs(drift) > 0.01 : Math.abs(drift) > 0.3 && Math.abs(drift) < d - 0.3) {
         if (!jumped && far() && playing && drift > 0 && drift < 6 && !video.seeking) hold = true;       // (a skip back seeks rather than waiting for the clock)
         else if (!jumped && video.seeking && now < seekHold + 6000) { /* let an in-flight seek finish decoding instead of re-seeking in a loop */ }
@@ -1005,6 +1091,111 @@
   const vaud = $('#va');
   let vaOffset = 0, vaUrl = '', vaHold = 0, vaSeq;
   video.addEventListener('seeked', () => { vaHold = 0; syncVideo(); });       // the picture jumped: the sound may follow straight away
+  // Video Sound Shaper (lazy Web Audio chain on the active video/vaud element when "Also shape Media" is enabled)
+  let vidFx = null;
+  function ensureVidFx(el) {
+    if (!vidFx) {
+      const ac = new AudioContext({ latencyHint: 'playback' });
+      const lp = ac.createBiquadFilter(), low = ac.createBiquadFilter(), air = ac.createBiquadFilter();
+      const dry = ac.createGain(), wet = ac.createGain(), rev = ac.createConvolver(), outG = ac.createGain();
+      const wowDelay = ac.createDelay(0.1), wowLfo = ac.createOscillator(), wowDepth = ac.createGain(), wowDry = ac.createGain(), wowWet = ac.createGain();
+      lp.type = 'lowpass'; lp.frequency.value = 20000; lp.Q.value = 0.7;
+      low.type = 'lowshelf'; low.frequency.value = 260; low.gain.value = 0;
+      air.type = 'highshelf'; air.frequency.value = 1200; air.gain.value = 0;
+      dry.gain.value = 1; wet.gain.value = 0; outG.gain.value = 1;
+      wowDelay.delayTime.value = 0.018; wowLfo.frequency.value = 0.58; wowDepth.gain.value = 0; wowDry.gain.value = 1; wowWet.gain.value = 0;
+      wowLfo.connect(wowDepth); wowDepth.connect(wowDelay.delayTime); wowLfo.start();
+      const len = Math.floor(ac.sampleRate * 3.8), ir = ac.createBuffer(2, len, ac.sampleRate);
+      for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2); }
+      rev.buffer = ir;
+      const vLen = Math.floor(ac.sampleRate * 3), vBuf = ac.createBuffer(2, vLen, ac.sampleRate);
+      for (let c = 0; c < 2; c++) {
+        const d = vBuf.getChannelData(c); let l = 0, p = 0;
+        for (let i = 0; i < vLen; i++) {
+          const w = Math.random() * 2 - 1; l = l * 0.84 + w * 0.16; const h = w - p * 0.72; p = w;
+          d[i] = l * 0.08 + h * 0.02 + (Math.random() < 0.0007 ? (Math.random() * 2 - 1) * 0.95 : 0) + (Math.random() < 0.0042 ? h * 0.42 : 0);
+        }
+      }
+      const vSrc = ac.createBufferSource(), vLp = ac.createBiquadFilter(), vGain = ac.createGain();
+      vSrc.buffer = vBuf; vSrc.loop = true; vLp.type = 'lowpass'; vLp.frequency.value = 5600; vGain.gain.value = 0;
+      vSrc.connect(vLp); vLp.connect(vGain); vGain.connect(outG); vSrc.start();
+      lp.connect(low); low.connect(air);
+      air.connect(dry); dry.connect(wowDry); wowDry.connect(outG); dry.connect(wowDelay); wowDelay.connect(wowWet); wowWet.connect(outG);
+      air.connect(rev); rev.connect(wet); wet.connect(outG); outG.connect(ac.destination);
+      vidFx = { ac, lp, low, air, dry, wet, wowDepth, wowDry, wowWet, vGain, els: new WeakSet() };
+    }
+    if (el && !vidFx.els.has(el)) {
+      try { vidFx.ac.createMediaElementSource(el).connect(vidFx.lp); vidFx.els.add(el); } catch {}
+    }
+    return vidFx;
+  }
+  function syncVideoMood(vidAudible, vaudAudible) {
+    const m = (S.music && S.music.mood) || {};
+    const on = !!m.applyToMedia && (vidAudible || vaudAudible);
+    const w = isFinite(+m.warmth) ? +m.warmth : 0.5;
+    const sp = isFinite(+m.space) ? +m.space : 0.5;
+    const pc = isFinite(+m.pace) ? +m.pace : 0.5;
+    const dr = isFinite(+m.drift) ? +m.drift : 0;
+    const nonNeutral = Math.abs(w - 0.5) > 0.015 || Math.abs(sp - 0.5) > 0.015 || dr > 0.015;
+    if (on && nonNeutral) ensureVidFx(vaudAudible ? vaud : video);
+    if (vidFx) {
+      const t = vidFx.ac.currentTime;
+      if (on && vidFx.ac.state === 'suspended') vidFx.ac.resume().catch(() => {});
+      const effW = on ? w : 0.5;
+      const lpFreq = effW < 0.5 ? 240 * Math.pow(14000 / 240, Math.pow(effW / 0.5, 1.35)) : 20000;
+      const lowDb = effW < 0.5 ? (0.5 - effW) * 10 : 0;
+      const airDb = effW > 0.5 ? (effW - 0.5) * 22 : 0;
+      const extraSp = on && sp > 0.52 ? (sp - 0.52) / 0.48 : 0;
+      vidFx.lp.frequency.setTargetAtTime(lpFreq, t, 0.06);
+      vidFx.low.gain.setTargetAtTime(lowDb, t, 0.06);
+      vidFx.air.gain.setTargetAtTime(airDb, t, 0.06);
+      vidFx.dry.gain.setTargetAtTime(1 - extraSp * 0.42, t, 0.1);
+      vidFx.wet.gain.setTargetAtTime(extraSp * 1.55, t, 0.1);
+      const effDr = on && dr > 0.01 ? dr : 0;
+      vidFx.wowDepth.gain.setTargetAtTime(effDr * 0.0055, t, 0.12);
+      vidFx.wowWet.gain.setTargetAtTime(effDr > 0 ? Math.min(1, effDr * 1.5) : 0, t, 0.12);
+      vidFx.wowDry.gain.setTargetAtTime(effDr > 0 ? Math.max(0.05, 1 - effDr * 0.95) : 1, t, 0.12);
+      vidFx.vGain.gain.setTargetAtTime(effDr * 0.28, t, 0.15);
+    }
+    if (!xOn) {
+      const rate = on ? (pc <= 0.5 ? 0.75 + (pc / 0.5) * 0.25 : 1 + ((pc - 0.5) / 0.5) * 0.20) : 1;
+      const keepPitch = rate >= 0.96;
+      if (Math.abs(video.playbackRate - rate) > 0.002) video.playbackRate = rate;
+      if (video.preservesPitch !== keepPitch) video.preservesPitch = keepPitch;
+      if (vaudAudible) {
+        if (Math.abs(vaud.playbackRate - rate) > 0.002) vaud.playbackRate = rate;
+        if (vaud.preservesPitch !== keepPitch) vaud.preservesPitch = keepPitch;
+      }
+    }
+  }
+  const MOOD_PRESETS = {
+    neutral: { warmth: 0.5, space: 0.5, pace: 0.5, drift: 0 },
+    cozy:    { warmth: 0.2, space: 0.62, pace: 0.35, drift: 0.25 },
+    slowed:  { warmth: 0.36, space: 0.9, pace: 0.16, drift: 0.12 },
+    lofi:    { warmth: 0.28, space: 0.55, pace: 0.42, drift: 0.72 },
+    airy:    { warmth: 0.85, space: 0.78, pace: 0.58, drift: 0 },
+  };
+  function syncMoodUI() {
+    const m = (S.music && S.music.mood) || MOOD_PRESETS.neutral;
+    const w = isFinite(+m.warmth) ? +m.warmth : 0.5, sp = isFinite(+m.space) ? +m.space : 0.5;
+    const pc = isFinite(+m.pace) ? +m.pace : 0.5, dr = isFinite(+m.drift) ? +m.drift : 0;
+    const active = Math.abs(w - 0.5) > 0.015 || Math.abs(sp - 0.5) > 0.015 || Math.abs(pc - 0.5) > 0.015 || dr > 0.015 || !!m.applyToMedia;
+    if ($('#moodDot')) $('#moodDot').hidden = !active;
+    if ($('#moodWarmth')) {
+      setVal($('#moodWarmth'), w); setVal($('#moodSpace'), sp); setVal($('#moodPace'), pc); setVal($('#moodDrift'), dr);
+      $('#o-moodWarmth').textContent = Math.abs(w - 0.5) < 0.03 ? 'Neutral' : w < 0.5 ? `Warm ${Math.round((0.5 - w) * 200)}%` : `Airy +${Math.round((w - 0.5) * 200)}%`;
+      $('#o-moodSpace').textContent = Math.round(sp * 100) + '%';
+      const rate = pc <= 0.5 ? 0.75 + (pc / 0.5) * 0.25 : 1 + ((pc - 0.5) / 0.5) * 0.20;
+      $('#o-moodPace').textContent = rate.toFixed(2) + '×';
+      $('#o-moodDrift').textContent = dr < 0.02 ? 'Off' : Math.round(dr * 100) + '%';
+      if ($('#moodMedia')) $('#moodMedia').checked = !!m.applyToMedia;
+      for (const b of $$('#moodChips .moodChip')) {
+        const p = MOOD_PRESETS[b.dataset.mood];
+        const match = p && Math.abs(w - p.warmth) < 0.03 && Math.abs(sp - p.space) < 0.03 && Math.abs(pc - p.pace) < 0.03 && Math.abs(dr - p.drift) < 0.03;
+        b.classList.toggle('active', !!match);
+      }
+    }
+  }
   function syncSound(want) {
     if (!want) { if (vaUrl) { vaUrl = ''; vaud.pause(); vaud.removeAttribute('src'); vaud.load(); } return; }
     vaud.volume = mixVideo();
@@ -1021,6 +1212,7 @@
       vaud.src = vaUrl; vaHold = now + 4000;
     }
     if (S.video.paused || video.paused) { if (!vaud.paused) vaud.pause(); return; }
+    syncVideoMood(false, true);
     if (vaud.paused) vaud.play().catch(() => {});
     vaud.playbackRate = Math.abs(err) > 0.04 && Math.abs(err) < 2.5 ? Math.max(0.9, Math.min(1.1, 1 + err * 0.25)) : 1;
     if (init.testMode && Math.random() < 0.3) console.log(`fallback audio: video=${vt.toFixed(2)} audio=${(vaOffset + vaud.currentTime).toFixed(2)} ready=${vaud.readyState}`);
@@ -1047,7 +1239,7 @@
     subsEl.style.setProperty('--sub-lift', st.lift || 0);
     for (const b of ['outline', 'shadow', 'box']) subsEl.classList.toggle('bg-' + b, (st.bg || 'outline') === b);
     if (subAsk && !info.busy) { subAsk = false; const tr = (info.tracks || []).find((t) => t.id === info.sel); toast(info.note || (tr ? 'Subtitles: ' + tr.label : 'Subtitles off'), info.note ? 5000 : 2200); }
-    if (info.seq === cueSeq || cueBusy) return;
+    if (info.seq === cueSeq || cueBusy) { if (!cueBusy) syncSubsTimer(); return; }
     cueBusy = true;
     try { const r = await api.subCues(); cues = r.cues || []; cueSeq = r.seq; } catch { cues = []; }
     cueBusy = false; cueKey = '';
@@ -1752,7 +1944,10 @@
     return gamePics[k];
   }
   function gameMix() {
-    if (S.palette === 'cycle') return cycleAt();
+    if (S.palette === 'cycle') {
+      const t = cyclePhase(), i = Math.floor(t);
+      return [cycleStop(i).game, cycleStop(i + 1).game, cycleEase(t - i)];
+    }
     if (PALETTES[S.palette]) return [S.palette, S.palette, 0];
     const cols = currentColors(); let best = 'aurora', bd = Infinity;
     for (const id of PAL_IDS) {
@@ -1794,7 +1989,8 @@
     if ((!picker || games) && !slOn) return;
     const sp = getSP();
     if (!sp || !sp.loaded) return;
-    thumbColors = currentColors();
+    // Keep category changes and reel redraws on the same sample while Cycle moves every frame.
+    thumbColors = currentColors(S.palette === 'cycle' ? Math.floor(Date.now() / 500) * 500 : undefined);
     thumbPalette = thumbColors.map(toHex).join('');
     const doneKey = `${picker && !games ? scCatNow : ''}|${slOn ? 1 : 0}|${thumbPalette}`;
     if (doneKey === thumbDoneKey) return;
@@ -1895,7 +2091,7 @@
     button.classList.toggle(cls, on);
     button.ariaPressed = String(on);
   }
-  const inControls = (el) => el?.closest?.('#panel, #dashboard, #dashHome, #mixer, #subMenu, #surfBar, #winBar, #meCrop');
+  const inControls = (el) => el?.closest?.('#panel, #dashboard, #dashHome, #mixer, #subMenu, #shaderQuick, #surfBar, #winBar, #meCrop');
   // Is the user moving through the controls with the keyboard? Tab turns it on, any pointer press turns it off. A button clicked
   // with the mouse keeps focus too, so "focus is in the panel" alone would hold the panel up and steal Space, arrows and Escape.
   let kbNav = false;
@@ -2172,6 +2368,7 @@
     if (!categories.some((x) => x[0] === g)) return;
     if (g !== scCatNow) $('#tiles').scrollTop = 0;
     scCatNow = g;
+    $('#gameMode').classList.toggle('visible', g === 'games' || g === 'multi');
     for (const b of $$('#scCats button')) { const on = b.dataset.g === g; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); }
     $('#tiles').classList.toggle('all', g === 'all');
     for (const t of $$('#tiles .tgroup')) t.classList.toggle('on', g === 'all' || t.dataset.g === g);
@@ -2208,11 +2405,14 @@
   window.driftScView = (v, g) => { scView(v); if (g) scCat(g); };       // (main.js's tests: the view, and category, a picture is of)
   const CYCLED = SCENES.filter((s) => !s.game);       // the scenes the automatic changes, and Next / Previous, go through
   $('#palettes').innerHTML = Object.entries(PALETTES).map(([id, p]) => `<button class="sw" data-id="${id}" aria-label="${p.name}" title="${p.name}" style="background:linear-gradient(90deg,${p.c.join(',')})"></button>`).join('')
-    + `<button class="sw cyc" aria-label="Cycle through every colour" data-id="cycle" title="Cycle through every colour" style="background:linear-gradient(90deg,${Object.values(PALETTES).map((p) => p.c[2]).join(',')})">↻</button>`
+    + `<button class="sw cyc" aria-label="Colour cycle" data-id="cycle" title="Colour cycle" style="background:linear-gradient(90deg,${cycleStops.map((p) => toHex(p.colours[2])).join(',')})">↻</button>`
     + `<button class="sw art" aria-label="Use colours from what's playing" data-id="content" title="What's playing: colours from your game, Surf page, broadcast, or song cover">♪</button>`
     + `<button class="sw cus" aria-label="Your own colours" data-id="custom" title="Your own colours">✎</button>`;
   // each a tile with a little picture of its mood (style.css .pArt), drawn from the palette, like the scene tiles
+  const ambFileTitle = (p) => (p ? p.split(/[\\/]/).pop().replace(/\.[^.]+$/, '') : '');
+  const presetName = (id) => (id === 'custom' ? 'Custom Ambient' : (PRESETS.find((x) => x.id === id) || { name: 'Ambient' }).name);
   $('#presets').innerHTML = PRESETS.map((p) => `<button class="preset" role="radio" data-id="${p.id}"><i class="pArt" aria-hidden="true"></i><b>${p.name}</b><span>${p.desc}</span></button>`).join('')
+    + '<button class="preset custom" role="radio" data-id="custom" title="Loop your own audio file as ambient music (click to choose or drop a file)"><i class="pArt" aria-hidden="true"></i><b>Your File</b><span id="ambCustomName">Choose or drop audio…</span></button>'
     + '<button class="preset off" role="radio" data-id="off"><i class="pArt" aria-hidden="true"></i><b>Off</b><span>Silence, or just nature sounds</span></button>';
   let monRenderKey = '', winMgrKey = '';
   function syncMonitorsUI() {
@@ -2343,7 +2543,7 @@
     }
     const contentLabel = contentLive && contentLive.from === 'game' ? (contentLive.name ? `${contentLive.name} colours` : 'Game colours')
       : contentLive && contentLive.from === 'video' ? (contentLive.name ? `${contentLive.name.replace(/\.[^.]+$/, '')} colours` : 'Video colours') : 'Cover colours';
-    const pal = S.palette === 'cycle' ? 'Every colour' : S.palette === 'content' ? contentLabel : S.palette === 'custom' ? 'Your colours' : (PALETTES[S.palette] || {}).name || '';
+    const pal = S.palette === 'cycle' ? 'Colour cycle' : S.palette === 'content' ? contentLabel : S.palette === 'custom' ? 'Your colours' : (PALETTES[S.palette] || {}).name || '';
     return { ctx: 'scene', kind: 'Scene', title: a.nowName || 'Scene', sub: S.frozen ? 'Paused' : pal, ctl: a.cur === 'video' ? '' : 'media' };
   }
   function syncWinBar(a) {
@@ -2489,7 +2689,7 @@
   $('#vFull').addEventListener('click', () => toggleMediaFull());
   stage.addEventListener('dblclick', (e) => {
     if (!videoOn() || webUp || bcOn || mbOn) return;
-    if (e.target.closest('#panel, #dashboard, #dashHome, #winBar, #surfBar, #mixer, #subMenu, #confirm, #vNotice, #chatOverlay')) return;
+    if (e.target.closest('#panel, #dashboard, #dashHome, #winBar, #surfBar, #mixer, #subMenu, #shaderQuick, #confirm, #vNotice, #chatOverlay')) return;
     e.preventDefault();
     toggleMediaFull();
   });
@@ -2520,6 +2720,7 @@
     if (open !== undefined) panel.classList.toggle('open', open);
     catPerchPos.el = null; mbLyrScrollAt = performance.now();
     if (panelDirty) syncPanelUI();
+    if (accentPending) { accentPending = false; setAccent(true); }
     if (lib?.resumeThumbs) queueMicrotask(resumeMediaThumbs);
     wakeFrame();
     placeInk();
@@ -3142,7 +3343,8 @@
     if (surfUp) screenTab = 'surf'; else if (bcHere()) screenTab = 'broadcast';       // (put up some other way: a link, a friend's broadcast)
     else if (screenTab === 'surf' || screenTab === 'broadcast') screenTab = tab === 'media' ? 'media' : 'scenes';       // (put away: back to what's under it)
     const slUp = !!document.querySelector('#slTable.on');       // (Scene Slots: friends see you're there, but it's yours, so there's no sitting down next to you)
-    const whereNow = screenTab === 'scenes' && (bjOn || gmOn || slUp) ? (bjOn ? 'blackjack' : gmOn || 'slots') : screenTab;       // (at a table: friends who click you sit down next to you)
+    const whereGame = bjOn ? 'blackjack' : gmOn || (slUp ? 'slots' : '');
+    const whereNow = screenTab === 'scenes' && whereGame && !isDemoGame(whereGame) ? whereGame : screenTab;       // (at a table: friends who click you sit down next to you)
     if (whereNow !== whereSent) { whereSent = whereNow; api.chat('where', whereNow).catch(() => {}); }       // friends' hub bars jump here when they click you (chat.js drawCall)
     const on = screenTab === 'media' && !videoOn() && !surfUp && !bcHere();
     if (on !== mbOn) { mbOn = on; mbEl.classList.toggle('on', on); syncCanvas(); if (window.DriftSysShaders && window.DriftSysShaders.onGameState) window.DriftSysShaders.onGameState(); if (on) { requestAnimationFrame(measureMbLean); wakeFrame(); } }
@@ -3188,7 +3390,7 @@
     if (!(sp && sp.surf)) clearLiveBack();
     const playingNow = sp ? !!sp.playing : musicPlaying();
     mbCtlSync(sp);
-    const title = sp ? sp.title : tm ? (tm.src === 'files' ? tm.title || 'Music' : (PRESETS.find((x) => x.id === tm.preset) || { name: 'Ambient' }).name) : (S.nowPlaying || {}).title || 'Music';
+    const title = sp ? sp.title : tm ? (tm.src === 'files' ? tm.title || 'Music' : presetName(tm.preset)) : (S.nowPlaying || {}).title || 'Music';
     const artist = !music ? '' : sp ? sp.artist || '' : tm ? (tm.src === 'files' ? tm.artist || '' : '') : (S.nowPlaying || {}).artist || '';
     const list = !tm && filesOn() ? S.music.playlist : [], at = (S.nowPlaying || {}).index ?? -1;
     sleeveArt(sp ? 'app:' + (sp.key || 0) : music && list.length && at >= 0 ? list[at] || '' : '');
@@ -3382,20 +3584,41 @@
     if (Math.abs(e.screenX - lastMove[0]) + Math.abs(e.screenY - lastMove[1]) < 4) return;   // ignore jitter
     wpMouseTarget[0] = (e.clientX / Math.max(1, innerWidth) - 0.5) * 2;
     wpMouseTarget[1] = (e.clientY / Math.max(1, innerHeight) - 0.5) * -2;
-    lastMove = [e.screenX, e.screenY]; showPanel();
+    lastMove = [e.screenX, e.screenY]; showPanel(); noteGameActive();
   });
   // (the mixer belongs to the panel, though it is drawn apart from it)
   addEventListener('mousedown', (e) => {
     // The artwork cropper is rendered outside #panel so it can cover the whole window.
-    if (e.target.closest('#dashboard, #dashHome, #jumpDialog, #meCrop')) return;
+    if ($('#shaderQuick')?.classList.contains('open') && !$('#shaderQuick').contains(e.target)) {
+      shaderQuickClose();
+      return;
+    }
+    if ($('#shaderQuick')?.contains(e.target)) return;
+    if (e.target.closest('#dashboard, #dashHome, #jumpDialog, #meCrop, #playGame')) return;
     if (e.target === vidEl || e.target === mirEl || (gpuEl && e.target === gpuEl) || surfBar.contains(e.target)) return;
     if ($('#bcView').contains(e.target)) { panel.classList.remove('open'); return; }       // the Broadcast scene's tiles and bar: a click is for them (it only puts the panel's page away)
     if ($('#wpStudio').contains(e.target)) { if (panel.classList.contains('open')) panel.classList.remove('open'); return; }       // Wallpaper Maker studio overlay handles its own clicks
     if (e.target.closest('#mediaBack a, #mediaBack button, #mediaBack .mbTrack, #mediaBack .mbLyrView')) return;       // the Media screen's links, arrows (mbPan), another app's song's controls (mbCtlSync) and the lyrics (a click plays from that line: mbLyrics)
+    const demoG = curGame();
+    if (demoG && isDemoGame(demoG) && !panel.classList.contains('open') && !panel.contains(e.target) && !confirmEl.contains(e.target) && !$('#mixer').contains(e.target) && !$('#subMenu').contains(e.target)) {
+      const box = curGameBox(demoG);
+      if (box && e.clientX >= box.l && e.clientX <= box.l + box.w && e.clientY >= box.t && e.clientY <= box.t + box.h) {
+        wakeGame(demoG);
+        return;
+      }
+    }
+    noteGameActive();
     if (e.target.closest('#bjTable .bjFelt, #bjTable .bjBar, #rlTable .rlFelt, #rlTable .bjBar, #pkTable .pkFelt, #pkTable .bjBar, #skTable .skFelt, #skTable .bjBar, #paTable .paCab, #paTable .bjBar, #crTable .crCab, #crTable .bjBar')) return;       // a game's table and its buttons (the room around it still brings the panel)
     if (!panel.contains(e.target) && !confirmEl.contains(e.target) && !$('#mixer').contains(e.target) && !$('#subMenu').contains(e.target)) { if (panel.classList.contains('open')) { panel.classList.remove('open'); } else showPanel(); } });
 
   const fill = (el) => { const p = ((el.value - el.min) / (el.max - el.min)) * 100 + '%'; if (el._fill !== p) { el._fill = p; el.style.setProperty('--fill', p); } };
+  const maker = mountMusicMaker(api, fill);
+  window.driftLoadLoop = (data, playNow = true) => {
+    openTab('scenes');
+    scView('sound');
+    maker.open(true);
+    return maker.load(data, playNow);
+  };
   const setVal = (el, v) => { if (document.activeElement !== el || el.tagName !== 'INPUT') { el.value = v; } if (el.type === 'range') fill(el); };
   // a nature sound's tile (Scenes → Sound): lit while it plays, with its level
   const syncNat = (x) => { const t = x.closest('.nat'); if (!t) return; const v = +x.value; t.classList.toggle('on', v > 0); t.querySelector('output').textContent = v > 0 ? Math.round(v * 100) + '%' : 'Off'; t.querySelector('.natIcon').setAttribute('aria-pressed', String(v > 0)); };
@@ -3451,7 +3674,7 @@
     if (window.WallpaperStudio) window.WallpaperStudio.sync(S, cur === 'wallpaper' && !mbOn && !webUp && !bcOn);
     syncGames();
     syncPausedTitle(cur);
-    const tm = theirMusic(), tmName = tm ? (tm.src === 'files' ? tm.title || 'Music' : (PRESETS.find((x) => x.id === tm.preset) || { name: 'Ambient' }).name) : '';
+    const tm = theirMusic(), tmName = tm ? (tm.src === 'files' ? tm.title || 'Music' : presetName(tm.preset)) : '';
     const playing = c === 'scene' ? !S.frozen : c === 'video' ? videoOn() && !S.video.paused : c === 'surf' ? false : spOn ? sp.status === 'playing' : musicPlaying();
     const nowName = c === 'scene' ? (cur === 'video' ? 'My Video' : sc ? sc.name : '')
       : c === 'video' ? (S.videoName ? S.videoName.replace(/\.[^.]+$/, '') : 'No video chosen')
@@ -3527,24 +3750,94 @@
     const ambOn = !S.music.ambientOff && S.music.source !== 'off';       // the ambient choice (it waits while your music plays)
     $$('.preset').forEach((x) => { const on = x.dataset.id === (ambOn ? S.music.preset : 'off'); x.classList.toggle('active', on); x.setAttribute('aria-checked', String(on)); });
     $('#presets').classList.toggle('waiting', S.music.source === 'files' || !!theirMusic());
+    maker.sync(S, !!theirMusic());
+    const ambFiles = Array.isArray(S.music.ambientFiles) && S.music.ambientFiles.length ? S.music.ambientFiles : (S.music.ambientFile ? [S.music.ambientFile] : []);
+    const ambIdx = ambFiles.length ? Math.max(0, Math.min(ambFiles.length - 1, S.music.ambientIndex | 0)) : 0;
+    const ambFile = ambFiles[ambIdx] || '', ambTitle = ambFileTitle(ambFile);
+    if ($('#ambNow')) {
+      const nowEl = $('#ambNow'), txtEl = $('#ambNowText');
+      if (!ambOn) {
+        nowEl.hidden = true;
+      } else {
+        const label = S.music.preset === 'custom' ? (ambTitle || 'Your File') : presetName(S.music.preset);
+        const paused = !S.music.playing || S.music.source === 'files' || !!theirMusic();
+        const rotTag = S.music.autoRotate === 'end' ? ' · Rotate at end' : (S.music.autoRotate > 0 ? ` · ${S.music.autoRotate}m` : '');
+        txtEl.textContent = label + rotTag;
+        nowEl.classList.toggle('paused', paused);
+        nowEl.hidden = false;
+      }
+    }
+    if ($('#ambCustomName')) $('#ambCustomName').textContent = ambFiles.length > 1 ? `${ambTitle} (+${ambFiles.length - 1})` : (ambTitle || 'Choose or drop audio…');
+    if ($('#ambFileBar')) {
+      $('#ambFileBar').hidden = !ambFiles.length;
+      if (ambFiles.length) {
+        if ($('#ambFilePath')) { $('#ambFilePath').textContent = ambTitle; $('#ambFilePath').title = ambFile; }
+        const multiFiles = ambFiles.length > 1;
+        if ($('#ambFileCount')) { $('#ambFileCount').hidden = !multiFiles; $('#ambFileCount').textContent = `${ambIdx + 1} / ${ambFiles.length}`; }
+        if ($('#ambTransport')) $('#ambTransport').hidden = !multiFiles;
+        if ($('#ambFilePrev')) $('#ambFilePrev').hidden = !multiFiles;
+        if ($('#ambFileNext')) $('#ambFileNext').hidden = !multiFiles;
+        if ($('#ambFileShuffle')) { $('#ambFileShuffle').hidden = !multiFiles; $('#ambFileShuffle').setAttribute('aria-pressed', String(!!S.music.ambientShuffle)); }
+        const xf = isFinite(+S.music.ambientCrossfade) ? +S.music.ambientCrossfade : 4;
+        if ($('#ambFileXfade')) { $('#ambFileXfade').setAttribute('aria-pressed', String(xf > 0)); $('#ambFileXfade').textContent = xf > 0 ? `Crossfade ${xf}s` : 'Crossfade off'; }
+        const listEl = $('#ambFileList');
+        if (listEl) {
+          listEl.hidden = !multiFiles;
+          if (multiFiles) {
+            const key = ambIdx + '|' + ambFiles.join('\n');
+            if (listEl.dataset.key !== key) {
+              listEl.dataset.key = key;
+              listEl.innerHTML = ambFiles.map((fp, i) => `<div class="ambTrackRow${i === ambIdx ? ' active' : ''}" data-idx="${i}"><span class="ambTrackMain"><span class="ambTrackNum">${i === ambIdx ? '♪' : i + 1}</span><span class="ambTrackName" title="${esc(fp)}">${esc(ambFileTitle(fp))}</span></span><button type="button" class="ambTrackDel" data-del="${i}" title="Remove from queue" aria-label="Remove">×</button></div>`).join('');
+            }
+          }
+        }
+        if ($('#ambFileHint')) $('#ambFileHint').hidden = multiFiles;
+      }
+    }
+    syncLoopLibUI();
     syncMonitorsUI();
+    syncMoodUI();
     for (const k of ['speed', 'brightness', 'reactivity']) setVal($('#' + k), S[k]);
     setVal($('#volume'), S.music.volume);
+    const natVol = isFinite(+S.music.natureVolume) ? +S.music.natureVolume : 1;
+    if ($('#natureVolume')) { setVal($('#natureVolume'), natVol); $('#o-natureVolume').textContent = Math.round(natVol * 100) + '%'; }
     $$('[data-nature]').forEach((x) => { setVal(x, S.music.nature[x.dataset.nature]); syncNat(x); });
     $('#o-speed').textContent = S.speed.toFixed(2) + '×';
     $('#o-brightness').textContent = Math.round(S.brightness * 100) + '%';
     $('#o-reactivity').textContent = S.reactivity < 0.01 ? 'Off' : Math.round(S.reactivity * 100) + '%';
     $('#o-volume').textContent = Math.round(S.music.volume * 100) + '%';
+    if ($('#ambientYield')) {
+      const ym = S.ambientYield || (S.ambientYields === false ? 'off' : 'pause');
+      for (const b of $$('#ambientYield button')) { const on = b.dataset.v === ym; b.classList.toggle('active', on); b.setAttribute('aria-checked', String(on)); }
+    }
+    if ($('#ambRotate')) {
+      const rv = S.music.autoRotate === 'end' ? 'end' : String(S.music.autoRotate || 0);
+      $('#ambRotate').value = rv;
+      if ($('#ambRotateBox')) $('#ambRotateBox').classList.toggle('is-on', rv !== '0');
+    }
+    syncAmbFadeUI();
     setVal($('#catCount'), catCount()); $('#o-catCount').textContent = catCount();
     $('#catCountRow').hidden = !S.catsUnlocked;
     $('#catName').textContent = S.catsUnlocked ? 'Summon the cats' : 'Summon the cat';
+    {
+      const btn = $('#tempUnlockScenes'), note = $('#tempUnlockNote');
+      if (btn) {
+        const on = !!S.tempUnlockScenes, allOpen = !on && !(S.locked || []).length;
+        btn.disabled = allOpen;
+        btn.textContent = on ? 'Restore locks' : allOpen ? 'All unlocked' : 'Unlock all';
+        btn.classList.toggle('ghost', on || allOpen);
+        if (note) note.textContent = on ? 'All scenes are temporarily unlocked for this session. Locks return when Drift restarts.'
+          : allOpen ? 'Every scene is already unlocked.'
+          : 'Temporarily try every locked scene until Drift restarts.';
+      }
+    }
     for (const k of ['autoCycle', 'quality', 'fps']) $('#' + k).value = String(S[k]);
     const sbTheme = S.surfTheme || 'glass';
     $('#surfTheme').value = sbTheme;
     for (const b of $$('#iconPacks button')) setPressed(b, b.dataset.iconPack === document.body.dataset.iconPack, 'active');
     for (const b of $$('#dashStyles button')) setPressed(b, b.dataset.theme === sbTheme, 'active');
     if (window.DriftSysShaders) syncSysShadersUI();
-    for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'autoUpdate', 'ambientYields']) $('#' + k).checked = !!S[k];
+    for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'autoUpdate']) $('#' + k).checked = !!S[k];
     {       // the clock's and the breathing guide's Customise options
       const c = S.clockOpts || {}, b = S.breathOpts || {}, ph = b.rhythm === 'custom' && Array.isArray(b.custom) ? b.custom : BREATH[b.rhythm] || BREATH.relax;
       $('#ckHours').value = c.hours || 'auto'; $('#ckPlace').value = c.place || 'top'; $('#ckSize').value = c.size || 'm';
@@ -3619,7 +3912,7 @@
     const noStep = c === 'scene' && cur === 'video';       // on Scenes with a video on screen: no scene playing to step from
     const wb = S.web || {};       // (on Surf: Back and Forward, when the page has somewhere to go)
     $('#prevTrack').disabled = noStep || (c === 'surf' && !wb.back); $('#nextTrack').disabled = noStep || (c === 'surf' && !wb.fwd);
-    const tm = theirMusic(), tmName = tm ? (tm.src === 'files' ? tm.title || 'Music' : (PRESETS.find((x) => x.id === tm.preset) || { name: 'Ambient' }).name) : '';
+    const tm = theirMusic(), tmName = tm ? (tm.src === 'files' ? tm.title || 'Music' : presetName(tm.preset)) : '';
     const playing = c === 'scene' ? !S.frozen : c === 'video' ? videoOn() && !S.video.paused : c === 'surf' ? false : spOn ? sp.status === 'playing' : musicPlaying();
     $('#play').classList.toggle('playing', !!playing);
     // what the controls are on: no longer written on the bar (it's on screen), but in Play's tooltip (and data-now, for the tests)
@@ -3715,6 +4008,7 @@
     gLive = live;
     webUp = (here && !!webEls.size) || (!!vidEl && here) || !!mirEl || !!gpuEl;       // (each of them fills the screen, opaque: frame() stops drawing the scene under it)
     syncCanvas();
+    if (webUp && window.DriftSysShaders?.wake) window.DriftSysShaders.wake();
     const surfing = here || mirroring, full = surfing && !!w.full;
     document.body.classList.toggle('web', webUp);
     document.body.classList.toggle('surfing', surfing);       // the bar: everyone can steer a hub's Surf stream
@@ -3915,7 +4209,7 @@
   const getBjT = () => {
     if (bjT) return bjT;
     if (typeof window.driftBJ === 'function') {
-      bjT = window.driftBJ(bjEl, (m) => api.cmd({ type: 'bj', ...m }), { face: (id) => (bjHub && window.chatUI ? window.chatUI.face(bjHub, id, '') : null),
+      bjT = window.driftBJ(bjEl, (m) => !isDemoGame('blackjack') && api.cmd({ type: 'bj', ...m }), { face: (id) => (bjHub && window.chatUI ? window.chatUI.face(bjHub, id, '') : null),
         me: () => (window.chatUI ? window.chatUI.info().me.id || '' : '') });
       return bjT;
     }
@@ -3929,14 +4223,13 @@
     }
     return null;
   };
-  const bjHere = () => shown === 'blackjack' && sceneFor(S) === 'blackjack' && (S.mode !== 'span' || isCenter) && !webUp && !mbOn && !bcHere();
+  const bjHere = () => shown === 'blackjack' && sceneFor(S) === 'blackjack' && !webUp && !mbOn && !bcHere();
   function bjSync() {
     const on = bjHere();
     if (on !== bjOn) {
       bjOn = on; bjEl.classList.toggle('on', on);
       if (on) { const t = getBjT(); if (t && lastGameLook) t.colors(lastGameLook); }
       if (!on) { bjQueue.length = 0; if (bjT) bjT.view(null); bjPtrList = []; drawPtrs(bjPtrBox, bjPtrEls, null, []); }
-      api.cmd({ type: 'bj', op: 'here', on, key: me.key });
       syncMediaBack();       // (where you are, for friends' hub bars)
     }
     if (on) bjColors();
@@ -3997,7 +4290,7 @@
     if (x.t) return x.t;
     const make = window[x.fn];
     if (typeof make === 'function') {
-      x.t = make(x.el, (m) => api.cmd({ type: 'game', g, ...m }), { face: (id) => (gmHub && window.chatUI ? window.chatUI.face(gmHub, id, '') : null),
+      x.t = make(x.el, (m) => !isDemoGame(g) && api.cmd({ type: 'game', g, ...m }), { face: (id) => (gmHub && window.chatUI ? window.chatUI.face(gmHub, id, '') : null),
         me: () => (window.chatUI ? window.chatUI.info().me.id || '' : '') });
       return x.t;
     }
@@ -4012,7 +4305,7 @@
     }
     return null;
   };
-  const gmHere = (g) => shown === g && sceneFor(S) === g && (S.mode !== 'span' || isCenter) && !webUp && !mbOn && !bcHere();
+  const gmHere = (g) => shown === g && sceneFor(S) === g && !webUp && !mbOn && !bcHere();
   const gmBox = () => (gmOn && GM[gmOn] && GM[gmOn].t ? GM[gmOn].t.box() : null);
   function gmPtrOff() { if (gmPtrOut) { const g = gmPtrOut; gmPtrOut = false; api.cmd({ type: 'game', g, op: 'ptr', x: -1, y: -1 }); } }
   function gmSync() {
@@ -4023,7 +4316,6 @@
       x.on = on; x.el.classList.toggle('on', on);
       if (on) { const t = getGmT(g); gmOn = g; if (t && t.tokens) t.tokens(S.tokens || 0); bjColors(true); } else if (gmOn === g) gmOn = '';
       if (!on) { x.q.length = 0; if (x.t) x.t.view(null); gmPtrList = []; drawPtrs(gmPtrBox, gmPtrEls, null, []); if (gmPtrOut === g) gmPtrOff(); }
-      api.cmd({ type: 'game', g, op: 'here', on, key: me.key });
       syncMediaBack();
     }
   }
@@ -4032,6 +4324,7 @@
     if (!x.on && !x.t) return;
     const t = x.on ? getGmT(c.g) : x.t;
     if (!t) { if (x.on) x.q.push(c); return; }
+    if (c.pulseDisplay && x.on && t.display) t.display(c.pulseDisplay, me.key);
     if (c.note && x.on) t.note(c.note);
     if ('v' in c && x.on) { gmHub = String(c.hub || ''); t.view(c.v || null, c.mode); }
     if (c.ink && t.ink) t.ink(c.ink);       // (Sketch & Guess: the drawing as it grows)
@@ -4040,7 +4333,7 @@
   }
   addEventListener('resize', () => { if (gmPtrEls.size) drawPtrs(gmPtrBox, gmPtrEls, gmBox(), gmPtrList); });
   addEventListener('mousemove', (e) => {       // your pointer over the table, for the others at it (main.js sends it only online, with cursor sharing on)
-    if (!gmOn || gmOn === 'poker') return;       // (none from Hold'em's table: it's turned for each player, as Blackjack's is)
+    if (isDemoGame(gmOn) || !gmOn || gmOn === 'poker') return;       // (none from Hold'em's table: it's turned for each player, as Blackjack's is)
     const x0 = GM[gmOn], b = x0 && x0.t ? x0.t.box() : null, over = !!b && x0.el.contains(e.target);
     const x = over ? (e.clientX - b.l) / b.w : -1, y = over ? (e.clientY - b.t) / b.h : -1;
     if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) { gmPtrOff(); return; }
@@ -4058,7 +4351,10 @@
   const getSlT = () => {
     if (slT) return slT;
     if (typeof window.driftSlots === 'function') {
-      slT = window.driftSlots(slEl, (m) => api.cmd({ type: 'slots', ...m }), {
+      slT = window.driftSlots(slEl, (m) => {
+        const slDemo = isDemoGame('slots');
+        if (!slDemo || m.op === 'sfx') api.cmd({ type: 'slots', demo: slDemo, ...m });
+      }, {
         names: SCENE_NAMES, preview: (id) => { scenePreview = id && SCENE_NAMES[id] ? id : ''; }, warm: (id) => { if (R && SCENE_NAMES[id]) R.warm(id); },
         paint: (pic, id) => !!SCENE_NAMES[id] && paintScenePic(pic, id),       // (the picker's own pictures, in the palette that's on: makeThumbs)
         go: (id) => P(S.mode === 'mix' ? { perDisplay: { [me.key]: id } } : { scene: id }) });
@@ -4074,9 +4370,13 @@
     }
     return null;
   };
-  const slHere = () => shown === 'slots' && sceneFor(S) === 'slots' && (S.mode !== 'span' || isCenter) && !webUp && !mbOn && !bcHere();
+  const slHere = () => shown === 'slots' && sceneFor(S) === 'slots' && !webUp && !mbOn && !bcHere();
+  let activeTable = '', watchingTable = false, watchingSlots = false;
+  function isDemoGame(g) { return !!g && (!!S.gameAutoplay || (Array.isArray(S.gameDemos) && S.gameDemos.includes(g))); }
+  function curGame() { return bjOn ? 'blackjack' : gmOn || (slOn ? 'slots' : ''); }
   function slSync() {
-    const on = slHere();
+    const on = slHere(), slDemo = isDemoGame('slots');
+    if (on !== slOn || (on && watchingSlots !== slDemo)) api.cmd({ type: 'slots', op: 'here', on });
     if (on !== slOn) {
       slOn = on; slEl.classList.toggle('on', on); slViewKey = '';
       if (on) { getSlT(); bjColors(true); } else { slQueue.length = 0; if (slT) slT.view(null); }
@@ -4086,12 +4386,137 @@
       makeThumbs();
       const t = getSlT();
       if (!t) return;
+      if (slDemo) {
+        if (slViewKey !== 'demo') {
+          slViewKey = 'demo';
+          t.demo(Object.keys(SCENE_NAMES).filter(id => id !== 'video' && id !== 'wallpaper'));
+        }
+        return;
+      }
       const locked = (S.locked || []).filter((id) => SCENE_NAMES[id]);
       const vk = `${S.tokens || 0}|${locked.length}|${(S.unlocked || []).length}|${JSON.stringify(S.stats || null)}`;
       if (vk !== slViewKey) { slViewKey = vk; t.view({ tokens: S.tokens || 0, locked, unlocked: S.unlocked || [], total: Object.keys(SCENE_NAMES).length, stats: S.stats || null }); }
     }
   }
-  function syncGames() { bjSync(); gmSync(); slSync(); if (window.DriftSysShaders && window.DriftSysShaders.onGameState) window.DriftSysShaders.onGameState(); }
+  function curGameBox(g) {
+    if (g === 'blackjack') return bjT ? bjT.box() : null;
+    if (g === 'slots') {
+      const r = slEl.querySelector('.slStage')?.getBoundingClientRect();
+      return r && r.width ? { l: r.left, t: r.top, w: r.width, h: r.height } : null;
+    }
+    return GM[g]?.t ? GM[g].t.box() : null;
+  }
+  let gameActiveAt = 0, playGameTick = 0;
+  function stopPlayGameTick() {
+    if (playGameTick) { clearInterval(playGameTick); playGameTick = 0; }
+  }
+  function syncPlayGame() {
+    const btn = $('#playGame'), cur = curGame(), demo = isDemoGame(cur);
+    const soon = !demo && cur && S.gameSoon ? S.gameSoon[cur] : null;
+    const tag = btn.querySelector('.apTag'), hint = btn.querySelector('.apHint');
+    if (demo) {
+      stopPlayGameTick();
+      btn.classList.remove('soon');
+      btn.style.removeProperty('--ap-pct');
+      if (tag) tag.textContent = 'Autoplay';
+      if (hint) hint.textContent = 'Demo mode — click to play';
+      btn.hidden = false;
+      return;
+    }
+    if (soon && soon.at > Date.now()) {
+      const left = Math.max(0, soon.at - Date.now());
+      const secs = Math.max(1, Math.ceil(left / 1000));
+      const pct = Math.max(0, Math.min(100, (left / Math.max(1, soon.total || 5000)) * 100));
+      btn.classList.add('soon');
+      btn.style.setProperty('--ap-pct', pct.toFixed(1) + '%');
+      if (tag) tag.textContent = 'Autoplay';
+      if (hint) hint.textContent = `Starting in ${secs}s · Move or click to stay`;
+      btn.hidden = false;
+      if (!playGameTick) playGameTick = setInterval(syncPlayGame, 150);
+      return;
+    }
+    stopPlayGameTick();
+    btn.classList.remove('soon');
+    btn.style.removeProperty('--ap-pct');
+    btn.hidden = true;
+  }
+  function noteGameActive(force = false) {
+    const g = curGame();
+    if (!g || isDemoGame(g)) return;
+    const btn = $('#playGame'), counting = btn.classList.contains('soon');
+    if (counting) {
+      stopPlayGameTick();
+      btn.classList.remove('soon');
+      btn.style.removeProperty('--ap-pct');
+      btn.hidden = true;
+    }
+    const now = Date.now();
+    if (!force && !counting && now - gameActiveAt < 2000) return;
+    gameActiveAt = now;
+    api.cmd({ type: 'game-active', g });
+  }
+  function wakeGame(g) {
+    if (!g) return;
+    gameActiveAt = Date.now();
+    api.cmd({ type: 'game-wake', g });
+  }
+  addEventListener('wheel', noteGameActive, { passive: true });
+  addEventListener('keydown', (e) => {
+    const g = curGame();
+    if (!g) return;
+    if (!isDemoGame(g)) { noteGameActive(); return; }
+    if (panel.classList.contains('open') || settingsDialog.open || jumpDialog.open || drawer.open || isTextEntry(e.target)) return;
+    if ([' ', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) wakeGame(g);
+  });
+  setInterval(() => {
+    const g = curGame();
+    if (g && !isDemoGame(g) && (panel.classList.contains('open') || settingsDialog.open || jumpDialog.open || drawer.open)) noteGameActive();
+  }, 3000);
+  function subscribeTable(g, demo, on) {
+    if (!g) return;
+    if (demo) api.cmd({ type: 'game-demo', g: on ? g : '' });
+    else api.cmd({ type: g === 'blackjack' ? 'bj' : 'game', g, op: 'here', on, key: me.key });
+  }
+  function syncGames() {
+    const bjDemo = isDemoGame('blackjack'), slDemo = isDemoGame('slots');
+    if (bjOn && bjDemo !== watchingTable) {
+      bjQueue.length = 0;
+      if (bjT) bjT.view(null);
+    }
+    if (gmOn && isDemoGame(gmOn) !== watchingTable) {
+      const x = GM[gmOn];
+      x.q.length = 0;
+      if (x.t) x.t.view(null);
+      gmPtrOff();
+      gmPtrList = [];
+      drawPtrs(gmPtrBox, gmPtrEls, null, []);
+    }
+    if (slOn && slDemo !== watchingSlots) {
+      slQueue.length = 0;
+      if (slT) slT.view(null);
+      slViewKey = '';
+    }
+    bjEl.inert = bjDemo;
+    slEl.inert = slDemo;
+    for (const [g, x] of Object.entries(GM)) x.el.inert = isDemoGame(g);
+    bjSync(); gmSync(); slSync();
+    watchingSlots = slOn ? slDemo : false;
+    const g = bjOn ? 'blackjack' : gmOn;
+    const gDemo = isDemoGame(g);
+    if (g !== activeTable || gDemo !== watchingTable) {
+      subscribeTable(activeTable, watchingTable, false);
+      activeTable = g;
+      watchingTable = gDemo;
+      subscribeTable(g, gDemo, true);
+    }
+    syncPlayGame();
+    if (window.DriftSysShaders && window.DriftSysShaders.onGameState) window.DriftSysShaders.onGameState();
+  }
+  $('#playGame').onclick = () => {
+    const g = curGame();
+    if (isDemoGame(g)) wakeGame(g);
+    else noteGameActive(true);
+  };
 
   // ---------- the browser's bar: tabs, back and forward, home and the address. It floats at the top and keeps out of the way ----------
   function surfPinned() { return S.web?.hub ? !!S.web.surfPin : !!S.surfPin; }
@@ -5002,25 +5427,46 @@
   const bcAt = (e) => { const b = bcBox(); if (!b) return null; const x = (e.clientX - b.l) / b.w, y = (e.clientY - b.t) / b.h; return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null; };
   let bcPtrAt = 0, bcPtrSent = false, bcPingAt = 0;
   const bcSharing = () => !!(bcFull && (bcInfo(bcFull) || {}).share);
-  // The "What's playing" colours: sample local Media tab video (32x18) every 2s so other monitors track what you're watching
+  // The "What's playing" colours: sample local Media tab video (32x18) using async GPU resize so it never stalls the GPU/main thread
   const vidPicCan = document.createElement('canvas'); vidPicCan.width = 32; vidPicCan.height = 18;
   const vidPicCtx = vidPicCan.getContext('2d', { willReadFrequently: true });
-  let vidPicWasOn = false, vidPicLastAt = -1;
+  let vidPicWasOn = false, vidPicLastAt = -1, vidPicBusy = false, vidPicAt = 0;
   setInterval(() => {
     const active = S.palette === 'content' && videoOn() && !webUp && !bcOn && !mbOn && (S.mode === 'mix' || me.index === 0);
     if (!active) {
       if (vidPicWasOn) { vidPicWasOn = false; vidPicLastAt = -1; api.cmd({ type: 'content-pic-in', kind: 'video', clear: true }); }
       return;
     }
-    if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+    if (vidPicBusy || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
     if (video.paused && vidPicWasOn && video.currentTime === vidPicLastAt) return;
-    try {
-      vidPicCtx.drawImage(video, 0, 0, 32, 18);
+    const now = performance.now();
+    // In Mirror/Span, all screens show the video (no ambient side scenes), so sample every 3s to match the 2s ease cleanly
+    if (S.mode !== 'mix' && vidPicWasOn && now - vidPicAt < 2900) return;
+    vidPicAt = now;
+    const curT = video.currentTime, curName = S.videoName || '';
+    const sendPixels = () => {
       const rgba = vidPicCtx.getImageData(0, 0, 32, 18).data;
       vidPicWasOn = true;
-      vidPicLastAt = video.currentTime;
-      api.cmd({ type: 'content-pic-in', kind: 'video', w: 32, h: 18, rgba: new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength), name: S.videoName || '' });
-    } catch { /* ignore cross-origin/unready frame */ }
+      vidPicLastAt = curT;
+      api.cmd({ type: 'content-pic-in', kind: 'video', w: 32, h: 18, rgba: new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength), name: curName });
+    };
+    if (typeof createImageBitmap === 'function') {
+      vidPicBusy = true;
+      createImageBitmap(video, { resizeWidth: 32, resizeHeight: 18, resizeQuality: 'low' }).then((bmp) => {
+        try {
+          vidPicCtx.drawImage(bmp, 0, 0, 32, 18);
+          sendPixels();
+        } finally {
+          bmp.close();
+          vidPicBusy = false;
+        }
+      }).catch(() => { vidPicBusy = false; });
+    } else {
+      try {
+        vidPicCtx.drawImage(video, 0, 0, 32, 18);
+        sendPixels();
+      } catch { /* ignore cross-origin/unready frame */ }
+    }
   }, 2000);
   // The "What's playing" colours: while the broadcast grid is on this screen, a small picture of the one watched full screen (or
   // the first one with a picture) every few seconds, to main.js (content-pic-in), which hands it to every window
@@ -6126,8 +6572,9 @@
       if (!b.hidden) add(b.dataset.go, b.dataset.go === 'hub' ? 'Rooms & chat' : b.ariaLabel || b.textContent.trim(), 'View');
     }
     for (const b of $$('#scView button:not([data-v=pick])')) add('choose', b.textContent, 'Scenes', () => b.click(), b.dataset.v === 'sound' ? 'audio music' : '');
+    add('choose', 'Music maker', 'Scenes · Sound', () => { scView('sound'); maker.open(); }, 'ambient loop sequencer compose jingle');
     for (const b of $$('.setNav button[data-cat]')) {
-      const extra = b.dataset.cat === 'display' ? 'appearance theme style dashboard monitor icon pack fluent default sharp apex shark solid duo outline'
+      const extra = b.dataset.cat === 'display' ? 'appearance theme style dashboard monitor icon pack fluent default sharp apex shark solid duo outline unlock scenes temporary'
         : b.dataset.cat === 'shaders' ? 'shader shaders pack filter post process custom studio universal stack bloom glow crt vhs retro cel flat tones posterize minimalist night oled crisp matte paper golden film noir cyber neon pink synthwave gameboy pixel art low res lowres chunky pixelate dither 8-bit 16-bit motion pixelize censored mosaic blur broadcast halftone dots comic print sketch ink manga screentone black white superhot crimson red pop drawing oil paint painterly risograph duotone thermal infrared heat lsd acid trip psychedelic rainbow warp kaleidoscope trippy' : '';
       add('settings', $('span', b).textContent, 'Settings', () => b.click(), extra);
     }
@@ -6228,11 +6675,154 @@
   $('#algoInfo').addEventListener('change', (e) => P({ algoInfo: e.target.checked }));
   $('#modeHint').addEventListener('click', () => { $('.setNav [data-cat="display"]').click(); openSettings(); });       // (setCat: further down, a function declaration)
   $('#mode').addEventListener('click', (e) => { const v = e.target.dataset.v; if (v) P((v === 'mirror' || v === 'span') && S.mode !== v ? { mode: v, mirrorFrom: { key: me.key, tab: screenTab } } : { mode: v }); });       // (into Mirror or Span: every monitor takes what this one shows)
-  // Ambient sound, in Scenes: a preset, or Off. Music from the library takes over from it while it plays, and it comes back after.
+  // Ambient sound, in Scenes: a preset, a custom audio file, or Off. Music from the library takes over from it while it plays, and it comes back after.
   $('#presets').addEventListener('click', (e) => {
     const t = e.target.closest('.preset'); if (!t) return;
     if (t.dataset.id === 'off') P({ music: { ambientOff: true, ...(S.music.source === 'generative' ? { source: 'off' } : {}) } });
+    else if (t.dataset.id === 'custom') {
+      if (S.music.ambientFile) P({ music: { preset: 'custom', ambientOff: false, source: 'generative', playing: true } });
+      else api.cmd({ type: 'pick-ambient' });
+    }
     else P({ music: { preset: t.dataset.id, ambientOff: false, source: 'generative', playing: true } });
+  });
+  const ambDropTargets = [$('.preset[data-id="custom"]'), $('#ambFileBar')].filter(Boolean);
+  for (const el of ambDropTargets) {
+    el.addEventListener('dragover', (e) => { e.preventDefault(); el.classList.add('dragover'); });
+    el.addEventListener('dragleave', (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove('dragover'); });
+    el.addEventListener('drop', (e) => {
+      e.preventDefault(); el.classList.remove('dragover');
+      const files = e.dataTransfer && e.dataTransfer.files ? [...e.dataTransfer.files] : [];
+      const paths = files.map((f) => api.pathOf(f)).filter(Boolean);
+      if (paths.length) api.cmd({ type: 'set-ambient-file', paths, append: !!(S.music.ambientFiles && S.music.ambientFiles.length) });
+    });
+  }
+  if ($('#openMood')) $('#openMood').addEventListener('click', () => {
+    const bar = $('#moodBar'); if (!bar) return;
+    bar.hidden = !bar.hidden;
+    $('#openMood').setAttribute('aria-expanded', String(!bar.hidden));
+  });
+  if ($('#moodChips')) $('#moodChips').addEventListener('click', (e) => {
+    const b = e.target.closest('.moodChip'); if (!b) return;
+    const pr = MOOD_PRESETS[b.dataset.mood]; if (!pr) return;
+    P({ music: { mood: { ...pr } } });
+  });
+  if ($('#moodReset')) $('#moodReset').addEventListener('click', () => P({ music: { mood: { ...MOOD_PRESETS.neutral } } }));
+  for (const [id, key] of [['moodWarmth', 'warmth'], ['moodSpace', 'space'], ['moodPace', 'pace'], ['moodDrift', 'drift']]) {
+    if ($('#' + id)) $('#' + id).addEventListener('input', (e) => { fill(e.target); P({ music: { mood: { [key]: +e.target.value } } }); });
+  }
+  if ($('#moodMedia')) $('#moodMedia').addEventListener('change', (e) => P({ music: { mood: { applyToMedia: e.target.checked } } }));
+  let loopLibRenaming = false;
+  function syncLoopLibUI() {
+    const bar = $('#loopLibBar'); if (!bar) return;
+    const show = S.music.preset === 'loop' || ($('#musicMaker') && !$('#musicMaker').hidden);
+    bar.hidden = !show;
+    if (!show) return;
+    const saved = Array.isArray(S.music.savedLoops) ? S.music.savedLoops : [];
+    const activeId = S.music.activeLoopId || '';
+    const sel = $('#loopLibSelect');
+    if (sel && !loopLibRenaming) {
+      const key = activeId + '|' + saved.map((x) => `${x.id}:${x.name}`).join('\n');
+      if (sel.dataset.key !== key) {
+        sel.dataset.key = key;
+        sel.innerHTML = `<option value="">Current (unsaved)</option>` + saved.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
+      }
+      sel.value = saved.some((x) => x.id === activeId) ? activeId : '';
+    }
+    const hasActive = saved.some((x) => x.id === activeId);
+    if ($('#loopLibRename')) $('#loopLibRename').hidden = !hasActive || loopLibRenaming;
+    if ($('#loopLibDel')) $('#loopLibDel').hidden = !hasActive || loopLibRenaming;
+  }
+  function saveLoopSlot(asNew = false) {
+    const saved = Array.isArray(S.music.savedLoops) ? S.music.savedLoops.map((x) => ({ ...x })) : [];
+    const cur = S.music.loop;
+    const activeId = S.music.activeLoopId || '';
+    const existingIdx = !asNew && activeId ? saved.findIndex((x) => x.id === activeId) : -1;
+    if (existingIdx >= 0) {
+      saved[existingIdx] = { ...saved[existingIdx], updatedAt: Date.now(), loop: cur };
+      P({ music: { savedLoops: saved, activeLoopId: saved[existingIdx].id } });
+      toast(`Saved "${saved[existingIdx].name}"`);
+    } else {
+      const id = 'loop-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      const name = `Loop ${saved.length + 1}`;
+      saved.unshift({ id, name, updatedAt: Date.now(), loop: cur });
+      P({ music: { savedLoops: saved.slice(0, 24), activeLoopId: id } });
+      toast(`Saved as "${name}"`);
+    }
+  }
+  if ($('#openMaker')) $('#openMaker').addEventListener('click', () => setTimeout(syncLoopLibUI, 0));
+  if ($('#loopLibSelect')) $('#loopLibSelect').addEventListener('change', (e) => {
+    const id = e.target.value;
+    if (!id) { P({ music: { activeLoopId: '' } }); return; }
+    const entry = (S.music.savedLoops || []).find((x) => x.id === id);
+    if (entry) P({ music: { loop: entry.loop, activeLoopId: entry.id, preset: 'loop', ambientOff: false, source: 'generative', playing: true } });
+  });
+  if ($('#loopLibSave')) $('#loopLibSave').addEventListener('click', () => saveLoopSlot(false));
+  if ($('#loopLibSaveNew')) $('#loopLibSaveNew').addEventListener('click', () => saveLoopSlot(true));
+  if ($('#loopLibRename')) $('#loopLibRename').addEventListener('click', () => {
+    const entry = (S.music.savedLoops || []).find((x) => x.id === S.music.activeLoopId);
+    const inp = $('#loopLibName'), sel = $('#loopLibSelect');
+    if (!entry || !inp || !sel) return;
+    loopLibRenaming = true;
+    sel.hidden = true; inp.hidden = false; inp.value = entry.name;
+    if ($('#loopLibRename')) $('#loopLibRename').hidden = true;
+    if ($('#loopLibDel')) $('#loopLibDel').hidden = true;
+    inp.focus(); inp.select();
+  });
+  if ($('#loopLibName')) {
+    const commitRename = (saveIt) => {
+      if (!loopLibRenaming) return;
+      loopLibRenaming = false;
+      const inp = $('#loopLibName'), sel = $('#loopLibSelect');
+      const nextName = inp.value.trim().slice(0, 60);
+      inp.hidden = true; sel.hidden = false;
+      if (saveIt && nextName && S.music.activeLoopId) {
+        const saved = (S.music.savedLoops || []).map((x) => (x.id === S.music.activeLoopId ? { ...x, name: nextName, updatedAt: Date.now() } : x));
+        P({ music: { savedLoops: saved } });
+      }
+      syncLoopLibUI();
+    };
+    $('#loopLibName').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); commitRename(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); commitRename(false); }
+    });
+    $('#loopLibName').addEventListener('blur', () => commitRename(true));
+  }
+  if ($('#loopLibDel')) $('#loopLibDel').addEventListener('click', () => {
+    if (!S.music.activeLoopId) return;
+    const saved = (S.music.savedLoops || []).filter((x) => x.id !== S.music.activeLoopId);
+    P({ music: { savedLoops: saved, activeLoopId: '' } });
+    toast('Saved loop deleted');
+  });
+  if ($('#ambFilePick')) $('#ambFilePick').addEventListener('click', () => api.cmd({ type: 'pick-ambient', append: !!(S.music.ambientFiles && S.music.ambientFiles.length) }));
+  if ($('#ambFileFolder')) $('#ambFileFolder').addEventListener('click', () => api.cmd({ type: 'pick-ambient-folder', append: !!(S.music.ambientFiles && S.music.ambientFiles.length) }));
+  if ($('#ambFilePrev')) $('#ambFilePrev').addEventListener('click', () => {
+    const files = S.music.ambientFiles || []; if (files.length < 2) return;
+    const idx = ((S.music.ambientIndex | 0) - 1 + files.length) % files.length;
+    P({ music: { ambientIndex: idx } });
+  });
+  if ($('#ambFileNext')) $('#ambFileNext').addEventListener('click', () => {
+    const files = S.music.ambientFiles || []; if (files.length < 2) return;
+    const idx = ((S.music.ambientIndex | 0) + 1) % files.length;
+    P({ music: { ambientIndex: idx } });
+  });
+  if ($('#ambFileShuffle')) $('#ambFileShuffle').addEventListener('click', () => P({ music: { ambientShuffle: !S.music.ambientShuffle } }));
+  if ($('#ambFileXfade')) $('#ambFileXfade').addEventListener('click', () => P({ music: { ambientCrossfade: (S.music.ambientCrossfade || 0) > 0 ? 0 : 4 } }));
+  if ($('#ambFileList')) $('#ambFileList').addEventListener('click', (e) => {
+    const del = e.target.closest('[data-del]');
+    if (del) {
+      e.stopPropagation();
+      const i = +del.dataset.del;
+      const files = (S.music.ambientFiles || []).filter((_, idx) => idx !== i);
+      const curIdx = S.music.ambientIndex | 0;
+      const nextIdx = i < curIdx ? curIdx - 1 : Math.min(curIdx, Math.max(0, files.length - 1));
+      P({ music: { ambientFiles: files, ambientIndex: nextIdx, ...(files.length === 0 && S.music.preset === 'custom' ? { preset: 'pads' } : {}) } });
+      return;
+    }
+    const row = e.target.closest('.ambTrackRow[data-idx]');
+    if (row) P({ music: { ambientIndex: +row.dataset.idx, preset: 'custom', ambientOff: false, source: 'generative', playing: true } });
+  });
+  if ($('#ambFileClear')) $('#ambFileClear').addEventListener('click', () => {
+    P({ music: { ambientFiles: [], ambientFile: '', ambientIndex: 0, ...(S.music.preset === 'custom' ? { preset: 'pads' } : {}) } });
   });
   $('#stopMusic').addEventListener('click', () => P({ music: { source: S.music.ambientOff ? 'off' : 'generative', playing: true } }));
   $('#monitors').addEventListener('click', (e) => {
@@ -6249,6 +6839,35 @@
   });
   for (const k of ['speed', 'brightness', 'reactivity']) $('#' + k).addEventListener('input', (e) => { fill(e.target); P({ [k]: +e.target.value }); });
   $('#volume').addEventListener('input', (e) => { fill(e.target); P({ music: { volume: +e.target.value } }); });
+  if ($('#natureVolume')) $('#natureVolume').addEventListener('input', (e) => { fill(e.target); P({ music: { natureVolume: +e.target.value } }); });
+  if ($('#ambientYield')) $('#ambientYield').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-v]'); if (!b) return;
+    P({ ambientYield: b.dataset.v });
+  });
+  if ($('#ambRotate')) $('#ambRotate').addEventListener('change', (e) => {
+    const v = e.target.value;
+    P({ music: { autoRotate: v === 'end' ? 'end' : +v } });
+  });
+  let ambFadeTick = 0;
+  function syncAmbFadeUI() {
+    const left = (S.ambientFadeAt || 0) - Date.now();
+    const el = $('#ambFadeLeft'), sel = $('#ambFade'), box = $('#ambFadeBox');
+    if (left > 0) {
+      const m = Math.floor(left / 60000), s = Math.floor((left % 60000) / 1000);
+      if (el) { el.textContent = `${m}:${String(s).padStart(2, '0')}`; el.hidden = false; }
+      if (box) box.classList.add('is-on');
+      if (!ambFadeTick) ambFadeTick = setInterval(syncAmbFadeUI, 1000);
+    } else {
+      if (el) el.hidden = true;
+      if (box) box.classList.remove('is-on');
+      if (sel && document.activeElement !== sel) sel.value = '0';
+      if (ambFadeTick) { clearInterval(ambFadeTick); ambFadeTick = 0; }
+    }
+  }
+  if ($('#ambFade')) $('#ambFade').addEventListener('change', (e) => {
+    const mins = +e.target.value;
+    P({ ambientFadeAt: mins > 0 ? Date.now() + mins * 60000 : 0 });
+  });
   $$('[data-nature]').forEach((x) => x.addEventListener('input', () => { fill(x); syncNat(x); P({ music: { nature: { [x.dataset.nature]: +x.value } } }); }));
   // a nature tile's picture turns it off, and back on at the level it had (or halfway)
   const natLast = {};
@@ -6280,7 +6899,11 @@
   $('#surfTheme').addEventListener('change', (e) => P({ surfTheme: e.target.value }));
   // Settings → Shaders: Minecraft-style visual shader pack browser, strength & scope controls
   let sysShaderFilterCat = 'all';
+  let sysShaderUiKey = '';
+  const shaderQuickEl = $('#shaderQuick');
+  let lastNonOffShader = (S.sysShader && S.sysShader !== 'off') ? S.sysShader : 'bloom';
   function renderSysShaderList() {
+    sysShaderUiKey = '';
     const host = $('#sysShaderList');
     if (!host || !window.DriftSysShaders) return;
     const all = window.DriftSysShaders.list;
@@ -6323,9 +6946,13 @@
   function syncSysShadersUI() {
     if (!window.DriftSysShaders || !$('#sysShaderList')) return;
     const curId = S.sysShader || 'off';
+    if (curId !== 'off') lastNonOffShader = curId;
     const sh = window.DriftSysShaders.get(curId);
     const str = Number.isFinite(+S.sysShaderStrength) ? +S.sysShaderStrength : 1;
     const sc = S.sysShaderScope === 'content' ? 'content' : 'all';
+    const uiKey = [curId, str.toFixed(3), sc, JSON.stringify((S.sysShaderOpts && S.sysShaderOpts[curId]) || null), JSON.stringify(S.shaderOverlay || null), sysShaderFilterCat].join('|');
+    if (uiKey === sysShaderUiKey) return;
+    sysShaderUiKey = uiKey;
     $('#sysShaderDot').style.background = sh.swatch;
     $('#sysShaderName').textContent = sh.name;
     $('#sysShaderTag').textContent = sh.tag;
@@ -6343,6 +6970,7 @@
     for (const b of $$('#sysShaderList .shCard')) setPressed(b, b.dataset.shader === sh.id);
     renderSysShaderCustom(sh);
     syncShaderProjUI();
+    if (shaderQuickEl && shaderQuickEl.classList.contains('open')) syncShaderQuick();
   }
   let sysShaderCustomId = '';
   function fmtShaderOpt(d, v) {
@@ -6436,11 +7064,20 @@
           inp.step = String(d.step);
           inp.setAttribute('aria-label', d.label);
           inp.dataset.optInp = d.key;
+          let optTimer = 0;
           inp.addEventListener('input', () => {
             const v = +inp.value;
             const out = row.querySelector(`[data-opt-out="${d.key}"]`);
             if (out) out.textContent = fmtShaderOpt(d, v);
-            setSysShaderOpt(sh.id, d.key, v);
+            const all = S.sysShaderOpts && typeof S.sysShaderOpts === 'object' ? { ...S.sysShaderOpts } : {};
+            all[sh.id] = { ...(all[sh.id] || {}), [d.key]: v };
+            window.DriftSysShaders.apply(S.sysShader || 'off', S.sysShaderStrength ?? 1, S.sysShaderScope || 'all', all);
+            clearTimeout(optTimer);
+            optTimer = setTimeout(() => setSysShaderOpt(sh.id, d.key, v), 50);
+          });
+          inp.addEventListener('change', () => {
+            clearTimeout(optTimer);
+            setSysShaderOpt(sh.id, d.key, +inp.value);
           });
           row.append(inp);
         } else if (d.type === 'color') {
@@ -6666,7 +7303,470 @@
       renderSysShaderList();
     });
   }
-  for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'autoUpdate', 'ambientYields']) $('#' + k).addEventListener('change', (e) => P({ [k]: e.target.checked }));
+
+  // Quick shader overlay (#shaderQuick): temporary switcher opened by the shader shortcut key
+  let shQFilterCat = 'all';
+  let shQHideTimer = 0;
+  let shQCloseTimer = 0;
+  let shQHover = false;
+  let shQDrag = false;
+  let shQBuiltCat = '';
+  let shQOptsId = '';
+  const SHQ_POS_STORE = 'drift.shaderQuickPos';
+  let shQPos = null;
+  try {
+    const raw = JSON.parse(localStorage.getItem(SHQ_POS_STORE) || 'null');
+    if (raw && Number.isFinite(raw.x) && Number.isFinite(raw.y)) shQPos = raw;
+  } catch {}
+  function applyShaderQuickPos(pos, save) {
+    if (!shaderQuickEl) return null;
+    const pad = 8, topMin = settingsTopMin();
+    const w = shaderQuickEl.offsetWidth || Math.min(700, innerWidth - 28);
+    const h = shaderQuickEl.offsetHeight || 160;
+    const x = Math.round(Math.min(Math.max(pad, innerWidth - w - pad), Math.max(pad, pos.x)));
+    const y = Math.round(Math.min(Math.max(topMin, innerHeight - h - pad), Math.max(topMin, pos.y)));
+    shaderQuickEl.classList.add('placed');
+    shaderQuickEl.style.left = x + 'px';
+    shaderQuickEl.style.top = y + 'px';
+    shQPos = { x, y };
+    if (save) try { localStorage.setItem(SHQ_POS_STORE, JSON.stringify(shQPos)); } catch {}
+    return shQPos;
+  }
+  function resetShaderQuickPos() {
+    shQPos = null;
+    if (!shaderQuickEl) return;
+    shaderQuickEl.classList.remove('placed', 'moving');
+    shaderQuickEl.style.left = shaderQuickEl.style.top = '';
+    try { localStorage.removeItem(SHQ_POS_STORE); } catch {}
+  }
+  function renderShaderQuickOpts(sh) {
+    const host = $('#shQOpts');
+    if (!host || !window.DriftSysShaders) return;
+    if (!sh || sh.id === 'off' || !Array.isArray(sh.opts) || !sh.opts.length) {
+      host.hidden = true;
+      shQOptsId = '';
+      return;
+    }
+    const vals = window.DriftSysShaders.resolveOpts(sh.id, S.sysShaderOpts && S.sysShaderOpts[sh.id]);
+    const isDirty = sh.opts.some((d) => vals[d.key] !== d.def);
+    host.hidden = false;
+    if (shQOptsId !== sh.id) {
+      shQOptsId = sh.id;
+      host.replaceChildren();
+      const head = document.createElement('div');
+      head.className = 'shQOptsHead';
+      const title = document.createElement('span');
+      title.className = 'shQOptsTitle';
+      title.textContent = `${sh.name} settings`;
+      const right = document.createElement('div');
+      right.className = 'shQOptsRight';
+      if (Array.isArray(sh.presets) && sh.presets.length) {
+        const bar = document.createElement('div');
+        bar.className = 'shQPresets';
+        bar.setAttribute('role', 'group');
+        bar.setAttribute('aria-label', `${sh.name} presets`);
+        for (let i = 0; i < sh.presets.length; i++) {
+          const pr = sh.presets[i];
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'shPresetBtn';
+          btn.textContent = pr.label;
+          btn.dataset.presetIdx = String(i);
+          btn.addEventListener('click', () => {
+            setSysShaderOptsBag(sh.id, pr.vals);
+            armShaderQuickHide();
+          });
+          bar.append(btn);
+        }
+        right.append(bar);
+      }
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'shQReset';
+      reset.textContent = 'Reset';
+      reset.addEventListener('click', () => {
+        resetSysShaderOpts(sh.id);
+        armShaderQuickHide();
+      });
+      right.append(reset);
+      head.append(title, right);
+      host.append(head);
+
+      const grid = document.createElement('div');
+      grid.className = 'shQOptsGrid';
+      for (const d of sh.opts) {
+        const row = document.createElement('div');
+        row.className = d.type === 'range' ? 'shQOptRow' : 'shQOptRow inline wide';
+        row.title = d.desc || '';
+        if (d.type === 'range') {
+          const top = document.createElement('div');
+          top.className = 'shQOptTop';
+          const lbl = document.createElement('span');
+          lbl.textContent = d.label;
+          const out = document.createElement('output');
+          out.dataset.qOptOut = d.key;
+          top.append(lbl, out);
+          const inp = document.createElement('input');
+          inp.type = 'range';
+          inp.min = String(d.min);
+          inp.max = String(d.max);
+          inp.step = String(d.step);
+          inp.setAttribute('aria-label', d.label);
+          inp.dataset.qOptInp = d.key;
+          let optTimer = 0;
+          inp.addEventListener('pointerdown', () => { shQDrag = true; clearTimeout(shQHideTimer); });
+          inp.addEventListener('input', () => {
+            const v = +inp.value;
+            fill(inp);
+            out.textContent = fmtShaderOpt(d, v);
+            const all = S.sysShaderOpts && typeof S.sysShaderOpts === 'object' ? { ...S.sysShaderOpts } : {};
+            all[sh.id] = { ...(all[sh.id] || {}), [d.key]: v };
+            window.DriftSysShaders.apply(S.sysShader || 'off', S.sysShaderStrength ?? 1, S.sysShaderScope || 'all', all);
+            clearTimeout(optTimer);
+            optTimer = setTimeout(() => setSysShaderOpt(sh.id, d.key, v), 50);
+            armShaderQuickHide();
+          });
+          inp.addEventListener('change', () => {
+            clearTimeout(optTimer);
+            setSysShaderOpt(sh.id, d.key, +inp.value);
+            armShaderQuickHide();
+          });
+          row.append(top, inp);
+        } else if (d.type === 'color') {
+          const lbl = document.createElement('span');
+          lbl.className = 'shQOptTop';
+          lbl.textContent = d.label;
+          const ctrl = document.createElement('div');
+          ctrl.className = 'shColorCtrl';
+          if (Array.isArray(d.presets) && d.presets.length) {
+            const sws = document.createElement('div');
+            sws.className = 'shSwatches';
+            for (const hex of d.presets) {
+              const sw = document.createElement('button');
+              sw.type = 'button';
+              sw.className = 'shSw';
+              sw.style.background = hex;
+              sw.title = hex.toUpperCase();
+              sw.dataset.qOptSw = d.key;
+              sw.dataset.hex = hex.toLowerCase();
+              sw.addEventListener('click', () => {
+                setSysShaderOpt(sh.id, d.key, hex.toLowerCase());
+                armShaderQuickHide();
+              });
+              sws.append(sw);
+            }
+            ctrl.append(sws);
+          }
+          const pick = document.createElement('input');
+          pick.type = 'color';
+          pick.className = 'shColorPick';
+          pick.title = `Pick custom ${d.label.toLowerCase()}`;
+          pick.setAttribute('aria-label', d.label);
+          pick.dataset.qOptInp = d.key;
+          pick.addEventListener('pointerdown', () => { shQDrag = true; clearTimeout(shQHideTimer); });
+          pick.addEventListener('input', () => {
+            setSysShaderOpt(sh.id, d.key, pick.value.toLowerCase());
+            armShaderQuickHide();
+          });
+          pick.addEventListener('change', () => { shQDrag = false; armShaderQuickHide(); });
+          ctrl.append(pick);
+          row.append(lbl, ctrl);
+        } else if (d.type === 'seg') {
+          const lbl = document.createElement('span');
+          lbl.className = 'shQOptTop';
+          lbl.textContent = d.label;
+          const seg = document.createElement('div');
+          seg.className = 'shQSeg';
+          seg.setAttribute('role', 'group');
+          seg.setAttribute('aria-label', d.label);
+          for (const o of d.options) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = o.label;
+            btn.dataset.qOptSeg = d.key;
+            btn.dataset.v = o.v;
+            btn.addEventListener('click', () => {
+              setSysShaderOpt(sh.id, d.key, o.v);
+              armShaderQuickHide();
+            });
+            seg.append(btn);
+          }
+          row.append(lbl, seg);
+        }
+        grid.append(row);
+      }
+      host.append(grid);
+    }
+
+    const resetBtn = host.querySelector('.shQReset');
+    if (resetBtn) resetBtn.hidden = !isDirty;
+    if (Array.isArray(sh.presets) && sh.presets.length) {
+      for (const btn of host.querySelectorAll('.shPresetBtn')) {
+        const pr = sh.presets[+btn.dataset.presetIdx];
+        const match = !!(pr && Object.entries(pr.vals).every(([k, pv]) => Math.abs((vals[k] ?? 0) - pv) < 1e-4));
+        setPressed(btn, match);
+      }
+    }
+    for (const d of sh.opts) {
+      const v = vals[d.key];
+      if (d.type === 'range') {
+        const inp = host.querySelector(`[data-q-opt-inp="${d.key}"]`);
+        if (inp) setVal(inp, v);
+        const out = host.querySelector(`[data-q-opt-out="${d.key}"]`);
+        if (out) out.textContent = fmtShaderOpt(d, v);
+      } else if (d.type === 'color') {
+        const pick = host.querySelector(`[data-q-opt-inp="${d.key}"]`);
+        if (pick && document.activeElement !== pick) pick.value = v;
+        for (const sw of host.querySelectorAll(`[data-q-opt-sw="${d.key}"]`)) {
+          setPressed(sw, sw.dataset.hex === v);
+        }
+      } else if (d.type === 'seg') {
+        for (const btn of host.querySelectorAll(`[data-q-opt-seg="${d.key}"]`)) {
+          setPressed(btn, btn.dataset.v === v);
+        }
+      }
+    }
+  }
+  function shQPool() {
+    if (!window.DriftSysShaders) return [];
+    const all = window.DriftSysShaders.list;
+    if (shQFilterCat === 'all') return all;
+    return all.filter((s) => s.group === 'none' || s.group === shQFilterCat);
+  }
+  function renderShaderQuickStrip() {
+    const strip = $('#shQStrip');
+    if (!strip || !window.DriftSysShaders) return;
+    if (shQBuiltCat === shQFilterCat && strip.childElementCount) return;
+    shQBuiltCat = shQFilterCat;
+    const curId = S.sysShader || 'off';
+    strip.replaceChildren();
+    for (const sh of shQPool()) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'shQChip';
+      b.dataset.shader = sh.id;
+      b.setAttribute('role', 'option');
+      b.setAttribute('aria-selected', String(curId === sh.id));
+      b.title = `${sh.name} — ${sh.desc}`;
+      b.innerHTML = `<span class="shQChipDot" style="background:${sh.swatch}"></span><span>${sh.name}</span>`;
+      b.addEventListener('click', () => {
+        const next = sh.id === (S.sysShader || 'off') && sh.id !== 'off' ? 'off' : sh.id;
+        if (next !== 'off') lastNonOffShader = next;
+        P({ sysShader: next });
+        syncShaderQuick(next, true);
+        armShaderQuickHide();
+      });
+      strip.appendChild(b);
+    }
+  }
+  function syncShaderQuick(overrideId, scrollIntoView = false) {
+    if (!shaderQuickEl || !window.DriftSysShaders) return;
+    renderShaderQuickStrip();
+    const curId = overrideId !== undefined ? overrideId : (S.sysShader || 'off');
+    if (curId !== 'off') lastNonOffShader = curId;
+    const sh = window.DriftSysShaders.get(curId);
+    const ids = window.DriftSysShaders.ids;
+    const idx = ids.indexOf(sh.id);
+    const str = Number.isFinite(+S.sysShaderStrength) ? +S.sysShaderStrength : 1;
+    const sc = S.sysShaderScope === 'content' ? 'content' : 'all';
+    const isOn = sh.id !== 'off';
+    $('#shQDot').style.background = sh.swatch;
+    $('#shQName').textContent = sh.name;
+    $('#shQTag').textContent = sh.tag;
+    $('#shQCount').textContent = idx >= 0 ? `${idx + 1} / ${ids.length}` : '';
+    const tog = $('#shQToggle');
+    tog.setAttribute('aria-pressed', String(isOn));
+    tog.title = isOn ? 'Turn shader off' : `Turn ${window.DriftSysShaders.get(lastNonOffShader).name} back on`;
+    $('#shQToggleText').textContent = isOn ? 'On' : 'Off';
+    const strEl = $('#shQStrength');
+    setVal(strEl, str);
+    strEl.disabled = !isOn;
+    $('#shQStrWrap').classList.toggle('off', !isOn);
+    $('#shQStrengthVal').textContent = Math.round(str * 100) + '%';
+    for (const b of $$('#shQScope button')) setPressed(b, b.dataset.v === sc);
+    renderShaderQuickOpts(sh);
+    let activeChip = null;
+    for (const b of $$('#shQStrip .shQChip')) {
+      const on = b.dataset.shader === sh.id;
+      b.setAttribute('aria-selected', String(on));
+      if (on) activeChip = b;
+    }
+    if (scrollIntoView && activeChip) {
+      activeChip.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+    }
+  }
+  function armShaderQuickHide(ms = 3200) {
+    clearTimeout(shQHideTimer);
+    if (!shaderQuickEl || !shaderQuickEl.classList.contains('open')) return;
+    shQHideTimer = setTimeout(() => {
+      const activeInQ = document.activeElement && shaderQuickEl.contains(document.activeElement);
+      if (shQHover || shQDrag || (activeInQ && (kbNav || document.activeElement.type === 'color'))) {
+        armShaderQuickHide(1400);
+        return;
+      }
+      shaderQuickClose();
+    }, ms);
+  }
+  function shaderQuickOpen(overrideId) {
+    if (!shaderQuickEl || !window.DriftSysShaders) return;
+    clearTimeout(shQCloseTimer);
+    const wasOpen = shaderQuickEl.classList.contains('open');
+    shaderQuickEl.hidden = false;
+    syncShaderQuick(overrideId, true);
+    if (shQPos) applyShaderQuickPos(shQPos, false);
+    if (!wasOpen) {
+      void shaderQuickEl.offsetWidth;
+      shaderQuickEl.classList.add('open');
+      // Re-center active chip once visible
+      const active = shaderQuickEl.querySelector('.shQChip[aria-selected="true"]');
+      if (active) active.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
+    }
+    armShaderQuickHide(3200);
+  }
+  function shaderQuickClose() {
+    if (!shaderQuickEl) return;
+    clearTimeout(shQHideTimer);
+    clearTimeout(shQCloseTimer);
+    if (shQHover) { shQHover = false; overPanel = false; armHide(); }
+    shQDrag = false;
+    if (document.activeElement && shaderQuickEl.contains(document.activeElement)) document.activeElement.blur();
+    shaderQuickEl.classList.remove('open');
+    shQCloseTimer = setTimeout(() => {
+      if (!shaderQuickEl.classList.contains('open')) shaderQuickEl.hidden = true;
+    }, 200);
+  }
+  function stepShaderQuick(dir = 1) {
+    if (!window.DriftSysShaders) return;
+    const pool = (shaderQuickEl && shaderQuickEl.classList.contains('open') ? shQPool() : window.DriftSysShaders.list).map((s) => s.id);
+    if (!pool.length) return;
+    const cur = S.sysShader || 'off';
+    const i = pool.indexOf(cur);
+    const next = i < 0 ? (dir >= 0 ? pool[0] : pool[pool.length - 1]) : pool[(i + dir + pool.length) % pool.length];
+    if (next !== 'off') lastNonOffShader = next;
+    P({ sysShader: next });
+    shaderQuickOpen(next);
+  }
+  if (shaderQuickEl && window.DriftSysShaders) {
+    const shQHead = shaderQuickEl.querySelector('.shQHead');
+    if (shQHead) {
+      shQHead.addEventListener('dblclick', (e) => {
+        if (e.target.closest('button, input, select, a')) return;
+        resetShaderQuickPos();
+        armShaderQuickHide();
+      });
+      shQHead.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.target.closest('button, input, select, a')) return;
+        const start = shaderQuickEl.getBoundingClientRect();
+        const sx = e.clientX, sy = e.clientY;
+        let moved = false;
+        shQDrag = true;
+        clearTimeout(shQHideTimer);
+        shQHead.setPointerCapture(e.pointerId);
+        const onMove = (ev) => {
+          if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 3) return;
+          if (!moved) { moved = true; shaderQuickEl.classList.add('moving'); }
+          applyShaderQuickPos({ x: start.left + (ev.clientX - sx), y: start.top + (ev.clientY - sy) }, false);
+        };
+        const onEnd = () => {
+          shQHead.removeEventListener('pointermove', onMove);
+          shQHead.removeEventListener('pointerup', onEnd);
+          shQHead.removeEventListener('pointercancel', onEnd);
+          shaderQuickEl.classList.remove('moving');
+          shQDrag = false;
+          if (moved && shQPos) applyShaderQuickPos(shQPos, true);
+          armShaderQuickHide(shQHover ? 3200 : 1800);
+        };
+        shQHead.addEventListener('pointermove', onMove);
+        shQHead.addEventListener('pointerup', onEnd);
+        shQHead.addEventListener('pointercancel', onEnd);
+      });
+    }
+    addEventListener('resize', () => {
+      if (shaderQuickEl.classList.contains('open') && shQPos) applyShaderQuickPos(shQPos, false);
+    });
+    shaderQuickEl.addEventListener('mouseenter', () => {
+      shQHover = true;
+      overPanel = true;
+      clearTimeout(shQHideTimer);
+    });
+    shaderQuickEl.addEventListener('mouseleave', () => {
+      shQHover = false;
+      overPanel = false;
+      armHide();
+      if (!shQDrag) armShaderQuickHide(1600);
+    });
+    shaderQuickEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shaderQuickClose(); return; }
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.closest?.('.shQChip')) {
+        e.preventDefault();
+        const chips = $$('#shQStrip .shQChip');
+        const i = chips.indexOf(e.target.closest('.shQChip'));
+        if (i < 0 || !chips.length) return;
+        const nextChip = chips[(i + (e.key === 'ArrowLeft' ? -1 : 1) + chips.length) % chips.length];
+        nextChip.focus();
+        nextChip.click();
+      }
+    });
+    $('#shQToggle').addEventListener('click', () => {
+      const cur = S.sysShader || 'off';
+      const next = cur === 'off' ? (lastNonOffShader && lastNonOffShader !== 'off' ? lastNonOffShader : 'bloom') : 'off';
+      if (cur !== 'off') lastNonOffShader = cur;
+      P({ sysShader: next });
+      syncShaderQuick(next, true);
+      armShaderQuickHide();
+    });
+    $('#shQPrev').addEventListener('click', () => stepShaderQuick(-1));
+    $('#shQNext').addEventListener('click', () => stepShaderQuick(1));
+    $('#shQSettings').addEventListener('click', () => {
+      shaderQuickClose();
+      setCat('shaders');
+      openSettings();
+    });
+    $('#shQClose').addEventListener('click', () => shaderQuickClose());
+    let shQStrTimer = 0;
+    const shQStrEl = $('#shQStrength');
+    shQStrEl.addEventListener('pointerdown', () => { shQDrag = true; clearTimeout(shQHideTimer); });
+    addEventListener('pointerup', () => { if (shQDrag) { shQDrag = false; armShaderQuickHide(shQHover ? 3200 : 1800); } });
+    shQStrEl.addEventListener('input', (e) => {
+      const v = +e.target.value;
+      fill(shQStrEl);
+      $('#shQStrengthVal').textContent = Math.round(v * 100) + '%';
+      window.DriftSysShaders.apply(S.sysShader || 'off', v, S.sysShaderScope || 'all', S.sysShaderOpts || {});
+      clearTimeout(shQStrTimer);
+      shQStrTimer = setTimeout(() => P({ sysShaderStrength: v }), 50);
+      armShaderQuickHide();
+    });
+    shQStrEl.addEventListener('change', (e) => {
+      clearTimeout(shQStrTimer);
+      P({ sysShaderStrength: +e.target.value });
+      armShaderQuickHide();
+    });
+    $('#shQScope').addEventListener('click', (e) => {
+      const v = e.target.closest('button')?.dataset.v;
+      if (v) { P({ sysShaderScope: v }); armShaderQuickHide(); }
+    });
+    $('#shQFilter').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-f]');
+      if (!b) return;
+      shQFilterCat = b.dataset.f;
+      for (const x of $$('#shQFilter button')) {
+        const on = x === b;
+        x.classList.toggle('on', on);
+        x.setAttribute('aria-selected', String(on));
+      }
+      renderShaderQuickStrip();
+      syncShaderQuick(undefined, true);
+      armShaderQuickHide();
+    });
+    $('#shQStrip').addEventListener('wheel', (e) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        $('#shQStrip').scrollLeft += e.deltaY;
+        armShaderQuickHide();
+      }
+    }, { passive: false });
+  }
+  for (const k of ['cycleShuffle', 'clock', 'breathing', 'cat', 'keepAwake', 'onTop', 'autoUpdate']) $('#' + k).addEventListener('change', (e) => P({ [k]: e.target.checked }));
   $('#shuffle').addEventListener('change', (e) => P({ music: { shuffle: e.target.checked } }));
   // Settings → Updates: what the updater is doing, and the one button that does the next thing
   function syncUpdate() {
@@ -7091,6 +8191,7 @@
   $('#reset').addEventListener('click', async () => {       // (main.js 'reset': the settings only; hubs, chat and Surf's data are their own)
     if (await question({ title: 'Reset everything?', note: 'Every setting goes back to how it started, on every monitor, and sharing stops. Your playlist, folders and name stay, and so do your hubs and Surf.', yes: 'Reset everything' })) api.cmd({ type: 'reset' });
   });
+  $('#tempUnlockScenes').addEventListener('click', () => api.cmd({ type: 'temp-unlock-scenes', on: !S.tempUnlockScenes }));
   // It signs you out everywhere in Surf, so the first click asks and a second click within a few seconds does it.
   // Settings: the hub's Surf stream, for its host
   $('#hsNoDl').addEventListener('change', (e) => api.patch({ hubSurf: { noDownloads: e.target.checked } }));
@@ -7336,6 +8437,7 @@
     const k = e.key;
     if (k === 'Escape' && settingsDialog.open) { e.preventDefault(); settingsDialog.close(); return; }
     if (k === 'Escape' && drawer.open) { e.preventDefault(); closeDrawer(!hoverMenu); return; }
+    if (k === 'Escape' && shaderQuickEl && shaderQuickEl.classList.contains('open')) { e.preventDefault(); shaderQuickClose(); return; }
     if (k === 'Tab') {
       // Once inside the controls, even reducing the panel to its bar leaves Tab to the browser.
       const opening = !panelOpen() && !inControls(e.target) && !isTextEntry(e.target);
@@ -7381,6 +8483,7 @@
       else { e.preventDefault(); askQuit(); }
     }
     else if (k === 'F11' && S.windowed) { e.preventDefault(); api.cmd({ type: 'win', op: 'full' }); }       // the window fills its own monitor, and back
+    else if (maker.isOpen()) return;       // Music Maker owns keyboard shortcuts while open (Escape, Tab, F11 still work above)
     else if (/^[1-9]$/.test(k) && SCENES[+k - 1] && (ctx() === 'scene' || tab === 'scenes') && isLocked(SCENES[+k - 1].id)) lockedSay();
     else if (/^[1-9]$/.test(k) && SCENES[+k - 1] && (ctx() === 'scene' || tab === 'scenes')) P(S.mode === 'mix' ? { perDisplay: { [me.key]: SCENES[+k - 1].id } } : { scene: SCENES[+k - 1].id });
     else if (!e.ctrlKey && !e.altKey && !e.metaKey) {       // (Ctrl+C is a copy, not the clock)
@@ -7408,10 +8511,9 @@
     else if (id === 'play') { e.preventDefault(); ctxToggle(); }
     else if (id === 'colour') { const ids = [...Object.keys(PALETTES), 'cycle', 'content', ...(Array.isArray(S.customColors) ? ['custom'] : [])]; const n = ids[(ids.indexOf(S.palette) + 1) % ids.length]; P({ palette: n }); toast(n === 'cycle' ? 'Colour cycle' : n === 'content' ? "What's playing" : n === 'custom' ? 'Your colours' : PALETTES[n].name, 1200); }
     else if (id === 'shader' && window.DriftSysShaders) {
-      const ids = window.DriftSysShaders.ids;
-      const next = ids[(ids.indexOf(S.sysShader || 'off') + 1) % ids.length];
-      P({ sysShader: next });
-      toast('Shader: ' + window.DriftSysShaders.get(next).name, 1400);
+      e.preventDefault();
+      if (shaderQuickEl && shaderQuickEl.classList.contains('open')) shaderQuickClose();
+      else shaderQuickOpen();
     }
     else if (id === 'full') { e.preventDefault(); toggleMediaFull(); }
     else if (id === 'subs') { subAsk = true; api.cmd({ type: 'sub-toggle' }); }
@@ -7435,7 +8537,9 @@
     if (S.videoWithScenes !== ns.videoWithScenes || S.videoLeader !== ns.videoLeader || S.videoUrl !== ns.videoUrl) {
       vfPrev = null; vfDur = 1; vfLate = 0; vfCleanAt = performance.now();
     }
+    const locksChanged = ns.locked?.length !== S.locked?.length;
     S = ns; resize(); syncWeb(); syncBcView(); selfSync(); syncKeys();
+    if (locksChanged) syncSceneTiles(sceneFor(S));
     if (sceneFor(S) !== shown) setScene(sceneFor(S));
     syncVideo();
     syncSubs();
@@ -7452,6 +8556,14 @@
   });
   api.on('now', (n) => { S.nowPlaying = n; syncUI(); });
   api.on('cmd', (c) => {
+    if (c.type === 'hot-css' && c.file) {
+      const target = String(c.file).replace(/\\/g, '/');
+      for (const link of document.querySelectorAll('link[rel="stylesheet"]')) {
+        const raw = (link.getAttribute('href') || '').split('?')[0];
+        if (raw === target || raw.endsWith('/' + target)) link.href = raw + '?t=' + Date.now();
+      }
+      return;
+    }
     if (c.type === 'win-focus') { winBar.classList.toggle('blur', !c.focus); return; }
     if (c.type === 'win-state') { winState(c); return; }
     if (c.type === 'gpu-recover') {
@@ -7469,11 +8581,12 @@
       refreshCenter();
       mbSpan = computeMbSpan();
       syncMonitorsUI();
+    syncMoodUI();
       resize();
       syncVideo();
       return;
     }
-    if (c.type === 'covered') { setCovered(c.on); return; }       // (main.js coverWatch: stops rAF + CSS animations while covered)
+    if (c.type === 'covered') { setCovered(c.on); maker.covered(c.on); return; }       // (main.js coverWatch: stops rAF + CSS animations while covered)
     if (c.type === 'show-panel' && c.tab === 'settings') return openSettings();
     if (c.type === 'show-panel') { tab = c.tab === 'video' || c.tab === 'music' ? 'media' : c.tab; tellTab(); showPanel(true); clearTimeout(hideTimer); syncUI(); }
     else if (c.type === 'toast') { if (isCenter || panel.classList.contains('show')) toast(c.text, Math.max(3200, Math.min(9000, c.text.length * 70))); }     // one screen is enough
@@ -7517,13 +8630,16 @@
       if (selfCtx === 'surf') { showSelf('surf', selfX, selfY, surfCur); selfClaimed = false; }       // (a new shape, not a mouse move)
       else if (selfCtx === 'ui' && (mouse.t === gpuEl || mouse.t === vidEl)) showSelf('ui', selfX, selfY, surfCur);
     }
+    else if (c.type === 'loop-clock') maker.clock(c.clock);
+    else if (c.type === 'loop-meter') maker.meter(c);
+    else if (c.type === 'loop-vocal-state') maker.vocalState(c);
     else if (c.type === 'cats') { catAt = Array.isArray(c.at) ? c.at : []; wakeFrame(); }
     else if (c.type === 'music-pos') musicPos = { t: +c.t || 0, d: +c.d || 0, path: String(c.path || ''), at: performance.now() };       // (path: which song, for the lyrics' clock)
     else if (c.type === 'ptrs') showPtrs(Array.isArray(c.list) ? c.list : []);
     else if (c.type === 'vptrs') showVptrs(Array.isArray(c.list) ? c.list : []);
-    else if (c.type === 'bj') bjCmd(c);
-    else if (c.type === 'game') gmCmd(c);
-    else if (c.type === 'slots') { const t = getSlT(); if (t) t.result(c); else slQueue.push(c); }       // (Scene Slots: the scene won, or why not)
+    else if (c.type === 'bj' && !!c.demo === isDemoGame('blackjack')) bjCmd(c);
+    else if (c.type === 'game' && !!c.demo === isDemoGame(c.g)) gmCmd(c);
+    else if (c.type === 'slots' && slOn && !!c.demo === isDemoGame('slots')) { const t = getSlT(); if (t) t.result(c); else slQueue.push(c); }       // (Scene Slots: the scene won, or why not)
     else if (c.type === 'web-url') toBar();       // Ctrl+L in the web page
     else if (c.type === 'web-find') openFind(c.dir || '');       // Ctrl+F / Ctrl+G in the web page (web.js)
     else if (c.type === 'web-target') setSurfStatus(c.url);       // link hover preview pill (web.js update-target-url)

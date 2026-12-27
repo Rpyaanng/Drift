@@ -8,6 +8,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const subsLib = require('./subtitles');
+const MusicLoop = require('./renderer/music-loop');
 const createXcoder = require('./xcode');
 const createP2P = require('./p2p');
 const createChat = require('./chat');
@@ -110,9 +111,11 @@ const DEFAULTS = {
   // browser's pages; the mutes are its icons. Its Ambient level (generated music and nature sounds) is music.volume, its Media
   // level (videos, and music from the Media tab) video.volume.
   mixer: { master: 1, mute: false, surf: 1, surfMute: false, ambientMute: false, mediaMute: false, sfxMute: false },       // sfxMute: the Sounds row (the games' and the hub's, sfx.volume)
-  ambientYields: true,     // the generated music pauses while a video or a Surf page plays sound (Settings), and carries on underneath when off
+  ambientYields: true,     // legacy boolean kept in sync with ambientYield
+  ambientYield: 'pause',   // 'pause' | 'duck' | 'off' — how ambient music reacts to other media
   autoUpdate: false,       // download a new release by itself and install it when Drift closes (new releases are looked for either way)
   sleepAt: 0,
+  ambientFadeAt: 0,        // runtime-only: fade out and pause ambient audio at this timestamp without quitting Drift
   // hdr: auto = convert HDR videos to SDR on screens that aren't showing HDR | always | never; tone = how bright highlights are squeezed in;
   // enc = which ffmpeg encoder converts (auto = the fastest that works on this PC); xq = picture height of converted video (auto = the screen's)
   video: { files: [], index: 0, fit: 'auto', paused: false, autoplay: true, volume: 0.8, folders: [], foldersInit: false,
@@ -198,14 +201,99 @@ const DEFAULTS = {
     source: 'generative',  // generative (Ambient) | files (music from the library) | off
     folders: [], foldersInit: false,
     preset: 'pads',
+    loop: MusicLoop.clean(),
+    savedLoops: [],        // [{ id, name, updatedAt, loop }] — up to 24 saved Music Maker loops
+    activeLoopId: '',
+    ambientFile: '',       // active custom ambient audio file (synced with ambientFiles[ambientIndex])
+    ambientFiles: [],      // optional queue of custom ambient audio files (when preset === 'custom')
+    ambientIndex: 0,
+    ambientCrossfade: 4,   // 0 | 4 seconds — seamless crossfade overlap for custom ambient files
+    ambientShuffle: false,
     ambientOff: false,     // Ambient sound (in Scenes) set to Off: what comes back when music from the library stops
     volume: 0.6,
+    natureVolume: 1,
+    autoRotate: 0,         // 0 | 'end' | 10 | 20 | 30 — rotate ambient music at clip/phrase end or every N minutes
     nature: { rain: 0, waves: 0, wind: 0, fire: 0 },
+    mood: { warmth: 0.5, space: 0.5, pace: 0.5, drift: 0, applyToMedia: false },
     playlist: [],
     shuffle: false,
   },
 };
 
+function cleanAutoRotate(v) {
+  if (v === 'end') return 'end';
+  return [0, 10, 20, 30].includes(+v) ? +v : 0;
+}
+function ambientRotatePool() {
+  const pool = ['pads', 'space', 'bells', 'dawn', 'dusk'];
+  if (state.music.ambientFiles && state.music.ambientFiles.length) pool.push('custom');
+  if (state.music.preset === 'loop') pool.push('loop');
+  return pool;
+}
+function rotateAmbientPreset() {
+  if (!(state.music.playing && state.music.source === 'generative' && !state.music.ambientOff)) return;
+  const pool = ambientRotatePool();
+  const idx = pool.indexOf(state.music.preset);
+  const next = pool[(idx + 1) % pool.length];
+  const mp = { preset: next };
+  if (state.music.preset === 'custom' && state.music.ambientFiles.length > 1) {
+    const n = state.music.ambientFiles.length, cur = state.music.ambientIndex | 0;
+    if (state.music.ambientShuffle) {
+      let pick = cur;
+      for (let i = 0; i < 6 && pick === cur; i++) pick = Math.floor(Math.random() * n);
+      mp.ambientIndex = pick;
+    } else {
+      mp.ambientIndex = (cur + 1) % n;
+    }
+  }
+  patch({ music: mp });
+}
+function cleanMood(m) {
+  m = m && typeof m === 'object' ? m : {};
+  const cl = (v, d) => (isFinite(+v) ? Math.max(0, Math.min(1, +v)) : d);
+  return {
+    warmth: cl(m.warmth, 0.5),
+    space: cl(m.space, 0.5),
+    pace: cl(m.pace, 0.5),
+    drift: cl(m.drift, 0),
+    applyToMedia: !!m.applyToMedia,
+  };
+}
+
+function cleanSavedLoops(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [], seen = new Set();
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 40) : '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 60) : 'Untitled loop';
+    out.push({ id, name, updatedAt: isFinite(+item.updatedAt) ? +item.updatedAt : Date.now(), loop: MusicLoop.clean(item.loop) });
+    if (out.length >= 24) break;
+  }
+  return out;
+}
+function normalizeAmbientFiles(music) {
+  let files = Array.isArray(music.ambientFiles) ? music.ambientFiles.filter((p) => typeof p === 'string' && p.length) : [];
+  if (!files.length && typeof music.ambientFile === 'string' && music.ambientFile.length) files = [music.ambientFile];
+  // Deduplicate while preserving order
+  files = [...new Set(files)].slice(0, 200);
+  music.ambientFiles = files;
+  const idx = isFinite(+music.ambientIndex) ? Math.floor(+music.ambientIndex) : 0;
+  music.ambientIndex = files.length ? Math.max(0, Math.min(files.length - 1, idx)) : 0;
+  music.ambientFile = files[music.ambientIndex] || '';
+  music.ambientCrossfade = isFinite(+music.ambientCrossfade) ? Math.max(0, Math.min(8, +music.ambientCrossfade)) : 4;
+  music.ambientShuffle = !!music.ambientShuffle;
+}
+function normalizeMusicLoop(music) {
+  music.loop = MusicLoop.clean(music.loop);
+  // A cleared pattern must not leave an invisible preset running, even while Media takes priority.
+  if (music.preset === 'loop' && !MusicLoop.hasNotes(music.loop.grid, music.loop.drums)) {
+    music.ambientOff = true;
+    if (music.source === 'generative') music.source = 'off';
+  }
+}
 let state = JSON.parse(JSON.stringify(DEFAULTS));
 let settingsFile;
 let visWins = [];          // [{win, key, index, bounds}]
@@ -215,7 +303,7 @@ let vclock = { startedAt: Date.now(), pos: 0 };   // shared video timeline so ev
 let vEnded = false;      // autoplay is off and the video stopped at its end, so play starts it again from the top
 let videoFails = 0, xcAt = 0, goodbye = false;
 let clock = { base: 0, ref: Date.now() };   // visual time: t = base + (now-ref)/1000*speed
-let saveTimer = null, cycleTimer = null, sleepTimer = null, rebuildTimer = null, cycleStepping = false;
+let saveTimer = null, cycleTimer = null, sleepTimer = null, ambFadeTimer = null, ambFadeDoneTimer = null, musicRotateTimer = null, rebuildTimer = null, cycleStepping = false;
 let blockerId = null;
 let quitting = false;
 // A BrowserWindow's webContents is destroyed (and emits 'destroyed') before the window itself reports isDestroyed().
@@ -225,11 +313,15 @@ let updater = null, updTold = '';
 function loadSettings() {
   try {
     const s = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
-    state = { ...DEFAULTS, ...s, music: { ...DEFAULTS.music, ...(s.music || {}), nature: { ...DEFAULTS.music.nature, ...((s.music || {}).nature || {}) } } };
+    state = { ...DEFAULTS, ...s, music: { ...DEFAULTS.music, ...(s.music || {}), nature: { ...DEFAULTS.music.nature, ...((s.music || {}).nature || {}) }, mood: cleanMood((s.music || {}).mood) } };
     // Keep an explicit opt-out, and retire saved holiday previews.
     state.holidayTheme = s.holidayTheme !== false && s.holidayTheme !== 'off';
     if (typeof s.dashboard !== 'boolean') state.dashboard = false;       // existing pre-1.16 settings stay in classic mode; first run uses DEFAULTS.dashboard
-    state.sleepAt = 0; state.frozen = false;
+    state.sleepAt = 0; state.ambientFadeAt = 0; state.frozen = false;
+    state.ambientYield = ['pause', 'duck', 'off'].includes(s.ambientYield) ? s.ambientYield : (s.ambientYields === false ? 'off' : 'pause');
+    state.ambientYields = state.ambientYield !== 'off';
+    state.music.natureVolume = isFinite(+state.music.natureVolume) ? Math.max(0, Math.min(1, +state.music.natureVolume)) : 1;
+    state.music.autoRotate = cleanAutoRotate(state.music.autoRotate);
     state.video = { ...DEFAULTS.video, ...(s.video || {}) };
     state.subs = { ...DEFAULTS.subs, ...(s.subs || {}) };
     state.share = cleanShare({ ...DEFAULTS.share, ...(s.share || {}) });
@@ -298,6 +390,13 @@ function loadSettings() {
       state.video.folders = Array.isArray(state.video.folders) ? state.video.folders.filter((p) => typeof p === 'string' && p.length) : [];
       state.music.playlist = Array.isArray(state.music.playlist) ? state.music.playlist.filter((p) => typeof p === 'string' && p.length) : [];
     }
+    state.music.ambientFile = typeof state.music.ambientFile === 'string' ? state.music.ambientFile : '';
+    normalizeAmbientFiles(state.music);
+    state.music.savedLoops = cleanSavedLoops(state.music.savedLoops);
+    state.music.activeLoopId = state.music.savedLoops.some((x) => x.id === state.music.activeLoopId) ? state.music.activeLoopId : '';
+    normalizeMusicLoop(state.music);
+    if (state.music.preset === 'custom' && !state.music.ambientFile) state.music.preset = 'pads';
+    if (state.music.preset === 'cloudLobby') state.music.preset = 'pads';
     if (state.music.source === 'files' && !state.music.playlist.length) state.music.source = state.music.ambientOff ? 'off' : 'generative';
     if (state.music.source === 'files') state.music.playing = false;
     if (!state.surf || typeof state.surf !== 'object' || !Array.isArray(state.surf.urls)) state.surf = null;
@@ -451,6 +550,16 @@ async function pruneSettingsPaths() {
     if (ok.some((x) => !x)) {
       state.music.playlist = mList.filter((_p, i) => ok[i]);
       if (state.music.source === 'files' && !state.music.playlist.length) state.music.source = state.music.ambientOff ? 'off' : 'generative';
+      changed = true;
+    }
+  }
+  if (state.music.ambientFiles && state.music.ambientFiles.length) {
+    const keep = [];
+    for (const p of state.music.ambientFiles) if (await exists(p)) keep.push(p);
+    if (keep.length !== state.music.ambientFiles.length) {
+      state.music.ambientFiles = keep;
+      normalizeAmbientFiles(state.music);
+      if (state.music.preset === 'custom' && !state.music.ambientFile) state.music.preset = 'pads';
       changed = true;
     }
   }
@@ -2908,12 +3017,15 @@ function contentTick() {
     return;
   }
   const now = Date.now(), sv = !!surfVideo();
+  const localVideoFresh = !!(contentPics.video && now - contentPics.video.at < 9000);
+  // Skip DXGI desktop capture (GAME 1) while full-screen Drift video is already supplying content-aware colours
+  const wantGameCap = wantContent && (!localVideoFresh || anyCovered);
   // DXGI GPU downsample is ~0.2ms so poll games every 2s for responsive ambient lighting; keep detection-only at 4s
   // Video playback can leave strain elevated after it stops. Keep sampling at a reduced rate.
-  if (process.platform === 'win32' && !process.env.DRIFT_HIDDEN && !gameCapBusy && ((wantContent && strain === 0) || now - gameDetectAt >= 4000)) {
+  if (process.platform === 'win32' && !process.env.DRIFT_HIDDEN && !gameCapBusy && ((wantGameCap && strain === 0) || (anyCovered && now - gameDetectAt >= 4000))) {
     gameDetectAt = now;
     winHelperEnsure();
-    if (winHelperSend(wantContent ? 'GAME 1' : 'GAME 0')) {
+    if (winHelperSend(wantGameCap ? 'GAME 1' : 'GAME 0')) {
       gameCapBusy = true;
       clearTimeout(gameCapTimer);
       gameCapTimer = setTimeout(() => { gameCapBusy = false; }, 5000);
@@ -3024,10 +3136,11 @@ function cachedLan() {
 }
 function audioStateOf(s) {
   return {
-    music: s.music, mixer: s.mixer, ambientYields: s.ambientYields, needAudioLevels: s.needAudioLevels, reactivity: s.reactivity,
+    music: s.music, mixer: s.mixer, ambientYields: s.ambientYields, ambientYield: s.ambientYield, ambientFadeAt: s.ambientFadeAt, needAudioLevels: s.needAudioLevels, reactivity: s.reactivity,
     video: { volume: s.video.volume, paused: s.video.paused }, videoLeader: s.videoLeader,
     spotify: { lead: !!(s.spotify && s.spotify.lead) }, extMedia: !!s.extMedia, web: { audible: !!(s.web && s.web.audible) },
     p2p: { role: s.p2p.role, status: s.p2p.status, music: s.p2p.music }, share: { internet: !!(s.share && s.share.internet) },
+    voiceMic: s.voice?.mic || null,
   };
 }
 // External music/media app actively playing (Spotify window title or any non-Drift Windows SMTC session).
@@ -3078,10 +3191,10 @@ function publicState() {
   }) : [];
   const displays = publicDisplays();
   const videoWithScenes = !!(c && lead && !vpaused() && visWins.some(v => !showsVideo(v.key)));
-  return { ...state, ...one, winList, displays, surf: undefined, locked: lockedScenes(), video, subs: { ...state.subs, perFile: undefined }, subsInfo: subInfo, time: clock, nowPlaying, vclock,
+  return { ...state, ...one, winList, displays, surf: undefined, locked: lockedScenes(), tempUnlockScenes, video, subs: { ...state.subs, perFile: undefined }, subsInfo: subInfo, time: clock, nowPlaying, vclock,
     videoUrl: c ? (c.path ? pathToFileURL(c.path).href : c.src) : '', videoName: c ? c.name : '', videoPath: c ? c.path : '', videoLeader: lead && c ? lead.key : '',
     localVideoClock: !!(c && !remote && !xcActive() && p2p.role() === 'off'),
-    videoWithScenes, sceneFps: sceneFps(videoWithScenes), sceneQuality: sceneQuality(), gameMode: gameModeOn(), surfVideo: surfVideo(), extVideo: extVideo(), extMedia: extMedia(), needAudioLevels: needAudioLevels(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: publicAppNow(), gameNow: gameNow.name ? { name: gameNow.name, proc: gameNow.proc } : null, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
+    videoWithScenes, sceneFps: sceneFps(videoWithScenes), sceneQuality: sceneQuality(), gameMode: gameModeOn(), gameAutoplay: gameAutoplayAll, gameDemos: [...gameIdleDemos], gameSoon: Object.fromEntries(gameSoon), surfVideo: surfVideo(), extVideo: extVideo(), extMedia: extMedia(), needAudioLevels: needAudioLevels(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: publicAppNow(), gameNow: gameNow.name ? { name: gameNow.name, proc: gameNow.proc } : null, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
     xc: { ...xc, ...xcWant(), base: xcBase() }, encoders: xcoder.list(), canTonemap: !xcoder.ready() || xcoder.canTonemap(),
     p2p: { ...p2p.info(), ctrl: !remote || !!remote.ctrl, own: !!(c && c.remote && c.path), viaHost: viaHost(), quality: shareQuality(), waitingFor: heldFor || [], defaultName: shareName(true), file: remote ? remote.file || '' : '', music: remote ? remote.music : null, chatHub: sessionHub(), lan: cachedLan() },
     mediaSolo: mediaSolo ? mediaSolo.text : '',       // why what this PC plays isn't on the hub's stream (mediaRefused)       // music: a friend's, playing here in place of ours; chatHub: the hub this session is in; lan: this PC's address on its network (Help)
@@ -3092,6 +3205,11 @@ function publicState() {
 function broadcast(channel, payload, includeAudio = true) {
   for (const v of visWins) if (winLive(v.win)) v.win.webContents.send(channel, payload);
   if (includeAudio && winLive(audioWin)) audioWin.webContents.send(channel, payload);
+}
+// Echo the latest local loop edit even when several updates share a single state push.
+function displayState(s, entry, own) {
+  if (!own && !entry.loopEdit) return s;
+  return { ...s, web: own ? surfView(entry.key) : s.web, loopEdit: entry.loopEdit };
 }
 // Each window gets its own monitor's view of your own Surf (its tab in front, its Back and Forward: web.js "views"); the rest is the same for all
 function pushState() {
@@ -3110,7 +3228,7 @@ function pushState() {
     v.playingVideo = playing;
     if (v.covered && !playing && !sendStop && !screenOpaque(v.key)) { v.stateDirty = true; continue; }
     v.stateDirty = false;
-    v.win.webContents.send('state', own ? { ...s, web: surfView(v.key) } : s);
+    v.win.webContents.send('state', displayState(s, v, own));
   }
   if (winLive(audioWin)) audioWin.webContents.send('state', audioStateOf(s));
   p2p.sync(); syncLive(); sfxTick();
@@ -4000,11 +4118,14 @@ function bjLocalStop() {
 function bjMove(c) {
   const op = String(c.op || '');
   if (op === 'here') {
+    const had = bjScreens.size > 0;
     if (c.on) bjScreens.add(String(c.key || '')); else bjScreens.delete(String(c.key || ''));
+    if (c.on && !had) touchGame('blackjack');
     bjSync();
     if (c.on && bjLast) { const x = visWins.find((v) => v.key === String(c.key || '')); if (x && winLive(x.win)) x.win.webContents.send('cmd', { type: 'bj', v: bjLast.v, mode: bjLast.mode, hub: bjLast.hub }); }
     return;
   }
+  touchGame('blackjack');
   if (op === 'ptr') return;       // no pointers at this table: each player sees it turned so their seat is in the middle, so a pointer wouldn't land where it was aimed
   if (op === 'tap') { if (bjAt) { sfxPlay(['bjChip']); if (SHOT_DIR) bjHeard.push('bjChip'); } return; }
   if ((op === 'stand' || op === 'sit') && bjAt) {       // up from your seat (a bet not dealt yet comes back; a hand in play stands), or back down
@@ -4173,10 +4294,52 @@ function tokenTell(g, n) {
   sfxPlay(['slToken']);
   if (SHOT_DIR) gmHeard.push('slToken');
 }
-// Scene Slots: tokens in, scenes out (one a token: a single pull, or up to ten at once). The scenes are picked here, at random
-// among those still locked (no two the same), the tokens spent and the scenes unlocked at once (saved), and the screen that
-// asked is told which, to play the summon round to them. Nothing locked left, or no token: it says so, and nothing's spent.
+// One machine per app. Only windows actually displaying Slots subscribe, including in Mix.
+// The main process owns the winning scene, preview cadence and single token transaction.
+const slotScreens = new Map();
+let slotRound = null, slotTimer = null, lastPreview = '';
+function sendSlots(message) {
+  for (const sender of slotScreens.keys()) {
+    if (!sender.isDestroyed()) sender.send('cmd', { type: 'slots', demo: isGameDemo('slots'), ...message });
+  }
+}
+function clearSlots() {
+  clearTimeout(slotTimer);
+  slotTimer = null;
+  slotRound = null;
+}
+function previewSlots() {
+  if (!isGameDemo('slots') || !slotScreens.size) return;
+  const choices = SCENES.filter(id => !GAMES.includes(id) && id !== 'wallpaper' && id !== lastPreview);
+  lastPreview = choices[crypto.randomInt(choices.length)];
+  slotRound = { won: [lastPreview], started: Date.now() };
+  sendSlots(slotRound);
+  slotTimer = setTimeout(() => {
+    sendSlots({ action: 'back' });
+    slotRound = null;
+    slotTimer = setTimeout(previewSlots, 2200);
+  }, 15200);
+}
+function slotsHere(sender, on) {
+  if (!on) return slotScreens.get(sender)?.();
+  if (slotScreens.has(sender)) return;
+  const had = slotScreens.size > 0;
+  function leave() {
+    slotScreens.delete(sender);
+    sender.removeListener('destroyed', leave);
+    sender.removeListener('did-start-loading', leave);
+    if (!slotScreens.size) clearSlots();
+  }
+  slotScreens.set(sender, leave);
+  if (!had && !isGameDemo('slots')) touchGame('slots');
+  sender.once('destroyed', leave);
+  sender.once('did-start-loading', leave);
+  if (slotRound) sender.send('cmd', { type: 'slots', demo: isGameDemo('slots'), ...slotRound, joining: true });
+  else if (isGameDemo('slots') && !slotTimer) slotTimer = setTimeout(previewSlots, 1200);
+}
 function slotsSpin(sender, n) {
+  if (isGameDemo('slots') || slotRound || !slotScreens.has(sender)) return;
+  touchGame('slots');
   const reply = (m) => { if (sender && !sender.isDestroyed()) sender.send('cmd', { type: 'slots', ...m }); };
   const left = lockedScenes();
   if (!left.length) return reply({ error: 'Every scene is unlocked already' });
@@ -4187,7 +4350,8 @@ function slotsSpin(sender, n) {
   state.tokens -= n; state.unlocked = [...new Set([...state.unlocked, ...won])];
   chat?.balancesChanged();
   saveNow(); pushState();
-  reply({ won, left: pool.length });
+  slotRound = { won, left: pool.length, started: Date.now() };
+  sendSlots(slotRound);
 }
 // Each table's sounds, from what changed between two views of it (the Blackjack table's cards and chips, and a few of their
 // own: the ball going round and dropping, a win on the wheel, a check's knock, a fold). Two at most, the one that matters first.
@@ -4205,8 +4369,9 @@ const GM_LOOPS = {
 };
 const gmLoopWant = {};       // game -> the loops its view wants
 let gmLoopSent = '';
-function gmLoops(g, v) {
-  gmLoopWant[g] = v ? (GM_LOOPS[g] || (() => ({})))(v) : {};
+function gmLoops(g, v, source = g) {
+  if (v && GM_LOOPS[g]) gmLoopWant[source] = GM_LOOPS[g](v);
+  else delete gmLoopWant[source];
   sfxLoops(Object.assign({}, ...Object.values(gmLoopWant)));
 }
 function sfxLoops(want) {       // the whole set of loops that should be playing now, to the audio window when it changes
@@ -4228,7 +4393,7 @@ const GM_SOUNDS = {
     if (ma && mb && ma.id === mb.id) { const w = mb.won - ma.won; if (w >= ((b.pays || {}).gold || 500)) out.push('cpGold'); else if (w > 0) out.push('cpPay'); if (mb.dropped > ma.dropped) out.push('cpDrop'); }
     return out.slice(0, 2);
   },
-  derby(a, b) {       // the race everyone's watching: they're off, the home stretch, the line (a photo finish), and how your bets came out
+  derby(a, b, audible = () => true) {       // the race everyone's watching: they're off, the home stretch, the line (a photo finish), and how your bets came out
     const out = [], me = Array.isArray(b.seats) && b.you >= 0 ? b.seats[b.you] : null;
     if ((+b.tokens || 0) > (+a.tokens || 0)) out.push('dyToken');
     if (a.phase === 'betting' && b.phase === 'racing') out.push('dyOff');
@@ -4237,7 +4402,7 @@ const GM_SOUNDS = {
       if (me && me.played && !out.includes('dyToken')) { if (me.net > 0) out.push('dyWin'); else if (me.net < 0) out.push('dyLose'); }
       if (b.photo) {       // the close-up first (its own held breath and shutter), and how it came out once the screen says
         const later = out.splice(0);
-        if (later.length) setTimeout(() => { sfxPlay(later); if (SHOT_DIR) gmHeard.push(...later); }, DY_CLOSEUP);
+        if (later.length) setTimeout(() => { if (!audible()) return; sfxPlay(later); if (SHOT_DIR) gmHeard.push(...later); }, DY_CLOSEUP);
         return [b.dead ? 'dyDead' : 'dyPhoto'];
       }
       out.unshift('dyLine');
@@ -4394,8 +4559,7 @@ const GM_SOUNDS = {
 // same. A launch's thunk, the pins' ticks (a few a second at most), and a pocket catching.
 const PA_LAG = 160;
 let paPinAt = 0;
-function paBallSounds(list) {
-  const l = gm.pachinko.last, you = l && l.v ? l.v.you : -1;
+function paBallSounds(list, you = gm.pachinko.last?.v?.you ?? -1, audible = () => true) {
   if (you < 0 || !list.length) return;
   const newest = list[list.length - 1].t;
   for (const f of list) {
@@ -4420,12 +4584,27 @@ function paBallSounds(list) {
     const delay = Math.max(0, PA_LAG + f.t - newest);
     if (mine.has('p') && names.length < 2) { const at = Date.now() + delay; if (at - paPinAt > 90) { paPinAt = at; names.push('paPin'); } }
     if (!names.length) continue;
-    setTimeout(() => { sfxPlay(names.slice(0, 2)); if (SHOT_DIR) gmHeard.push(...names.slice(0, 2)); }, delay);
+    setTimeout(() => { if (!audible()) return; sfxPlay(names.slice(0, 2)); if (SHOT_DIR) gmHeard.push(...names.slice(0, 2)); }, delay);
   }
+}
+// Pulse simulates the falling piece in the renderer until it lands. Only one
+// display commits automatic landings, with control following the latest input.
+function syncPulseDisplays(sender, pose, input) {
+  const x = gm.pulse;
+  const views = visWins.filter(w => x.screens.has(w.key) && winLive(w.win));
+  const source = sender && views.find(w => w.win.webContents === sender);
+  if (sender && (!source || (!input && source.key !== x.driver))) return;
+  const current = views.find(w => w.key === x.driver && !w.covered);
+  const driver = (source || current || views.find(w => !w.covered) || views[0])?.key;
+  if (!source && driver === x.driver && x.displayCount === views.length) return;
+  x.driver = driver;
+  x.displayCount = views.length;
+  gmSend('pulse', { pulseDisplay: { driver, mirrored: views.length > 1, pose } });
 }
 function gmSync(g) {
   const x = gm[g];
   for (const k of [...x.screens]) if (!visWins.some((v) => v.key === k && !v.win.isDestroyed())) x.screens.delete(k);
+  if (g === 'pulse') syncPulseDisplays();
   const want = x.screens.size ? bjHub() || (GAME_SOLO[g] || (g === 'sketch' && SKETCH_SOLO) ? 'local' : 'alone') : '';
   if (want === x.at) return;
   const was = x.at; x.at = want; x.standing = false;
@@ -4529,8 +4708,9 @@ function gmMove(c) {
   const g = String(c.g || ''); if (!Object.hasOwn(gm, g)) return;
   const x = gm[g], op = String(c.op || '');
   if (op === 'here') {
-    const key = String(c.key || '');
+    const key = String(c.key || ''), had = x.screens.size > 0;
     if (c.on) x.screens.add(key); else x.screens.delete(key);
+    if (c.on && !had) touchGame(g);
     gmSync(g);
     const w = c.on && visWins.find((v) => v.key === key), to = (m) => { if (w && winLive(w.win)) w.win.webContents.send('cmd', { type: 'game', g, ...m }); };
     if (x.last) to({ v: x.last.v, mode: x.last.mode, hub: x.last.hub });
@@ -4539,6 +4719,8 @@ function gmMove(c) {
     if (g === 'sketch') to({ settings: sketchSettingsView() });
     return;
   }
+  if (op !== 'ptr') touchGame(g);
+  if (g === 'poker' && op === 'move' && x.at === 'local' && x.local) pokerActedHand = x.local.view(BJ_ME).hand;
   if (op === 'settings' && g === 'sketch') {       // Sketch & Guess's settings, saved from its screen
     state.sketch = getSketch().cleanSettings(c.s); sketchRev++; saveSoon();
     gmSend(g, { settings: sketchSettingsView() });
@@ -6589,6 +6771,7 @@ function createVisWindow(d) {
     }, 250 * crashCount);
   };
   win.webContents.on('render-process-gone', (_e, details) => {
+    watchLoopMeter(entry, false);
     if (details && details.reason === 'clean-exit') return;
     recoverWin(details ? details.reason : 'gone');
   });
@@ -6602,6 +6785,7 @@ function createVisWindow(d) {
     win.webContents.send('cmd', { type: 'ask-quit' });
   });
   win.on('closed', () => {
+    watchLoopMeter(entry, false);
     wpEditing.delete(entry.key);
     if (entry.closingOne) return;
     if (visWins.includes(entry) && !quitting) {
@@ -6815,7 +6999,7 @@ function coverSet(entry, on) {
   if (!on && entry.stateDirty) {
     entry.stateDirty = false;
     const s = publicState(), own = surfModeWas === 'own' && visWins.length > 1;
-    entry.win.webContents.send('state', own ? { ...s, web: surfView(entry.key) } : s);
+    entry.win.webContents.send('state', displayState(s, entry, own));
   }
   if (allOpaque() !== wasAll || extVideo() !== wasExt || needAudioLevels() !== wasLevels) pushStateSoon();
 }
@@ -6835,6 +7019,15 @@ function createAudioWindow() {
   });
   if (process.env.DRIFT_MUTE) audioWin.webContents.setAudioMuted(true);
   audioWin.loadFile(path.join(__dirname, 'renderer', 'audio.html'));
+}
+
+// Only run the maker analyser while a display has its visualizer in view.
+function watchLoopMeter(entry, on) {
+  if (!entry || !!entry.loopMeter === on) return;
+  entry.loopMeter = on;
+  if (winLive(audioWin) && !quitting) {
+    audioWin.webContents.send('cmd', { type: 'loop-watch', on: visWins.some(v => v.loopMeter) });
+  }
 }
 
 function applySideEffects(prev) {
@@ -6866,6 +7059,38 @@ function applySideEffects(prev) {
       }, Math.max(0, state.sleepAt - Date.now() - 9000));
     }
   }
+  // ambient fade-out timer (fades & pauses ambient without quitting Drift)
+  if (!prev || prev.ambientFadeAt !== state.ambientFadeAt) {
+    clearTimeout(ambFadeTimer); ambFadeTimer = null;
+    clearTimeout(ambFadeDoneTimer); ambFadeDoneTimer = null;
+    if (state.ambientFadeAt > Date.now()) {
+      const fadeMs = 10000;
+      const delay = Math.max(0, state.ambientFadeAt - Date.now() - fadeMs);
+      ambFadeTimer = setTimeout(() => {
+        ambFadeTimer = null;
+        broadcast('cmd', { type: 'ambient-fadeout' });
+        ambFadeDoneTimer = setTimeout(() => {
+          ambFadeDoneTimer = null;
+          if (state.ambientFadeAt > 0) patch({ music: { playing: false }, ambientFadeAt: 0 });
+        }, fadeMs);
+      }, delay);
+    }
+  }
+  // ambient preset auto-rotate ("Drift mode" — timed interval; 'end' is driven by audio.js clip/loop/phrase end)
+  const rotMins = typeof state.music.autoRotate === 'number' ? state.music.autoRotate : 0;
+  const rotPool = ambientRotatePool();
+  const rotNeed = rotMins > 0 && state.music.playing && state.music.source === 'generative' && !state.music.ambientOff && rotPool.includes(state.music.preset);
+  const rotChanged = !prev || prev.music.autoRotate !== state.music.autoRotate || prev.music.playing !== state.music.playing
+    || prev.music.source !== state.music.source || prev.music.ambientOff !== state.music.ambientOff || prev.music.preset !== state.music.preset;
+  if (rotChanged) {
+    clearInterval(musicRotateTimer); musicRotateTimer = null;
+    if (rotNeed) {
+      musicRotateTimer = setInterval(() => {
+        if (!(typeof state.music.autoRotate === 'number' && state.music.autoRotate > 0)) return;
+        rotateAmbientPreset();
+      }, rotMins * 60000);
+    }
+  }
   // breathing guide: a session starts from a first breath in when it's turned on or its rhythm changes; its tones and its end are timed here
   if (!state.breathing) state.breathAt = 0;
   else if (!state.breathAt || (prev && (!prev.breathing || String(breathPhases(prev)) !== String(breathPhases())))) state.breathAt = Date.now();
@@ -6877,7 +7102,7 @@ function applySideEffects(prev) {
 
 const NOSTALGIA = ['bounce', 'glowstars', 'backseat', 'latenight', 'mystify', 'flipclock', 'fishtank'];
 const SCENES = ['aurora', 'nebula', 'silk', 'water', 'stars', 'lava', 'ridges', 'ripples', 'mandala', 'bokeh', 'lines',
-  'sierpinski', 'sorting', 'life', 'maze', 'julia', 'hilbert', 'voronoi',
+  'sierpinski', 'sorting', 'life', 'maze', 'julia', 'hilbert', 'voronoi', 'prim', 'automata', 'quadtree', 'fourier',
   'polyhedra', 'globe', 'tunnel', 'cubes', 'lattice', 'menger',
   'quasi', 'hyperbolic', 'apollonian', 'phyllotaxis', 'rose', 'chladni',
   'lake', 'pines', 'dunes', 'seaside', 'meadow', 'canyon', 'rain', 'storm', 'snow', 'fog',
@@ -6891,11 +7116,12 @@ const GAMES = ['blackjack', 'roulette', 'poker', 'sketch', 'pachinko', 'crane', 
 // (they visit scenes freely), unless one asks for the locks (DRIFT_LOCKS).
 const FREE_SCENES = ['aurora', 'lake', 'rain', 'bounce', 'sierpinski', 'polyhedra', 'quasi', 'wallpaper'];
 const LOCKS_OFF = !!SHOT_DIR && !process.env.DRIFT_LOCKS;
+let tempUnlockScenes = false;       // runtime-only toggle from Settings: opens every scene until toggled off or Drift restarts
 // Preview in the checkout only. The same executable is zipped for releases, so BUILD-INFO alone isn't a dev flag.
 const buildRoot = path.dirname(path.dirname(process.execPath));
 const previewNostalgia = !process.env.DRIFT_LOCKS && (!app.isPackaged ||
   (path.basename(buildRoot) === 'dev-build' && fs.existsSync(path.resolve(buildRoot, '../scripts/dev-build.js'))));
-const sceneOpen = (id) => id === 'video' || GAMES.includes(id) || FREE_SCENES.includes(id) || LOCKS_OFF ||
+const sceneOpen = (id) => id === 'video' || GAMES.includes(id) || FREE_SCENES.includes(id) || LOCKS_OFF || tempUnlockScenes ||
   (previewNostalgia && NOSTALGIA.includes(id)) || state.unlocked.includes(id);
 const lockedScenes = () => SCENES.filter((id) => !sceneOpen(id));
 const wpEditing = new Set();       // display keys with the Wallpaper Maker editor open (auto-cycle / shuffle pauses on them)
@@ -6946,7 +7172,8 @@ function patch(p, soon = false) {
     mixer: { ...state.mixer }, surfGpu: state.surfGpu, surfMirror: state.surfMirror, surfFit: state.surfFit, surfPin: state.surfPin,
     video: { hdr: state.video.hdr, tone: state.video.tone, enc: state.video.enc, xq: state.video.xq },
     share: { quality: state.share.quality },
-    music: { source: state.music.source, nature: { ...state.music.nature } },
+    music: { source: state.music.source, nature: { ...state.music.nature }, mood: { ...(state.music.mood || DEFAULTS.music.mood) } },
+    sysShader: state.sysShader, sysShaderStrength: state.sysShaderStrength, sysShaderOpts: state.sysShaderOpts,
   };
   if ((p.speed !== undefined && p.speed !== state.speed) || (p.frozen !== undefined && p.frozen !== state.frozen)) {
     const now = Date.now();   // keep visual time continuous when speed changes or the scene is paused / resumed
@@ -6992,7 +7219,28 @@ function patch(p, soon = false) {
     else if (k === 'music') {
       state.music = { ...state.music, ...p.music };
       if (p.music.nature) state.music.nature = { ...prev.music.nature, ...p.music.nature };
+      if (p.music.mood) state.music.mood = cleanMood({ ...prev.music.mood, ...p.music.mood });
+      if (p.music.natureVolume !== undefined && isFinite(+p.music.natureVolume)) state.music.natureVolume = Math.max(0, Math.min(1, +p.music.natureVolume));
+      if (p.music.autoRotate !== undefined) state.music.autoRotate = cleanAutoRotate(p.music.autoRotate);
+      if (Object.hasOwn(p.music, 'ambientFiles') || Object.hasOwn(p.music, 'ambientFile') || Object.hasOwn(p.music, 'ambientIndex') || Object.hasOwn(p.music, 'ambientCrossfade') || Object.hasOwn(p.music, 'ambientShuffle')) {
+        if (Object.hasOwn(p.music, 'ambientFile') && !Object.hasOwn(p.music, 'ambientFiles')) {
+          state.music.ambientFiles = p.music.ambientFile ? [p.music.ambientFile] : [];
+          state.music.ambientIndex = 0;
+        }
+        normalizeAmbientFiles(state.music);
+      }
+      if (Object.hasOwn(p.music, 'savedLoops')) state.music.savedLoops = cleanSavedLoops(p.music.savedLoops);
+      if (Object.hasOwn(p.music, 'activeLoopId') || Object.hasOwn(p.music, 'savedLoops')) {
+        state.music.activeLoopId = state.music.savedLoops.some((x) => x.id === state.music.activeLoopId) ? state.music.activeLoopId : '';
+      }
       if (!['generative', 'files', 'off'].includes(state.music.source)) state.music.source = prev.music.source;
+      if (Object.hasOwn(p.music, 'loop') || p.music.preset === 'loop') normalizeMusicLoop(state.music);
+    } else if (k === 'ambientYield') {
+      if (['pause', 'duck', 'off'].includes(p[k])) { state.ambientYield = p[k]; state.ambientYields = p[k] !== 'off'; }
+    } else if (k === 'ambientYields') {
+      state.ambientYields = !!p[k]; state.ambientYield = state.ambientYields ? 'pause' : 'off';
+    } else if (k === 'ambientFadeAt') {
+      state.ambientFadeAt = isFinite(+p[k]) && +p[k] > 0 ? +p[k] : 0;
     } else if (k === 'perDisplay') {
       state.perDisplay = { ...state.perDisplay, ...p.perDisplay };
       // Mix: a video put up on one monitor goes up on every other monitor whose panel is on Media too
@@ -7061,8 +7309,21 @@ function patch(p, soon = false) {
     else if (k === 'dashboard') state.dashboard = !!p[k];
     else if (k === 'surfTheme') { if (['glass', 'tint', 'graphite', 'day', 'aurora', 'min'].includes(p[k])) state.surfTheme = p[k]; }
     else if (k === 'surfFit') { if (['own', 'exact', 'widest', 'sharpest'].includes(p[k]) || /^d\d+$/.test(p[k])) state.surfFit = p[k]; }
+    else if (k === 'gameAutoplay') {
+      const next = !!p[k], wasSlots = isGameDemo('slots');
+      if (next !== gameAutoplayAll || (!next && gameIdleDemos.size) || gameSoon.size) {
+        gameAutoplayAll = next;
+        gameSoon.clear();
+        if (!next) gameIdleDemos.clear();
+        if (wasSlots !== isGameDemo('slots')) {
+          clearSlots();
+          for (const leave of [...slotScreens.values()]) leave();
+        }
+      }
+    }
     else if (k in DEFAULTS) state[k] = p[k];
   }
+  if (p.sfx || p.mixer) sfxLoops(Object.assign({}, ...Object.values(gmLoopWant)));
   if (allDisplays().every((d) => state.displaysOff.includes(d.index))) state.displaysOff = prev.displaysOff;
   // Into Mirror: every monitor takes what the one it was picked on shows. From Mix, that monitor's scene (or its video: the timeline is
   // already shared) becomes the one scene; its screen (Scenes or Media) goes up on the others after the state does (mirrorScreens).
@@ -7086,7 +7347,7 @@ function patch(p, soon = false) {
   // Settings' Mirror layout takes a page open in our own Surf along with it: Mirror shows it on every monitor, Span and Mix put it back on its own one
   if (prev.mode !== state.mode && !('surfMirror' in p) && !remote && web.info().open) state.surfMirror = state.mode === 'mirror';
   applySideEffects(prev);
-  if (prev.sysShader !== state.sysShader || prev.sysShaderStrength !== state.sysShaderStrength || JSON.stringify(prev.sysShaderOpts) !== JSON.stringify(state.sysShaderOpts)) {
+  if (prev.sysShader !== state.sysShader || prev.sysShaderStrength !== state.sysShaderStrength || (prev.sysShaderOpts !== state.sysShaderOpts && JSON.stringify(prev.sysShaderOpts) !== JSON.stringify(state.sysShaderOpts))) {
     if (shOvSource) shOvSync();
     if (gameShOvs.size) gameShOvSyncAll();
   }
@@ -7251,7 +7512,7 @@ ipcMain.on('levels', (_e, l) => {
 });
 ipcMain.on('now', (_e, n) => { nowPlaying = n; broadcast('now', n, false); p2p.sync(); syncLive(); });       // friends listening see the title too
 ipcMain.handle('read-file', async (_e, p) => {
-  if (!state.music.playlist.includes(p)) throw new Error('not in playlist');
+  if (!state.music.playlist.includes(p) && (!state.music.ambientFile || p !== state.music.ambientFile)) throw new Error('not in playlist');
   const buf = await fs.promises.readFile(p);
   return { data: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), mime: MIME[path.extname(p).toLowerCase()] || 'audio/mpeg' };
 });
@@ -7375,6 +7636,41 @@ ipcMain.handle('wallpaper-export', async (e, bytes) => {
     return { ok: true, path: r.filePath, name: path.basename(r.filePath) };
   } catch { return { ok: false, error: 'Could not save the PNG file.' }; }
 });
+ipcMain.handle('loop-export', async (e, rawLoop, suggestedName) => {
+  const parent = BrowserWindow.fromWebContents(e.sender) || undefined;
+  const cleaned = MusicLoop.clean(rawLoop);
+  if (!MusicLoop.hasNotes(cleaned.grid, cleaned.drums)) return { ok: false, error: 'Add some notes or drums before exporting.' };
+  const safeName = String(suggestedName || 'my-drift-loop').replace(/[^a-z0-9 _-]+/gi, '').trim() || 'my-drift-loop';
+  const r = await dialog.showSaveDialog(parent, {
+    title: 'Export Music Maker loop',
+    defaultPath: path.join(app.getPath('music'), safeName + '.driftloop.json'),
+    filters: [{ name: 'Drift Loop', extensions: ['driftloop.json', 'json'] }],
+  });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  try {
+    const payload = JSON.stringify({ type: 'drift-loop', version: 1, code: MusicLoop.encode(cleaned), loop: cleaned }, null, 2);
+    await fs.promises.writeFile(r.filePath, payload, 'utf8');
+    return { ok: true, path: r.filePath, name: path.basename(r.filePath) };
+  } catch { return { ok: false, error: 'Could not save the loop file.' }; }
+});
+ipcMain.handle('loop-import', async (e) => {
+  const parent = BrowserWindow.fromWebContents(e.sender) || undefined;
+  const r = await dialog.showOpenDialog(parent, {
+    title: 'Import Music Maker loop',
+    defaultPath: app.getPath('music'),
+    properties: ['openFile'],
+    filters: [{ name: 'Drift Loop', extensions: ['json', 'driftloop', 'txt'] }],
+  });
+  if (r.canceled || !r.filePaths || !r.filePaths[0]) return { canceled: true };
+  try {
+    const stat = await fs.promises.stat(r.filePaths[0]);
+    if (stat.size > 512 * 1024) return { ok: false, error: 'Loop file is too large.' };
+    const text = await fs.promises.readFile(r.filePaths[0], 'utf8');
+    const loop = MusicLoop.decode(text);
+    if (!loop || !MusicLoop.hasNotes(loop.grid, loop.drums)) return { ok: false, error: 'Not a valid Drift loop file.' };
+    return { ok: true, loop, name: path.basename(r.filePaths[0]) };
+  } catch { return { ok: false, error: 'Could not read that loop file.' }; }
+});
 // A song's own title, artist, album and cover (tags.js), for the Media tab's tiles and the record sleeve. With no picture in the
 // file, a cover.jpg / folder.jpg (or the only picture) in its folder stands in. The picture comes back small for a tile, big for
 // the sleeve, as a data: URL. Only songs in the library or the playlist.
@@ -7479,6 +7775,177 @@ ipcMain.handle('sub-download', async (_e, it) => {
     return { ok: true };
   } catch (err) { return { ok: false, error: /^(That|HTTP)/.test(String(err && err.message)) ? (String(err.message).startsWith('HTTP') ? 'The server didn\'t have that file any more — try another one in the list.' : err.message) : 'The download failed. Check your internet connection and try again.' }; }
 });
+// One exhibition per game, shared by all its displays. Audio is derived once from
+// the same updates, without running the live wallet, statistics or rewards.
+// Games automatically enter attract mode after being left idle (without interrupting
+// an active hand/round or a multiplayer hub table) and wake back to manual play on interaction.
+const GAME_IDLE_MS = Math.max(1000, +process.env.DRIFT_GAME_IDLE_MS || 15000);
+const GAME_ALONE_IDLE_MS = Math.max(1000, +process.env.DRIFT_GAME_ALONE_IDLE_MS || 4000);
+let gameAutoplayAll = false, pokerActedHand = -1;
+const gameIdleDemos = new Set(), gameDemoStarted = new Map(), gameActivity = new Map(), gameSoon = new Map();
+const gameDemos = new Map(), demoDisplays = new Map();
+function isGameDemo(g) {
+  return !!(gameAutoplayAll || (g && gameIdleDemos.has(g)));
+}
+function touchGame(g) {
+  if (!g) return;
+  gameActivity.set(g, Date.now());
+  if (gameSoon.delete(g)) pushState();
+}
+function wakeGame(g) {
+  let changed = false;
+  const wasSlots = isGameDemo('slots');
+  if (gameAutoplayAll) {
+    gameAutoplayAll = false;
+    changed = true;
+  }
+  if (g && gameIdleDemos.delete(g)) {
+    gameDemoStarted.delete(g);
+    changed = true;
+  }
+  if (g && gameSoon.delete(g)) changed = true;
+  if (wasSlots !== isGameDemo('slots')) {
+    clearSlots();
+    for (const leave of [...slotScreens.values()]) leave();
+  }
+  if (g) gameActivity.set(g, Date.now());
+  if (changed) pushState();
+}
+function isGameBusy(g) {
+  if (g === 'blackjack') {
+    if (bjAt !== 'local' || !bjLocal) return true;
+    const v = bjLocal.view(BJ_ME);
+    return (v.phase !== 'betting' && v.phase !== 'done') || (v.phase === 'betting' && !!(v.seats?.[v.you]?.bet));
+  }
+  if (g === 'slots') return !!slotRound;
+  const x = gm[g];
+  if (!x) return true;
+  if (g === 'sketch') return x.at !== 'alone';
+  if (x.at !== 'local' || !x.local) return true;
+  const v = x.local.view(BJ_ME), seat = v.seats?.[v.you];
+  switch (g) {
+    case 'roulette':
+    case 'derby': return v.phase !== 'betting' || !!(seat?.bets?.length);
+    case 'poker': return pokerActedHand === v.hand && v.phase !== 'waiting' && v.phase !== 'showdown' && !!seat?.inHand;
+    case 'pulse': return v.phase === 'playing' && !v.round?.canRematch;
+    case 'crane': return v.step !== 'ready';
+    case 'stacker': return !!(seat?.go && seat.go.state !== 'over');
+    case 'scratch': return !!(seat?.card && !seat.card.done);
+    case 'mines': return seat?.game?.state === 'play';
+    default: return false;
+  }
+}
+function checkGameIdle() {
+  if (quitting) return;
+  const now = Date.now();
+  let changed = false;
+  for (const g of [...gameIdleDemos]) {
+    const joinedHub = (g === 'blackjack' || Object.hasOwn(gm, g)) && !!bjHub();
+    const started = gameDemoStarted.get(g) || 0;
+    const active = g === 'slots' ? slotScreens.size > 0 : gameDemos.has(g);
+    if (joinedHub || (!active && now - started > 2500)) {
+      gameIdleDemos.delete(g);
+      gameDemoStarted.delete(g);
+      if (g === 'slots') { clearSlots(); for (const leave of [...slotScreens.values()]) leave(); }
+      if (joinedHub) touchGame(g);
+      changed = true;
+    }
+  }
+  const nextSoon = new Map();
+  if (!gameAutoplayAll && (!SHOT_DIR || process.env.DRIFT_GAME_IDLE_MS)) {
+    const candidates = [];
+    if (bjScreens.size && bjAt === 'local') candidates.push('blackjack');
+    for (const g of Object.keys(gm)) {
+      if (gm[g].screens.size && (gm[g].at === 'local' || gm[g].at === 'alone')) candidates.push(g);
+    }
+    if (slotScreens.size && !isGameDemo('slots')) candidates.push('slots');
+    for (const g of candidates) {
+      if (isGameDemo(g) || isGameBusy(g)) continue;
+      const limit = g === 'sketch' && gm.sketch.at === 'alone' ? GAME_ALONE_IDLE_MS : GAME_IDLE_MS;
+      const last = gameActivity.get(g) || now;
+      if (!gameActivity.has(g)) { gameActivity.set(g, now); continue; }
+      const startsAt = last + limit, left = startsAt - now;
+      if (left <= 0) {
+        gameIdleDemos.add(g);
+        gameDemoStarted.set(g, now);
+        if (g === 'slots') { clearSlots(); for (const leave of [...slotScreens.values()]) leave(); }
+        changed = true;
+      } else {
+        const warnMs = Math.min(5000, Math.max(1000, limit - 500));
+        if (left <= warnMs) nextSoon.set(g, { at: startsAt, total: warnMs });
+      }
+    }
+  }
+  if (nextSoon.size !== gameSoon.size || [...nextSoon].some(([g, v]) => gameSoon.get(g)?.at !== v.at)) {
+    gameSoon.clear();
+    for (const [g, v] of nextSoon) gameSoon.set(g, v);
+    changed = true;
+  }
+  if (changed) pushState();
+}
+setInterval(checkGameIdle, 500);
+function createGameDemo(g) {
+  const demo = require('./game-autoplay').createDemo(g);
+  const screens = new Map(), loopKey = 'demo:' + g;
+  let last, looping = false;
+  const audible = () => isGameDemo(g) && screens.size > 0 &&
+    (SHOT_DIR || [...screens.values()].some(screen => !screen.covered));
+  function silence() {
+    if (looping) gmLoops(g, null, loopKey);
+    looping = false;
+  }
+  function send(sender, update) {
+    if (!sender.isDestroyed()) sender.send('cmd', {
+      type: g === 'blackjack' ? 'bj' : 'game', g, demo: true, mode: 'local', ...update,
+    });
+  }
+  function frame() {
+    if (!audible()) return silence();
+    const update = demo.tick();
+    if (last && update.v) {
+      const sounds = g === 'blackjack' ? bjSounds : GM_SOUNDS[g];
+      const names = sounds(last, update.v, audible);
+      if (g === 'roulette' && update.v.seats[update.v.you].staked > last.seats[last.you].staked) names.push('bjChip');
+      if (names.length) sfxPlay(names);
+    }
+    if (g === 'pachinko' && update.ink) paBallSounds(update.ink.list, (update.v || last)?.you, audible);
+    if (GM_LOOPS[g] && (update.v || !looping)) {
+      gmLoops(g, update.v || last, loopKey);
+      looping = true;
+    }
+    if (update.v) last = update.v;
+    if (update.v || update.ink) for (const sender of screens.keys()) send(sender, update);
+  }
+  const timer = setInterval(frame, demo.interval);
+  function join(sender, screen) {
+    function leave() {
+      screens.delete(sender);
+      demoDisplays.delete(sender);
+      sender.removeListener('destroyed', leave);
+      sender.removeListener('did-start-loading', leave);
+      if (screens.size) return;
+      clearInterval(timer);
+      silence();
+      gameDemos.delete(g);
+    }
+    screens.set(sender, screen);
+    demoDisplays.set(sender, leave);
+    sender.once('destroyed', leave);
+    sender.once('did-start-loading', leave);
+    if (screens.size === 1) frame();
+    else send(sender, demo.snapshot());
+  }
+  return { join, screens };
+}
+function showGameDemo(sender, g) {
+  demoDisplays.get(sender)?.();
+  if (!isGameDemo(g) || !(g === 'blackjack' || Object.hasOwn(GAME_RULES, g))) return;
+  const screen = visWins.find(v => winLive(v.win) && v.win.webContents === sender);
+  if (!screen) return;
+  if (!gameDemos.has(g)) gameDemos.set(g, createGameDemo(g));
+  gameDemos.get(g).join(sender, screen);
+}
+
 ipcMain.on('cmd', async (e, c) => {
   const parent = BrowserWindow.fromWebContents(e.sender);
   switch (c.type) {
@@ -7526,6 +7993,68 @@ ipcMain.on('cmd', async (e, c) => {
       const r = await dialog.showOpenDialog(parent, { title: 'Add music', properties: ['openFile', 'multiSelections'],
         defaultPath: app.getPath('music'), filters: [{ name: 'Audio', extensions: AUDIO_EXT.map((x) => x.slice(1)) }] });
       if (!r.canceled && r.filePaths.length) await mediaPlay(mediaName(r.filePaths[0]), () => addTracks(r.filePaths), e.sender);
+      break;
+    }
+    case 'pick-ambient': {
+      const defDir = state.music.ambientFile ? path.dirname(state.music.ambientFile) : app.getPath('music');
+      const r = await dialog.showOpenDialog(parent, { title: c.append ? 'Add custom ambient audio files' : 'Choose custom ambient audio files', properties: ['openFile', 'multiSelections'],
+        defaultPath: defDir, filters: [{ name: 'Audio', extensions: AUDIO_EXT.map((x) => x.slice(1)) }] });
+      if (!r.canceled && r.filePaths.length) {
+        const picked = r.filePaths.filter((p) => isAudio(p));
+        if (picked.length) {
+          const list = c.append ? [...state.music.ambientFiles, ...picked] : picked;
+          const idx = c.append ? state.music.ambientIndex : 0;
+          patch({ music: { ambientFiles: list, ambientIndex: idx, preset: 'custom', ambientOff: false, source: 'generative', playing: true } });
+        }
+      }
+      break;
+    }
+    case 'pick-ambient-folder': {
+      const defDir = state.music.ambientFile ? path.dirname(state.music.ambientFile) : app.getPath('music');
+      const r = await dialog.showOpenDialog(parent, { title: 'Choose a folder of ambient audio', properties: ['openDirectory'], defaultPath: defDir });
+      if (!r.canceled && r.filePaths[0]) {
+        try {
+          const found = [];
+          const entries = fs.readdirSync(r.filePaths[0], { withFileTypes: true });
+          for (const ent of entries) {
+            if (ent.isFile()) {
+              const full = path.join(r.filePaths[0], ent.name);
+              if (isAudio(full)) found.push(full);
+            }
+          }
+          found.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+          if (found.length) {
+            const list = c.append ? [...state.music.ambientFiles, ...found] : found;
+            const idx = c.append ? state.music.ambientIndex : 0;
+            patch({ music: { ambientFiles: list, ambientIndex: idx, preset: 'custom', ambientOff: false, source: 'generative', playing: true } });
+          } else {
+            say('No audio files found in that folder');
+          }
+        } catch (err) { console.log('ambient folder read failed: ' + err.message); }
+      }
+      break;
+    }
+    case 'set-ambient-file': {
+      const raw = Array.isArray(c.paths) ? c.paths : (typeof c.path === 'string' && c.path ? [c.path] : []);
+      const valid = raw.filter((p) => typeof p === 'string' && isAudio(p) && fs.existsSync(p));
+      if (valid.length) {
+        const list = c.append ? [...state.music.ambientFiles, ...valid] : valid;
+        const idx = c.append ? state.music.ambientIndex : 0;
+        patch({ music: { ambientFiles: list, ambientIndex: idx, preset: 'custom', ambientOff: false, source: 'generative', playing: true } });
+      }
+      break;
+    }
+    case 'ambient-track-index': {
+      const idx = c.index | 0;
+      if (state.music.ambientFiles.length && idx >= 0 && idx < state.music.ambientFiles.length && idx !== state.music.ambientIndex) {
+        patch({ music: { ambientIndex: idx } });
+      }
+      break;
+    }
+    case 'ambient-clip-ended': {
+      if (state.music.autoRotate === 'end' && (!c.preset || c.preset === state.music.preset)) {
+        rotateAmbientPreset();
+      }
       break;
     }
     case 'add-folder': {
@@ -7678,12 +8207,48 @@ ipcMain.on('cmd', async (e, c) => {
       if (remote.ctrl) p2p.send({ t: 'cmd', a: 'music', do: c.do }); else say(`Only ${p2p.info().host || 'the host'} can control the music`);
       break;
     case 'web-ptr': if (surfMode() === 'stream') ssOut(state.share.cursor ? { t: 'ptr', x: +c.x, y: +c.y } : { t: 'ptr', x: -1, y: -1 }); break;       // where this PC's mouse is over the Surf stream (-1: off it, or cursor sharing is off)
+    case 'game-demo': showGameDemo(e.sender, c.g); break;
+    case 'game-active': touchGame(String(c.g || '')); break;
+    case 'game-wake': wakeGame(String(c.g || '')); break;
     case 'bj': bjMove(c); break;       // the Blackjack table: a screen showing it or not, a move, the pointer over it
-    case 'game': gmMove(c); break;       // Roulette and Hold'em, the same
+    case 'game':
+      if (c.g === 'pulse' && c.op === 'pose') { touchGame('pulse'); syncPulseDisplays(e.sender, c.pose, c.input); }
+      else gmMove(c);
+      break;       // Roulette and Hold'em, the same
     case 'slots':       // Scene Slots, always your own (never a hub's): a token in, a scene unlocked; and its sounds, for the reels
-      if (c.op === 'spin') slotsSpin(e.sender, c.n);
-      else if (c.op === 'sfx' && /^sl[A-Z]\w*$/.test(String(c.name || ''))) sfxPlay([String(c.name)]);
+      if (c.op === 'here') { slotsHere(e.sender, c.on); break; }
+      {
+        const demo = isGameDemo('slots');
+        if (!slotScreens.has(e.sender) || !!c.demo !== demo) break;
+        if (c.op === 'sfx') {
+          if (e.sender === slotScreens.keys().next().value && /^sl[A-Z]\w*$/.test(String(c.name || ''))) sfxPlay([String(c.name)]);
+        } else if (!demo) {
+          touchGame('slots');
+          if (c.op === 'spin') slotsSpin(e.sender, c.n);
+          else if (slotRound && (c.op === 'skip' || c.op === 'back')) {
+            if (c.op === 'back') slotRound = null;
+            else slotRound.skipped = true;
+            sendSlots({ action: c.op });
+          }
+        }
+      }
       break;
+    case 'temp-unlock-scenes': {
+      const next = c.on === undefined ? !tempUnlockScenes : !!c.on;
+      if (next === tempUnlockScenes) break;
+      tempUnlockScenes = next;
+      if (!tempUnlockScenes) {
+        let changed = false;
+        if (!sceneOpen(state.scene)) { state.scene = 'aurora'; changed = true; }
+        for (const k of Object.keys(state.perDisplay || {})) {
+          if (!sceneOpen(state.perDisplay[k])) { delete state.perDisplay[k]; changed = true; }
+        }
+        if (changed) saveSoon();
+      }
+      pushState();
+      say(tempUnlockScenes ? 'All scenes unlocked for this session' : 'Scene locks restored');
+      break;
+    }
     case 'wp-editing': {
       const k = String(c.key || '');
       if (c.on) wpEditing.add(k); else wpEditing.delete(k);
@@ -7885,6 +8450,7 @@ ipcMain.on('cmd', async (e, c) => {
     case 'reset': {
       const keep = state.music.playlist, folders = state.video.folders, name = state.share.name;
       await p2p.stop();
+      tempUnlockScenes = false;
       state = JSON.parse(JSON.stringify(DEFAULTS)); state.music.playlist = keep; state.share.name = name; state.video.folders = folders; state.video.foldersInit = true; state.music.foldersInit = true;
       startSubs(cur(), subEmbedded);
       applySideEffects(null); pushState(); saveSoon(); rebuildSoon();
@@ -7955,8 +8521,35 @@ ipcMain.on('cmd', async (e, c) => {
       }
       break;
     }       // the panel tab this PC is looking at: friends see how many are on each
+    case 'loop-preview': case 'loop-sync': case 'loop-fx': case 'loop-pad': case 'loop-scratch': case 'loop-vocal':
     case 'next': case 'prev': case 'play-index': case 'music-seek':
       if (winLive(audioWin)) audioWin.webContents.send('cmd', c);
+      break;
+    case 'loop-cue': {
+      if (!winLive(audioWin) || !Number.isInteger(c.step) || c.step < 0 ||
+          c.step >= state.music.loop.grid.length / MusicLoop.rows || !MusicLoop.hasNotes(state.music.loop.grid, state.music.loop.drums)) break;
+      audioWin.webContents.send('cmd', { type: 'loop-cue', step: c.step });
+      patch({ music: { preset: 'loop', source: 'generative', playing: true, ambientOff: false } });
+      break;
+    }
+    case 'loop-edit': {
+      const entry = visWins.find(v => v.win === parent);
+      if (!entry || !Number.isSafeInteger(c.edit)) break;
+      entry.loopEdit = c.edit;
+      patch({ music: { loop: c.loop } }, true);
+      break;
+    }
+    case 'loop-watch':
+      watchLoopMeter(visWins.find(v => v.win === parent), !!c.on);
+      break;
+    case 'loop-meter':
+      if (parent === audioWin) {
+        for (const v of visWins) if (v.loopMeter && winLive(v.win)) v.win.webContents.send('cmd', c);
+      }
+      break;
+    case 'loop-clock':
+    case 'loop-vocal-state':
+      if (parent === audioWin) broadcast('cmd', c, false);
       break;
     case 'music-pos':       // from the audio window: where the song is, for the panel's progress bar
       broadcast('cmd', { type: 'music-pos', t: +c.t || 0, d: +c.d || 0, path: String(c.path || '') }, false);
@@ -8074,6 +8667,7 @@ else {
       }, 500);
     });
     if (SHOT_DIR) runShots();
+    if (process.env.DRIFT_HOT && !app.isPackaged && !SHOT_DIR) startHotReload();
     if (process.env.DRIFT_CATCOST) setTimeout(() => catCost().catch((e) => console.log('[catcost] ' + e.message)), 20000);
     updater = createUpdater({
       app, net, version: process.env.DRIFT_FAKE_VERSION || app.getVersion(),       // dev: pretend to be an older copy
@@ -8105,8 +8699,83 @@ else {
     if (shOv && !shOv.isDestroyed()) { try { shOv.destroy(); } catch { /* gone */ } shOv = null; }
     gameShOvDestroyAll();
     winHelperStop();
+    if (hotWatcher) { try { hotWatcher.close(); } catch { /* gone */ } hotWatcher = null; }
     if (bcSnd) { try { bcSnd.h.stop(); } catch { /* gone */ } bcSnd = null; }
     xcoder.stopAll(); for (const k of audioKids) { try { k.kill(); } catch { /* gone */ } } noteProgress(); saveNow(); });
+}
+
+// ---- dev-only hot reload (DRIFT_HOT=1, via `npm run dev`) ------------------------
+let hotWatcher = null;
+function startHotReload() {
+  const rendDir = path.join(__dirname, 'renderer');
+  // Files also require()d by main.js: scripts/dev.js restarts Electron for these instead of reloading renderer.
+  const MAIN_SHARED = new Set(['music-loop.js', 'holidays.js']);
+  const timers = new Map();
+  const reloadWin = (w, label) => {
+    if (!winLive(w)) return false;
+    console.log(`[hot] reload ${label}`);
+    w.webContents.reloadIgnoringCache();
+    return true;
+  };
+  const onFile = (rel) => {
+    if (quitting || !rel) return;
+    const norm = rel.replace(/\\/g, '/');
+    if (norm.startsWith('whats-new/') || MAIN_SHARED.has(norm)) return;
+    if (!/\.(css|js|html)$/i.test(norm)) return;
+    if (!fs.existsSync(path.join(rendDir, norm))) return;
+
+    if (norm.endsWith('.css')) {
+      if (norm === 'bc-overlay.css') { reloadWin(bcOv, norm); return; }
+      let n = 0;
+      for (const v of visWins) {
+        if (winLive(v.win)) { v.win.webContents.send('cmd', { type: 'hot-css', file: norm }); n++; }
+      }
+      if (n) console.log(`[hot] css ${norm}`);
+      return;
+    }
+    if (norm === 'audio.html' || norm === 'audio.js' || norm === 'sfx.js' || /^sfx-.*\.js$/.test(norm) || /-worklet\.js$/.test(norm)) {
+      reloadWin(audioWin, `audio (${norm})`);
+      return;
+    }
+    if (norm.startsWith('bc-overlay.')) { reloadWin(bcOv, norm); return; }
+    if (norm.startsWith('bc-send.')) { reloadWin(bcWin, norm); return; }
+    if (norm.startsWith('shader-overlay.')) {
+      reloadWin(shOv, norm);
+      for (const entry of gameShOvs.values()) reloadWin(entry.ov, `game-shader (${norm})`);
+      return;
+    }
+    if (norm.startsWith('ft.')) { reloadWin(ftWin, norm); return; }
+    if (norm.startsWith('voice.')) { reloadWin(voiceWin, norm); return; }
+    if (norm.startsWith('surf-stream.')) { reloadWin(ssWin, norm); return; }
+
+    // Visual renderer HTML/JS: reload every open window in place (state, audio, hub & Surf stay alive in main)
+    let n = 0;
+    for (const v of visWins) {
+      if (winLive(v.win)) { v.win.webContents.reloadIgnoringCache(); n++; }
+    }
+    if (n) console.log(`[hot] reload ${norm} (${n} window${n === 1 ? '' : 's'})`);
+  };
+  try {
+    hotWatcher = fs.watch(rendDir, { recursive: true }, (_ev, filename) => {
+      if (!filename) return;
+      const key = String(filename).replace(/\\/g, '/');
+      clearTimeout(timers.get(key));
+      timers.set(key, setTimeout(() => { timers.delete(key); onFile(key); }, 120));
+    });
+    console.log('[hot] watching renderer/ for CSS hot-swap and live reload');
+  } catch (err) {
+    console.warn('[hot] watcher unavailable:', err.message);
+  }
+  // Allow scripts/dev.js to request a clean quit (so settings save and helpers stop before restart)
+  if (process.stdin && !process.stdin.isTTY) {
+    let buf = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (chunk) => {
+      buf += chunk;
+      if (buf.includes('quit')) { quitting = true; app.quit(); }
+    });
+    process.stdin.resume();
+  }
 }
 
 // ---- dev-only screenshot harness -------------------------------------------------
@@ -8160,9 +8829,18 @@ async function runShots() {
   const log = [];
   const hook = () => { for (const v of visWins) v.win.webContents.on('console-message', (_e, _l, m) => log.push(`[${v.key}] ${m}`)); };
   hook();
+  if (process.env.DRIFT_TESTMAKER) {
+    audioWin.webContents.on('console-message', (_e, _l, m) => log.push(m));
+    try {
+      await require('./scripts/test-music-maker').run({ visWins, pageRun, patch, ipcMain, state, audioWin, getAudio: () => audioStateOf(publicState()) });
+      console.log('[music-maker] passed');
+      quitting = true; app.exit(0);
+    } catch (e) { console.error(e, log.slice(-12)); quitting = true; app.exit(1); }
+    return;
+  }
   if (process.env.DRIFT_TESTGAMEUI) {
     try {
-      const result = await require('./scripts/test-game-ui').run({ visWins, pageRun, patch, gm, bjAt: () => bjAt });
+      const result = await require('./scripts/test-game-ui').run({ visWins, pageRun, patch, gm, bjAt: () => bjAt, sfxSent });
       console.log('[game-ui]', JSON.stringify(result));
       quitting = true; app.exit(result.ok ? 0 : 1);
     } catch (e) { console.error(e, log.slice(-10)); quitting = true; app.exit(1); }
@@ -10144,7 +10822,7 @@ async function runShots() {
       // Scene Slots: a scene just won, the reels stopped on it and its card up (the screen's told what it won, as main.js's
       // slotsSpin would: here every scene is open, so there's nothing to win for real)
       patch({ scene: 'slots' });
-      const slWin = async () => { for (const x of visWins) if (!x.win.isDestroyed() && await pageRun(x.win.webContents, () => document.querySelector('#slTable').classList.contains('on')).catch(() => false)) return x; return null; };
+      const slWin = async () => { for (const x of visWins) if (!x.win.isDestroyed() && await pageRun(x.win.webContents, () => !!document.querySelector('#slTable.on .bjBar')).catch(() => false)) return x; return null; };
       let slw = null;
       log.push('gamepics scene slots: ' + await until(async () => !!(slw = await slWin()), 10000));
       if (slw) {
@@ -10450,7 +11128,7 @@ async function runShots() {
       tl('a machine without the count (an older hub), or started over: none', Pa({ you: 0, seats: seat() }, { filled: 3, you: 0, seats: seat() }) === 0 && Pa({ filled: 5, you: 0, seats: seat() }, { filled: 0, you: 0, seats: seat() }) === 0);
       // Scene Slots
       patch({ scene: 'slots' });
-      let sw = null;       // (the window it's up on: in Span, only the middle screen's, not always the first)
+      let sw = null;       // Wait for the lazy-loaded cabinet to mount before testing the controls.
       const slUp = async () => { for (const x of visWins) if (!x.win.isDestroyed() && await pageRun(x.win.webContents, () => document.querySelector('#slTable').classList.contains('on')).catch(() => false)) { sw = x.win.webContents; return true; } return false; };
       need('Scene Slots comes up', await until(slUp, 8000));
       const bar = () => pageRun(sw, () => document.querySelector('#slTable .bjBar').innerText.replace(/\n+/g, ' | '));
@@ -10461,6 +11139,11 @@ async function runShots() {
       const before = lockedScenes();
       await pageRun(sw, () => document.querySelector('#slTable .slPull').click());
       need('a scene is unlocked', await until(() => state.unlocked.length === 1, 4000));
+      const allSlots = async fn => (await Promise.all(visWins.map(x => pageRun(x.win.webContents, fn)))).every(Boolean);
+      tl('all displays spin for the same scene', await until(async () => {
+        const ids = await Promise.all(visWins.map(x => pageRun(x.win.webContents, () => document.querySelector('#slTable.on .slFace.win')?.dataset.id)));
+        return ids.every(id => id === state.unlocked[0]);
+      }, 3500));
       tl('the machine, seen in 3D from its one angle, hops as the drums turn', await until(() => pageRun(sw, () => {
         const rig = document.querySelector('#slTable .slRig'), drum = document.querySelector('#slTable .slDrum');
         return rig.classList.contains('cam-idle') && /^matrix3d/.test(getComputedStyle(rig).transform) && document.querySelector('#slTable .slShake.hop') && /rotateX\(-\d/.test(drum.style.transform);
@@ -10473,7 +11156,9 @@ async function runShots() {
       tl('its tile opens', await until(async () => { const t = (await tiles()).find((x) => x[0] === won); return !!t && !t[1]; }, 3000));
       tl('the summon plays through and sits on the scene won, the banner fading', await until(() => pageRun(sw, () => !!document.querySelector('#slTable .slStage.end.show .slBanner.fade')), 40000));       // (a hidden window's timers run late)
       tl('nothing on the scene won: no bar, no Pull, no Go to it', await pageRun(sw, () => !document.querySelector('#slTable .bjBar').children.length && getComputedStyle(document.querySelector('#slTable .bjBar')).display === 'none'));
-      await pageRun(sw, () => document.querySelector('#slTable .slStage').click());
+      tl('one reel sound for all displays', sfxSent.filter(n => n === 'slReels').length === 1);
+      await pageRun(visWins.at(-1).win.webContents, () => document.querySelector('#slTable .slStage').click());
+      tl('any screen can return every display to the machine', await until(() => allSlots(() => !document.querySelector('#slTable .slStage.on')), 4000));
       // (the scene's picture, summed in the palette's colours from what's drawn ahead (scene-pics.js), painted into a canvas in
       // the card as in the picker's tiles: no longer a .jpg turned with hue-rotate)
       tl('the reels\' pictures are the ones drawn ahead, in the palette\'s colours', await pageRun(sw, () => {
@@ -12100,11 +12785,11 @@ async function runShots() {
         patch({ palette: 'custom', customColors: ['#0b0504', '#5c1409', '#e6621e', '#fdd07c'] }); t0 = Date.now();
         while (Date.now() - t0 < 5000 && !(s.gk === 'ember ember 0' && s.games.startsWith('12/12'))) { await wait(50); s = await look(w.win.webContents); }
         tl(`thumbs games custom: ${s.games}`);
-        // Cycle: one name, the colours always moving. Its fastest (a step each 5 s, the last 35% of it a blend): the pictures follow
+        // Accelerate Cycle to one continuous transition every 5 s and check that the pictures follow.
         patch({ palette: 'cycle', cycleSecs: 5 }); await wait(500);
         const seen = new Set(), seenG = new Set(); t0 = Date.now();
         while (Date.now() - t0 < 6000) { s = await look(w.win.webContents); seen.add(s.first); seenG.add(s.gk); await wait(100); }
-        // Sequential category visits can straddle a colour change. Check equality during the next steady part of Cycle.
+        // Sequential category visits can straddle two thumbnail samples. Retry within a single sample.
         const settle = Date.now();
         while (Date.now() - settle < 2500 && (s.tilesDone !== s.tiles || s.picsDone !== s.pics)) {
           await wait(100); s = await look(w.win.webContents);

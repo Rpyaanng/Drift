@@ -156,7 +156,7 @@
     felt.append(tools, top, paper, side);
 
     let v = null, mode = '', got = 0, noteTimer = 0, flashTimer = 0, tool = 'pen', color = 0, width = 1, colorOf = () => '#9fe3c8', selfColor = '#22c08a';
-    let rev = -1, ops = [], pending = [], q = 0, sid = Math.floor(Math.random() * 1e8), stroke = null, flushT = 0, lastFeed = 0, shownOver = -1;
+    let rev = -1, ops = [], pending = [], q = 0, sid = Math.floor(Math.random() * 1e8), stroke = null, flushT = 0, lastFeed = 0, shownOver = -1, cardKey = '', cardFaces = [];
     const left = () => (v ? Math.max(0, v.msLeft - (Date.now() - got)) : 0);
     const me = () => (v && v.you >= 0 ? v.players[v.you] : null);
     const drawing = () => !!(v && v.phase === 'drawing' && v.you >= 0 && v.drawer === v.you);
@@ -272,7 +272,7 @@
     function pick(id) { tool = id; tidy(); }
     // keys while you draw (before Drift's own: P is the palette, H the panel, and so on, everywhere else)
     addEventListener('keydown', (e) => {
-      if (!holder.classList.contains('on') || !drawing() || e.target === input || e.target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+      if (holder.inert || !holder.classList.contains('on') || !drawing() || e.target === input || e.target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
       const key = e.key.toLowerCase();
       let used = true;
       if ((e.ctrlKey || e.metaKey) && key === 'z') sendOp({ k: 'undo' });
@@ -395,7 +395,8 @@
       controls();
       tidy();
       tickClock();
-      if (v.phase === 'over' && shownOver !== v.round) { shownOver = v.round; flash(); }
+      if (v.phase !== 'over') shownOver = -1;
+      else if (shownOver !== v.round) { shownOver = v.round; flash(); }
     }
     function word() {
       const kids = [];
@@ -468,6 +469,29 @@
     tokEl.title = 'Your scene tokens: spend them at Scene Slots to unlock a scene';
     function tokens(n) { const t = `${Number(n).toLocaleString('en-US')} token${n === 1 ? '' : 's'}`; if (tokEl.textContent !== t) tokEl.textContent = t; }
     function cardFor() {       // over the sheet between turns: waiting, picking a word, the word shown, the final scores
+      let key = 'empty';
+      if (!v && mode === 'alone') key = 'alone';
+      else if (!v) key = 'none';
+      else if (v.you < 0) key = 'watch:' + v.watching;
+      else if (v.phase === 'waiting') key = 'wait:' + (v.players.length >= 2);
+      else if (v.phase === 'choosing' && v.drawer === v.you) key = 'choose:' + v.choices.join('\0');
+      else if (v.phase === 'choosing') key = 'choosing:' + ((v.players[v.drawer] || {}).name || '');
+      else if (v.phase === 'reveal') {
+        const gains = v.players.filter((p) => p.gained).sort((a, b) => b.gained - a.gained);
+        key = 'reveal:' + v.word + ':' + gains.map((p) => p.id + '=' + p.gained).join(',');
+      } else if (v.phase === 'over' && v.standings) {
+        const myId = (me() || {}).id || '';
+        key = 'over:' + mode + ':' + myId + ':' + v.standings.map((s) => {
+          const p = v.players.find((x) => x.id === s.id);
+          return [s.id, s.name, s.score, p && p.blocked ? 1 : 0].join('\0');
+        }).join('|');
+      }
+      if (key === cardKey) {
+        for (const [nf, name, mine] of cardFaces) nf.style.setProperty('--c', mine ? selfColor : colorOf(name));
+        return;
+      }
+      cardKey = key;
+      cardFaces = [];
       const kids = [];
       if (!v && mode === 'alone') kids.push(el('h3', '', 'Sketch & Guess is for friends'), el('p', '', 'Go online in a room (the Rooms tab), and everyone there who opens Sketch & Guess plays together: one draws, the others guess.'));
       else if (!v) { /* (nothing yet) */ }
@@ -490,8 +514,9 @@
         if (w.ids.size) {       // the winners' pictures, crowned (up to four: a big tie just shows the first)
           const row = el('div', 'skWinners');
           for (const s of v.standings.filter((x) => w.ids.has(x.id)).slice(0, 4)) {
-            const p = v.players.find((x) => x.id === s.id) || s, pic = crowned(faceOf(p, s.id === myId));
-            pic.title = s.id === myId ? 'You' : s.name || ''; row.append(pic);
+            const p = v.players.find((x) => x.id === s.id) || s, isMine = s.id === myId, f = faceOf(p, isMine), pic = crowned(f);
+            if (f.classList.contains('nf')) cardFaces.push([f, (p && p.name) || '', isMine]);
+            pic.title = isMine ? 'You' : s.name || ''; row.append(pic);
           }
           kids.push(row);
         }

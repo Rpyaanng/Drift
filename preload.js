@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld('drift', {
   setWallpaperData: (bytes, ext) => ipcRenderer.invoke('wallpaper-set-data', bytes, ext),
   readWallpaper: (file) => ipcRenderer.invoke('wallpaper-read', file),
   exportWallpaper: (bytes) => ipcRenderer.invoke('wallpaper-export', bytes),
+  exportLoop: (loop, name) => ipcRenderer.invoke('loop-export', loop, name),
+  importLoop: () => ipcRenderer.invoke('loop-import'),
   shaderOverlaySources: () => ipcRenderer.invoke('shader-overlay-sources'),
   shaderOverlayStart: (id, fps) => ipcRenderer.invoke('shader-overlay-start', id, fps),
   shaderOverlayStop: () => ipcRenderer.invoke('shader-overlay-stop'),

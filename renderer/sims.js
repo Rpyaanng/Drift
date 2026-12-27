@@ -1,4 +1,4 @@
-/* Drift — algorithm simulations that feed the Sorting, Game of Life and Maze shaders.
+/* Drift — algorithm simulations that feed the scene shaders.
    Everything is a pure function of the shared scene clock (and a seed derived from it), so every
    monitor computes exactly the same picture without talking to the others. */
 (() => {
@@ -279,13 +279,89 @@
     }
   }
 
-  window.SIMS = { sorting: Sorting, life: Life, maze: Maze };
+  // Randomized Prim. Each frontier edge is queued once. Store the four links
+  // as bits, the distance from the root, and the direction back to the parent.
+  class Prim {
+    constructor(aspect) {
+      this.w = clamp(Math.round(44 * aspect), 12, 192);
+      this.h = 44;
+      this.data = new Uint8Array(this.w * this.h * 4);
+      this.version = 0;
+    }
+    update(t) {
+      const epoch = Math.floor(t / 32);
+      if (epoch === this.epoch) return;
+      const rand = rng(epoch * 7919 + 17), { w, h, data } = this;
+      const delta = [1, -1, w, -w], frontier = [];
+      data.fill(0);
+      const visit = (i) => {
+        for (let j = 0; j < 4; j++) {
+          if ((j === 0 && i % w === w - 1) || (j === 1 && i % w === 0)) continue;
+          const next = i + delta[j];
+          if (next >= 0 && next < w * h && !data[next * 4]) frontier.push(i * 4 + j);
+        }
+      };
+      visit((h >> 1) * w + (w >> 1));
+      while (frontier.length) {
+        const k = Math.floor(rand() * frontier.length), edge = frontier[k];
+        frontier[k] = frontier[frontier.length - 1];
+        frontier.pop();
+        const i = edge >> 2, j = edge & 3, next = i + delta[j];
+        if (data[next * 4]) continue;
+        data[i * 4] |= 1 << j;
+        data[next * 4] = data[next * 4 + 2] = 1 << (j ^ 1);
+        data[next * 4 + 1] = data[i * 4 + 1] + 1;
+        visit(next);
+      }
+      this.epoch = epoch;
+      this.version++;
+    }
+    label() { return `Randomized Prim’s algorithm — one tree links ${fmt(this.w * this.h)} nodes without cycles`; }
+  }
+
+  // A ring of cells. Bake the whole history once per rule so scrolling and
+  // seeking use the same texture, even on displays with different frame rates.
+  const RULES = [90, 110, 30, 150, 126, 54];
+  class Automata {
+    constructor() {
+      this.w = 192;
+      this.h = 448;
+      this.data = new Uint8Array(this.w * this.h * 4);
+      this.version = 0;
+    }
+    update(t) {
+      const epoch = Math.floor(t / 36);
+      if (epoch === this.epoch) return;
+      const { w, h, data } = this;
+      this.rule = RULES[(epoch % RULES.length + RULES.length) % RULES.length];
+      data.fill(0);
+      // Uneven spacing keeps the symmetric rules from cancelling on the ring.
+      for (const x of [9, 52, 96, 129, 161]) data[x * 4] = 255;
+      for (let y = 1; y < h; y++) {
+        const row = (y - 1) * w * 4;
+        for (let x = 0; x < w; x++) {
+          const i = row + x * 4;
+          const bits = (data[row + ((x + w - 1) % w) * 4] & 4) |
+            (data[i] & 2) | (data[row + ((x + 1) % w) * 4] & 1);
+          data[i + w * 4] = (this.rule >> bits & 1) * 255;
+          data[i + w * 4 + 1] = bits * 36;
+        }
+      }
+      this.epoch = epoch;
+      this.version++;
+    }
+    label() { return `Rule ${this.rule} — each ring grows from the three cells beneath it`; }
+  }
+
+  window.SIMS = { sorting: Sorting, life: Life, maze: Maze, prim: Prim, automata: Automata };
 
   // captions for the shader-only algorithm scenes
   window.ALGO_LABELS = {
     sierpinski: (t) => `Sierpiński triangle — ${fmt(Math.floor(t * 0.03 * 3))} levels deep`,
     julia: (t) => { const a = t * 0.035, k = 0.985, re = k * (Math.cos(a) / 2 - Math.cos(2 * a) / 4), im = k * (Math.sin(a) / 2 - Math.sin(2 * a) / 4); return `Julia set — c = ${re.toFixed(3)} ${im < 0 ? '−' : '+'} ${Math.abs(im).toFixed(3)}i`; },
     hilbert: (t) => { const ph = (((t * 0.02) % 1) + 1) % 1; return `Hilbert curve — order 6 · ${Math.round(Math.min(ph / 0.8, 1) * 100)}% drawn`; },
+    quadtree: () => 'Quadtree — each square splits into four as the wave passes',
+    fourier: () => 'Fourier synthesis — odd harmonics build a square wave, one layer at a time',
     voronoi: () => 'Voronoi diagram — each region is closest to one moving point',
     // the numbers below repeat the formulas in the matching shaders
     quasi: (t) => { const w = [5, 7, 4, 6][((Math.floor(t * 0.02) % 4) + 4) % 4]; return `Quasicrystal — ${w} crossing waves make a ${2 * w}-fold pattern that never repeats`; },

@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Turn every monitor you own into one calm, living picture, and share it with your friends.</b><br>
-  47 ambient scenes, Wallpaper Maker and a games room, your own videos and music, a web browser and a place to hang out with friends, all in one app.
+  51 ambient scenes, Wallpaper Maker and a games room, your own videos and music, a web browser and a place to hang out with friends, all in one app.
 </p>
 
 <p align="center">
@@ -75,7 +75,8 @@ monitor**. Drift keeps running on the others.
 ## Scenes
 
 Every scene takes the colours of the palette you pick: Aurora, Ocean, Sunset, Forest, Ember, Lavender, Rosé, Moonlight, a
-near-black Dark for night, one that slowly cycles through them all, or your own. Scenes move with whatever is playing:
+near-black Dark for night, Colour cycle, or your own. Colour cycle blends continuously through 14 palettes, with
+highlights changing just ahead of the shadows. Scenes move with whatever is playing:
 Drift's ambient sound, your music, or Spotify.
 
 **Ambient**: soft, endless motion to sit behind your day.
@@ -112,17 +113,28 @@ Drift's ambient sound, your music, or Spotify.
   Bouncing Logo is free. Unlock the other six in Scene Slots. All seven respond to music.
   Bouncing Logo and Mystify target up to 60 fps, the other five up to 30 fps. Lower playback and display limits still apply.
   Flip Clock shows local time and skips repeat frames between flips when the scene is quiet and the palette is steady.
-- **Algorithms**: Sierpiński Zoom, Sorting, Game of Life, Maze Solver, Julia Set, Hilbert Curve, Voronoi
+- **Algorithms**: Sierpiński Zoom, Sorting, Game of Life, Maze Solver, Julia Set, Hilbert Curve, Voronoi,
+  Prim’s Circuit, Rule Engine, Quadtree, Fourier Waves
 - **3D geometry**: Platonic Solids, Wire Globe, Hex Tunnel, Cube City, Lattice, Menger Sponge
 - **Mathematical geometry**: Quasicrystal (crossing waves that never repeat), Hyperbolic Tiling ({7,3}, {5,4}, {8,3} and
   {4,5} tilings of the Poincaré disc), Apollonian Gasket, Phyllotaxis (golden-angle sunflower spirals), Rose Curves
   (r = cos kθ), Chladni Plate (sand on a vibrating plate)
-- **Games room**: Blackjack, Roulette, Texas Hold'em, Sketch & Guess (below)
+- **Games room** includes Blackjack, Roulette, Texas Hold'em, Pachinko, Crane Game, Coin Pusher, Stacker, Scratch Cards, Cat Derby, Mines and Scene Slots. Find Sketch & Guess and Pulse under Multiplayer.
 
 </details>
 
 Drift can change scene by itself every few minutes, in order or shuffled. While that's on, untick a scene's corner to
 skip it. The Games room is never picked. You can also add a spectrum, waveform or halo overlay, a clock, or a breathing guide.
+
+### Games as screensavers
+
+Open any game in **Scenes → Games** or **Scenes → Multiplayer** and leave it idle — Drift automatically starts **Autoplay** after 15 seconds (or 4 seconds for Sketch & Guess when you're not in a room). Active bets, hands, rounds, and online multiplayer tables are never interrupted. Drift runs private rounds, including offline drawings and guesses in Sketch & Guess. Scene Slots previews scenes without unlocking them. Demo games use their own chips and award no tokens.
+
+In **Span** and **Mirror**, all monitors show the same game and round. In **Mix**, each game enters autoplay on its own when idle, displays showing the same game share a round, and other displays keep their own scenes. A Scene Slots pull on any display spends one token and reveals the same scene everywhere the machine is open.
+
+Autoplay uses the game sound effects once per game across displays. Adjust **Game sounds** in sound settings or mute **Sounds** in the mixer.
+
+Click the game table, press a game key, or move the pointer and choose **Autoplay · Play myself** at any time to return to regular play. A demo round stays separate from your own game.
 
 ### Blackjack
 
@@ -185,8 +197,34 @@ off is told "very close" (only to you). Everyone draws once a round, up to twelv
 
 ## Sound
 
-- **Ambient sound** (Scenes tab): Warm Pads, Deep Space, Crystal Bells or Morning Light. Drift generates it live, so it
-  never loops.
+- **Ambient sound** (Scenes tab): Warm Pads, Deep Space, Crystal Bells, Morning Light, Velvet Dusk, or your
+  own looping audio file. Drift generates the built-in presets live.
+- **Music maker** lives in **Scenes → Sound**. Start with **Easy** for six notes and eight beats.
+  Pick Chime, Keys, Bells, Bass or Robot. Robot gives each note a synthesized **Ah**, **Oh** or **Ee** vowel.
+  Click a note name to listen, then click or drag on the grid to place notes.
+  Dragging protects notes from other instruments. Click a single note to change its instrument.
+  Stack notes in a column to play a chord. Right-click to erase. **Repeat bar** copies the first bar in view
+  into the next bar if it's empty. **Full grid** adds higher pitches and the spaces between beats.
+  Set **Bars** from 1 to 512, use **+ Bar** to append silence, or **Double** to repeat the whole song.
+  Shortening removes bars from the end. **Undo** or **Ctrl+Z** restores them. **Ctrl+Shift+Z** redoes a grid edit.
+  **Trim ends** removes whole empty bars at the start and end. It keeps all rests inside the song.
+  For pauses of two or more empty bars, **Show gap** takes you to the longest one.
+  **Copy** takes the bars in view. **Paste** replaces that many bars starting at the first visible bar.
+  Drag the overview to navigate, use **− / +** to zoom from eight bars down to one, and use **Play here**
+  to start at the first bar in view. **Follow** keeps the current bar on screen.
+  **Play loop** keeps the song playing after you close the panel. New loops start at 54 BPM
+  with 75% sustain so consecutive beats flow together. Adjust **Tempo** from 30 to 120 BPM,
+  **Sustain** for how long notes ring, and **Space** for stereo echoes and reverb.
+  **Auto-tune** gently adjusts the tuning of the grid and reduces the pitch variation in Keys and Chime.
+  It starts at 60% for new patterns. Drag it to **Off** to compare with the original sound.
+  **Smart mix** starts on. It balances crowded chords, softens peaks and blends nearby notes
+  as the next note begins, including when the loop wraps. Higher sustain softens each attack.
+  **Slow & smooth** applies those defaults to a saved loop and turns on Smart mix.
+  It keeps slower tempos and longer sustain. Choose **Restore feel** in the same session
+  to compare before changing those controls again.
+  Drift saves your pattern and tuning as **My loop** alongside the other ambient sounds.
+  Watch your notes light up the sky in **Aurora**, or switch to **Scope** for a live waveform and frequency bars.
+  Both views follow the loop and note previews. Choose **Off** to hide the visualizer and extra motion.
 - **Nature sounds**: rain, ocean waves, wind and a crackling fireplace, mixed to taste on top of anything.
 - **Your music** plays from the **Media** tab (below). The ambient sound pauses while it plays.
 - **Spotify**: nothing to set up and no login. While Spotify plays on your PC and Drift isn't playing anything of its

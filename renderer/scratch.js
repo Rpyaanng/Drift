@@ -96,7 +96,8 @@
     // ---------- the foil: drawn on a canvas over the panels; your scratches cut through it ----------
     let cardN = -1, strokes = [], cover = [], asked = new Set(), shown = [], lastPt = null, scratching = false, W = 0, H = 0, foilW = 0, foilH = 0, dpr = 1;
     const fctx = foil.getContext('2d');
-    function resetCard(n) { cardN = n; strokes = []; cover = Array.from({ length: 9 }, () => new Uint8Array(COV * COV)); asked = new Set(); shown = new Array(9).fill(false); lastPt = null; }
+    let scratchFrame = 0;
+    function resetCard(n) { cancelAnimationFrame(scratchFrame); cardN = n; strokes = []; cover = Array.from({ length: 9 }, () => new Uint8Array(COV * COV)); asked = new Set(); shown = new Array(9).fill(false); lastPt = null; }
     const hex = (c) => { fctx.fillStyle = '#22c08a'; fctx.fillStyle = c; const s = fctx.fillStyle; return /^#[0-9a-f]{6}$/i.test(s) ? s : '#22c08a'; };
     const mix = (a, b, t) => { const p = (h, k) => parseInt(h.slice(1 + k * 2, 3 + k * 2), 16); return '#' + [0, 1, 2].map((k) => Math.round(p(a, k) + (p(b, k) - p(a, k)) * t).toString(16).padStart(2, '0')).join(''); };
     function sizeFoil() {
@@ -143,6 +144,24 @@
       for (let i = 0; i < 9; i++) if (!c.cells[i]) foilPanel(i);
       for (const s of strokes) for (let k = 1; k < s.length; k++) cut(s[k - 1], s[k]);
       for (const s of strokes) if (s.length === 1) cut(s[0], s[0]);
+    }
+    // Trace the same foil brush used by hand, sweeping back and forth across the panel.
+    function autoScratch(i) {
+      cancelAnimationFrame(scratchFrame);
+      const q = rectOf(i), start = performance.now();
+      const point = t => [q.x + q.w * (0.5 - 0.37 * Math.cos(t * Math.PI * 4)), q.y + q.h * (0.12 + 0.76 * t)];
+      let prev = 0;
+      function sweep(now) {
+        const end = Math.min(1, Math.max(0, (now - start) / 400));
+        while (prev < end) {
+          const next = Math.min(prev + 0.02, end);
+          cut(point(prev), point(next));
+          prev = next;
+        }
+        if (end < 1) scratchFrame = requestAnimationFrame(sweep);
+        else clearPanel(i);
+      }
+      scratchFrame = requestAnimationFrame(sweep);
     }
     function clearPanel(i) { const q = rectOf(i), pad = 0.01; fctx.clearRect((q.x - pad) * W, (q.y - pad) * H, (q.w + 2 * pad) * W, (q.h + 2 * pad) * H); }
     function mark(a, b) {       // count what a scratch uncovered, panel by panel; ask for each panel once it's half done
@@ -210,7 +229,10 @@
           p.replaceChildren(symbol(sym));
           p.classList.add('shown');
           if (!fresh) { p.classList.remove('pop'); void p.offsetWidth; p.classList.add('pop'); }       // (a short pop as it's revealed: not for a card you came back to)
-          if (!fresh) clearPanel(i);
+          if (!fresh) {
+            if (holder.inert && !matchMedia('(prefers-reduced-motion: reduce)').matches) autoScratch(i);
+            else clearPanel(i);
+          }
         } else if (!sym && (fresh || shown[i])) { shown[i] = false; p.replaceChildren(); p.classList.remove('shown', 'pop'); }
         p.classList.toggle('win', win.has(i));
         p.classList.toggle('tok', win.has(i) && !!c.token);
