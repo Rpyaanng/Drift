@@ -500,26 +500,19 @@
   const PAL_IDS = Object.keys(PALETTES);
   const rgbOf = {}, rgb = (id) => rgbOf[id] || (rgbOf[id] = PALETTES[id].c.map(hex));       // (worked out once: it's asked for every frame. Read only)
   // "What's playing" (palette 'content'): the colours of whatever you're playing or watching (syncContentPal), eased in from the
-  // ones before over 2 s. With no source, the last ones stay (Aurora before there are any).
+  // ones before, with shorter transitions for cuts. With no source, the last ones stay (Aurora before there are any).
   // An active video game comes first, then a page open in Surf or a friend's broadcast, then the song's cover: main.js contentTick
   // sends a small picture every few seconds (contentLive: { from, url, name }, null when none is up).
   let contentFor = null, contentPal = null, contentHex = null, contentFrom = null, contentAt = 0, contentLive = null;
-  let contentLuma = null, contentLumaFrom = null;
+  let contentLuma = null, contentLumaFrom = null, contentMs = 240;
   function currentContentLuma() {
     if (contentLuma === null) return null;
-    const k = Math.min(1, (performance.now() - contentAt) / 2000), e = k * k * (3 - 2 * k);
+    const e = DriftColors.ease(performance.now() - contentAt, contentMs);
     return e >= 1 || contentLumaFrom === null ? contentLuma : contentLumaFrom + (contentLuma - contentLumaFrom) * e;
   }
-  function effectiveBright(beatVal) {
+  function effectiveBright(beatVal, scene) {
     if (S.palette !== 'content') return S.brightness;
-    const luma = currentContentLuma();
-    if (luma === null) return S.brightness;
-    // Picture-driven base brightness (dark scenes stay moody ~0.36-0.55x, bright scenes open up to ~1.25x)
-    const baseMul = 0.36 + Math.pow(Math.max(0, Math.min(1, luma)), 0.75) * 0.94;
-    // Audio boost punches through even on dark scenes when music/game audio hits
-    const audioLevel = audio[0] * 0.55 + audio[1] * 0.30 + audio[2] * 0.15;
-    const audioBoost = S.reactivity > 0 ? Math.min(0.65, audioLevel * 0.42 + (beatVal || 0) * S.reactivity * 0.28) : 0;
-    return S.brightness * (baseMul + audioBoost);
+    return S.brightness * DriftColors.brightness(currentContentLuma(), audio, beatVal, S.reactivity, scene);
   }
   const blendColorsBuf = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]];
   let customColorsKey = '', customColorsCache = null;
@@ -531,7 +524,7 @@
     }
     if (S.palette === 'content') {
       if (!contentPal) return rgb('aurora');
-      const k = Math.min(1, (performance.now() - contentAt) / 2000), e = k * k * (3 - 2 * k);
+      const e = DriftColors.ease(performance.now() - contentAt, contentMs);
       if (e >= 1 || !contentFrom) return contentPal;
       if (reuse) {
         for (let j = 0; j < 4; j++) for (let n = 0; n < 3; n++) blendColorsBuf[j][n] = contentFrom[j][n] + (contentPal[j][n] - contentFrom[j][n]) * e;
@@ -793,8 +786,10 @@
     const catsQuiet = !S.cat || mediaPlays;
     const surfBcIdle = (webUp || bcOn) && !panelShown && catsQuiet;
     const vidIdle = videoOn() && !panelShown && catsQuiet && !S.breathing;
-    const sceneIdle = lastSceneStill && !videoOn() && !mbOn && !webUp && !bcOn && !panelShown && catsQuiet && !S.breathing && S.palette !== 'cycle' && (!S.clock || mediaPlays);
-    const opaqueIdle = surfBcIdle || vidIdle || sceneIdle || dashCovers;
+    const sharedSceneActive = !!(S.sharedScene && shown !== 'video' && !mbOn && !webUp && !bcOn);
+    const sharedSceneIdle = sharedSceneActive && !panelShown && catsQuiet && !S.breathing && (!S.clock || mediaPlays);
+    const sceneIdle = lastSceneStill && !videoOn() && !sharedSceneActive && !mbOn && !webUp && !bcOn && !panelShown && catsQuiet && !S.breathing && S.palette !== 'cycle' && (!S.clock || mediaPlays);
+    const opaqueIdle = surfBcIdle || vidIdle || sharedSceneIdle || sceneIdle || dashCovers;
     if (opaqueIdle) {
       // Sleep the host window's rAF loop while video, Surf, Broadcast, an opaque Dashboard page, or a static scene fills the screen
       if (!idleTimer) idleTimer = setTimeout(() => { idleTimer = 0; if (!covered && !rafId) rafId = requestAnimationFrame(frame); }, 250);
@@ -814,7 +809,7 @@
       } else audio.fill(0);
       if (mbOn) tickMediaBack();
     }
-    if (R && shown !== 'video' && !mbOn && !webUp && !bcOn && !dashCovers) {       // (under Media, Surf, Broadcast or full-screen Dashboard the scene rests)
+    if (R && shown !== 'video' && !sharedSceneActive && !mbOn && !webUp && !bcOn && !dashCovers) {       // (under Media, Surf, Broadcast, shared scene or full-screen Dashboard the local scene rests)
       const drawId = scenePreview && shown === 'slots' ? scenePreview : shown;
       // Behind game tables, the slow blackjack background haze only needs ~8 fps unless Slots is previewing a won scene
       const isGameBg = !scenePreview && GAME_SCENES.includes(drawId);
@@ -829,7 +824,7 @@
         if (sm) sm.update(t);
         const wall = Date.now(), colors = currentColors(undefined, true);
         for (let i = 0; i < 4; i++) frameAge[i] = beats[i] ? (wall - beats[i]) / 1000 : 99;
-        const beatVal = Math.exp(-frameAge[0] * 4), effBright = effectiveBright(beatVal);
+        const beatVal = Math.exp(-frameAge[0] * 4), effBright = effectiveBright(beatVal, drawId);
         let still = '';
         // Between flips the clock is static unless the palette, overlays or music move.
         const clockIdle = drawId === 'flipclock' && wall % 60000 > 500 && S.overlay === 'none';
@@ -879,7 +874,7 @@
 
   // ---------- your own video ----------
   // Every monitor plays the same file and chases one shared timeline, so Span shows one picture across all screens.
-  const stage = $('#stage'), video = $('#v');
+  const stage = $('#stage'), video = $('#v'), videoGpu = $('#videoGpu'), sceneGpu = $('#sceneGpu');
   const vbg = $('#vbg'), vbgCtx = vbg.getContext('2d', { alpha: false });
   let bgOn = false, bgAspect = 16 / 9, lastBgTime = -1, bgTimer = 0;
   // soft blurred copy of the picture behind it, so bars beside a vertical video aren't plain black.
@@ -979,12 +974,24 @@
   }
   // (only when it takes a moment: every jump in a converted video is a new stream, and a notice on each would flash)
   video.addEventListener('loadstart', () => { clearTimeout(vNoticeTimer); vNoticeTimer = setTimeout(() => videoNotice(xOn ? 'Converting video…' : 'Opening video…', true), 500); });
+  let readySentSeq = -1;
+  function reportVideoReady() {
+    if (!S.vclock || !S.vclock.barrier || !videoActive() || xOn) return;
+    if (readySentSeq === S.vclock.seq) return;
+    if (!curUrl || curUrl !== S.videoUrl) return;
+    if (video.readyState < 2 || video.videoWidth <= 0 || video.seeking) return;
+    const pos = S.vclock.pos || 0;
+    if (pos > 0.1 && Math.abs(video.currentTime - pos) > 0.35) return;
+    readySentSeq = S.vclock.seq;
+    api.cmd({ type: 'video-ready', seq: S.vclock.seq });
+  }
   const onVideoReady = () => {
     if (video.readyState >= 2 && video.videoWidth > 0) {
       if (!video.requestVideoFrameCallback) clearStill();
       clearTimeout(vNoticeTimer);
       videoNotice('');
       noPicAt = 0; loadRetries = 0;
+      reportVideoReady();
     }
   };
   video.addEventListener('loadeddata', () => {
@@ -1008,8 +1015,11 @@
     bufferedSeq = null;
   });
   video.addEventListener('playing', onVideoReady);
-  const vTime = () => (xOn ? xStart : 0) + video.currentTime;
-  const vDur = () => { const d = (S.videoInfo || {}).dur || 0; return !xOn && isFinite(video.duration) && video.duration > 0 ? video.duration : d; };
+  const vTime = () => (S.sharedVideo ? vClockAt() : (xOn ? xStart : 0) + video.currentTime);
+  const vDur = () => {
+    const d = (S.videoInfo || {}).dur || (S.sharedVideoMeta && S.sharedVideoMeta.dur) || 0;
+    return !S.sharedVideo && !xOn && isFinite(video.duration) && video.duration > 0 ? video.duration : d;
+  };
   // The clock stays at the jump position while the converter starts, even for a jump into the middle of a file.
   const vClockAt = () => {
     const c = S.vclock || {};
@@ -1023,10 +1033,19 @@
   // A friend's video comes over the network, where a jump takes a moment: aim ahead by about that long, then wait for the clock.
   const far = () => (S.p2p || {}).role === 'guest' && !S.p2p.own;
   let farLead = 0.8, farAt = 0;
-  video.addEventListener('seeked', () => { if (farAt) { farLead = Math.max(0.4, Math.min(6, (performance.now() - farAt) / 1000 * 1.25 + 0.2)); farAt = 0; } });
+  video.addEventListener('seeked', () => {
+    if (farAt) { farLead = Math.max(0.4, Math.min(6, (performance.now() - farAt) / 1000 * 1.25 + 0.2)); farAt = 0; }
+    reportVideoReady();
+  });
   const syncCanvas = () => {
-    const want = (shown === 'video' && !!S.videoUrl) || webUp || mbOn || bcOn ? 'none' : 'block';
+    const sharedSc = !!(S.sharedScene && shown !== 'video' && !mbOn && !webUp && !bcOn);
+    const want = (shown === 'video' && !!S.videoUrl) || sharedSc || webUp || mbOn || bcOn ? 'none' : 'block';
     if (canvas.style.display !== want) canvas.style.display = want;
+    const wantSc = sharedSc ? 'block' : 'none';
+    if (sceneGpu.style.display !== wantSc) {
+      sceneGpu.style.display = wantSc;
+      if (sharedSc) sceneGpu.dataset.fit = 'cover';
+    }
   };
   let vidStyleKey = '', vidSyncTimer = 0;
   function syncVideoTimer(on) {
@@ -1037,17 +1056,45 @@
     turntable.sync();
     const on = videoActive();
     const visible = on && shown === 'video';
-    const wantDisp = visible ? 'block' : 'none';
+    const shared = !!(on && S.sharedVideo);
+    const wantDisp = visible && !shared ? 'block' : 'none';
     if (video.style.display !== wantDisp) {
       video.style.display = wantDisp;
-      vNotice.hidden = !visible || !vNotice.querySelector('span').textContent;
-      if (!visible) clearStill();
+      vNotice.hidden = !visible || shared || !vNotice.querySelector('span').textContent;
+      if (!visible || shared) clearStill();
       if (!on && video.error) curUrl = '';       // opening the file again should retry it
     }
+    const wantGpu = visible && shared ? 'block' : 'none';
+    if (videoGpu.style.display !== wantGpu) videoGpu.style.display = wantGpu;
     syncCanvas();
-    syncVideoTimer(on);
+    syncVideoTimer(on && !shared);
     if (on && window.DriftSysShaders?.wake) window.DriftSysShaders.wake();
-    if (!on) { clearStill(); if (!video.paused) video.pause(); syncSound(false); if (vbg.style.display !== 'none') vbg.style.display = 'none'; bgOn = false; syncBgTimer(); vidStyleKey = ''; loadSetAt = 0; noPicAt = 0; loadRetries = 0; if (scrub.src || scrub.frames.size) scrubRelease(true); syncSubsTimer(); if (accentPending) { accentPending = false; setAccent(true); } return; }
+    if (!on || shared) {
+      clearStill();
+      if (!video.paused) video.pause();
+      if (shared && curUrl) { curUrl = ''; sourceVideo = ''; video.removeAttribute('src'); video.load(); }
+      syncSound(false);
+      if (vbg.style.display !== 'none') vbg.style.display = 'none';
+      bgOn = false; syncBgTimer(); vidStyleKey = ''; loadSetAt = 0; noPicAt = 0; loadRetries = 0;
+      if (!on) {
+        if (scrub.src || scrub.frames.size) scrubRelease(true);
+        syncSubsTimer();
+        if (accentPending) { accentPending = false; setAccent(true); }
+        return;
+      }
+      // Shared GPU video mode: follower windows are pure GPU blitters fed by video-host.js via #videoGpu
+      const spanIt = S.mode === 'span' && !mediaFull;
+      const ta = spanIt ? me.union.width / me.union.height : innerWidth / innerHeight;
+      const mw = (S.sharedVideoMeta && S.sharedVideoMeta.w) || +videoGpu.dataset.fw || 0;
+      const mh = (S.sharedVideoMeta && S.sharedVideoMeta.h) || +videoGpu.dataset.fh || 0;
+      const va = mw && mh ? mw / mh : ta;
+      let fit = S.video.fit;
+      if (fit === 'auto') fit = spanIt ? (va < 1 ? 'contain' : 'cover') : (Math.max(va / ta, ta / va) > 1.15 ? 'contain' : 'cover');
+      videoGpu.dataset.fit = fit;
+      const b = me.bounds, U = me.union;
+      videoGpu.dataset.span = spanIt ? `${b.x - U.x},${b.y - U.y},${b.width},${b.height},${U.width},${U.height}` : '';
+      return;
+    }
     const x = useX(), url = x ? `${S.xc.base}&t=${S.xc.start}&e=${S.xc.epoch}` : S.videoUrl;
     if (curUrl !== url) {
       if (visible && x && sourceVideo === S.videoUrl) keepStill(); else clearStill();
@@ -1139,6 +1186,7 @@
       }
     }
     lastTarget = target; lastTSeq = S.vclock.seq; lastTUrl = curUrl;
+    reportVideoReady();
     if (!playing || hold) { if (!video.paused) video.pause(); } else if (video.paused && !video.ended) video.play().catch(() => {});
     video.playbackRate = rate;
     syncSound(lead && converted);       // after any jump above, so the sound starts from where the picture is going
@@ -1966,7 +2014,7 @@
     if (performance.now() - thumbAt > (S.palette === 'cycle' ? 1000 : S.palette === 'content' ? 2000 : 250)) {
       thumbAt = performance.now();
       // Don't thrash 47 WebGL+2D scene thumbnails mid-ease during live content-aware colour transitions; repaint once the ease settles
-      const contentEasing = S.palette === 'content' && contentAt > 0 && performance.now() - contentAt < 2000;
+      const contentEasing = S.palette === 'content' && contentAt > 0 && performance.now() - contentAt < contentMs;
       if (thumbsWanted() && !contentEasing) { spLastUsed = performance.now(); makeThumbs(); }
       else if (!thumbsWanted() && SP && performance.now() - spLastUsed > 60000) { SP.dispose?.(); SP = null; paintedRows.clear(); thumbDoneKey = ''; }
     }       // (the scenes' pictures, when the colours have moved: Cycle, What's playing)
@@ -2653,6 +2701,7 @@
       return { ctx: 'music', kind: a.c === 'spotify' ? 'Spotify' : 'Music', title: a.nowName, sub: artist || (a.playing ? '' : 'Paused'), ctl: 'media' };
     }
     const contentLabel = contentLive && contentLive.from === 'game' ? (contentLive.name ? `${contentLive.name} colours` : 'Game colours')
+      : contentLive?.from === 'surf-video' ? 'Surf video colours'
       : contentLive && contentLive.from === 'video' ? (contentLive.name ? `${contentLive.name.replace(/\.[^.]+$/, '')} colours` : 'Video colours') : 'Cover colours';
     const pal = S.palette === 'cycle' ? 'Colour cycle' : S.palette === 'content' ? contentLabel : S.palette === 'custom' ? 'Your colours' : (PALETTES[S.palette] || {}).name || '';
     return { ctx: 'scene', kind: 'Scene', title: a.nowName || 'Scene', sub: S.frozen ? 'Paused' : pal, ctl: a.cur === 'video' ? '' : 'media' };
@@ -2985,7 +3034,8 @@
   // The song that's on, for its cover: another app's when none of Drift's own is on, as syncMediaBack picks it; a friend's has none
   function nowArtPath() {
     const an = S.appNow, sp = !musicPlaying() && an && an.show && an.title ? an : null;
-    if (sp) return 'app:' + (sp.key || 0);
+    // Wait for the picture instead of flashing the video's poster during startup.
+    if (sp) return sp.surf && S.web?.open ? '' : 'app:' + (sp.key || 0);
     const list = musicOn() && !theirMusic() && filesOn() ? S.music.playlist : [], at = (S.nowPlaying || {}).index ?? -1;
     return list.length && at >= 0 ? list[at] || '' : '';
   }
@@ -2994,8 +3044,8 @@
     if (S.palette !== 'content') return;
     const src = contentLive ? contentLive.from : '';
     const art = nowArtPath();
-    // Priority: games first -> media (video, broadcast, music/Spotify cover) -> Surf media
-    const useLive = !!contentLive && (src === 'game' || src === 'video' || src === 'broadcast' || !art);
+    // Only ordinary Surf pages yield to cover art. A video's poster can be unrelated to its frame.
+    const useLive = !!contentLive && (src !== 'surf' || !art || S.appNow?.surf);
     const livePal = useLive && Array.isArray(contentLive.pal) && contentLive.pal.length === 4 ? contentLive.pal : null;
     const liveLuma = useLive && typeof contentLive.luma === 'number' ? contentLive.luma : null;
     const live = useLive ? contentLive.url : '';
@@ -3007,17 +3057,22 @@
       const nextLuma = livePal ? liveLuma : (typeof pal.luma === 'number' ? pal.luma : null);
       const lumaUnchanged = (nextLuma === null && contentLuma === null) || (nextLuma !== null && contentLuma !== null && Math.abs(nextLuma - contentLuma) < 0.01);
       if (contentHex && pal.join() === contentHex.join() && lumaUnchanged) return;       // (a page that's still, or barely changed: nothing to ease to)
-      contentFrom = contentPal ? currentColors() : rgb('aurora'); contentPal = pal.map(hex); contentHex = pal;
-      contentLumaFrom = contentLuma !== null ? currentContentLuma() : (nextLuma !== null ? nextLuma : 0.45);
+      contentFrom = contentPal ? currentColors() : rgb('aurora');
+      const next = pal.map(hex);
+      contentLumaFrom = contentLuma !== null ? currentContentLuma() : (nextLuma ?? 0.45);
+      const surfVideo = src === 'surf-video';
+      contentMs = DriftColors.duration(contentPal, next, surfVideo);
+      contentPal = next; contentHex = pal;
       contentLuma = nextLuma;
       contentAt = performance.now();
-      // Avoid calling full syncUI() on every live colour tick — only update the swatch gradient when visible, and debounce the :root accent update until the 2s ease settles.
+      api.cmd({ type: 'content-resolved', pal: Array.from(pal), luma: nextLuma, surfVideo });
+      // Avoid calling full syncUI() on every live colour tick — only update the swatch gradient when visible, and debounce the :root accent update until the ease settles.
       if (panel.classList.contains('show')) {
         const swArt = $('.sw.art');
         if (swArt) swArt.style.background = `linear-gradient(90deg,${pal.join(',')})`;
       } else panelDirty = true;
       clearTimeout(contentAccentTimer);
-      contentAccentTimer = setTimeout(() => { contentAccentTimer = 0; setAccent(); }, 2100);
+      contentAccentTimer = setTimeout(() => { contentAccentTimer = 0; setAccent(); }, contentMs + 40);
     });
   }
   // A cover blurred for the screen's backdrop (style.css .mbBackArt): drawn once into a 64 × 64 canvas with a blur, a little
@@ -3080,18 +3135,6 @@
     coverColors(url).then((pal) => { if (tintFor === url) { coverPal = pal; setAccent(); } });
   }
   function coverColors(url) {
-    const hsl = (r, g, b) => {
-      r /= 255; g /= 255; b /= 255;
-      const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
-      if (!d) return [0, 0, l];
-      const s = d / (1 - Math.abs(2 * l - 1)), h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
-      return [h / 6, s, l];
-    };
-    const hex = (h, s, l) => {
-      const f = (n) => { const k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l); return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0'); };
-      return '#' + f(0) + f(8) + f(4);
-    };
-    const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
     return new Promise((res) => {
       const img = new Image();
       img.onerror = () => res(null);
@@ -3099,38 +3142,9 @@
         try {
           const c = document.createElement('canvas'); c.width = c.height = 32;
           const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, 32, 32);
-          const d = g.getImageData(0, 0, 32, 32).data, N = 36, TAU = Math.PI * 2;
-          const bins = Array.from({ length: N }, () => ({ w: 0, sin: 0, cos: 0, s: 0, l: 0 }));
-          let sumY = 0, pxCount = 0;
-          for (let i = 0; i < d.length; i += 4) {
-            sumY += (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255; pxCount++;
-            const [h, s, l] = hsl(d[i], d[i + 1], d[i + 2]);
-            if (s < 0.14 || l < 0.06 || l > 0.94) continue;       // greys, near-black and near-white say nothing of its colour
-            const w = s * (1 - Math.abs(l - 0.5)), bin = bins[Math.floor(h * N) % N], ang = h * TAU;       // (vivid mid-tones count most)
-            bin.w += w; bin.sin += Math.sin(ang) * w; bin.cos += Math.cos(ang) * w; bin.s += s * w; bin.l += l * w;
-          }
-          const avgY = pxCount > 0 ? sumY / pxCount : 0.45;
-          const smooth = bins.map((_, i) => 0.25 * bins[(i + N - 1) % N].w + 0.5 * bins[i].w + 0.25 * bins[(i + 1) % N].w);
-          let p1 = 0;
-          for (let i = 1; i < N; i++) if (smooth[i] > smooth[p1]) p1 = i;
-          const peak = (p) => {
-            let wt = 0, sn = 0, cs = 0, sw = 0, lw = 0;
-            for (let o = -1; o <= 1; o++) { const b = bins[(p + o + N) % N]; wt += b.w; sn += b.sin; cs += b.cos; sw += b.s; lw += b.l; }
-            return wt > 0 ? { w: wt, h: ((Math.atan2(sn, cs) / TAU) + 1) % 1, s: sw / wt, l: lw / wt } : null;
-          };
-          const one = peak(p1);
-          if (!one || one.w < 3) { const out = ['#07080a', '#262a30', '#9aa3ad', '#eef1f4']; out.luma = avgY; res(out); return; }       // a cover with no colour to speak of: greys
-          let p2 = -1, p2s = 0;
-          for (let i = 0; i < N; i++) {
-            const dist = Math.min(Math.abs(i - p1), N - Math.abs(i - p1));
-            if (dist >= 5 && smooth[i] > p2s && smooth[i] >= smooth[p1] * 0.2) { p2 = i; p2s = smooth[i]; }
-          }
-          const far = p2 >= 0 ? peak(p2) : null;
-          const h1 = one.h, s1 = one.s, l1 = one.l;
-          const h2 = far ? far.h : (h1 + 0.1) % 1, s2 = far ? far.s : s1;
-          const out = [hex(h1, Math.min(s1, 0.5), 0.05), hex(h1, Math.min(s1, 0.6), 0.2), hex(h1, clamp(s1, 0.45, 0.9), clamp(l1, 0.5, 0.65)), hex(h2, clamp(s2, 0.4, 0.85), 0.72)];
-          out.luma = avgY;
-          res(out);
+          const result = DriftColors.extract(g.getImageData(0, 0, 32, 32).data, 32, 32);
+          if (result) result.pal.luma = result.luma;
+          res(result?.pal || null);
         } catch { res(null); }
       };
       img.src = url;
@@ -3805,7 +3819,9 @@
     }
     if (S.hubHeld && JSON.stringify(S.hubHeld.map((d) => d.id)) !== JSON.stringify(heldList.map((d) => d.id))) drawHeld(S.hubHeld);       // (a window that opened while one waits)
     $('#scrubPreview').checked = S.video.scrubPreview !== false;
-    panel.classList.toggle('hasvideo', videoOn()); panel.classList.toggle('surf', ctx() === 'surf');
+    const vidUp = videoOn();
+    document.body.classList.toggle('hasvideo', vidUp);
+    panel.classList.toggle('hasvideo', vidUp); panel.classList.toggle('surf', ctx() === 'surf');
     const c = ctx(), sp = S.spotify || { status: 'unsupported', title: '' }, spOn = c === 'spotify';
     const sc = SCENES.find((x) => x.id === cur);
     syncMediaBack();
@@ -4685,7 +4701,7 @@
   let sbTimer = null, sbOver = false, sbKey = '', bmKey = '';
   function surfHideSoon(ms = 900) {
     clearTimeout(sbTimer);
-    sbTimer = setTimeout(() => { if (sbOver || (surfPinned() && !S.windowed && !(S.web || {}).full) || window.driftMenu?.isOpen() || document.activeElement === $('#sbUrl') || (kbNav && surfBar.contains(document.activeElement)) || !$('#sbDlPop').hidden || !$('#sbSitePop').hidden) surfHideSoon(); else surfBar.classList.remove('show'); }, ms);
+    sbTimer = setTimeout(() => { if (sbOver || (surfPinned() && !S.windowed && !(S.web || {}).full) || window.driftMenu?.isOpen() || document.activeElement === $('#sbUrl') || (kbNav && surfBar.contains(document.activeElement)) || !$('#sbDlPop').hidden || !$('#sbSitePop').hidden || !$('#sbExtPop').hidden) surfHideSoon(); else surfBar.classList.remove('show'); }, ms);
   }
   const surfPeek = () => { if ((S.web || {}).full) return; surfBar.classList.add('show'); surfHideSoon(3500); };       // a first look at where it is
   surfEdge.addEventListener('mouseenter', () => { surfBar.classList.add('show'); surfHideSoon(1500); });
@@ -4848,6 +4864,7 @@
     syncBmBar(own && w.bmBar ? (w.bookmarks || []) : null);
     if (!sitePop.hidden) { if (!own || !w.canPage) closeSitePop(); else drawSitePop(); }
     syncDl(own ? w.dl : null, w);
+    syncExt(own ? (w.exts || []) : null);
     syncFind(own ? w.find : null);
   }
   // ---- optional bookmarks bar beneath the toolbar (Ctrl+Shift+B) ----
@@ -4971,7 +4988,7 @@
   function openDlPop(brief) {
     const d = (S.web || {}).dl;
     if (!d) return;
-    closeSitePop();
+    closeSitePop(); closeExtPop();
     drawDlPop(d); dlPop.hidden = false; $('#sbDl').classList.add('lit');
     surfBar.classList.add('show');
     surf('dl', { op: 'seen' });
@@ -5016,6 +5033,84 @@
     ];
   });
   addEventListener('pointerdown', (e) => { if (!dlPop.hidden && !e.target.closest('#sbDlPop, #sbDl, #driftMenu, #driftMenuCover')) closeDlPop(); }, true);
+
+  // ---- Extensions toolbar button & popup host (host Surf only) ----
+  const extPop = $('#sbExtPop');
+  let extPopList = [], extPopView = null;
+  function closeExtPop() {
+    if (extPop.hidden) return;
+    extPop.hidden = true;
+    extPop.classList.remove('viewing');
+    extPop.innerHTML = '';
+    extPopView = null;
+    $('#sbExt').classList.remove('lit');
+  }
+  function drawExtPop() {
+    if (extPopView) {
+      const x = extPopView;
+      extPop.classList.add('viewing');
+      extPop.innerHTML = `<div class="epHead"><button type="button" data-ep="back" title="Back" aria-label="Back">${glyph('back')}</button><b>${esc(x.name)}</b>`
+        + (x.optionsUrl ? `<button type="button" data-ep="opt" title="Options" aria-label="Options">${glyph('settings')}</button>` : '')
+        + `<button type="button" data-ep="close" title="Close" aria-label="Close">${glyph('close')}</button></div>`
+        + `<webview class="epView" partition="persist:web" src="${esc(x.popupUrl)}"></webview>`;
+      return;
+    }
+    extPop.classList.remove('viewing');
+    let h = `<div class="epHead"><b>Extensions</b></div>`;
+    if (!extPopList.length) {
+      h += `<div class="epEmpty">No user extensions loaded yet. Install SponsorBlock, Dark Reader, or any Chrome extension from Manage extensions.</div>`;
+    } else {
+      h += `<div class="epList">`;
+      for (const x of extPopList) {
+        let hue = 0; for (const ch of String(x.name || '')) hue = (hue * 31 + ch.codePointAt(0)) % 360;
+        const ico = x.icon ? `<span class="epIco" style="background:rgba(255,255,255,.08)"><img src="${esc(x.icon)}" alt=""></span>`
+          : `<span class="epIco" style="--h:${hue}">${esc(([...(x.name || '?')][0] || '?').toUpperCase())}</span>`;
+        h += `<div class="epItem${x.popupUrl ? ' can' : ''}" data-eid="${esc(x.id)}" title="${x.popupUrl ? 'Open popup' : esc(x.name)}">${ico}<span class="epName">${esc(x.name)}</span>`
+          + (x.optionsUrl ? `<button class="epOpt" type="button" data-ep="opt-row" data-url="${esc(x.optionsUrl)}" title="Options" aria-label="Options">${glyph('settings')}</button>` : '')
+          + `</div>`;
+      }
+      h += `</div>`;
+    }
+    h += `<button class="dpAll" type="button" data-ep="manage">Manage extensions</button>`;
+    extPop.innerHTML = h;
+  }
+  function openExtPop() {
+    closeSitePop(); closeExtPop(); closeDlPop();
+    extPopView = null;
+    drawExtPop();
+    extPop.hidden = false;
+    $('#sbExt').classList.add('lit');
+    surfBar.classList.add('show');
+  }
+  function syncExt(list) {
+    const b = $('#sbExt');
+    b.hidden = list === null;
+    if (list === null) { closeExtPop(); extPopList = []; return; }
+    extPopList = list;
+    b.title = list.length ? `Extensions (${list.length} active)` : 'Extensions';
+    if (!extPop.hidden && !extPopView) drawExtPop();
+  }
+  $('#sbExt').addEventListener('click', () => { if (extPop.hidden) openExtPop(); else closeExtPop(); });
+  extPop.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-ep]');
+    if (btn) {
+      const op = btn.dataset.ep;
+      if (op === 'manage') { closeExtPop(); surf('extensions'); surfHideSoon(300); return; }
+      if (op === 'back') { extPopView = null; drawExtPop(); return; }
+      if (op === 'close') { closeExtPop(); surfHideSoon(); return; }
+      if (op === 'opt' && extPopView && extPopView.optionsUrl) { const u = extPopView.optionsUrl; closeExtPop(); surf('ext-open', { url: u }); surfHideSoon(300); return; }
+      if (op === 'opt-row' && btn.dataset.url) { const u = btn.dataset.url; closeExtPop(); surf('ext-open', { url: u }); surfHideSoon(300); return; }
+      return;
+    }
+    const row = e.target.closest('.epItem[data-eid]');
+    if (row) {
+      const x = extPopList.find((it) => it.id === row.dataset.eid);
+      if (x && x.popupUrl) { extPopView = x; drawExtPop(); }
+      else if (x && x.optionsUrl) { closeExtPop(); surf('ext-open', { url: x.optionsUrl }); surfHideSoon(300); }
+    }
+  });
+  addEventListener('pointerdown', (e) => { if (!extPop.hidden && !e.target.closest('#sbExtPop, #sbExt, #driftMenu, #driftMenuCover')) closeExtPop(); }, true);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !extPop.hidden) { e.stopPropagation(); closeExtPop(); surfHideSoon(); } }, true);
 
   // ---- Ctrl+F: the find box (web.js find). It stays put while the bar comes and goes, until Esc or its ✕ ----
   const findEl = $('#sbFind'), findQ = $('#sbFindQ'), findMcBtn = $('#sbFindMc');
@@ -5116,6 +5211,7 @@
       { label: 'History', key: 'Ctrl+H', off: !own, act: () => surf('history') },
       { label: 'Downloads', key: 'Ctrl+J', off: !own, act: () => surf('downloads') },
       { label: 'Bookmarks', key: 'Ctrl+Shift+O', off: !own, act: () => surf('bookmarks') },
+      { label: 'Extensions', off: !own, act: () => surf('extensions') },
       { label: w.bmBar ? 'Hide bookmarks bar' : 'Show bookmarks bar', key: 'Ctrl+Shift+B', off: !own, act: () => surf('bm-bar') },
       { label: w.star ? 'Remove bookmark' : 'Bookmark this page', key: 'Ctrl+D', off: !own || !w.canStar, act: () => surf('bookmark') },
       { sep: true },
@@ -5596,47 +5692,10 @@
   const bcAt = (e) => { const b = bcBox(); if (!b) return null; const x = (e.clientX - b.l) / b.w, y = (e.clientY - b.t) / b.h; return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null; };
   let bcPtrAt = 0, bcPtrSent = false, bcPingAt = 0;
   const bcSharing = () => !!(bcFull && (bcInfo(bcFull) || {}).share);
-  // The "What's playing" colours: sample local Media tab video (32x18) using async GPU resize so it never stalls the GPU/main thread
-  const vidPicCan = document.createElement('canvas'); vidPicCan.width = 32; vidPicCan.height = 18;
-  const vidPicCtx = vidPicCan.getContext('2d', { willReadFrequently: true });
-  let vidPicWasOn = false, vidPicLastAt = -1, vidPicBusy = false, vidPicAt = 0;
-  setInterval(() => {
-    const active = S.palette === 'content' && videoOn() && !webUp && !bcOn && !mbOn && (S.mode === 'mix' || me.index === 0);
-    if (!active) {
-      if (vidPicWasOn) { vidPicWasOn = false; vidPicLastAt = -1; api.cmd({ type: 'content-pic-in', kind: 'video', clear: true }); }
-      return;
-    }
-    if (vidPicBusy || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
-    if (video.paused && vidPicWasOn && video.currentTime === vidPicLastAt) return;
-    const now = performance.now();
-    // In Mirror/Span, all screens show the video (no ambient side scenes), so sample every 3s to match the 2s ease cleanly
-    if (S.mode !== 'mix' && vidPicWasOn && now - vidPicAt < 2900) return;
-    vidPicAt = now;
-    const curT = video.currentTime, curName = S.videoName || '';
-    const sendPixels = () => {
-      const rgba = vidPicCtx.getImageData(0, 0, 32, 18).data;
-      vidPicWasOn = true;
-      vidPicLastAt = curT;
-      api.cmd({ type: 'content-pic-in', kind: 'video', w: 32, h: 18, rgba: new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength), name: curName });
-    };
-    if (typeof createImageBitmap === 'function') {
-      vidPicBusy = true;
-      createImageBitmap(video, { resizeWidth: 32, resizeHeight: 18, resizeQuality: 'low' }).then((bmp) => {
-        try {
-          vidPicCtx.drawImage(bmp, 0, 0, 32, 18);
-          sendPixels();
-        } finally {
-          bmp.close();
-          vidPicBusy = false;
-        }
-      }).catch(() => { vidPicBusy = false; });
-    } else {
-      try {
-        vidPicCtx.drawImage(video, 0, 0, 32, 18);
-        sendPixels();
-      } catch { /* ignore cross-origin/unready frame */ }
-    }
-  }, 2000);
+  DriftColors.sampleVideo(video, () => {
+    const active = S.palette === 'content' && !S.sharedVideo && videoOn() && !webUp && !bcOn && !mbOn && S.videoLeader === me.key;
+    return active ? S.videoName || '' : null;
+  }, msg => api.cmd(msg));
   // The "What's playing" colours: while the broadcast grid is on this screen, a small picture of the one watched full screen (or
   // the first one with a picture) every few seconds, to main.js (content-pic-in), which hands it to every window
   const bcPicCan = document.createElement('canvas'); bcPicCan.width = bcPicCan.height = 32;

@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; media-src 'self' file: http://127.0.0.1:*; style-src 'unsafe-inline'">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: fill; background: #000; display: block; }
+</style>
+</head>
+<body>
+<video id="v" playsinline></video>
+<audio id="va"></audio>
+<script src="content-colors.js"></script>
+<script>
+(() => {
+  const api = window.videoHost;
+  const video = document.getElementById('v');
+  const vaud = document.getElementById('va');
+  let S = null;
+  DriftColors.sampleVideo(video, () => S?.sampleContent && S.url ? S.videoName || '' : null, msg => api.send(msg));
+  let curUrl = '', xOn = false, xStart = 0, xBehind = 0, xSetAt = 0;
+  let seekHold = 0, holdTimer = 0, syncTimer = 0;
+  let lastTarget = 0, lastTSeq = -1, lastTUrl = '';
+  let loadSetAt = 0, noPicAt = 0, loadRetries = 0;
+  let metaSent = '';
+
+  // Sound Shaper (mirrors renderer/app.js ensureVidFx / syncVideoMood)
+  let vidFx = null;
+  function ensureVidFx(el) {
+    if (!vidFx) {
+      const ac = new AudioContext({ latencyHint: 'playback' });
+      const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 20000; lp.Q.value = 0.65;
+      const low = ac.createBiquadFilter(); low.type = 'lowshelf'; low.frequency.value = 180; low.gain.value = 0;
+      const air = ac.createBiquadFilter(); air.type = 'highshelf'; air.frequency.value = 3200; air.gain.value = 0;
+      const dry = ac.createGain(); dry.gain.value = 1;
+      const wet = ac.createGain(); wet.gain.value = 0;
+      const conv = ac.createConvolver();
+      const len = Math.floor(ac.sampleRate * 2.4), buf = ac.createBuffer(2, len, ac.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = buf.getChannelData(ch);
+        for (let i = 0; i < len; i++) {
+          const env = Math.pow(1 - i / len, 2.6);
+          d[i] = (Math.random() * 2 - 1) * env * 0.55;
+        }
+      }
+      conv.buffer = buf;
+      const wowDelay = ac.createDelay(0.1); wowDelay.delayTime.value = 0.015;
+      const wowLfo = ac.createOscillator(); wowLfo.type = 'sine'; wowLfo.frequency.value = 0.42;
+      const wowDepth = ac.createGain(); wowDepth.gain.value = 0;
+      wowLfo.connect(wowDepth).connect(wowDelay.delayTime); wowLfo.start();
+      const wowWet = ac.createGain(); wowWet.gain.value = 0;
+      const wowDry = ac.createGain(); wowDry.gain.value = 1;
+      const vGain = ac.createGain(); vGain.gain.value = 0;
+      const vLen = ac.sampleRate * 4, vBuf = ac.createBuffer(2, vLen, ac.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = vBuf.getChannelData(ch);
+        for (let i = 0; i < vLen; i++) d[i] = Math.random() < 0.0005 ? (Math.random() * 2 - 1) * 0.25 : (Math.random() * 2 - 1) * 0.004;
+      }
+      const vSrc = ac.createBufferSource(); vSrc.buffer = vBuf; vSrc.loop = true;
+      vSrc.connect(vGain).connect(ac.destination); vSrc.start();
+      lp.connect(low).connect(air);
+      air.connect(wowDry).connect(dry).connect(ac.destination);
+      air.connect(wowDelay).connect(wowWet).connect(dry);
+      air.connect(conv).connect(wet).connect(ac.destination);
+      vidFx = { ac, lp, low, air, dry, wet, wowDepth, wowWet, wowDry, vGain, els: new WeakSet() };
+    }
+    if (el && !vidFx.els.has(el)) {
+      try { vidFx.ac.createMediaElementSource(el).connect(vidFx.lp); vidFx.els.add(el); } catch {}
+    }
+    return vidFx;
+  }
+
+  function syncVideoMood(vidAudible, vaudAudible) {
+    const m = (S && S.mood) || {};
+    const on = !!m.applyToMedia && (vidAudible || vaudAudible);
+    const w = isFinite(+m.warmth) ? +m.warmth : 0.5;
+    const sp = isFinite(+m.space) ? +m.space : 0.5;
+    const pc = isFinite(+m.pace) ? +m.pace : 0.5;
+    const dr = isFinite(+m.drift) ? +m.drift : 0;
+    const nonNeutral = Math.abs(w - 0.5) > 0.015 || Math.abs(sp - 0.5) > 0.015 || dr > 0.015;
+    if (on && nonNeutral) ensureVidFx(vaudAudible ? vaud : video);
+    if (vidFx) {
+      const t = vidFx.ac.currentTime;
+      if (on && vidFx.ac.state === 'suspended') vidFx.ac.resume().catch(() => {});
+      const effW = on ? w : 0.5;
+      const lpFreq = effW < 0.5 ? 240 * Math.pow(14000 / 240, Math.pow(effW / 0.5, 1.35)) : 20000;
+      const lowDb = effW < 0.5 ? (0.5 - effW) * 10 : 0;
+      const airDb = effW > 0.5 ? (effW - 0.5) * 22 : 0;
+      const extraSp = on && sp > 0.52 ? (sp - 0.52) / 0.48 : 0;
+      vidFx.lp.frequency.setTargetAtTime(lpFreq, t, 0.06);
+      vidFx.low.gain.setTargetAtTime(lowDb, t, 0.06);
+      vidFx.air.gain.setTargetAtTime(airDb, t, 0.06);
+      vidFx.dry.gain.setTargetAtTime(1 - extraSp * 0.42, t, 0.1);
+      vidFx.wet.gain.setTargetAtTime(extraSp * 1.55, t, 0.1);
+      const effDr = on && dr > 0.01 ? dr : 0;
+      vidFx.wowDepth.gain.setTargetAtTime(effDr * 0.0055, t, 0.12);
+      vidFx.wowWet.gain.setTargetAtTime(effDr > 0 ? Math.min(1, effDr * 1.5) : 0, t, 0.12);
+      vidFx.wowDry.gain.setTargetAtTime(effDr > 0 ? Math.max(0.05, 1 - effDr * 0.95) : 1, t, 0.12);
+      vidFx.vGain.gain.setTargetAtTime(effDr * 0.28, t, 0.15);
+    }
+    if (!xOn) {
+      const rate = on ? (pc <= 0.5 ? 0.75 + (pc / 0.5) * 0.25 : 1 + ((pc - 0.5) / 0.5) * 0.20) : 1;
+      const keepPitch = rate >= 0.96;
+      if (Math.abs(video.playbackRate - rate) > 0.002) video.playbackRate = rate;
+      if (video.preservesPitch !== keepPitch) video.preservesPitch = keepPitch;
+      if (vaudAudible) {
+        if (Math.abs(vaud.playbackRate - rate) > 0.002) vaud.playbackRate = rate;
+        if (vaud.preservesPitch !== keepPitch) vaud.preservesPitch = keepPitch;
+      }
+    }
+  }
+
+  let vaudUrl = '', vaudStart = 0;
+  function syncSound(on) {
+    if (!on || !S || !S.audioBase || S.paused) {
+      if (!vaud.paused) vaud.pause();
+      if (!on && vaudUrl) { vaudUrl = ''; vaud.removeAttribute('src'); vaud.load(); }
+      return;
+    }
+    const wantAt = Math.max(0, video.currentTime);
+    const drift = (vaudStart + vaud.currentTime) - wantAt;
+    if (!vaudUrl || Math.abs(drift) > 0.45) {
+      vaudStart = Math.round(wantAt * 10) / 10;
+      vaudUrl = `${S.audioBase}&t=${vaudStart}&e=${S.vclock.seq || 0}`;
+      vaud.src = vaudUrl;
+    } else if (Math.abs(drift) > 0.025) {
+      vaud.playbackRate = Math.max(0.95, Math.min(1.05, 1 - drift * 0.5));
+    } else {
+      vaud.playbackRate = 1;
+    }
+    vaud.volume = S.volume;
+    if (vaud.paused) vaud.play().catch(() => {});
+  }
+
+  const vTime = () => (xOn ? xStart : 0) + video.currentTime;
+  const vDur = () => {
+    const d = (S && S.dur) || 0;
+    return !xOn && isFinite(video.duration) && video.duration > 0 ? video.duration : d;
+  };
+  const vClockAt = () => {
+    const c = (S && S.vclock) || {};
+    let t = S && S.paused ? c.pos : Math.max(c.pos || 0, (Date.now() - (c.startedAt || 0)) / 1000);
+    if (!isFinite(t)) return vTime();
+    t = Math.max(0, t);
+    const d = vDur();
+    if (S && S.singleLoop && d > 1) t %= d;
+    return t;
+  };
+
+  function sendMeta() {
+    if (!video.videoWidth || !video.videoHeight) return;
+    const key = `${video.videoWidth}x${video.videoHeight}|${Math.round((vDur() || 0) * 10)}`;
+    if (key === metaSent) return;
+    metaSent = key;
+    api.send({ type: 'v-meta', w: video.videoWidth, h: video.videoHeight, dur: vDur() });
+  }
+
+  function sync() {
+    if (!S || !S.url) {
+      if (!video.paused) video.pause();
+      if (curUrl) { curUrl = ''; video.removeAttribute('src'); video.load(); }
+      syncSound(false);
+      if (syncTimer) { clearInterval(syncTimer); syncTimer = 0; }
+      clearTimeout(holdTimer);
+      return;
+    }
+    if (!syncTimer) syncTimer = setInterval(sync, 250);
+    const x = !!S.useX;
+    const url = x ? `${S.xcBase}&t=${S.xcStart}&e=${S.xcEpoch}` : S.url;
+    if (curUrl !== url) {
+      curUrl = url; xOn = x; xStart = x ? S.xcStart : 0; xBehind = 0;
+      loadSetAt = performance.now(); noPicAt = 0; loadRetries = 0; metaSent = '';
+      video.src = url; seekHold = 0; xSetAt = x ? performance.now() : 0;
+    }
+    video.loop = !xOn && !!S.singleLoop;
+    const converted = !xOn && !!S.convertedAudio && !!S.audioBase;
+    video.muted = !!S.muted || converted;
+    video.volume = S.volume;
+    syncVideoMood(!S.muted && !converted && !S.paused, !S.muted && converted && !S.paused);
+
+    const playing = !S.paused, now = performance.now();
+    const target = vClockAt();
+    const early = playing && Date.now() < (S.vclock.startedAt || 0) + (S.vclock.pos || 0) * 1000;
+    let hold = early, rate = 1, drift = 0;
+    const jumped = S.vclock.seq !== lastTSeq;
+    if (jumped) seekHold = 0;
+
+    if (xOn) {
+      drift = vTime() - target;
+      if (playing && drift > 0.06) hold = true;
+      else if (playing && Math.abs(drift) > 0.012) rate = Math.max(0.94, Math.min(1.12, 1 - drift * 0.5));
+      const looped = playing && S.singleLoop && lastTarget - target > 1 && lastTSeq === S.vclock.seq && lastTUrl === curUrl;
+      xBehind = playing && (drift < -3 || drift > 9) ? (xBehind || now) : 0;
+      if (looped || (xBehind && now - xBehind > 2500)) { xBehind = 0; api.send({ type: 'xc-trouble', index: S.index }); }
+    } else if (isFinite(video.duration) && video.duration > 0 && (video.loop || target < video.duration)) {
+      const d = video.duration;
+      drift = video.currentTime - target;
+      if (jumped ? Math.abs(drift) > 0.05 : Math.abs(drift) > 0.35 && Math.abs(drift) < d - 0.3) {
+        if (!jumped && video.seeking && now < seekHold + 6000) { /* let seek finish */ }
+        else if (!jumped && video.readyState < 2 && target < 2 && now - loadSetAt < 5000) { /* let first frame decode */ }
+        else if (now > seekHold) {
+          video.currentTime = Math.min(Math.max(0, d - 0.2), target);
+          seekHold = now + 2000;
+        }
+      } else if (Math.abs(drift) > 0.015 && Math.abs(drift) < 1) {
+        rate = Math.max(0.95, Math.min(1.05, 1 - drift * 0.5));
+      }
+    }
+
+    const hasPic = video.readyState >= 2 && video.videoWidth > 0;
+    if (hasPic) { noPicAt = 0; loadRetries = 0; sendMeta(); }
+    else if (!video.error && curUrl) {
+      if (!noPicAt) noPicAt = now;
+      const stuckMs = now - noPicAt;
+      if (xOn) {
+        if (stuckMs > 10000) { noPicAt = now; api.send({ type: 'xc-trouble', index: S.index }); }
+      } else if (video.readyState >= 2 && video.videoWidth === 0 && stuckMs > 1500) {
+        noPicAt = now; api.send({ type: 'video-failed', index: S.index });
+      } else if (video.readyState < 2 && stuckMs > 6000) {
+        if (loadRetries < 1) { loadRetries++; noPicAt = now; loadSetAt = now; seekHold = now + 2000; video.load(); }
+        else { noPicAt = now; api.send({ type: 'video-failed', index: S.index }); }
+      }
+    }
+
+    lastTarget = target; lastTSeq = S.vclock.seq; lastTUrl = curUrl;
+    if (!playing || hold) { if (!video.paused) video.pause(); }
+    else if (video.paused && !video.ended) video.play().catch(() => {});
+    if (rate !== 1 || !(S.mood && S.mood.applyToMedia)) video.playbackRate = rate;
+    syncSound(converted && !S.muted);
+    clearTimeout(holdTimer);
+    if (early) holdTimer = setTimeout(sync, Math.max(10, (S.vclock.startedAt || 0) + (S.vclock.pos || 0) * 1000 - Date.now()));
+    else if (hold && drift < 0.3) holdTimer = setTimeout(sync, Math.max(10, drift * 1000));
+  }
+
+  video.addEventListener('loadedmetadata', () => { sendMeta(); sync(); });
+  video.addEventListener('loadeddata', () => {
+    sendMeta();
+    if (xOn && xSetAt && S) { api.send({ type: 'xc-started', epoch: S.xcEpoch, ms: performance.now() - xSetAt }); xSetAt = 0; }
+  });
+  video.addEventListener('ended', () => {
+    if (!S) return;
+    if (xOn && vDur() - vTime() > 4) { api.send({ type: 'xc-trouble', index: S.index, hard: true }); return; }
+    api.send({ type: 'video-next', index: S.index, stream: xOn });
+  });
+  video.addEventListener('error', () => {
+    if (!video.getAttribute('src') || !S || !S.url) return;
+    if (xOn) { api.send({ type: 'xc-trouble', index: S.index, hard: true }); return; }
+    api.send({ type: 'video-failed', index: S.index });
+  });
+
+  window.__videoHostStats = () => {
+    const q = typeof video.getVideoPlaybackQuality === 'function' ? video.getVideoPlaybackQuality() : { totalVideoFrames: 0, droppedVideoFrames: 0 };
+    return {
+      w: video.videoWidth || 0, h: video.videoHeight || 0,
+      paused: video.paused, time: +video.currentTime.toFixed(3),
+      rate: +video.playbackRate.toFixed(3),
+      frames: q.totalVideoFrames || 0, dropped: q.droppedVideoFrames || 0,
+    };
+  };
+
+  api.onState((next) => { S = next; sync(); });
+})();
+</script>
+</body>
+</html>

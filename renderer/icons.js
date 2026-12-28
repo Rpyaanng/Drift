@@ -96,6 +96,7 @@
     eye: line('M2 12Q12-3 22 12 12 27 2 12Z') + accent(tint(ring(12,12,3.2))),
     eyeOff: line('M3 3l18 18M4 9l-2 3q6 9 14 6M9 5q7-2 13 7l-2 3'),
     pick: line('M3 9V5q0-2 2-2h4m6 0h4q2 0 2 2v4M3 15v4q0 2 2 2h4')+accent(tint(line('M10 10l11 4-5 2-2 5Z'))),
+    puzzle: tint(line('M4 8a2 2 0 0 1 2-2h3a2 2 0 1 1 4 0h3a2 2 0 0 1 2 2v3a2 2 0 1 1 0 4v3a2 2 0 0 1-2 2h-3a2 2 0 1 0-4 0H6a2 2 0 0 1-2-2v-3a2 2 0 1 0 0-4Z')),
     trash: line('M3 6h18M9 3h6M6 6l1 13q0 2 2 2h6q2 0 2-2l1-13m-8 5v5m4-5v5'),
     link: line('M9 8l3-3a5 5 0 0 1 7 7l-3 3M8 9l-3 3a5 5 0 0 0 7 7l3-3M9 15l6-6'),
     swirl: tint(line('M4.5 18.5q0-2.5 3.5-2.5h8q3.5 0 3.5 2.5T16 21H8q-3.5 0-3.5-2.5ZM6.5 13.5q0-2.2 3-2.2h5q3 0 3 2.2T14.5 16h-5q-3 0-3-2.5Z'))

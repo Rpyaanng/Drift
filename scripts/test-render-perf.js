@@ -152,28 +152,55 @@ exports.measure = async function measure(app, windows, pageRun, patch, setVideos
       };
     } finally { for (const { win } of windows) if (!win.isDestroyed()) win.hide(); }
   }
-  if (mode === '--native' || mode === '--4k') {
-    const sample = async () => {
-      await wait(1500);
-      return all(async () => {
-        const v = document.querySelector('#v'), canvas = document.querySelector('#c');
+  if (mode === '--native' || mode === '--4k' || mode === '--scaling') {
+    const scaling = mode === '--scaling';
+    const sample = async (phase) => {
+      const settledVideo = phase === 'video' && process.env.DRIFT_SCALING_SETTLED === '1';
+      await wait(scaling ? (settledVideo ? 14000 : 2500) : 1500);
+      if (scaling) require('fs').writeFileSync(require('path').join(process.env.DRIFT_SHOTS, phase), String(Date.now()));
+      const vhWc = app.__driftVideoHost && app.__driftVideoHost.webContents();
+      const vh0 = vhWc ? await pageRun(vhWc, () => window.__videoHostStats ? window.__videoHostStats() : null).catch(() => null) : null;
+      const res = await all(async (duration) => {
+        const v = document.querySelector('#v'), vg = document.querySelector('#videoGpu'), sg = document.querySelector('#sceneGpu'), canvas = document.querySelector('#c');
+        const useGpu = !!(vg && vg.style.display === 'block');
+        const useSceneGpu = !!(sg && sg.style.display === 'block');
         const start = performance.now(), q = v.getVideoPlaybackQuality(), rate = v.playbackRate;
+        const g0 = useGpu ? +(vg.dataset.frames || 0) : 0;
+        const sg0 = useSceneGpu ? +(sg.dataset.frames || 0) : 0;
         window.frameTimes = [];
-        await new Promise(resolve => setTimeout(resolve, 4000));
+        await new Promise(resolve => setTimeout(resolve, duration));
         const ms = performance.now() - start, times = window.frameTimes, end = v.getVideoPlaybackQuality();
         window.frameTimes = null;
         const gaps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
-        return { canvas: [canvas.width, canvas.height], fps: +(times.length * 1000 / ms).toFixed(1),
+        const gpuNow = !!(vg && vg.style.display === 'block');
+        const sceneGpuNow = !!(sg && sg.style.display === 'block');
+        const gpuFrames = gpuNow ? Math.max(0, +(vg.dataset.frames || 0) - g0) : 0;
+        const sceneGpuFrames = sceneGpuNow ? Math.max(0, +(sg.dataset.frames || 0) - sg0) : 0;
+        const gpuSize = gpuNow && +vg.dataset.fw > 0 ? [+vg.dataset.fw, +vg.dataset.fh] : null;
+        return { canvas: [canvas.width, canvas.height],
+          fps: sceneGpuNow ? +(sceneGpuFrames * 1000 / ms).toFixed(1) : +(times.length * 1000 / ms).toFixed(1),
           p95: gaps.length ? +gaps[Math.ceil(gaps.length * 0.95) - 1].toFixed(1) : null,
-          video: v.paused ? null : [v.videoWidth, v.videoHeight], frames: end.totalVideoFrames - q.totalVideoFrames,
-          dropped: end.droppedVideoFrames - q.droppedVideoFrames, rate: [rate, v.playbackRate], time: +v.currentTime.toFixed(3),
+          sharedVideo: gpuNow, sharedScene: sceneGpuNow,
+          video: gpuNow ? gpuSize : (v.paused ? null : [v.videoWidth, v.videoHeight]),
+          frames: gpuNow ? gpuFrames : (end.totalVideoFrames - q.totalVideoFrames),
+          dropped: gpuNow ? 0 : (end.droppedVideoFrames - q.droppedVideoFrames),
+          rate: [rate, v.playbackRate], time: +v.currentTime.toFixed(3),
           events: window.playEvents?.splice(0) };
-      });
+      }, scaling ? 8000 : 4000);
+      const vhWc1 = app.__driftVideoHost && app.__driftVideoHost.webContents();
+      if (vh0 && vhWc1) {
+        const vh1 = await pageRun(vhWc1, () => window.__videoHostStats ? window.__videoHostStats() : null).catch(() => null);
+        if (vh1 && res.length && res[0].sharedVideo) {
+          res[0].dropped = Math.max(0, vh1.dropped - vh0.dropped);
+          res[0].hostFrames = Math.max(0, vh1.frames - vh0.frames);
+        }
+      }
+      return res;
     };
-    patch({ quality: 1, cat: false, mode: 'span', scene: 'aurora' });
+    patch({ quality: 1, cat: false, mode: scaling ? 'mirror' : 'span', scene: process.env.DRIFT_PERF_SCENE || (scaling ? 'silk' : 'aurora') });
     try {
       for (const { win } of windows) { win.setIgnoreMouseEvents(true); win.showInactive(); }
-      const scene = await sample();
+      const scene = await sample('silk');
       await all(() => {
         window.playEvents = [];
         const v = document.querySelector('#v'), start = performance.now();
@@ -183,7 +210,9 @@ exports.measure = async function measure(app, windows, pageRun, patch, setVideos
       });
       patch({ mode: 'mirror' });
       setVideos([process.env.DRIFT_PERF_CLIP]);
-      const mirror = await sample();
+      const mirror = await sample('video');
+      if (scaling) return { startup, windowsCreatedMs, displays: windows.map(w => w.key), scene, mirror,
+        ok: scene.every(s => s.fps > 0) && mirror.every(s => s.video?.[0] === 1920 && s.frames > 0) };
       patch({ mode: 'mix', perDisplay: Object.fromEntries(windows.map(({ key }, i) => [key, i ? 'aurora' : 'video'])) });
       const mix = await sample();
       const width = mode === '--4k' ? 3840 : 1920;

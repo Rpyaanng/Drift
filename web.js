@@ -22,6 +22,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const createOutside = require('./outside');
 const ublock = require('./surf-ublock');
+const { createExtensionManager } = require('./surf-extensions');
 const createLanGuard = require('./surf-lan');
 const createHome = require('./surf-home');       // the start page's data: its settings, quotes, weather, news and stats
 const createPages = require('./surf-pages');       // drift://downloads, history, bookmarks and settings, and what they keep
@@ -169,13 +170,42 @@ module.exports = function createWeb(hooks, opts = {}) {
   const viewFor = (t) => { const v = t && live(t) ? lastBy.get(t.wc) : undefined; return v !== undefined && cur(v) === t ? v : t ? viewsOn(t)[0] : undefined; };
   // Surf's own pages (drift://downloads…): the PC's own browser only. A web page can't go to one, or open one, by itself, as in
   // Chrome (chrome://settings): only the bar, the shortcuts and the pages themselves lead there.
-  const okPage = (u) => isPage(u) || (!headless && (isInternal(u) || isSource(u)));
-  const navOk = (page, u) => okPage(u) && (!isInternal(u) || /^drift:/i.test(page.getURL() || '')) && (!isSource(u) || /^view-source:/i.test(page.getURL() || ''));
+  const extMgr = headless ? null : createExtensionManager(hooks.extensionsDir ? hooks.extensionsDir() : path.join(app.getPath('userData'), 'surf-extensions'), { changed: () => hooks.changed() });
+  if (extMgr) extMgr.pruneRemoved();
+  const isExtUrl = (u) => !!extMgr && extMgr.isAllowedExtUrl(u);
+  const okPage = (u) => isPage(u) || (!headless && (isInternal(u) || isSource(u) || isExtUrl(u)));
+  const navOk = (page, u) => okPage(u) && (!isInternal(u) || /^drift:/i.test(page.getURL() || '')) && (!isSource(u) || /^view-source:/i.test(page.getURL() || '')) && (!isExtUrl(u) || /^(?:drift|chrome-extension):/i.test(page.getURL() || ''));
+  const pickExtFolder = async () => {
+    const host = holderNow(), parent = host && !host.isDestroyed() ? BrowserWindow.fromWebContents(host) : null;
+    const opts = { title: 'Load unpacked extension folder', properties: ['openDirectory'] };
+    const r = await (parent ? dialog.showOpenDialog(parent, opts) : dialog.showOpenDialog(opts));
+    return !r.canceled && r.filePaths && r.filePaths[0] ? r.filePaths[0] : '';
+  };
+  const pickExtArchive = async () => {
+    const host = holderNow(), parent = host && !host.isDestroyed() ? BrowserWindow.fromWebContents(host) : null;
+    const opts = { title: 'Install extension (.crx or .zip)', properties: ['openFile'], filters: [{ name: 'Browser Extensions', extensions: ['crx', 'zip'] }] };
+    const r = await (parent ? dialog.showOpenDialog(parent, opts) : dialog.showOpenDialog(opts));
+    return !r.canceled && r.filePaths && r.filePaths[0] ? r.filePaths[0] : '';
+  };
+  const openExtPage = (u, k, v) => {
+    if (!extMgr || !extMgr.isAllowedExtUrl(u)) return { error: 'That extension page is not available.' };
+    const had = tabs.find((x) => (x.url || x.pending) === u);
+    if (had) select(had.id, v); else newTab(u, false, v);
+    up(k);
+    return { ok: true };
+  };
   const pages = headless ? null : createPages(PART, {
     downloads: () => dlList(), dlAct: (id, op, since) => dlAct(id, op, since),
     adblock: () => hooks.blockAds(), setAdblock: (v) => { if (hooks.setAdblock) hooks.setAdblock(v); },
     prefs: () => (hooks.prefs ? hooks.prefs() : null), setPrefs: (p) => { if (hooks.setPrefs) hooks.setPrefs(p); },
     pickFolder, clearSite, accent: hooks.accent, changed: () => { resized(); hooks.changed(); },
+    extState: () => extMgr.state(),
+    extInstallStore: async (input) => { await userExtsReady().catch(() => {}); return extMgr.installFromStore(input, sess()); },
+    extInstallFolder: async () => { const dir = await pickExtFolder(); if (!dir) return null; await userExtsReady().catch(() => {}); return extMgr.installFromFolder(dir, sess()); },
+    extInstallFile: async () => { const file = await pickExtArchive(); if (!file) return null; await userExtsReady().catch(() => {}); return extMgr.installFromArchive(file, sess()); },
+    extToggle: async (id, on) => { await userExtsReady().catch(() => {}); return extMgr.setEnabled(id, on, sess()); },
+    extRemove: (id) => extMgr.remove(id),
+    extOpen: (u) => openExtPage(u),
   });
   // The hub's browser is everyone's: its start page shows the host's specs and browsing only as hooks.showcase() allows, and only
   // the host may change it, which they're taken to be doing when the last click or key in its pages was theirs (`lastHand`).
@@ -294,7 +324,7 @@ module.exports = function createWeb(hooks, opts = {}) {
       if (!m) return;
       const t = byId(m.tab);
       if (!live(t) || t.wc !== wc || (m.frame && frame && m.frame !== frame)) return;
-      hooks.mediaFrame(buf);
+      hooks.mediaFrame(buf, wc, backdropMode);
     };
     const willDownload = (item, wc) => { if (headless) holdDownload(item, wc); else download(item, wc); };
     const drift = async (req) => {
@@ -580,12 +610,30 @@ module.exports = function createWeb(hooks, opts = {}) {
     hostWc.on('will-attach-webview', (e, prefs, params) => {
       if (!on || params.partition !== PART) { e.preventDefault(); return; }
       delete prefs.preloadURL; delete prefs.preload;
+      // Extension toolbar popups (<webview src="chrome-extension://<id>/<popup.html>">) attach directly without becoming a browser tab
+      if (extMgr && extMgr.isPopupUrl(params.src)) {
+        Object.assign(prefs, { nodeIntegration: false, contextIsolation: true, sandbox: true });
+        return;
+      }
       // nodeIntegrationInSubFrames only lets the password guard run inside frames too (a sign-in box is often in one): pages still get no Node
       Object.assign(prefs, { nodeIntegration: false, nodeIntegrationInSubFrames: true, contextIsolation: true, sandbox: true, backgroundThrottling: false });
       params.src = 'about:blank';
     });
     hostWc.on('did-attach-webview', (_e, page) => {
       learnIdent(hostWc, tellIdent);
+      if (extMgr && extMgr.isAllowedExtUrl(page.getURL())) {
+        page.setWindowOpenHandler(({ url }) => {
+          if (isWeb(url) || extMgr.isAllowedExtUrl(url)) { newTab(url, false); up(); }
+          return { action: 'deny' };
+        });
+        page.on('will-navigate', (e, u) => {
+          if (!extMgr.isAllowedExtUrl(u)) {
+            e.preventDefault();
+            if (isWeb(u)) { newTab(u, false); up(); }
+          }
+        });
+        return;
+      }
       const id = page.id;
       fresh.set(id, { page, hostWc }); page.once('destroyed', () => fresh.delete(id));
       page.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -903,11 +951,18 @@ module.exports = function createWeb(hooks, opts = {}) {
     }
     return wv;
   }
+  // ---- user-installed browser extensions (host Surf only, never hub Surf) ----
+  let userExts = null;
+  function userExtsReady() {
+    if (!extMgr) return Promise.resolve();
+    if (!userExts) userExts = extMgr.loadAll(sess()).catch((e) => { console.error('[surf-extensions]', e && e.message); });
+    return userExts;
+  }
   // Loads what a tab is waiting to show, once its page is there, the extensions and blocking are in place and Widevine is ready.
   function go(t) {
     if (!live(t) || !t.pending) return;
     const page = t.wc, my = ++t.seq;
-    const ready = Promise.all([block(), widevine(), netReady().catch(() => {})]);
+    const ready = Promise.all([block(), widevine(), netReady().catch(() => {}), userExtsReady().catch(() => {})]);
     Promise.race([ready, new Promise((r) => setTimeout(r, 15000))]).then(() => lanReady()).then(() => {       // (the first time, uBlock Origin is downloaded: ~6 MB; the proxy is never skipped)
       if (my !== t.seq || t.wc !== page || page.isDestroyed() || !t.pending) return;
       const u = t.pending; t.pending = '';
@@ -962,27 +1017,28 @@ module.exports = function createWeb(hooks, opts = {}) {
     }
     return best;
   }
-  let backdropWant = false, backdropTarget = null;
+  let backdropWant = false, backdropTarget = null, backdropMode = false;
   function syncBackdrop() {
     if (headless) return;
     const m = backdropWant ? pickMedia() : null;
-    const t = m && m.playing ? byId(m.tab) : null;
+    const t = m && (m.playing || backdropWant !== 'backdrop') ? byId(m.tab) : null;
     const next = live(t) ? (m.frame && !m.frame.isDestroyed() ? m.frame : t.wc) : null;
-    if (next === backdropTarget) return;
+    if (next === backdropTarget && backdropWant === backdropMode) return;
     if (backdropTarget) { try { if (!backdropTarget.isDestroyed()) backdropTarget.send('surf-media-backdrop', false); } catch {} }
     backdropTarget = next;
-    if (backdropTarget) { try { if (!backdropTarget.isDestroyed()) backdropTarget.send('surf-media-backdrop', true); } catch { backdropTarget = null; } }
+    backdropMode = backdropWant;
+    if (backdropTarget) { try { if (!backdropTarget.isDestroyed()) backdropTarget.send('surf-media-backdrop', backdropMode); } catch { backdropTarget = null; } }
   }
-  function setMediaBackdrop(on) {
+  function setMediaBackdrop(on, palette = false, strained = false) {
     if (headless) return;
-    backdropWant = !!on;
+    backdropWant = on ? 'backdrop' : palette ? (strained ? 'palette-slow' : 'palette') : false;
     syncBackdrop();
   }
   function notifyMedia() {
     if (headless || !hooks.media) return;
     const m = pickMedia();
     syncBackdrop();
-    hooks.media(m ? { tab: m.tab, title: m.title, artist: m.artist, album: m.album, site: m.site, arts: m.arts, playing: m.playing, can: m.can, dur: m.dur, pos: m.pos, at: m.at, playAt: m.playAt } : null);
+    hooks.media(m ? { tab: m.tab, wcId: byId(m.tab).wc.id, title: m.title, artist: m.artist, album: m.album, site: m.site, arts: m.arts, playing: m.playing, can: m.can, dur: m.dur, pos: m.pos, at: m.at, playAt: m.playAt } : null);
   }
   function mediaDo(action, value) {
     const m = pickMedia();
@@ -1318,7 +1374,8 @@ module.exports = function createWeb(hooks, opts = {}) {
     else if (m.do === 'nth') { const n = +m.n | 0, x = n === 9 ? tabs[tabs.length - 1] : tabs[n - 1]; if (x) select(x.id, v); }
     else if (m.do === 'zoom') zoom(Math.sign(+m.n || 0), v);
     else if (m.do === 'unfull') unfullTab(t);
-    else if (m.do === 'history' || m.do === 'downloads' || m.do === 'bookmarks' || m.do === 'settings') return openPage(m.do, k, v);
+    else if (m.do === 'history' || m.do === 'downloads' || m.do === 'bookmarks' || m.do === 'extensions' || m.do === 'settings') return openPage(m.do, k, v);
+    else if (m.do === 'ext-open') return openExtPage(String(m.url || ''), k, v);
     else if (m.do === 'bookmark') return bookmark(v);
     else if (m.do === 'bm-bar') { if (headless) return { error: 'Bookmarks bar is in your own Surf only.' }; pages.toggleBmBar(); resized(); return { ok: true }; }
     else if (m.do === 'bm-del') { if (!headless && m.id) pages.removeMarkById(+m.id); return { ok: true }; }
@@ -1333,7 +1390,7 @@ module.exports = function createWeb(hooks, opts = {}) {
   }
 
   // ---- sharing ----
-  const PAGE_TITLES = { downloads: 'Downloads', history: 'History', bookmarks: 'Bookmarks', settings: 'Settings' };
+  const PAGE_TITLES = { downloads: 'Downloads', history: 'History', bookmarks: 'Bookmarks', extensions: 'Extensions', settings: 'Settings' };
   const label = (t) => t.title || (isHome(t.url || t.pending) ? 'New tab' : isSource(t.url || t.pending) ? 'Source: ' + site((t.url || t.pending).slice(12)) : PAGE_TITLES[internalName(t.url || t.pending)] || site(t.url || t.pending)) || 'New tab';
   // each tab in the bar: its name, its site's icon, whether it's loading, pinned, muted or playing sound, and whether it's the start page
   const tabView = (x) => {
@@ -1689,6 +1746,7 @@ module.exports = function createWeb(hooks, opts = {}) {
     return { loadError, star: !!t && isWeb(t.url) && pages.marked(t.url), canStar: !!t && isWeb(t.url) && !out, canPage: !!t && isWeb(t.url) && !out && !loadError,
       muted: !!(t && t.muted), zoom: z, dl: dlSummary(), bmBar: bmOn, bookmarks: bmOn ? pages.listMarks(40) : [],
       closed: closed.slice(-6).reverse(),
+      exts: extMgr ? extMgr.toolbarList() : [],
       find: finding && finding.wc === (t && t.wc) ? { q: finding.q, n: finding.n, of: finding.of } : null, engine: pages.engine().name };
   }
   // The hub's pages are silent on this PC unless the host is in the hub (muted(tabId) says, for each tab): a capture has their sound either way
@@ -1872,7 +1930,7 @@ module.exports = function createWeb(hooks, opts = {}) {
     if (!to.length) { tex.release(); return; }
     let imp;
     try { imp = sharedTexture.importSharedTexture({ textureInfo: tex.textureInfo, allReferencesReleased: () => tex.release() }); } catch { tex.release(); return; }
-    const mine = t.out = Promise.all(to.map((v) => sharedTexture.sendSharedTexture({ frame: v.mainFrame, importedSharedTexture: imp }).catch(() => {})))
+    const mine = t.out = Promise.all(to.map((v) => sharedTexture.sendSharedTexture({ frame: v.mainFrame, importedSharedTexture: imp }, { channel: 'surf' }).catch(() => {})))
       .then(() => {
         imp.release();
         if (t.out !== mine) return;

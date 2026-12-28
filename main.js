@@ -1,5 +1,5 @@
 // Drift — main process: one fullscreen window per monitor, shared state, hidden audio engine window.
-const { app, BrowserWindow, ipcMain, screen, dialog, powerSaveBlocker, shell, session, desktopCapturer, net, clipboard, webContents, protocol, safeStorage, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, dialog, powerSaveBlocker, shell, session, desktopCapturer, net, clipboard, webContents, protocol, safeStorage, Tray, Menu, nativeImage, sharedTexture } = require('electron');
 const { pathToFileURL } = require('url');
 const http = require('http');
 const os = require('os');
@@ -23,6 +23,8 @@ const getSketch = () => require('./sketch');
 const SKETCH_SOLO = process.env.DRIFT_SKETCH_SOLO || '';       // dev: Sketch & Guess alone. =1: you always draw ("Practice" sits in); =guess: "Practice" draws and tells you the word, "Buddy" guesses too (sketchBots)       // can it be played alone (dealt here)? Sketch & Guess needs people: only at a hub
 const createFiles = require('./files');
 const createWeb = require('./web');
+const createVideoHost = require('./video-host');
+const createSceneHost = require('./scene-host');
 const createUpdater = require('./updater');
 const { readTags } = require('./tags');
 
@@ -105,6 +107,7 @@ const DEFAULTS = {
   hoverFocus: true,       // move focus to whichever Drift window the cursor hovers over (only while Drift is focused)
   surfMirror: false,       // the Surf page shows on every other monitor too (see "mirroring" in renderer/app.js)
   surfGpu: false,          // Surf's pages are drawn offscreen and handed to the windows as textures on the graphics card (see web.js)
+  sharedSceneMode: 'auto', // 'auto' | 'shared' | 'local' — offscreen single-render mirrored scenes (scene-host.js)
   surfTheme: 'glass',      // the look of Surf's bar (Settings → "Surf bar style"): 'glass', 'tint', 'graphite', 'day', 'aurora' or 'min' (style.css #surfBar.t-*)
   surfFit: 'own',          // while mirroring, the page's size: 'own' keeps the Surf monitor's, stretched partway to the others' shapes; or 'exact', 'widest', 'sharpest', 'd<n>' (pageSize)
   surfPin: false,          // keep Surf's bar pinned across the top in full screen too, like a desktop browser (drift://settings)
@@ -821,12 +824,53 @@ function noteProgress(done) {
   const keys = Object.keys(all); for (let i = 0; i < keys.length - PROGRESS_KEEP; i++) delete all[keys[i]];
   saveSoon();
 }
-// On local multi-screen playback the leader can correct the initial clock
-// once, so all decoders don't try to make up opening time at >60 fps.
-function startClock(p) {
+let vBarrier = null;
+function clearVideoBarrier() {
+  if (vBarrier) { clearTimeout(vBarrier.timer); vBarrier = null; }
+  if (vclock && vclock.barrier) vclock = { ...vclock, barrier: false };
+}
+function releaseVideoBarrierIfReady() {
+  if (!vBarrier || vclock.seq !== vBarrier.seq) return;
+  const targets = visWins.filter((v) => winLive(v.win) && playsVideo(v.key));
+  if (!targets.length) return;
+  if (targets.every((v) => vBarrier.ready.has(v.win.webContents.id))) {
+    const b = vBarrier;
+    vBarrier = null;
+    clearTimeout(b.timer);
+    if (vclock.seq === b.seq && !state.video.paused) {
+      vclock = { ...vclock, barrier: false, startedAt: Date.now() + 80 - vclock.pos * 1000 };
+      pushState();
+    }
+  }
+}
+function armVideoBarrier(pos, seq, willPlay) {
+  clearVideoBarrier();
+  if (!willPlay || visWins.length <= 1 || remote || p2p.role() !== 'off' || xcActive()) return false;
+  // Shared single-decoder video has only one decoder, so no multi-decoder startup barrier is needed
+  const willShare = !!(sharedTexture && sharedTexture.importSharedTexture && sharedTexture.sendSharedTexture
+    && videoHost && !videoHost.isFailed() && (state.mode === 'mirror' || state.mode === 'span')
+    && !(state.sysShader && state.sysShader !== 'off' && (state.sysShaderStrength ?? 1) > 0.005));
+  if (willShare) return false;
+  vclock = { startedAt: Date.now() + 1500 - pos * 1000, pos, alignStart: false, barrier: true, seq };
+  const timer = setTimeout(() => {
+    if (!vBarrier || vBarrier.seq !== seq) return;
+    vBarrier = null;
+    if (vclock.seq !== seq || state.video.paused) return;
+    vclock = { ...vclock, barrier: false, startedAt: Date.now() + 80 - vclock.pos * 1000 };
+    pushState();
+  }, 1500);
+  vBarrier = { seq, ready: new Set(), timer };
+  return true;
+}
+// On local multi-screen playback, hold the initial clock briefly until all
+// participating decoders report readyState >= 2, then start together without catch-up.
+function startClock(p, willPlay = true) {
   const pos = resumeAt(p);
-  const alignStart = visWins.length > 1 && state.mode !== 'mix' && !remote && p2p.role() === 'off';
-  vclock = { startedAt: Date.now() - pos * 1000, pos, alignStart, seq: (vclock.seq || 0) + 1 };
+  const seq = (vclock.seq || 0) + 1;
+  if (!armVideoBarrier(pos, seq, willPlay)) {
+    const alignStart = visWins.length > 1 && state.mode !== 'mix' && !remote && p2p.role() === 'off';
+    vclock = { startedAt: Date.now() - pos * 1000, pos, alignStart, seq };
+  }
   xc = { epoch: xc.epoch + 1, start: pos };
 }
 // The picture size friends get: the smaller of what this PC asks for and what the sharing PC allows.
@@ -870,6 +914,7 @@ function xcHeight() {
 }
 // Starts the stream again from where playback is (or from `from`). A stream can't be searched, so every jump needs a new one.
 function xcRestart(from) {
+  clearVideoBarrier();
   let pos = from !== undefined ? from : Math.max(0, vpos());
   if (!vpaused() && xcActive()) {
     if (remote) {       // aim ahead on a friend's clock, allowing for any time it's already held
@@ -1978,7 +2023,7 @@ function winHelperEnsure() {
   const gone = () => {
     if (winHelperProc !== p) return;
     winHelperProc = null; clearInterval(volPoll); volPoll = null;
-    gameCapBusy = false; clearTimeout(gameCapTimer); gameCapTimer = null; contentPics.game = null; gameColorSmooth = null;
+    gameCapBusy = false; clearTimeout(gameCapTimer); gameCapTimer = null; contentPics.game = null;
     let dirty = false;
     if (gameNow.name) { gameNow = { name: '', proc: '', hwnd: '', at: 0 }; dirty = true; }
     for (const v of visWins) coverSet(v, false);
@@ -2168,12 +2213,23 @@ function fetchSurfArt(urls) {
 }
 function surfMediaSeen(m) {
   const wasShown = appNowShown();
+  // Preserve the exact paused position even when the toolbar ignores small seeks.
+  const paused = m && !m.playing && surfMedia.had && surfMedia.tab === m.tab;
+  if (paused && pausedSurfFrame?.pos !== m.pos) contentCapAt = 0;
+  pausedSurfFrame = paused ? { wcId: m.wcId, pos: m.pos } : null;
+  const playbackChanged = !!m?.playing !== surfMedia.playing || (m && m.tab !== surfMedia.tab);
+  if (playbackChanged) contentCapAt = 0;
+  if (contentPics.surf?.video && (!m || m.tab !== surfMedia.tab || m.title !== surfMedia.title)) {
+    contentPics.surf = null;
+    contentCapAt = 0;
+  }
   if (!m || !m.title) {
     if (!surfMedia.title && !surfMedia.playing && !surfMedia.had) return;
     surfMedia = { tab: 0, title: '', artist: '', album: '', site: '', artUrl: '', playing: false, had: false, key: 0, can: '', dur: 0, pos: 0, at: 0, playAt: 0 };
     surfArtFetchSeq++;
     surfArt = { key: ++appArtSeq, url: '', src: '' };
     if (wasShown) pushState();
+    else syncSurfBackdrop();
     return;
   }
   const now = Date.now();
@@ -2194,6 +2250,7 @@ function surfMediaSeen(m) {
   if (changed) surfMedia = { ...surfMedia, ...next };
   if (artChanged) fetchSurfArt(arts);
   if (changed && (appNowShown() || wasShown)) pushState();
+  else if (playbackChanged) syncSurfBackdrop();
 }
 // Whether Media's music screen may show it: as for Spotify's controls (spotifyLead), something that has played, while none of
 // Drift's own music or a video plays. Only with an artist for Windows SMTC: Windows doesn't say music from video (a browser calls
@@ -2575,9 +2632,9 @@ ipcMain.handle('artist-bio', (_e, artist) => {
 // colours from it. A picture not renewed for 9 s (12 s for a game) has gone (the game closed/minimized, the page put away).
 const contentPics = { game: null, video: null, broadcast: null, surf: null };       // { url, pal?, luma?, at, name?, hwnd? }
 let gameNow = { name: '', proc: '', hwnd: '', at: 0 };
-let contentBusy = false, contentCapAt = 0;
+let contentBusy = false, contentCapAt = 0, pausedSurfFrame = null;
 let gameCapBusy = false, gameCapTimer = null, gameBlackStreak = 0, gameFallbackBusy = false, gameFallbackAt = 0;
-let gameColorSmooth = null, gameDetectAt = 0; // { hwnd, h1, s1, l1, h2, s2, flatStreak }
+let gameDetectAt = 0;
 function setGameNow(name, proc, hwnd) {
   const p = String(proc || '').trim(), raw = String(name || '').trim();
   const mapped = GAME_PROC_NAMES[p.toLowerCase()] || (/^americas\s*\|/i.test(raw) ? 'Grand Theft Auto 6' : '');
@@ -2780,213 +2837,27 @@ ipcMain.handle('game-info', (_e, name, proc) => {
   }
   return gameInfoCache.get(k);
 });
-// Game-aware tonal palette extraction directly from a GPU-downscaled BGRA frame (no PNG encode/decode or per-monitor canvas readback):
-// - Separates the frame into tonal bands (deep shadows/darkness, low-midtones, dominant midtones, and highlights) instead of globally averaging
-// - Preserves actual scene darkness & highlight intensity (dark caves stay dark, bright skies/torches/neon pop in the highlight slot)
-// - HUD-aware spatial weighting (downweights outer edges, corners, and bottom action-bar strip)
-// - 36-bin circular hue clustering per tonal band (fixes pure red 0°/360° bin splitting)
-// - Temporal EMA smoothing, perceptual deadband, and brief black/white transition hold
-// Pre-allocated scratch buffers for extractGamePalette (zero per-tick heap churn or O(N log N) sorting)
-let palCap = 0, palY, palH, palS, palL, palC, palSpW, palSin, palCos;
-const palHist = new Float32Array(64);
-const palBinW = new Float32Array(36), palBinSin = new Float32Array(36), palBinCos = new Float32Array(36);
-const palBinS = new Float32Array(36), palBinL = new Float32Array(36);
+const contentColors = require('./renderer/content-colors');
 function extractGamePalette(buf, w, h, hwnd) {
-  if (!buf || w < 4 || h < 4 || buf.length < w * h * 4) return null;
-  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-  const hslHex = (hu, s, l) => {
-    hu = ((hu % 1) + 1) % 1;
-    s = clamp(s, 0, 1); l = clamp(l, 0, 1);
-    const f = (n) => {
-      const k = (n + hu * 12) % 12, a = s * Math.min(l, 1 - l);
-      return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0');
-    };
-    return '#' + f(0) + f(8) + f(4);
-  };
-  const N = 36, TAU = Math.PI * 2, count = w * h;
-  if (count > palCap) {
-    palCap = count;
-    palY = new Float32Array(count); palH = new Float32Array(count);
-    palS = new Float32Array(count); palL = new Float32Array(count);
-    palC = new Float32Array(count); palSpW = new Float32Array(count);
-    palSin = new Float32Array(count); palCos = new Float32Array(count);
-  }
-  palHist.fill(0);
-  let centerY = 0, centerN = 0, totalSw = 0, pi = 0;
-  for (let y = 0; y < h; y++) {
-    const v = (y + 0.5) / h, dy = Math.abs(v - 0.5) * 2;
-    const wy = dy <= 0.65 ? 1 : Math.max(0.18, 1 - ((dy - 0.65) / 0.35) * 0.82);
-    const botMul = v > 0.82 ? 0.45 : 1; // downweight bottom HUD / action bars / subtitles
-    const rowOff = y * w;
-    for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w, dx = Math.abs(u - 0.5) * 2;
-      const wx = dx <= 0.65 ? 1 : Math.max(0.18, 1 - ((dx - 0.65) / 0.35) * 0.82);
-      const cornerMul = dx > 0.7 && dy > 0.7 ? 0.25 : 1; // heavily downweight minimap / health-bar corners
-      const spW = wx * wy * botMul * cornerMul;
-
-      const idx = (rowOff + x) * 4;
-      const b = buf[idx] / 255, g = buf[idx + 1] / 255, r = buf[idx + 2] / 255;
-      const Y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
-      const s = d > 0 ? d / (1 - Math.abs(2 * l - 1)) : 0;
-      const hu = d > 0 ? (mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) / 6 : 0;
-      const ang = hu * TAU;
-      if (dx <= 0.7 && dy <= 0.7) { centerY += Y; centerN++; }
-      totalSw += spW;
-      const hb = Math.min(63, (Y * 64) | 0);
-      palHist[hb] += spW;
-      palY[pi] = Y; palH[pi] = hu; palS[pi] = s; palL[pi] = l; palC[pi] = d; palSpW[pi] = spW;
-      palSin[pi] = Math.sin(ang); palCos[pi] = Math.cos(ang);
-      pi++;
-    }
-  }
-  const avgY = centerN > 0 ? centerY / centerN : 0.35;
-  const prev = gameColorSmooth && gameColorSmooth.hwnd === hwnd ? gameColorSmooth : null;
-  if (avgY < 0.015 || avgY > 0.96) {
-    // Brief fade-to-black / flashbang: hold previous smoothed palette for up to 2 ticks
-    if (prev && prev.flatStreak < 2) { prev.flatStreak++; return { pal: prev.pal, luma: prev.outLuma }; }
-  }
-
-  // O(64) weighted luminance percentiles via histogram (captures darkness p15, scene body p50, highlights p94)
-  const pct = (q) => {
-    const target = totalSw * q;
-    let acc = 0;
-    for (let i = 0; i < 64; i++) {
-      acc += palHist[i];
-      if (acc >= target) return (i + 0.5) / 64;
-    }
-    return 1;
-  };
-  const darkY = pct(0.15), midY = pct(0.50), hiCut = pct(0.86), brightY = pct(0.94);
-  const darkCut = Math.max(pct(0.32), darkY + 0.06);
-  const contrast = Math.max(0, brightY - darkY);
-
-  // Extract the strongest hue cluster inside a tonal band using reusable typed arrays.
-  // chromaExp controls how strongly vivid colours beat large dull areas (dirt/wood/stone/brown).
-  const bandPeak = (weightFn, minSat = 0.08, chromaExp = 1.6) => {
-    palBinW.fill(0); palBinSin.fill(0); palBinCos.fill(0); palBinS.fill(0); palBinL.fill(0);
-    let totW = 0, totL = 0, totS = 0;
-    for (let i = 0; i < count; i++) {
-      const bw = weightFn(palY[i], palS[i], palL[i], palSpW[i]);
-      if (bw <= 0) continue;
-      const s = palS[i];
-      totW += bw; totL += palL[i] * bw; totS += s * bw;
-      if (s < minSat) continue;
-      const cw = bw * Math.pow(s, chromaExp) * (0.15 + palC[i]);
-      const bi = Math.floor(palH[i] * N) % N;
-      palBinW[bi] += cw; palBinSin[bi] += palSin[i] * cw; palBinCos[bi] += palCos[i] * cw;
-      palBinS[bi] += s * cw; palBinL[bi] += palL[i] * cw;
-    }
-    if (totW <= 0) return null;
-    let pBest = 0, bestScore = 0;
-    for (let i = 0; i < N; i++) {
-      const sc = 0.25 * palBinW[(i + N - 1) % N] + 0.5 * palBinW[i] + 0.25 * palBinW[(i + 1) % N];
-      if (sc > bestScore) { bestScore = sc; pBest = i; }
-    }
-    let wt = 0, sn = 0, cs = 0, sw = 0, lw = 0;
-    for (let o = -1; o <= 1; o++) {
-      const idx = (pBest + o + N) % N;
-      wt += palBinW[idx]; sn += palBinSin[idx]; cs += palBinCos[idx]; sw += palBinS[idx]; lw += palBinL[idx];
-    }
-    if (wt <= 0 || bestScore < totW * 0.004) {
-      return { achromatic: true, h: 0, s: clamp(totS / totW, 0, 0.12), l: totL / totW, w: totW };
-    }
-    return { achromatic: false, h: ((Math.atan2(sn, cs) / TAU) + 1) % 1, s: sw / wt, l: lw / wt, w: wt };
-  };
-
-  // 1. Deep shadow / darkness band (darkest ~32% of the frame)
-  const darkDenom = Math.max(0.08, darkCut + 0.04);
-  const shadow = bandPeak((Y, _s, _l, spW) => (Y <= darkCut ? spW * (1 - Y / darkDenom) : 0), 0.06, 1.4);
-  // 2. Low-midtone band (between shadows and highlights)
-  const lowMidMin = darkY * 0.7, lowMidMax = Math.max(hiCut, 0.45);
-  const lowMid = bandPeak((Y, _s, _l, spW) => (Y >= lowMidMin && Y <= lowMidMax ? spW : 0), 0.10, 1.8);
-  // 3. Dominant vivid accent band (strongly favors true chroma over large dull brown/beige/grey surfaces)
-  const body = bandPeak((_Y, _s, l, spW) => (l >= 0.08 && l <= 0.92 ? spW * clamp(1 - Math.abs(l - 0.52) * 1.1, 0.25, 1) : 0), 0.14, 2.3);
-  // 4. Highlights band (brightest ~14% of pixels + vivid bright emissives like fire/neon/sky, weighted strongly toward peak luminance)
-  const hiThresh = Math.max(hiCut, midY + 0.06), hiDenom = Math.max(0.06, brightY - midY + 0.03);
-  const hi = bandPeak((Y, s, _l, spW) => {
-    if (Y < hiThresh && !(Y > midY + 0.15 && s > 0.6)) return 0;
-    const norm = clamp((Y - midY) / hiDenom, 0.1, 1.4);
-    return spW * norm * norm;
-  }, 0.08, 1.9);
-
-  const fallbackH = (body && !body.achromatic) ? body.h : (hi && !hi.achromatic) ? hi.h : (lowMid && !lowMid.achromatic) ? lowMid.h : 0.6;
-  // Warm orange-yellow hues (20°-55°) look muddy brown when dark; keep them luminous in c2 and restrained in dark shadow stops
-  const isWarmEarth = (h) => h >= 0.045 && h <= 0.155;
-
-  // Map extracted tonal bands into Drift's 4 palette stops [darkness, low-mid, primary, highlight]
-  // Scene darkness is carried by c0, c1, and picture-driven effectiveBright, while c2/c3 preserve vivid accents & highlights
-  const c0H = shadow && !shadow.achromatic ? shadow.h : (lowMid && !lowMid.achromatic ? lowMid.h : fallbackH);
-  const c0 = {
-    h: c0H,
-    s: shadow && !shadow.achromatic ? clamp(shadow.s * (isWarmEarth(c0H) ? 0.50 : 0.80), 0.06, isWarmEarth(c0H) ? 0.32 : 0.52) : 0.06,
-    l: clamp(darkY * 0.38, 0.01, 0.11),
-  };
-  const c1H = lowMid && !lowMid.achromatic ? lowMid.h : c0.h;
-  const c1 = {
-    h: c1H,
-    s: lowMid && !lowMid.achromatic ? clamp(lowMid.s * (isWarmEarth(c1H) ? 0.65 : 0.88), 0.08, isWarmEarth(c1H) ? 0.42 : 0.65) : 0.08,
-    l: clamp(0.06 + midY * 0.32, 0.06, 0.28),
-  };
-  const c2H = body && !body.achromatic ? body.h : c1.h;
-  const c2MinL = isWarmEarth(c2H) ? 0.46 : 0.24; // prevent orange/gold accents from collapsing into muddy brown
-  const c2 = {
-    h: c2H,
-    s: body && !body.achromatic ? clamp(body.s, 0.24, 0.94) : 0.10,
-    l: clamp(0.24 + midY * 0.44 + contrast * 0.16, c2MinL, 0.68),
-  };
-  const c3 = {
-    h: hi && !hi.achromatic ? hi.h : (c2.h + 0.06) % 1,
-    s: hi ? (hi.achromatic ? clamp(hi.s, 0.02, 0.14) : clamp(hi.s, 0.24, 0.94)) : clamp(c2.s * 0.75, 0.10, 0.80),
-    l: clamp(0.40 + brightY * 0.50, 0.36, 0.92),
-  };
-
-  const sceneLuma = clamp(0.65 * midY + 0.35 * brightY, 0, 1);
-  let cols = [c0, c1, c2, c3], luma = sceneLuma;
-  if (prev && prev.cols) {
-    const lerpHue = (a, b, t) => {
-      let diff = ((b - a + 1.5) % 1) - 0.5;
-      return ((a + diff * t) % 1 + 1) % 1;
-    };
-    const hueJump = Math.abs(((c2.h - prev.cols[2].h + 1.5) % 1) - 0.5);
-    const alpha = hueJump > 0.25 ? 0.32 : 0.52;
-    cols = cols.map((c, i) => ({
-      h: lerpHue(prev.cols[i].h, c.h, alpha),
-      s: prev.cols[i].s + (c.s - prev.cols[i].s) * alpha,
-      l: prev.cols[i].l + (c.l - prev.cols[i].l) * alpha,
-    }));
-    luma = typeof prev.luma === 'number' ? prev.luma + (sceneLuma - prev.luma) * alpha : sceneLuma;
-  }
-  const pal = cols.map((c) => hslHex(c.h, c.s, c.l));
-  let outPal = pal, outLuma = Math.round(luma * 100) / 100;
-  if (prev && prev.pal) {
-    const hexDiff = (a, b) => {
-      const dr = Math.abs(parseInt(a.slice(1, 3), 16) - parseInt(b.slice(1, 3), 16));
-      const dg = Math.abs(parseInt(a.slice(3, 5), 16) - parseInt(b.slice(3, 5), 16));
-      const db = Math.abs(parseInt(a.slice(5, 7), 16) - parseInt(b.slice(5, 7), 16));
-      return Math.max(dr, dg, db);
-    };
-    const lumaDiff = typeof prev.outLuma === 'number' ? Math.abs(outLuma - prev.outLuma) : 1;
-    if (pal.every((c, i) => hexDiff(c, prev.pal[i]) <= 6) && lumaDiff <= 0.03) { outPal = prev.pal; outLuma = prev.outLuma; }
-  }
-  gameColorSmooth = { hwnd, cols, luma, outLuma, flatStreak: 0, pal: outPal };
-  return { pal: outPal, luma: outLuma };
+  const previous = contentPics.game?.hwnd === hwnd ? contentPics.game : null;
+  return contentColors.extract(buf, w, h, { bgra: true, hud: true, previous });
 }
 function contentSend() {
   if (state.palette !== 'content' || allSurf()) return;
   const surfTtl = surfVideo() ? 18000 : 9000;
   const fresh = (k) => (contentPics[k] && Date.now() - contentPics[k].at < (k === 'game' ? 12000 : k === 'surf' ? surfTtl : 9000) ? contentPics[k] : null);
-  // Priority: games first, then Media (video / broadcast; music cover is also prioritized over Surf in renderer), then Surf media
+  // Live Surf video outranks its poster. Ordinary page colours still yield to music art.
   const from = fresh('game') ? 'game' : fresh('video') ? 'video' : fresh('broadcast') ? 'broadcast' : fresh('surf') ? 'surf' : '';
   const pic = from ? contentPics[from] : null;
   const url = pic && pic.url ? pic.url : '';
   const pal = pic && Array.isArray(pic.pal) ? pic.pal : null;
   const luma = pic && typeof pic.luma === 'number' ? pic.luma : null;
   const name = (from === 'game' || from === 'video') ? (pic.name || '') : '';
-  const key = from + '|' + name + '|' + (pal ? pal.join(',') + '|' + luma : url);
+  const source = from === 'surf' && pic.video ? 'surf-video' : from;
+  const key = source + '|' + name + '|' + (pal ? pal.join(',') + '|' + luma : url);
   for (const v of visWins) {
     if (!winLive(v.win) || v.covered || surfCovers(v.key) || v.lastContentKey === key) continue;
-    v.win.webContents.send('cmd', { type: 'content-pic', from, url, pal, luma, name });
+    v.win.webContents.send('cmd', { type: 'content-pic', from: source, url, pal, luma, name });
     v.lastContentKey = key;
   }
 }
@@ -3027,7 +2898,7 @@ function onGamePic(line) {
   const f = line.split('|');
   const kind = f[1];
   if (kind === 'N') {
-    gameBlackStreak = 0; gameColorSmooth = null;
+    gameBlackStreak = 0;
     setGameNow('', '', '');
     if (contentPics.game) { contentPics.game = null; contentSend(); }
     return;
@@ -3089,9 +2960,9 @@ function contentTick() {
   const localVideoFresh = !!(contentPics.video && now - contentPics.video.at < 9000);
   // Skip DXGI desktop capture (GAME 1) while full-screen Drift video is already supplying content-aware colours
   const wantGameCap = wantContent && (!localVideoFresh || anyCovered);
-  // DXGI GPU downsample is ~0.2ms so poll games every 2s for responsive ambient lighting; keep detection-only at 4s
+  // Poll live games every second, keeping detection and strained capture at 4s.
   // Video playback can leave strain elevated after it stops. Keep sampling at a reduced rate.
-  if (process.platform === 'win32' && !process.env.DRIFT_HIDDEN && !gameCapBusy && ((wantGameCap && strain === 0) || (anyCovered && now - gameDetectAt >= 4000))) {
+  if (process.platform === 'win32' && !process.env.DRIFT_HIDDEN && !gameCapBusy && ((wantGameCap && strain === 0) || ((wantGameCap || anyCovered) && now - gameDetectAt >= 4000))) {
     gameDetectAt = now;
     winHelperEnsure();
     if (winHelperSend(wantGameCap ? 'GAME 1' : 'GAME 0')) {
@@ -3104,13 +2975,30 @@ function contentTick() {
   // If an active game or Media tab video is supplying the colours, skip Surf's GPU readback
   if ((contentPics.game && now - contentPics.game.at < 12000) || (contentPics.video && now - contentPics.video.at < 9000)) { contentSend(); return; }
   const m = surfModeWas, w = m === 'own' ? (web.isOpen() ? web : null) : m === 'hub' && surfShown ? hubWeb : null, wc = w && w.pageWc();
-  if (!wc || wc.isDestroyed()) { contentSend(); return; }
-  // Full-surface capturePage() forces a GPU->CPU readback; skip while strained and keep 4s (8s during Surf video) cadence
-  if (contentBusy || strain > 0 || now - contentCapAt < (sv ? 8000 : 4000)) { contentSend(); return; }
+  if (!wc || wc.isDestroyed()) { contentPics.surf = null; contentSend(); return; }
+  if (contentPics.surf?.wcId !== wc.id) contentPics.surf = null;
+  // Prefer the small decoded frame. Cross-origin players may only allow page capture.
+  const direct = () => contentPics.surf?.direct && Date.now() - contentPics.surf.at < 2500;
+  const paused = m === 'own' && pausedSurfFrame?.wcId === wc.id;
+  const video = !!(sv || paused || (m === 'own' && surfMedia.playing));
+  if (paused && contentPics.surf?.video && (contentPics.surf.direct || contentPics.surf.pausedAt === pausedSurfFrame.pos)) {
+    contentPics.surf.at = now;
+    contentSend();
+    return;
+  }
+  if (direct() || contentBusy || wc.isLoadingMainFrame() || (strain > 0 && !video)
+      || now - contentCapAt < (video && !strain ? 1500 : 4000)) { contentSend(); return; }
+  const pausedAt = paused ? pausedSurfFrame.pos : null;
   contentBusy = true; contentCapAt = now;
-  wc.capturePage().then((img) => { if (!img.isEmpty()) contentPics.surf = { url: img.resize({ width: 32, height: 32, quality: 'good' }).toDataURL(), at: Date.now() }; contentSend(); }).catch(contentSend).finally(() => { contentBusy = false; });
+  wc.capturePage().then((img) => {
+    if (direct() || img.isEmpty() || wc.isDestroyed() || w.pageWc() !== wc) return;
+    const small = img.resize({ width: 48, height: 27, quality: 'good' });
+    const result = contentColors.extract(small.toBitmap({ scaleFactor: 1 }), 48, 27, { bgra: true, video, previous: contentPics.surf });
+    if (result) contentPics.surf = { ...result, video, pausedAt, wcId: wc.id, at: Date.now() };
+    contentSend();
+  }).catch(contentSend).finally(() => { contentBusy = false; });
 }
-setInterval(contentTick, 2000);
+setInterval(contentTick, 1000);
 
 // Volume while Spotify has the toolbar (handled by the consolidated WIN_HELPER process above).
 function spotifyVolSend(line) { winHelperSend('VOL ' + line); }
@@ -3244,6 +3132,148 @@ function sceneQuality() {
   if (gameNow.name) return Math.min(state.quality, 0.5);
   return state.quality;
 }
+let sharedVideoMeta = { w: 0, h: 0, dur: 0 };
+const videoHost = createVideoHost({
+  sharedTexture,
+  targets: () => visWins.filter((v) => winLive(v.win) && !v.covered && showsVideo(v.key)).map((v) => v.win.webContents),
+  maxSize: () => {
+    let mw = 0, mh = 0;
+    for (const v of visWins) {
+      if (!winLive(v.win)) continue;
+      const b = v.bounds || v.win.getBounds();
+      if (b.width > mw) mw = b.width;
+      if (b.height > mh) mh = b.height;
+    }
+    return { width: mw || 1920, height: mh || 1080 };
+  },
+  muted: () => !!process.env.DRIFT_MUTE,
+  onMeta: (m) => { sharedVideoMeta = m; pushStateSoon(); },
+  onCmd: (msg) => {
+    if (msg.type === 'content-pic-in') msg.shared = true;
+    const lead = videoLead();
+    const sender = lead && winLive(lead.win) ? lead.win.webContents : { id: -1, isDestroyed: () => true, send: () => {} };
+    ipcMain.emit('cmd', { sender }, msg);
+  },
+  onFail: () => { pushStateSoon(); },
+});
+app.__driftVideoHost = videoHost;
+
+// Heavy volumetric/raymarched/multi-pass scenes that benefit from single offscreen render in Mirror mode.
+// Lightweight scenes (e.g. silk) stay local in 'auto' mode unless displays are 4K+ at high quality.
+const HEAVY_SHARED_SCENES = new Set([
+  'aurora', 'nebula', 'water', 'lava', 'ridges', 'sierpinski', 'julia',
+  'polyhedra', 'globe', 'tunnel', 'cubes', 'lattice', 'menger',
+  'hyperbolic', 'apollonian', 'seaside', 'pines', 'lake', 'wallpaper',
+  'blackhole', 'city', 'rain', 'forest', 'clouds', 'ocean', 'fire',
+]);
+
+function maxActiveMonitorSize() {
+  let mw = 0, mh = 0;
+  for (const v of visWins) {
+    if (!winLive(v.win)) continue;
+    const b = v.bounds || v.win.getBounds();
+    if (b.width > mw) mw = b.width;
+    if (b.height > mh) mh = b.height;
+  }
+  return { width: mw || 1920, height: mh || 1080 };
+}
+
+const sceneHost = createSceneHost({
+  sharedTexture,
+  targets: () => visWins.filter((v) => winLive(v.win) && !v.covered && !showsVideo(v.key) && !screenOpaque(v.key)).map((v) => v.win.webContents),
+  maxSize: maxActiveMonitorSize,
+  onFail: () => { pushStateSoon(); },
+});
+app.__driftSceneHost = sceneHost;
+
+function canSharedScene() {
+  if (!sharedTexture || !sharedTexture.importSharedTexture || !sharedTexture.sendSharedTexture) return false;
+  if (!sceneHost || sceneHost.isFailed()) return false;
+  if (state.sharedSceneMode === 'local') return false;
+  if (visWins.length <= 1) return false;
+  if (state.mode !== 'mirror') return false;
+  if (state.scene === 'video' || GAME_SET.has(state.scene)) return false;
+  if (wpEditing.size > 0) return false;
+  if (state.sysShader && state.sysShader !== 'off' && (state.sysShaderStrength ?? 1) > 0.005) return false;
+  if (state.scene === 'wallpaper' && state.wallpaper && state.wallpaper.layers && state.wallpaper.layers.length > 0) return false;
+  if (state.sharedSceneMode === 'shared') return true;
+  if (HEAVY_SHARED_SCENES.has(state.scene)) return true;
+  const sz = maxActiveMonitorSize();
+  return sz.width * sz.height >= 3840 * 2160 && state.quality >= 0.75;
+}
+
+function syncSceneHost(s) {
+  if (!sceneHost) return false;
+  if (!s.sharedScene) {
+    if (sceneHost.isLive()) sceneHost.destroy();
+    return false;
+  }
+  return sceneHost.sync({
+    scene: s.scene,
+    palette: s.palette,
+    customColors: s.customColors,
+    cycleSecs: s.cycleSecs,
+    speed: s.speed,
+    brightness: s.brightness,
+    reactivity: s.reactivity,
+    overlay: s.overlay,
+    frozen: !!s.frozen,
+    quality: s.quality,
+    sceneQuality: s.sceneQuality,
+    fps: s.fps,
+    sceneFps: s.sceneFps,
+    time: s.time,
+    wallpaper: s.scene === 'wallpaper' ? s.wallpaper : null,
+  }, Math.min(s.fps || 60, s.sceneFps || s.fps || 60));
+}
+
+function canSharedVideo() {
+  if (!sharedTexture || !sharedTexture.importSharedTexture || !sharedTexture.sendSharedTexture) return false;
+  if (!videoHost || videoHost.isFailed()) return false;
+  if (visWins.length <= 1) return false;
+  if (state.mode !== 'mirror' && state.mode !== 'span') return false;
+  if (remote || p2p.role() !== 'off') return false;
+  const c = cur();
+  if (!c || !videoLead()) return false;
+  const w = xcWant();
+  if (w.sdr && visWins.some((v) => v.hdr === false) && visWins.some((v) => v.hdr !== false)) return false;
+  if (state.sysShader && state.sysShader !== 'off' && (state.sysShaderStrength ?? 1) > 0.005) return false;
+  return true;
+}
+
+function syncVideoHost(s) {
+  if (!videoHost) return false;
+  if (!s.sharedVideo) {
+    if (videoHost.isLive()) {
+      videoHost.destroy();
+      if (contentPics.video?.shared) { contentPics.video = null; contentSend(); }
+    }
+    if (sharedVideoMeta.w || sharedVideoMeta.h || sharedVideoMeta.dur) sharedVideoMeta = { w: 0, h: 0, dur: 0 };
+    return false;
+  }
+  const w = xcWant();
+  const useX = !!s.xc.base && (w.all || (w.sdr && visWins.every((v) => v.hdr === false)));
+  const vol = s.mixer.mute || s.mixer.mediaMute ? 0 : s.mixer.master * s.video.volume;
+  return videoHost.sync({
+    sampleContent: s.palette === 'content', videoName: s.videoName,
+    url: s.videoUrl,
+    useX,
+    xcBase: s.xc.base,
+    xcStart: s.xc.start,
+    xcEpoch: s.xc.epoch,
+    vclock: s.vclock,
+    paused: !!s.video.paused,
+    index: s.video.index,
+    singleLoop: s.video.files.length === 1 && s.video.autoplay !== false,
+    dur: (s.videoInfo && s.videoInfo.dur) || 0,
+    volume: vol,
+    muted: !!process.env.DRIFT_MUTE,
+    convertedAudio: !useX && s.videoAudio && s.videoAudio.mode === 'transcode' && !!s.audioBase,
+    audioBase: s.audioBase,
+    mood: s.music && s.music.mood,
+  }, Math.min(60, state.fps || 60));
+}
+
 function publicState() {
   const c = cur(), lead = videoLead();
   // while watching with a friend, the list, position and pause state are theirs
@@ -3262,6 +3292,7 @@ function publicState() {
   const videoWithScenes = !!(c && lead && !vpaused() && visWins.some(v => !showsVideo(v.key)));
   return { ...state, ...one, winList, displays, surf: undefined, locked: lockedScenes(), achievementScenes: Object.keys(ACHIEVEMENT_SCENES), tempUnlockScenes, video, subs: { ...state.subs, perFile: undefined }, subsInfo: subInfo, time: clock, nowPlaying, vclock,
     videoUrl: c ? (c.path ? pathToFileURL(c.path).href : c.src) : '', videoName: c ? c.name : '', videoPath: c ? c.path : '', videoLeader: lead && c ? lead.key : '',
+    sharedVideo: canSharedVideo(), sharedVideoMeta, sharedScene: canSharedScene(),
     localVideoClock: !!(c && !remote && !xcActive() && p2p.role() === 'off'),
     videoWithScenes, sceneFps: sceneFps(videoWithScenes), sceneQuality: sceneQuality(), gameMode: gameModeOn(), gameAutoplay: gameAutoplayAll, gameDemos: [...gameIdleDemos], gameSoon: Object.fromEntries(gameSoon), surfVideo: surfVideo(), extVideo: extVideo(), extMedia: extMedia(), needAudioLevels: needAudioLevels(), screens: visWins.length, spotify: { ...spotify, lead: spotifyLead() }, appNow: publicAppNow(), gameNow: gameNow.name ? { name: gameNow.name, proc: gameNow.proc } : null, videoAudio, videoInfo, audioBase: audioPort && c ? local(`/a?i=${c.index}`) : '',
     xc: { ...xc, ...xcWant(), base: xcBase() }, encoders: xcoder.list(), canTonemap: !xcoder.ready() || xcoder.canTonemap(),
@@ -3330,6 +3361,8 @@ function pushState() {
   surfAlsoTidy();
   syncSurfBackdrop();
   const s = publicState(), own = surfModeWas === 'own' && visWins.length > 1;
+  syncVideoHost(s);
+  syncSceneHost(s);
   for (const v of visWins) {
     if (!winLive(v.win)) continue;
     const playing = playsVideo(v.key);
@@ -3447,7 +3480,7 @@ let heldFor = null;       // names of friends the video is paused for while they
 let hostSync = '';
 function setPaused(v) {
   if (v === state.video.paused) return;
-  if (v) vclock.pos = vpos(); else vclock.startedAt = Date.now() - vclock.pos * 1000;
+  if (v) { clearVideoBarrier(); vclock.pos = vpos(); } else vclock.startedAt = Date.now() - vclock.pos * 1000;
   state.video.paused = v;
 }
 // The music friends hear too (Ambient or My music; Spotify isn't ours to send). It reaches them as a live stream from the
@@ -3468,10 +3501,19 @@ function shareSnapshot() {
 }
 function videoJump(pos, play) {
   pos = Math.max(0, +pos || 0); vEnded = false;
-  vclock = { startedAt: Date.now() - pos * 1000, pos, seq: (vclock.seq || 0) + 1 };
   if (play) state.video.paused = false;
+  const seq = (vclock.seq || 0) + 1;
   // Publish the new clock and stream together. Every monitor and guest sees just one destination.
-  if (xcActive()) xcRestart(pos); else pushState();
+  if (xcActive()) {
+    clearVideoBarrier();
+    vclock = { startedAt: Date.now() - pos * 1000, pos, seq };
+    xcRestart(pos);
+  } else {
+    if (!armVideoBarrier(pos, seq, !state.video.paused)) {
+      vclock = { startedAt: Date.now() - pos * 1000, pos, seq };
+    }
+    pushState();
+  }
 }
 function videoStep(dir, index) {
   const n = state.video.files.length; if (!n) return;
@@ -3518,6 +3560,7 @@ async function findOwnCopy(c) {
 }
 // Called with what the sharing PC is doing, each time it changes; null when the session is over.
 function onRemote(s, why) {
+  clearVideoBarrier();
   if (!s) {
     if (remote) {
       videoOwner = ''; remote = null; ownCopy = { key: '', path: '' }; copyIndex = null;
@@ -3574,7 +3617,7 @@ function guestCmd(m, name) {
 const SURF = ['go', 'home', 'new', 'tab', 'close', 'close-others', 'close-right', 'dup', 'pin', 'mute', 'move-tab', 'back', 'fwd', 'nav-to', 'reload', 'stop', 'hard', 'reopen', 'step', 'nth', 'zoom', 'unfull'];
 // ...and what only this PC's own Surf has (web.js): its own pages (drift://history…), bookmarks, Ctrl+F, the downloads,
 // print/save/source/devtools and the address bar's suggestions. Never passed on to a hub's Surf stream.
-const SURF_OWN = ['history', 'downloads', 'bookmarks', 'settings', 'bookmark', 'bm-bar', 'bm-del', 'print', 'save-page', 'source', 'devtools', 'clear-site', 'find', 'dl', 'suggest', 'nav-hist', 'paste-go'];
+const SURF_OWN = ['history', 'downloads', 'bookmarks', 'extensions', 'ext-open', 'settings', 'bookmark', 'bm-bar', 'bm-del', 'print', 'save-page', 'source', 'devtools', 'clear-site', 'find', 'dl', 'suggest', 'nav-hist', 'paste-go'];
 const clipText = async () => { try { return String((await clipboard.readText()) || ''); } catch { return ''; } };       // the clipboard's text (Electron 45's readText answers with a promise)
 let appAccent = { a: '#22c08a', b: '#b58cff' };       // Drift's accent and its second colour, as the windows last said ('accent'): the start page's by default
 const screenFor = (key) => (visWins.some((x) => x.key === key) ? key : (visWins.find((x) => (allDisplays().find((d) => d.key === x.key) || {}).primary) || visWins[0] || { key: 'd0' }).key);
@@ -3582,7 +3625,8 @@ const scaleOf = (x) => screen.getDisplayMatching(x.win.getBounds()).scaleFactor 
 const SURF_FIT_MIN = 0.85;      // while mirroring, the least the Surf monitor shrinks the page to make room for other monitors' shapes (pageSize)
 function syncSurfBackdrop() {
   if (!web || typeof web.setMediaBackdrop !== 'function') return;
-  web.setMediaBackdrop(activeMediaSource() === 'surf' && !!surfMedia.playing && anyMediaBack());
+  const palette = state.palette === 'content' && web.isOpen() && !allSurf() && (surfMedia.playing || surfMedia.had);
+  web.setMediaBackdrop(activeMediaSource() === 'surf' && !!surfMedia.playing && anyMediaBack(), palette, strain > 0);
 }
 const web = createWeb({
   canPlayDownload: (file) => isVideo(file) || isAudio(file),
@@ -3591,7 +3635,17 @@ const web = createWeb({
   changed: pushStateSoon,       // (a page loading changes in flurries: started, titled, its icon, its sound, stopped)
   video: (m) => surfVideoSeen(m),       // a video playing in a Surf page (surf-frames.js)
   media: (m) => surfMediaSeen(m),       // a Surf video's title, art, timeline & controls for the Media tab
-  mediaFrame: (buf) => {
+  mediaFrame: (buf, wc, mode) => {
+    // Palette-only frames are already paced by the decoder. When the Media
+    // backdrop is also running, reuse its faster stream without a second read.
+    if (state.palette === 'content' && web.isOpen() && web.pageWc() === wc && !allSurf()
+        && (mode !== 'backdrop' || !contentPics.surf?.direct || Date.now() - contentPics.surf.at >= (strain ? 460 : 220))) {
+      const result = contentColors.extract(buf, 48, 27, { video: true, previous: contentPics.surf });
+      if (result) {
+        contentPics.surf = { ...result, direct: true, video: true, wcId: wc.id, at: Date.now() };
+        contentSend();
+      }
+    }
     if (activeMediaSource() !== 'surf' || !surfMedia.playing) return;
     for (const v of visWins) if (winLive(v.win) && !v.covered && !screenOpaque(v.key) && tabOf[v.key] === 'media') v.win.webContents.send('cmd', { type: 'media-back-frame', buf });
   },
@@ -3614,6 +3668,7 @@ const web = createWeb({
     displays: allDisplays().map((d) => ({ key: d.key, index: d.index, width: d.bounds.width, height: d.bounds.height })) }),
   setPrefs: (p) => patch(p),       // (patch checks each: surfTheme, surfGpu, surfFit, surfPin)
   ublockDir: () => path.join(app.getPath('userData'), 'ublock'),
+  extensionsDir: () => path.join(app.getPath('userData'), 'surf-extensions'),
   say,
   bounds: (key) => { const x = visWins.find((y) => y.key === screenFor(key)); return x && !x.win.isDestroyed() ? x.win.getBounds() : screen.getPrimaryDisplay().bounds; },
   away: (on) => {       // the PC's own browser is over the Surf monitor: Drift's window there must not stay above it
@@ -3739,6 +3794,7 @@ function hubBrowser() {
       say: (t) => { if (surfMode() === 'hub' && surfShown) say(t); ssNote(t); },       // to whoever is looking at it
       blockAds: () => state.share.adblock,
       ublockDir: () => path.join(app.getPath('userData'), 'ublock'),
+  extensionsDir: () => path.join(app.getPath('userData'), 'surf-extensions'),
       me: () => (chat ? chat.myId() : ''),       // the host's own view (web.js "views"): everyone else's is their member id
       // The members' own mixers set what they hear, so a tab being captured plays at full level and is silent here; the host hears
       // the capture of their own tab instead, at their Surf level (renderer/surf-stream.js ear). Other tabs play here at that level.
@@ -7259,6 +7315,8 @@ function coverSet(entry, on) {
   if (!on && entry.stateDirty) {
     entry.stateDirty = false;
     const s = publicState(), own = surfModeWas === 'own' && visWins.length > 1;
+  syncVideoHost(s);
+  syncSceneHost(s);
     entry.win.webContents.send('state', displayState(s, entry, own));
   }
   if (allOpaque() !== wasAll || extVideo() !== wasExt || needAudioLevels() !== wasLevels) pushStateSoon();
@@ -7574,6 +7632,7 @@ function patch(p, soon = false, actor = '') {
     else if (k === 'breathAt') { /* main.js keeps it (applySideEffects) */ }
     else if (k === 'keys') state.keys = cleanKeys(p[k]);       // (the whole set: app.js sends every changed one)
     else if (k === 'surfGpu') state.surfGpu = !!p[k];
+    else if (k === 'sharedSceneMode') { if (['auto', 'shared', 'local'].includes(p[k])) state.sharedSceneMode = p[k]; }
     else if (k === 'surfPin') state.surfPin = !!p[k];
     else if (k === 'iconPack') { if (['fluent', 'solid', 'outline', 'duo', 'apex'].includes(p[k])) state.iconPack = p[k]; }
     else if (k === 'sysShader') { if (['off', 'custom', 'night', 'crisp', 'oled', 'matte', 'vivid', 'paper', 'bloom', 'golden', 'film', 'noir', 'crt', 'vhs', 'cel', 'flat', 'cyber', 'neonpink', 'gameboy', 'pixel', 'lowres', 'motionpixel', 'censored', 'halftone', 'sketch', 'manga', 'superhot', 'oil', 'duotone', 'thermal', 'lsd'].includes(p[k])) state.sysShader = p[k]; }
@@ -7815,6 +7874,7 @@ ipcMain.handle('search-lib', (e, kind, root, q) => searchLib(libKind(kind), root
 ipcMain.on('patch', (_e, p) => { p = { ...(p || {}) }; delete p.tokens; delete p.unlocked; delete p.stats; patch(p, true); });       // (true: a slider dragged sends one each move, and the windows hear of them up to every 30 ms)       // (scene tokens, what's unlocked and the stats are main's to change: tokenWon, slotsSpin, statCount)
 ipcMain.on('levels', (_e, l) => {
   for (const v of visWins) if (winLive(v.win) && !v.covered && !screenOpaque(v.key)) v.win.webContents.send('levels', l);
+  sceneHost.sendLevels(l);
 });
 ipcMain.on('now', (_e, n) => { nowPlaying = n; broadcast('now', n, false); p2p.sync(); syncLive(); });       // friends listening see the title too
 ipcMain.handle('read-file', async (_e, p) => {
@@ -8627,6 +8687,12 @@ ipcMain.on('cmd', async (e, c) => {
       }
       break;
     }
+    case 'video-ready': {
+      if (!vBarrier || c.seq !== vBarrier.seq) break;
+      vBarrier.ready.add(e.sender.id);
+      releaseVideoBarrierIfReady();
+      break;
+    }
     case 'video-started': {
       if (!vclock.alignStart || c.seq !== vclock.seq || videoLead()?.win.webContents !== e.sender) break;
       vclock.alignStart = false;
@@ -8830,20 +8896,27 @@ ipcMain.on('cmd', async (e, c) => {
       if (ask && ask.wc === e.sender) ask.done(c.choice);
       break;
     }
+    case 'content-resolved': {
+      if (state.palette !== 'content' || !visWins.some(v => v.win === parent && !v.covered)) break;
+      if (!Array.isArray(c.pal) || c.pal.length !== 4 || !c.pal.every(x => typeof x === 'string' && /^#[0-9a-f]{6}$/i.test(x))) break;
+      if (c.luma !== null && !(Number.isFinite(c.luma) && c.luma >= 0 && c.luma <= 1)) break;
+      sceneHost.setContent(c.pal, c.luma, c.surfVideo === true);
+      break;
+    }
     case 'content-pic-in': {       // a small picture of the Media tab video or broadcast this window is watching, for "What's playing" colours
       if (c.kind === 'video') {
         if (c.clear) {
-          if (contentPics.video) { contentPics.video = null; if (gameColorSmooth && gameColorSmooth.hwnd === 'media-video') gameColorSmooth = null; contentSend(); }
+          if (contentPics.video?.owner === e.sender.id && contentPics.video.shared === !!c.shared) { contentPics.video = null; contentSend(); }
           break;
         }
         const w = +c.w || 0, h = +c.h || 0;
         const raw = c.rgba ? Buffer.from(c.rgba) : null;
         if (raw && w >= 4 && w <= 64 && h >= 4 && h <= 64 && raw.length === w * h * 4) {
-          const bgra = Buffer.allocUnsafe(raw.length);
-          for (let i = 0; i < raw.length; i += 4) { bgra[i] = raw[i + 2]; bgra[i + 1] = raw[i + 1]; bgra[i + 2] = raw[i]; bgra[i + 3] = 255; }
-          const res = extractGamePalette(bgra, w, h, 'media-video');
+          const name = String(c.name || '').slice(0, 120);
+          const previous = contentPics.video?.name === name ? contentPics.video : null;
+          const res = contentColors.extract(raw, w, h, { previous, video: true });
           if (res) {
-            contentPics.video = { url: '', pal: res.pal, luma: res.luma, name: String(c.name || '').slice(0, 120), at: Date.now() };
+            contentPics.video = { owner: e.sender.id, shared: !!c.shared, url: '', pal: res.pal, luma: res.luma, name, at: Date.now() };
             contentSend();
           }
         }
@@ -8955,7 +9028,7 @@ else {
       activity.save();
     });
     powerMonitor.on('resume', () => { activitySuspended = false; sampleActivity(); });
-    { const c = cur(); if (c) startClock(c.path); }       // the video that was up carries on where it was
+    { const c = cur(); if (c) startClock(c.path, !state.video.paused); }       // the video that was up carries on where it was
     setInterval(() => noteProgress(), 5000);
     if (!state.video.foldersInit) {
       for (const n of ['videos', 'music', 'downloads']) { try { const p = app.getPath(n); if (fs.existsSync(p) && !state.video.folders.includes(p)) state.video.folders.push(p); } catch { /* ignore */ } }
@@ -9092,6 +9165,8 @@ else {
     if (shOvFollowProc) { try { shOvFollowProc.kill(); } catch { /* gone */ } shOvFollowProc = null; }
     if (shOv && !shOv.isDestroyed()) { try { shOv.destroy(); } catch { /* gone */ } shOv = null; }
     gameShOvDestroyAll();
+    videoHost.dispose();
+    sceneHost.dispose();
     winHelperStop();
     if (hotWatcher) { try { hotWatcher.close(); } catch { /* gone */ } hotWatcher = null; }
     if (bcSnd) { try { bcSnd.h.stop(); } catch { /* gone */ } bcSnd = null; }

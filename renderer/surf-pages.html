@@ -169,6 +169,27 @@
   .more { display: flex; margin: 16px auto 0; }
   .edit { display: grid; grid-template-columns: 1fr 1.6fr auto auto; gap: 8px; padding: 8px 6px 8px 10px; }
 
+  /* ---- drift://extensions ---- */
+  .extInstall { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding-bottom: 14px; }
+  .extInstall .field { flex: 1 1 260px; }
+  .extBanner { display: flex; align-items: center; gap: 12px; padding: 11px 14px; margin-bottom: 16px; border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 12%, rgba(255,255,255,.03)); font-size: 12.5px; }
+  .extBanner b { color: var(--ink); font-weight: 600; }
+  .extRow { display: flex; align-items: center; gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); }
+  .optCard > h3 + .extRow, .extRow.top { border-top: 0; padding-top: 0; }
+  .extIco { width: 34px; height: 34px; flex: none; border-radius: 9px; display: grid; place-items: center;
+    background: hsl(var(--h, 160) 42% 28%); color: #fff; font: 700 13px/1 inherit; overflow: hidden; }
+  .extIco img { width: 100%; height: 100%; object-fit: contain; padding: 3px; }
+  .extMeta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .extMeta .extTop { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .extMeta b { font-weight: 600; font-size: 13px; color: var(--ink); }
+  .extMeta .ver { font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .extMeta .tag { padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600; color: var(--dim); background: rgba(255,255,255,.08); }
+  .extMeta .err { font-size: 11.5px; color: var(--bad); }
+  .extMeta em { font-style: normal; font-size: 12px; line-height: 1.45; color: var(--dim); }
+  .extActs { display: flex; align-items: center; gap: 8px; flex: none; }
+  .extRow.off .extIco, .extRow.off .extMeta { opacity: .52; }
+
   /* ---- the toast: Drift's, a glass pill at the top ---- */
   #toast { position: fixed; z-index: 9; left: 50%; top: 4vh; transform: translateX(-50%); padding: 9px 18px; border-radius: 999px; background: rgba(20,23,32,.86); backdrop-filter: blur(20px);
     border: 1px solid var(--line); box-shadow: 0 12px 30px rgba(0,0,0,.4); font-size: 13px; white-space: nowrap; opacity: 0; transition: opacity .2s; pointer-events: none; }
@@ -199,6 +220,7 @@
     <a href="drift://downloads/" data-p="downloads">__DRIFT_ICON_download__Downloads<kbd>Ctrl+J</kbd></a>
     <a href="drift://history/" data-p="history">__DRIFT_ICON_history__History<kbd>Ctrl+H</kbd></a>
     <a href="drift://bookmarks/" data-p="bookmarks">__DRIFT_ICON_star__Bookmarks<kbd>Ctrl+Shift+O</kbd></a>
+    <a href="drift://extensions/" data-p="extensions">__DRIFT_ICON_puzzle__Extensions</a>
     <a href="drift://settings/" data-p="settings">__DRIFT_ICON_settings__Settings</a>
   </nav>
   <div class="foot" id="foot"></div>
@@ -213,7 +235,7 @@
 <script>
 (() => {
   const TOKEN = '__DRIFT_PAGE_TOKEN__';
-  const PAGE = ['downloads', 'history', 'bookmarks', 'settings'].includes(location.host) ? location.host : 'settings';
+  const PAGE = ['downloads', 'history', 'bookmarks', 'extensions', 'settings'].includes(location.host) ? location.host : 'settings';
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const call = async (p, body, method) => {
@@ -237,6 +259,7 @@
     downloads: '__DRIFT_ICON_download__',
     history: '__DRIFT_ICON_history__',
     bookmarks: '__DRIFT_ICON_star__',
+    extensions: '__DRIFT_ICON_puzzle__',
   };
   const empty = (kind, title, note) => `<div class="empty">${EMPTY[kind]}<b>${esc(title)}</b>${esc(note || '')}</div>`;
   const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
@@ -254,9 +277,11 @@
   const clock = (t) => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
   // ---- the frame: the side's links, the heading, the search box (Find a setting, on drift://settings) ----
-  const TITLES = { downloads: 'Downloads', history: 'History', bookmarks: 'Bookmarks', settings: 'Settings' };
+  const TITLES = { downloads: 'Downloads', history: 'History', bookmarks: 'Bookmarks', extensions: 'Extensions', settings: 'Settings' };
   const SUBS = { downloads: 'Files you\'ve downloaded in Surf.', history: 'Pages you\'ve visited in Surf, kept on this PC only.',
-    bookmarks: 'Pages you\'ve saved. Ctrl+D, or the star in the address bar, bookmarks the one you\'re on.', settings: 'How Surf looks, searches, downloads, and what it keeps.' };
+    bookmarks: 'Pages you\'ve saved. Ctrl+D, or the star in the address bar, bookmarks the one you\'re on.',
+    extensions: 'Browser extensions for your own Surf (never loaded in shared rooms). Content-script and media extensions work best.',
+    settings: 'How Surf looks, searches, downloads, and what it keeps.' };
   document.title = TITLES[PAGE];
   $('#h1').textContent = TITLES[PAGE];
   $('#sub').textContent = SUBS[PAGE];
@@ -559,9 +584,153 @@
     if (location.hash === '#clear') setTimeout(() => $('#clear').scrollIntoView({ block: 'center' }), 50);
   }
 
+  // ============ drift://extensions ============
+  function extensions() {
+    hbtns.innerHTML = `<button class="btn" id="extFolder">${ICO.plus}Load folder…</button><button class="btn ghost" id="extFile">Load .crx / .zip…</button>`;
+    let st = { list: [], curated: [], needsRestart: false };
+    let busy = false;
+    const setBusy = (on) => {
+      busy = on;
+      for (const b of document.querySelectorAll('#extFolder, #extFile, #extGo, [data-curated], [data-rm], [data-tog]')) b.disabled = on;
+    };
+    const icoHtml = (name, icon) => icon
+      ? `<div class="extIco" style="background:rgba(255,255,255,.08)"><img src="${esc(icon)}" alt=""></div>`
+      : `<div class="extIco" style="--h:${hue(name)}">${esc(([...(name || '?')][0] || '?').toUpperCase())}</div>`;
+
+    function draw() {
+      const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const match = (s) => !words.length || words.every((w) => s.toLowerCase().includes(w));
+      const shown = st.list.filter((x) => match(x.name + ' ' + (x.desc || '') + ' ' + x.id));
+      const picks = st.curated.filter((c) => match(c.name + ' ' + c.desc + ' ' + c.tag));
+      let html = '';
+      if (st.needsRestart) {
+        html += `<div class="extBanner"><b>Restart Drift to finish applying extension changes.</b><span>Disabled or removed extensions stop loading on next start.</span></div>`;
+      }
+      html += `<section class="optCard"><h3>Install from Chrome Web Store</h3>
+        <form class="extInstall" id="extForm">
+          <input class="field" id="extIn" type="text" placeholder="Paste a Chrome Web Store URL or 32-letter extension ID" spellcheck="false" autocomplete="off">
+          <button class="btn primary" id="extGo" type="submit">Install</button>
+        </form>
+      </section>`;
+
+      html += `<section class="optCard"><h3>Installed (${st.list.length})</h3>`;
+      if (!st.list.length) {
+        html += `<div class="optRow top"><div class="optText"><b>No user extensions installed yet</b><em>Pick one from Recommended below, paste a Chrome Web Store URL above, or load an unpacked folder. (uBlock Origin is built into Surf's ad blocker in Settings.)</em></div></div>`;
+      } else if (!shown.length) {
+        html += `<div class="optRow top"><div class="optText"><b>No installed extensions match</b><em></em></div></div>`;
+      } else {
+        for (let i = 0; i < shown.length; i++) {
+          const x = shown[i];
+          html += `<div class="extRow${i === 0 ? ' top' : ''}${x.enabled ? '' : ' off'}" data-id="${esc(x.id)}">
+            ${icoHtml(x.name, x.icon)}
+            <div class="extMeta">
+              <div class="extTop"><b>${esc(x.name)}</b>${x.version ? `<span class="ver">v${esc(x.version)}</span>` : ''}<span class="tag">MV${x.mv || 2}</span>${x.loaded ? '' : x.enabled ? '<span class="tag">Restart to load</span>' : ''}</div>
+              ${x.desc ? `<em>${esc(x.desc)}</em>` : ''}
+              ${x.error ? `<div class="err">${esc(x.error)}</div>` : ''}
+            </div>
+            <div class="extActs">
+              ${x.optionsUrl && x.loaded ? `<button class="btn ghost" type="button" data-opt="${esc(x.optionsUrl)}">Options</button>` : ''}
+              <label class="chk" title="${x.enabled ? 'Disable' : 'Enable'}"><input type="checkbox" data-tog="${esc(x.id)}"${x.enabled ? ' checked' : ''}><i></i></label>
+              <button class="ibtn" type="button" data-rm="${esc(x.id)}" title="Remove" aria-label="Remove">${ICO.trash}</button>
+            </div>
+          </div>`;
+        }
+      }
+      html += `</section>`;
+
+      if (picks.length) {
+        html += `<section class="optCard"><h3>Recommended for Surf</h3>`;
+        for (let i = 0; i < picks.length; i++) {
+          const c = picks[i];
+          html += `<div class="extRow${i === 0 ? ' top' : ''}">
+            ${icoHtml(c.name, '')}
+            <div class="extMeta">
+              <div class="extTop"><b>${esc(c.name)}</b><span class="tag">${esc(c.tag)}</span></div>
+              <em>${esc(c.desc)}</em>
+            </div>
+            <div class="extActs">
+              ${c.installed ? `<span class="ver">Installed</span>` : `<button class="btn" type="button" data-curated="${esc(c.id)}">Install</button>`}
+            </div>
+          </div>`;
+        }
+        html += `</section>`;
+      }
+
+      view.innerHTML = html;
+      const form = $('#extForm');
+      if (form) form.onsubmit = async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        const val = ($('#extIn').value || '').trim();
+        if (!val) return;
+        setBusy(true); toast('Downloading extension…');
+        try {
+          const r = await call('ext-install', { input: val });
+          st = r.state; draw();
+          toast(`Installed ${r.item.name}`);
+        } catch (err) { toast(err.message); setBusy(false); }
+      };
+      for (const b of view.querySelectorAll('[data-curated]')) b.onclick = async () => {
+        if (busy) return;
+        setBusy(true); toast('Downloading extension…');
+        try {
+          const r = await call('ext-install', { input: b.dataset.curated });
+          st = r.state; draw();
+          toast(`Installed ${r.item.name}`);
+        } catch (err) { toast(err.message); setBusy(false); }
+      };
+      for (const b of view.querySelectorAll('[data-opt]')) b.onclick = () => {
+        call('ext-open', { url: b.dataset.opt }).catch((err) => toast(err.message));
+      };
+      for (const inp of view.querySelectorAll('[data-tog]')) inp.onchange = async () => {
+        if (busy) return;
+        setBusy(true);
+        try {
+          const r = await call('ext-toggle', { id: inp.dataset.tog, enabled: inp.checked });
+          st = r.state; draw();
+          if (r.needsRestart && !inp.checked) toast('Disabled — restart Drift to unload');
+        } catch (err) { toast(err.message); load(); }
+        setBusy(false);
+      };
+      for (const b of view.querySelectorAll('[data-rm]')) b.onclick = async () => {
+        if (busy) return;
+        setBusy(true);
+        try {
+          const r = await call('ext-remove', { id: b.dataset.rm });
+          st = r.state; draw();
+          toast(r.needsRestart ? 'Removed — restart Drift to finish unloading' : 'Removed');
+        } catch (err) { toast(err.message); }
+        setBusy(false);
+      };
+    }
+
+    $('#extFolder').onclick = async () => {
+      if (busy) return;
+      setBusy(true);
+      try {
+        const r = await call('ext-folder', {});
+        if (!r.canceled && r.state) { st = r.state; draw(); toast(`Installed ${r.item.name}`); }
+      } catch (err) { toast(err.message); }
+      setBusy(false);
+    };
+    $('#extFile').onclick = async () => {
+      if (busy) return;
+      setBusy(true);
+      try {
+        const r = await call('ext-file', {});
+        if (!r.canceled && r.state) { st = r.state; draw(); toast(`Installed ${r.item.name}`); }
+      } catch (err) { toast(err.message); }
+      setBusy(false);
+    };
+    const load = () => call('extensions').then((r) => { st = r; draw(); }, (e) => toast(e.message));
+    q.addEventListener('input', draw);
+    load();
+  }
+
   if (PAGE === 'downloads') downloads();
   else if (PAGE === 'history') history();
   else if (PAGE === 'bookmarks') bookmarks();
+  else if (PAGE === 'extensions') extensions();
 })();
 </script>
 </body>

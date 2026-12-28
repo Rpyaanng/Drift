@@ -10,6 +10,7 @@
   let late = 0, cleanAt = performance.now();
   let lastVid = null, mediaSent = false, mediaTimer = null, mediaSeq = 0;
   let backdropOn = false, backdropTimer = null, snapCan = null, snapCtx = null, snapTainted = new WeakSet();
+  let snapBusy = false, snapGeneration = 0, lastSnap = null;
   const SNAP_W = 48, SNAP_H = 27;
 
   // Main-world bridge: reads navigator.mediaSession.metadata (set in the page's world) and captures
@@ -151,30 +152,52 @@
     mediaTimer = setTimeout(() => { mediaTimer = null; sendMedia(); }, 60);
   }
   function stopBackdrop() {
+    snapGeneration++;
+    lastSnap = null;
     if (backdropTimer) { clearInterval(backdropTimer); backdropTimer = null; }
   }
-  function snapBackdrop() {
-    if (!backdropOn) { stopBackdrop(); return; }
+  async function snapBackdrop() {
+    if (!backdropOn || snapBusy) return;
     let v = lastVid && lastVid.deref();
     if (!v || !v.isConnected || v.paused || v.ended || v.readyState < 2 || !v.videoWidth) v = activeVideo(true);
-    if (!v || v.paused || v.ended || v.readyState < 2 || !v.videoWidth || snapTainted.has(v)) return;
+    if (!v || v.ended || v.seeking || v.readyState < 2 || !v.videoWidth || snapTainted.has(v)) return;
+    const time = v.currentTime, src = v.currentSrc, generation = snapGeneration;
+    if (v.paused && lastSnap?.ref.deref() === v && lastSnap.src === src && lastSnap.time === time) return;
+    snapBusy = true;
+    let bitmap;
     try {
       if (!snapCan) {
         snapCan = document.createElement('canvas');
         snapCan.width = SNAP_W; snapCan.height = SNAP_H;
         snapCtx = snapCan.getContext('2d', { willReadFrequently: true });
       }
-      snapCtx.drawImage(v, 0, 0, SNAP_W, SNAP_H);
+      // Resize before the CPU readback; never queue work behind a slow frame.
+      if (typeof createImageBitmap === 'function') {
+        bitmap = await createImageBitmap(v, { resizeWidth: SNAP_W, resizeHeight: SNAP_H, resizeQuality: 'low' });
+      }
+      if (!backdropOn || generation !== snapGeneration || v.currentSrc !== src ||
+          !v.isConnected || v.seeking || (v.paused && v.currentTime !== time)) return;
+      snapCtx.drawImage(bitmap || v, 0, 0, SNAP_W, SNAP_H);
       const px = snapCtx.getImageData(0, 0, SNAP_W, SNAP_H).data;
       ipcRenderer.send('surf-media-frame', new Uint8Array(px.buffer, px.byteOffset, px.byteLength));
-    } catch {
-      snapTainted.add(v);       // cross-origin video without CORS: fall back to static thumbnail
+      lastSnap = { ref: new WeakRef(v), time, src };
+    } catch (err) {
+      if (err.name === 'SecurityError') {
+        snapTainted.add(v);       // cross-origin video without CORS: main samples the page instead
+        snapCan = snapCtx = null;
+      }
+    } finally {
+      bitmap?.close();
+      snapBusy = false;
     }
   }
-  function setBackdrop(on) {
-    backdropOn = !!on;
+  function setBackdrop(mode) {
+    backdropOn = !!mode;
     if (!backdropOn) { stopBackdrop(); return; }
-    if (!backdropTimer) { snapBackdrop(); backdropTimer = setInterval(snapBackdrop, 140); }
+    if (!backdropTimer) {
+      snapBackdrop();
+      backdropTimer = setInterval(snapBackdrop, mode === 'backdrop' ? 140 : mode === 'palette-slow' ? 500 : 250);
+    }
   }
   ipcRenderer.on('surf-media-backdrop', (_e, on) => setBackdrop(on));
   ipcRenderer.on('surf-media-do', (_e, cmd) => {
@@ -199,6 +222,7 @@
     if (seen.has(v) || typeof v.requestVideoFrameCallback !== 'function') return;
     const rec = { ref: new WeakRef(v), n: 0 };
     seen.add(v); vids.add(rec);
+    v.addEventListener('seeked', () => { if (v.paused && lastVid?.deref() === v) snapBackdrop(); });
     let prev = null, dur = 1;
     for (const ev of ['pause', 'play', 'seeking', 'seeked', 'emptied', 'ratechange']) v.addEventListener(ev, () => { prev = null; });
     for (const ev of ['play', 'pause', 'ended', 'seeked', 'durationchange', 'loadedmetadata', 'emptied', 'volumechange']) v.addEventListener(ev, scheduleMedia);

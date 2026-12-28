@@ -24,7 +24,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const TOKEN = crypto.randomBytes(16).toString('hex');
 
-const PAGES = ['downloads', 'history', 'bookmarks', 'settings'];
+const PAGES = ['downloads', 'history', 'bookmarks', 'extensions', 'settings'];
 const ENGINES = {
   google: { name: 'Google', q: 'https://www.google.com/search?q=' },
   duckduckgo: { name: 'DuckDuckGo', q: 'https://duckduckgo.com/?q=' },
@@ -284,6 +284,37 @@ module.exports = function createPages(part, hooks) {
       if (what === 'downloads') return json(hooks.downloads ? hooks.downloads() : []);
       if (what === 'download' && post) {
         const r = hooks.dlAct ? hooks.dlAct(+body.id || 0, String(body.op || '')) : { error: 'no' };
+        return json(r || { ok: true });
+      }
+      if (what === 'extensions') return json(hooks.extState ? hooks.extState() : { list: [], curated: [], needsRestart: false });
+      if (what === 'ext-install' && post) {
+        if (!hooks.extInstallStore) return json({ error: 'Extensions are only available in your own Surf.' }, 400);
+        const item = await hooks.extInstallStore(String(body.input || ''));
+        return json({ ok: true, item, state: hooks.extState() });
+      }
+      if (what === 'ext-folder' && post) {
+        if (!hooks.extInstallFolder) return json({ error: 'Extensions are only available in your own Surf.' }, 400);
+        const item = await hooks.extInstallFolder();
+        return json({ ok: true, canceled: !item, item, state: hooks.extState() });
+      }
+      if (what === 'ext-file' && post) {
+        if (!hooks.extInstallFile) return json({ error: 'Extensions are only available in your own Surf.' }, 400);
+        const item = await hooks.extInstallFile();
+        return json({ ok: true, canceled: !item, item, state: hooks.extState() });
+      }
+      if (what === 'ext-toggle' && post) {
+        if (!hooks.extToggle) return json({ error: 'Extensions are only available in your own Surf.' }, 400);
+        const r = await hooks.extToggle(String(body.id || ''), !!body.enabled);
+        return json({ ...r, state: hooks.extState() });
+      }
+      if (what === 'ext-remove' && post) {
+        if (!hooks.extRemove) return json({ error: 'Extensions are only available in your own Surf.' }, 400);
+        const r = await hooks.extRemove(String(body.id || ''));
+        return json({ ...r, state: hooks.extState() });
+      }
+      if (what === 'ext-open' && post) {
+        if (!hooks.extOpen) return json({ error: 'Extensions are only available in your own Surf.' }, 400);
+        const r = hooks.extOpen(String(body.url || ''));
         return json(r || { ok: true });
       }
       return json({ error: 'not found' }, 404);

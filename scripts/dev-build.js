@@ -67,6 +67,7 @@ function vmpSign(appDir) {
       /^\/\.git(\/|$)/,
       /^\/vendor(\/|$)/,
       /^\/spikes(\/|$)/,
+      /^\/rust-poc(\/|$)/,
       /^\/docs(\/|$)/,
       /^\/[^/]+\.zip$/,       // a release's download, zipped beside the code: not part of the app (it once went in, doubling the download)
       /^\/notes\.md$/,       // and its description (scripts/release-notes.js)

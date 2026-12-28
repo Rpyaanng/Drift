@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; style-src 'unsafe-inline'">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="shaders.js"></script>
+<script src="sims.js"></script>
+<script src="scenes/terms.js"></script>
+<script src="content-colors.js"></script>
+<script>
+(() => {
+  const api = window.sceneHost;
+  const canvas = document.getElementById('c');
+  const gl = canvas.getContext('webgl', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+  if (!gl) return;
+
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  const progs = {}, pending = {};
+  const par = gl.getExtension('KHR_parallel_shader_compile');
+  let vertSh = null;
+  const finish = (srcKey) => {
+    const { p, vs, fs } = pending[srcKey]; delete pending[srcKey];
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      gl.deleteShader(fs); gl.deleteProgram(p);
+      return (progs[srcKey] = null);
+    }
+    gl.detachShader(p, fs); gl.deleteShader(fs);
+    const u = {};
+    for (const n of ['uRes', 'uView', 'uAspect', 'uTime', 'uTurn', 'uLocal', 'uAudio', 'uBright', 'uC0', 'uC1', 'uC2', 'uC3',
+      'uData', 'uDataSize', 'uSpec', 'uReact', 'uBeat', 'uBeatAge', 'uATime', 'uOverlay',
+      'uWpTex', 'uWp0', 'uWp1', 'uWp2', 'uWp3', 'uWp4', 'uWp5', 'uWp6', 'uWpMouse']) u[n] = gl.getUniformLocation(p, n);
+    return (progs[srcKey] = { p, u, c: {} });
+  };
+  const getProg = (id, withOverlay = false) => {
+    const src = window.SCENE_SRC && window.SCENE_SRC[id];
+    if (!src) return null;
+    const tail = (!withOverlay && typeof window.SHADER_TAIL_PLAIN === 'string') ? window.SHADER_TAIL_PLAIN : window.SHADER_TAIL;
+    const srcKey = (withOverlay ? '1:' : '0:') + src;
+    if (srcKey in progs) return progs[srcKey];
+    if (!pending[srcKey]) {
+      const mk = (type, s) => { const sh = gl.createShader(type); gl.shaderSource(sh, s); gl.compileShader(sh); return sh; };
+      const vs = vertSh || (vertSh = mk(gl.VERTEX_SHADER, window.SHADER_VERT));
+      const fs = mk(gl.FRAGMENT_SHADER, window.SHADER_HEAD + src + tail);
+      const p = gl.createProgram(); gl.attachShader(p, vs); gl.attachShader(p, fs); gl.bindAttribLocation(p, 0, 'a'); gl.linkProgram(p);
+      pending[srcKey] = { p, vs, fs };
+    }
+    if (par && !gl.getProgramParameter(pending[srcKey].p, par.COMPLETION_STATUS_KHR)) return undefined;
+    return finish(srcKey);
+  };
+
+  const mkTex = () => {
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    return t;
+  };
+  const dataTex = mkTex(), specTex = mkTex(), wpTex = mkTex();
+  const specBytes = new Uint8Array(64 * 2 * 4);
+  let lastOk = null, lastProg = null, lastW = 0, lastH = 0;
+  let lastSim = null, lastVer = -1, lastSimW = 0, lastSimH = 0, specSized = false;
+  let wpLoaded = false, wpAspect = 16 / 9, wpFileLoaded = '';
+  const WP_FIT = { cover: 0, contain: 1, stretch: 2 };
+  const WP_PART = { off: 0, dust: 1, snow: 2, embers: 3, stars: 4 };
+  const OVERLAY_NUM = { none: 0, bars: 1, wave: 2, halo: 3, mirror: 4, radial: 5 };
+
+  const hex = (h) => {
+    const n = parseInt(String(h || '#000000').slice(1), 16);
+    return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255];
+  };
+  const palOrder = Object.keys(window.PALETTES || {});
+  const palRgb = (id) => {
+    const p = window.PALETTES && window.PALETTES[id];
+    if (p && p.c) return p.c.map(hex);
+    return [[0.04, 0.08, 0.16], [0.1, 0.35, 0.45], [0.25, 0.8, 0.65], [0.7, 0.55, 0.95]];
+  };
+
+  let S = null;
+  const audio = [0, 0, 0], audioTarget = [0, 0, 0];
+  const specNow = new Float32Array(128), specTarget = new Float32Array(128), peakNow = new Float32Array(64);
+  const beats = [0, 0, 0, 0], frameAge = [99, 99, 99, 99];
+  let aTime = 0, aTimeTarget = 0, lastPeakAt = 0;
+  const sims = new Map();
+  const simFor = (id, aspect) => {
+    if (!window.SIMS || !window.SIMS[id]) return null;
+    let s = sims.get(id);
+    if (!s) { s = window.SIMS[id](aspect); sims.set(id, s); }
+    return s;
+  };
+
+  let content = null;
+  function sampleContent() {
+    if (!content) return;
+    const e = DriftColors.ease(performance.now() - content.at, content.ms);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) {
+      const v = content.from[i][j];
+      content.rgb[i][j] = v + (content.to[i][j] - v) * e;
+    }
+    content.luma = content.target == null ? null : content.start + (content.target - content.start) * e;
+  }
+  function updateContent({ pal, luma, surfVideo }) {
+    const key = pal.join() + '|' + luma;
+    if (content?.key === key) return;
+    sampleContent();
+    const to = pal.map(hex);
+    content = { key, to, from: content?.rgb || palRgb('aurora'), rgb: to.map(c => c.slice()),
+      start: content?.luma ?? luma, target: luma, luma, at: performance.now(), ms: DriftColors.duration(content?.to, to, surfVideo) };
+  }
+
+  function currentColors() {
+    if (!S) return palRgb('aurora');
+    if (S.palette === 'content') return content?.rgb || palRgb('aurora');
+    if (S.palette === 'custom' && Array.isArray(S.customColors) && S.customColors.length === 4) return S.customColors.map(hex);
+    if (S.palette === 'cycle' && palOrder.length > 1) {
+      const secs = Math.max(4, +S.cycleSecs || 30);
+      const pos = (Date.now() / 1000) / secs;
+      const i = Math.floor(pos) % palOrder.length, j = (i + 1) % palOrder.length, f = pos - Math.floor(pos);
+      const a = palRgb(palOrder[i]), b = palRgb(palOrder[j]);
+      return a.map((c, k) => [c[0] + (b[k][0] - c[0]) * f, c[1] + (b[k][1] - c[1]) * f, c[2] + (b[k][2] - c[2]) * f]);
+    }
+    return palRgb(S.palette || 'aurora');
+  }
+
+  function loadWallpaper(file) {
+    if (!file || file === wpFileLoaded) return;
+    wpFileLoaded = file;
+    api.readWallpaper(file).then((dataUrl) => {
+      if (!dataUrl || wpFileLoaded !== file) return;
+      const img = new Image();
+      img.onload = () => {
+        if (wpFileLoaded !== file) return;
+        wpAspect = (img.naturalWidth || 16) / (img.naturalHeight || 9);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, wpTex);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        wpLoaded = true;
+      };
+      img.src = dataUrl;
+    }).catch(() => {});
+  }
+
+  let rafId = 0, nextDraw = 0, draws = 0;
+  function frame(now) {
+    rafId = requestAnimationFrame(frame);
+    if (!S || !S.scene) return;
+    const fps = Math.max(15, Math.min(120, Math.min(S.fps || 60, S.sceneFps || S.fps || 60)));
+    const iv = 1000 / fps;
+    if (now < nextDraw - 2) return;
+    nextDraw = now - nextDraw > iv ? now + iv : nextDraw + iv;
+
+    const q = Math.max(0.25, Math.min(1, +(S.sceneQuality ?? S.quality ?? 0.75)));
+    const w = Math.max(2, Math.round(innerWidth * q));
+    const h = Math.max(2, Math.round(innerHeight * q));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+
+    const ov = OVERLAY_NUM[S.overlay] || 0;
+    let prog = getProg(S.scene, ov !== 0);
+    if (prog === undefined) prog = lastOk;
+    if (!prog) return;
+    lastOk = prog;
+
+    const needSpec = (S.reactivity || 0) > 0 || ov !== 0;
+    if (needSpec) {
+      for (let i = 0; i < 3; i++) audio[i] += (audioTarget[i] * (S.reactivity || 0) * 1.6 - audio[i]) * 0.12;
+      for (let i = 0; i < 128; i++) specNow[i] += (specTarget[i] - specNow[i]) * (i < 64 ? 0.35 : 0.5);
+      aTime += (aTimeTarget - aTime) * 0.15;
+      const dt = lastPeakAt ? Math.min(0.1, (now - lastPeakAt) / 1000) : 0.016;
+      lastPeakAt = now;
+      for (let i = 0; i < 64; i++) {
+        if (specNow[i] > peakNow[i]) peakNow[i] = specNow[i];
+        else peakNow[i] = Math.max(0, peakNow[i] - dt * 140);
+      }
+    } else audio.fill(0);
+
+    const wall = Date.now();
+    const tc = S.time || {};
+    const t = S.frozen ? (tc.base || 0) : (tc.base || 0) + ((wall - (tc.at || wall)) / 1000) * (S.speed || 1);
+    const aspect = w / h;
+    const sm = simFor(S.scene, aspect);
+    if (sm) sm.update(t);
+    for (let i = 0; i < 4; i++) frameAge[i] = beats[i] ? (wall - beats[i]) / 1000 : 99;
+    const beatVal = Math.exp(-frameAge[0] * 4);
+    let bright = Math.max(0.1, +(S.brightness ?? 1));
+    if (S.palette === 'content' && content) {
+      sampleContent();
+      bright *= DriftColors.brightness(content.luma, audio, beatVal, S.reactivity, S.scene);
+    }
+    const cs = currentColors();
+
+    const { p, u, c } = prog;
+    if (prog !== lastProg) { gl.useProgram(p); lastProg = prog; }
+    if (w !== lastW || h !== lastH) { gl.viewport(0, 0, w, h); lastW = w; lastH = h; }
+    if (u.uRes && (c.rw !== w || c.rh !== h)) { c.rw = w; c.rh = h; gl.uniform2f(u.uRes, w, h); }
+    if (u.uView && !c.vSet) { c.vSet = true; gl.uniform4f(u.uView, 0, 0, 1, 1); }
+    if (u.uAspect && c.asp !== aspect) { c.asp = aspect; gl.uniform1f(u.uAspect, aspect); }
+    if (u.uTime) gl.uniform1f(u.uTime, t);
+    if (u.uTurn) gl.uniform1f(u.uTurn, 0);
+    if (u.uLocal) { const d = new Date(wall); gl.uniform3f(u.uLocal, d.getHours(), d.getMinutes(), d.getSeconds() + d.getMilliseconds() / 1000); }
+    if (u.uAudio) gl.uniform3f(u.uAudio, audio[0], audio[1], audio[2]);
+    if (u.uBright && c.br !== bright) { c.br = bright; gl.uniform1f(u.uBright, bright); }
+    if (u.uC0) gl.uniform3f(u.uC0, cs[0][0], cs[0][1], cs[0][2]);
+    if (u.uC1) gl.uniform3f(u.uC1, cs[1][0], cs[1][1], cs[1][2]);
+    if (u.uC2) gl.uniform3f(u.uC2, cs[2][0], cs[2][1], cs[2][2]);
+    if (u.uC3) gl.uniform3f(u.uC3, cs[3][0], cs[3][1], cs[3][2]);
+    if (u.uData) {
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, dataTex);
+      if (sm && (sm !== lastSim || sm.version !== lastVer)) {
+        if (sm.w === lastSimW && sm.h === lastSimH) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sm.w, sm.h, gl.RGBA, gl.UNSIGNED_BYTE, sm.data);
+        else { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, sm.w, sm.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, sm.data); lastSimW = sm.w; lastSimH = sm.h; }
+        lastSim = sm; lastVer = sm.version;
+      }
+      if (!c.dataSet) { c.dataSet = true; gl.uniform1i(u.uData, 0); }
+      if (sm && u.uDataSize && (c.dsw !== sm.w || c.dsh !== sm.h)) { c.dsw = sm.w; c.dsh = sm.h; gl.uniform2f(u.uDataSize, sm.w, sm.h); }
+    }
+    if (u.uSpec) {
+      if (!specSized || needSpec) {
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, specTex);
+        for (let i = 0; i < 128; i++) {
+          specBytes[i * 4] = specNow[i]; specBytes[i * 4 + 1] = i < 64 ? peakNow[i] : 0; specBytes[i * 4 + 3] = 255;
+        }
+        if (specSized) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 64, 2, gl.RGBA, gl.UNSIGNED_BYTE, specBytes);
+        else { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 64, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, specBytes); specSized = true; }
+      }
+      if (!c.specSet) { c.specSet = true; gl.uniform1i(u.uSpec, 1); }
+    }
+    if (u.uReact) gl.uniform1f(u.uReact, (S.reactivity || 0) * 1.6);
+    if (u.uBeat) gl.uniform1f(u.uBeat, beatVal);
+    if (u.uBeatAge) gl.uniform4f(u.uBeatAge, frameAge[0], frameAge[1], frameAge[2], frameAge[3]);
+    if (u.uATime) gl.uniform1f(u.uATime, aTime);
+    if (u.uOverlay) gl.uniform1f(u.uOverlay, ov);
+    if (u.uWpTex) {
+      const wp = S.wallpaper || {};
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, wpTex);
+      if (!c.wpSet) { c.wpSet = true; gl.uniform1i(u.uWpTex, 2); }
+      gl.uniform4f(u.uWp0, wpLoaded ? 1 : 0, wpAspect, WP_FIT[wp.fit] || 0, wp.zoom ?? 1);
+      gl.uniform4f(u.uWp1, wp.panX ?? 0, wp.panY ?? 0, wp.drift ?? 0.15, wp.rain ?? 0);
+      gl.uniform4f(u.uWp2, WP_PART[wp.particles] || 0, wp.particleAmt ?? 0.5, wp.ripple ?? 0, wp.rays ?? 0);
+      gl.uniform4f(u.uWp3, wp.aurora ?? 0, wp.bloom ?? 0, wp.blur ?? 0, wp.chroma ?? 0);
+      gl.uniform4f(u.uWp4, wp.crt ?? 0, wp.glitch ?? 0, wp.pixel ?? 0, wp.vignette ?? 0.2);
+      gl.uniform4f(u.uWp5, wp.grain ?? 0, wp.tint ?? 0, wp.sat ?? 1, wp.contrast ?? 1);
+      gl.uniform4f(u.uWp6, wp.exposure ?? 1, wp.temp ?? 0, wp.hue ?? 0, 0);
+      gl.uniform2f(u.uWpMouse, 0, 0);
+    }
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    draws++;
+  }
+
+  api.onState((next) => {
+    S = next;
+    if (S?.palette === 'content' && S.content) updateContent(S.content);
+    if (S && S.scene === 'wallpaper' && S.wallpaper && S.wallpaper.file) loadWallpaper(S.wallpaper.file);
+    if (!rafId) rafId = requestAnimationFrame(frame);
+  });
+  api.onLevels((l) => {
+    if (!l) return;
+    if (l.l) { audioTarget[0] = l.l[0] || 0; audioTarget[1] = l.l[1] || 0; audioTarget[2] = l.l[2] || 0; }
+    if (l.s) for (let i = 0; i < 64 && i < l.s.length; i++) specTarget[i] = l.s[i];
+    if (l.w) for (let i = 0; i < 64 && i < l.w.length; i++) specTarget[64 + i] = l.w[i];
+    if (l.b) for (let i = 0; i < 4; i++) if (l.b[i]) beats[i] = l.b[i];
+    if (typeof l.a === 'number') aTimeTarget = l.a;
+  });
+
+  window.__sceneHostStats = () => ({ draws, w: canvas.width, h: canvas.height });
+})();
+</script>
+</body>
+</html>
