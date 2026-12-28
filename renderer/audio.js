@@ -1,7 +1,7 @@
 /* Drift — audio engine (runs in one hidden window so sound never doubles across monitors) */
 (async () => {
   const api = window.drift;
-  let S = (await api.init()).state;
+  let { state: S, houseScore } = await api.init();
   const ctx = new AudioContext({ latencyHint: 'playback' });
   const T = () => ctx.currentTime;
   const rand = (a, b) => a + Math.random() * (b - a);
@@ -32,9 +32,9 @@
   mediaToneAir.type = 'highshelf'; mediaToneAir.frequency.value = 1200; mediaToneAir.gain.value = 0;
   fileBus.connect(mediaToneLp); mediaToneLp.connect(mediaToneLow); mediaToneLow.connect(mediaToneAir); mediaToneAir.connect(mediaFxDry); mediaFxDry.connect(mediaFxOut);
   musicBus.connect(master); natureBus.connect(natLvl); natLvl.connect(master); ambLvl.connect(musicBus); mediaFxOut.connect(mediaLvl); mediaLvl.connect(musicBus);
-  let ambFxWired = false;
+  let ambFxWired = false, scoreActive = false, scoreTail = null;
   function syncAmbFxWire() {
-    const need = genWired || ambFileWired || !!loopFx;
+    const need = genWired || ambFileWired || !!loopFx || scoreActive || scoreTail;
     if (need && !ambFxWired) { ambFxOut.connect(ambLvl); ambFxOut.connect(shareBus); ambFxWired = true; }
     else if (!need && ambFxWired) { ambFxOut.disconnect(); ambFxWired = false; }
   }
@@ -2014,10 +2014,26 @@
     api.cmd({ type: 'ambient-clip-ended', preset });
   }
   genBus.disconnect();
+  const score = window.createHouseMusic(ctx, ambFxIn, active => {
+    if (scoreActive === active) return;
+    scoreActive = active;
+    clearTimeout(scoreTail);
+    // Keep the output connected for the band's release when changing sources.
+    scoreTail = active ? null : setTimeout(() => {
+      scoreTail = null;
+      syncAmbFxWire();
+    }, 550);
+    syncAmbFxWire();
+  });
+  window.houseBeat = score.beat;
+  window.onRaceMusicChange = tickMusic;
   function tickMusic() {
     const P = PRESETS[S.music.preset] || PRESETS.pads;
     const silentAmb = curHush || (ambGain() === 0 && pcs.size === 0);
-    const ambActive = S.music.playing && S.music.source === 'generative' && !theirs() && !silentAmb;
+    const playing = S.music.playing && S.music.source === 'generative' && !theirs() && !silentAmb;
+    // Let the original gallop take the table until the race loop ends.
+    score(playing && !S.sfx.houseMuted && !window.driftSfx?.raceActive?.() ? houseScore : null);
+    const ambActive = playing && !houseScore;
     const useCustom = S.music.preset === 'custom' && !!S.music.ambientFile && !ambFileFailed.has(S.music.ambientFile);
     syncAmbientFile(ambActive && useCustom);
     const useLoop = S.music.preset === 'loop';
@@ -2044,7 +2060,7 @@
         genBus.gain.setTargetAtTime(0.42, T(), 0.25);
         setTimeout(() => { if (genOn) genBus.gain.setTargetAtTime(1, T(), 0.75); }, 320);
       } else {
-        genBus.gain.setTargetAtTime(on ? 1 : 0, T(), on ? 0.6 : 1.2);
+        genBus.gain.setTargetAtTime(on ? 1 : 0, T(), on ? 0.6 : houseScore ? .12 : 1.2);
       }
     }
     if (!on) return;
@@ -2419,6 +2435,12 @@
   }
   api.on('state', (ns) => { S = ns; apply(); });
   api.on('cmd', (c) => {
+    if (c.type === 'house-score') {
+      houseScore = c.cue;
+      tickMusic();
+      if (houseScore?.id) houseScore = { ...houseScore, result: '', id: 0 };
+      return;
+    }
     if (c.type === 'loop-preview') previewNote(c);
     else if (c.type === 'loop-vocal') handleVocalCmd(c);
     else if (c.type === 'loop-fx') applyLoopPerf(c);

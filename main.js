@@ -439,6 +439,7 @@ function cleanVoice(q) {
 }
 const cleanDevice = (d) => ({ id: String((d && d.id) || '').replace(/[^\w+/=-]/g, '').slice(0, 128), label: String((d && d.label) || '').replace(/[\x00-\x1f]/g, '').slice(0, 120) });
 const voiceDevices = () => ({ mic: state.voice.mic, out: state.voice.out, ns: state.voice.ns });
+const houseSilent = sfx => sfx.houseMuted || sfx.houseHidden;
 const cleanSfx = (q) => ({ on: q.on !== false, table: q.table !== false, houseMuted: q.houseMuted === true, houseQuipsHidden: q.houseQuipsHidden === true, houseHidden: q.houseHidden === true, volume: unitVol(q.volume, 0.7) });       // table: the game tables' sounds, switched apart from the hub's
 const cleanGif = (q) => ({ key: String((q && q.key) || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 64) });
 const unitVol = (v, d) => (isFinite(v) && v !== null && v !== '' ? Math.max(0, Math.min(1, +v)) : d);
@@ -3204,7 +3205,7 @@ function cachedLan() {
 }
 function audioStateOf(s) {
   return {
-    music: s.music, mixer: s.mixer, ambientYields: s.ambientYields, ambientYield: s.ambientYield, ambientFadeAt: s.ambientFadeAt, needAudioLevels: s.needAudioLevels, reactivity: s.reactivity,
+    music: s.music, mixer: s.mixer, sfx: s.sfx, ambientYields: s.ambientYields, ambientYield: s.ambientYield, ambientFadeAt: s.ambientFadeAt, needAudioLevels: s.needAudioLevels, reactivity: s.reactivity,
     video: { volume: s.video.volume, paused: s.video.paused }, videoLeader: s.videoLeader,
     spotify: { lead: !!(s.spotify && s.spotify.lead) }, extMedia: !!s.extMedia, web: { audible: !!(s.web && s.web.audible) },
     p2p: { role: s.p2p.role, status: s.p2p.status, music: s.p2p.music }, share: { internet: !!(s.share && s.share.internet) },
@@ -3281,6 +3282,14 @@ function displayState(s, entry, own) {
 }
 // Each window gets its own monitor's view of your own Surf (its tab in front, its Back and Forward: web.js "views"); the rest is the same for all
 let activity, activitySuspended = false, pushingState = false;
+// First light can unlock before any window has installed its notification listener.
+const pendingAchievements = [];
+function deliverAchievements() {
+  if (!pendingAchievements.length) return;
+  const windows = visWins.filter(v => winLive(v.win));
+  const target = windows.find(v => v.win.isFocused()) || windows.find(v => !v.covered) || windows[0];
+  if (target?.achievementsReady) target.win.webContents.send('cmd', { type: 'achievements', awards: pendingAchievements.splice(0) });
+}
 function sampleActivity() {
   if (!activity || activitySuspended) return;
   const scenes = [], games = [];
@@ -4116,6 +4125,10 @@ setInterval(() => {
 // { type: 'bj', v, mode } with the table as you see it, { ptrs } with the others' pointers, and { note } when a move is refused.
 const BJ_ME = 'me';
 const houseMod = require('./house');
+const houseScore = require('./house-score').createDirector(cue => {
+  if (winLive(audioWin)) audioWin.webContents.send('cmd', { type: 'house-score', cue });
+  if (cue?.result === 'defeat') sfxPlay(['bjOvation']);
+});
 const activityMod = require('./activity');
 let soloHouse;
 function house() {
@@ -4132,7 +4145,6 @@ function beatHouse() {
   if (!activity || activity.hasEarned('beatHouse')) return;
   activity.event('beatHouse');
   activity.save();
-  say('Achievement unlocked! Beat the House');
 }
 function houseView(game, v, mode) {
   if (!v) return;
@@ -4151,6 +4163,7 @@ function bjHub() {
 }
 function bjShow(v, mode) {
   houseView('blackjack', v, mode);
+  houseScore.update('blackjack', v);
   if (v && mode === 'hub') {       // someone you've blocked still plays (it's the hub's table), but not by name or face
     const blocked = new Set(chat.info().blocked || []);
     v = { ...v, seats: v.seats.map((s) => (s && blocked.has(s.id) ? { ...s, name: 'Someone', blocked: true } : s)),
@@ -4324,6 +4337,7 @@ function gmSend(g, m) { for (const v of visWins) if (winLive(v.win) && gm[g].scr
 const gmNote = (g, text) => gmSend(g, { note: String(text || '').slice(0, 200) });
 function gmShow(g, v, mode) {
   houseView(g, v, mode);
+  houseScore.update(g, v);
   const x = gm[g];
   if (v && mode === 'hub') {       // someone you've blocked still plays (it's the hub's table), but not by name or face
     const blocked = new Set(chat.info().blocked || []), hide = (s) => (s && blocked.has(s.id) ? { ...s, name: 'Someone', blocked: true } : s);
@@ -5136,7 +5150,7 @@ function startChat() {
 // compared with the last one. The first picture only sets the scene, so starting Drift is quiet.
 const holidayThemes = require('./renderer/holidays').themes;
 const SFX_NAMES = new Set([...Object.keys(holidayThemes).map(key => 'holiday_' + key),
-  'bjThrow', 'bjWall', 'bjCeiling', 'bjLand', 'achievement', 'achievementAll',
+  'bjThrow', 'bjWall', 'bjCeiling', 'bjLand', 'bjLampOn', 'bjLampOff', 'achievement', 'achievementAll',
   'join', 'leave', 'peerJoin', 'peerLeave', 'mute', 'unmute', 'connect', 'disconnect', 'lost',
   'liveOn', 'liveOff', 'viewerJoin', 'viewerLeave', 'bcStart', 'shareOn', 'shareOff', 'message',
   'bjHouse', 'bjHouseLaugh', 'bjHouseHurt', 'bjHouseDown', 'bjCard', 'bjDeal', 'bjChip', 'bjTurn', 'bjWin', 'bjBlackjack', 'bjPush', 'bjLose', 'bjBust', 'bjOut', 'bjBack',       // (the Blackjack table's: bjSounds)
@@ -5203,6 +5217,7 @@ function sfxPlay(names, preview = false) {
   if (vol > 0) { audioWin.webContents.send('cmd', { type: 'sfx', names, vol }); if (SHOT_DIR) sfxSent.push(...names); }
 }
 let lastHouseVoice = 0, lastHouseDown = 0;
+const lastLampCue = { bjLampOn: 0, bjLampOff: 0 };
 const sfxSent = [];       // (tests: every sound that went to the audio window)
 // The breathing guide's clock: a timer to each step's start (in, hold, out, rest; a step of 0 seconds is skipped), for its tone,
 // and the end of a timed session, which always comes at the end of a whole breath.
@@ -6873,6 +6888,7 @@ function initFor(wc) {
     displays: allDisplays().map((d) => ({ index: d.index, key: d.key, width: d.bounds.width, height: d.bounds.height, primary: d.primary })),
     cats: catAt,
     state: v ? { ...publicState(), web: surfView(v.key) } : publicState(),
+    houseScore: winLive(audioWin) && audioWin.webContents === wc ? houseScore.snapshot() : null,
     tab: v ? tabOf[v.key] || startTab(v.key) : '', reopen: !!v && v.key === refocusKey,
     langs: subsLib.LANGS.map(([code, name]) => [code, name]),
     testMode: !!SHOT_DIR, freeze: !!process.env.DRIFT_FREEZE, fakeHdr: process.env.DRIFT_FAKE_HDR || '',     // dev: pretend this screen is ('1') or isn't ('0') showing HDR
@@ -7485,7 +7501,7 @@ function patch(p, soon = false, actor = '') {
     else if (k === 'concerts') { state.concerts = cleanGif(p.concerts); showsCache.clear(); }
     else if (k === 'sfx') {
       const next = cleanSfx({ ...state.sfx, ...(p.sfx && typeof p.sfx === 'object' ? p.sfx : {}) });
-      if (next.houseMuted && !state.sfx.houseMuted && winLive(audioWin)) audioWin.webContents.send('cmd', { type: 'house-silence' });
+      if (houseSilent(next) && !houseSilent(state.sfx) && winLive(audioWin)) audioWin.webContents.send('cmd', { type: 'house-silence' });
       state.sfx = next;
     }
     else if (k === 'mixer') state.mixer = cleanMixer({ ...state.mixer, ...(p.mixer && typeof p.mixer === 'object' ? p.mixer : {}) });
@@ -8243,6 +8259,12 @@ function showGameDemo(sender, g) {
 ipcMain.on('cmd', async (e, c) => {
   const parent = BrowserWindow.fromWebContents(e.sender);
   switch (c.type) {
+    case 'achievements-ready': {
+      const entry = visWins.find(v => v.win === parent);
+      if (entry) entry.achievementsReady = true;
+      deliverAchievements();
+      break;
+    }
     case 'quit': quitting = true; app.quit(); break;
     case 'win': {       // windowed mode controls (renderer #winBar, media fullscreen, Settings → Display): minimise, maximise, full screen, new/close/move/focus window
       if (!state.windowed) break;
@@ -8780,9 +8802,16 @@ ipcMain.on('cmd', async (e, c) => {
     case 'video-strain': strainStep(!!c.more); break;       // the video's window: frames are coming late (more), or have been on time for a while
     case 'sfx': {       // a panel's: a new message it showed (one screen gets those), or a sound tried in Options
       const names = (Array.isArray(c.names) ? c.names : [c.name]).filter((n) => SFX_NAMES.has(n));
+      if (!c.preview && houseSilent(state.sfx) && names.some(n => /^bj(House|Lamp|Throw|Wall|Ceiling|Land)/.test(n))) break;
+      // Mirrored tables switch together. Keep the two relay edges independent
+      // so a quick return after lights-out still gets its own click.
+      if (!c.preview && Object.hasOwn(lastLampCue, c.name)) {
+        const now = Date.now();
+        if (now - lastLampCue[c.name] < 500) break;
+        lastLampCue[c.name] = now;
+      }
       // Several displays can animate the same speech bubble. Play its voice just once.
       if (!c.preview && names.some(name => name.startsWith('bjHouse'))) {
-        if (state.sfx.houseMuted) break;
         const now = Date.now(), down = names.includes('bjHouseDown');
         if (now - (down ? lastHouseDown : lastHouseVoice) < (down ? 1500 : 22000)) break;
         if (down) lastHouseDown = now;
@@ -8894,15 +8923,21 @@ else {
     settingsFile = path.join(app.getPath('userData'), 'settings.json');
     activity = activityMod.createActivity(path.join(app.getPath('userData'), 'activity.json'), Date.now(), (newly) => {
       const gained = activity.claimTokens();
+      const credited = Math.min(gained, 999 - state.tokens);
       if (gained > 0) {
-        state.tokens = Math.min(999, state.tokens + gained);
+        state.tokens += credited;
         chat?.balancesChanged();
         saveNow();
       }
       chat?.titlesChanged();
       const complete = newly.includes('goldenSwirl');
       sfxPlay([complete ? 'achievementAll' : 'achievement']);
-      if (complete) say('Golden Swirl unlocked! Every achievement complete.');
+      const { badges } = activity.snapshot();
+      newly.forEach((id, i) => {
+        const { name, icon, tier } = badges.find(b => b.id === id);
+        pendingAchievements.push({ badge: { id, name, icon, tier }, credited: i < credited });
+      });
+      deliverAchievements();
       if ((gained > 0 || complete) && !pushingState) setImmediate(pushState);
     });
     loadSettings();
@@ -9092,7 +9127,7 @@ function startHotReload() {
       if (n) console.log(`[hot] css ${norm}`);
       return;
     }
-    if (norm === 'audio.html' || norm === 'audio.js' || norm === 'sfx.js' || /^sfx-.*\.js$/.test(norm) || /-worklet\.js$/.test(norm)) {
+    if (norm === 'audio.html' || norm === 'audio.js' || norm === 'house-music.js' || norm === 'sfx.js' || /^sfx-.*\.js$/.test(norm) || /-worklet\.js$/.test(norm)) {
       reloadWin(audioWin, `audio (${norm})`);
       return;
     }

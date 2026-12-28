@@ -82,6 +82,8 @@ function auditGameUI(rootSel, gameId, firstProfile) {
   if (!root.inert && !['pulse', 'sketch', 'slots'].includes(gameId)) {
     const panel = root.querySelector('.mrHouse');
     const meter = panel?.querySelector('[role=meter]');
+    // Finish any cabinet reflow before using its resting position as the reset anchor.
+    panel?.getAnimations().find(a => a.id === 'drift-glide')?.finish();
     const rect = panel?.getBoundingClientRect();
     const hands = root.querySelectorAll('.mrHouse .mhHand svg');
     for (const hand of hands) {
@@ -107,31 +109,55 @@ function auditGameUI(rootSel, gameId, firstProfile) {
     const panel = root.querySelector('.mrHouse'), face = panel.querySelector('canvas');
     const originalFrame = window.requestAnimationFrame;
     let next;
-    const send = (type, x, y, t) => {
+    const menu = panel.querySelector('.mhControls');
+    const send = (type, x, y, t, handle = face) => {
       const event = new PointerEvent(type, { pointerId: 9, isPrimary: true, clientX: x, clientY: y });
       Object.defineProperty(event, 'timeStamp', { value: t });
-      face.dispatchEvent(event);
+      handle.dispatchEvent(event);
     };
     try {
-      face.setPointerCapture = () => {};
+      menu.setPointerCapture = face.setPointerCapture = () => {};
       window.requestAnimationFrame = cb => { next = cb; return 1; };
       const bar = root.querySelector('.bjBar');
       const start = panel.getBoundingClientRect(), cy = (bar?.offsetHeight ? bar.getBoundingClientRect().top : vh) * .35;
+      if (getComputedStyle(menu).pointerEvents === 'none') throw Error('Menu cannot receive drags');
+      const bank = menu.querySelector('.mhBank').getBoundingClientRect();
+      const mx = bank.left + bank.width / 2, my = bank.top + bank.height / 2;
+      send('pointerdown', mx, my, 0, menu);
+      send('pointermove', mx + vw/2 - start.left, my + cy - start.top, 25, menu);
+      send('pointerup', mx + vw/2 - start.left, my + cy - start.top, 30, menu);
+      if (next || Math.abs(panel.getBoundingClientRect().top - cy) > 12) throw Error('Menu drag failed to park');
+      const beforeReset = panel.getBoundingClientRect();
+      menu.dispatchEvent(new MouseEvent('dblclick'));
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        const glide = panel.getAnimations().find(a => a.id === 'drift-glide');
+        if (!glide || Math.abs(panel.getBoundingClientRect().top - beforeReset.top) > 1) throw Error('Menu reset jumped');
+        glide.currentTime = glide.effect.getTiming().duration / 2;
+        const mid = panel.getBoundingClientRect();
+        if (Math.hypot(mid.left - (start.left + beforeReset.left)/2, mid.top - (start.top + beforeReset.top)/2) > 2)
+          throw Error('Menu reset skipped midpoint');
+        glide.finish();
+      }
+      if (panel.classList.contains('mhMoved')) throw Error('Menu reset failed');
       send('pointerdown', start.left, start.top, 0);
       send('pointermove', vw - 90, cy, 200);
       send('pointerup', vw - 90, cy, 350);
       const parked = panel.getBoundingClientRect();
+      const lampOn = () => panel.querySelector('.mhActor').classList.contains('lit');
+      if (!lampOn()) throw Error('Slow drag switched off the spotlight');
       if (next || Math.abs(parked.top - cy) > 12) throw Error('Slow release failed to park');
       send('pointerdown', parked.left, parked.top, 400);
       send('pointermove', parked.left + 85, parked.top, 425);
       const beforeHit = panel.querySelector('q').textContent;
       send('pointerup', parked.left + 100, parked.top, 430);
       if (!next && !matchMedia('(prefers-reduced-motion: reduce)').matches) throw Error('Flick did not launch');
+      if (next && lampOn()) throw Error('Spotlight stayed on at launch');
       const now = performance.now();
       for (let i = 1; next && i <= 320; i++) {
         const cb = next;
         next = null;
         cb(now + i * 16);
+        if (panel.classList.contains('mhMoving') && lampOn()) throw Error('Spotlight relit during throw');
         if (i === 5 && panel.getBoundingClientRect().left >= parked.left) throw Error('No rebound');
         if (i === 5 && !root.querySelector('.mhTrail')) throw Error('Missing throw trail');
         if (i === 5 && panel.dataset.mood !== 'hurt') throw Error('Missing throw reaction');
@@ -145,6 +171,7 @@ function auditGameUI(rootSel, gameId, firstProfile) {
         throw Error('Throw did not settle');
       if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
         const home = panel.getBoundingClientRect();
+        if (!lampOn()) throw Error('Spotlight did not return after recovery');
         if (panel.classList.contains('mhMoved') || Math.hypot(home.left - start.left, home.top - start.top) > 1)
           throw Error('Throw did not return to the original anchor');
         const gloves = panel.querySelectorAll('.mhHand[data-pose=brush]');
@@ -154,10 +181,12 @@ function auditGameUI(rootSel, gameId, firstProfile) {
       const hp = panel.querySelector('[role=meter]').getBoundingClientRect();
       if (hp.left < 0 || hp.right > vw || hp.bottom > vh) throw Error('Bank moved outside scene');
       face.dispatchEvent(new MouseEvent('dblclick'));
+      panel.getAnimations().find(a => a.id === 'drift-glide')?.finish();
       if (Math.abs(panel.getBoundingClientRect().left - start.left) > 1) throw Error('Reset lost anchor');
     } catch (err) {
       issues.push({ kind: 'house-drag', msg: err.message });
     } finally {
+      delete menu.setPointerCapture;
       delete face.setPointerCapture;
       window.requestAnimationFrame = originalFrame;
       face.dispatchEvent(new MouseEvent('dblclick'));
@@ -242,7 +271,54 @@ function auditGameUI(rootSel, gameId, firstProfile) {
         window.driftHouse.track(root, .85, .75);
         if (before === panel.style.translate || !trip.effect.getKeyframes().some(k => k.transform.includes('scale')))
           issues.push({ kind: 'camera', msg: 'Missing live dealer tracking or scale' });
+        const beam = actor.querySelector('.mhBeam');
+        const face = actor.querySelector('canvas'), shadow = actor.querySelector('.mhProjection canvas');
+        for (const progress of [.15, .5, .85]) {
+          window.driftHouse.track(root, progress, progress);
+          for (const node of [face, shadow]) {
+            for (const animation of node.getAnimations())
+              animation.currentTime = progress * animation.effect.getTiming().duration;
+          }
+          const box = actor.getBoundingClientRect(), shaft = beam.getBoundingClientRect();
+          const matrix = new DOMMatrix(getComputedStyle(beam).transform);
+          // The bounding box centre is halfway between the two ends of the shaft.
+          const footX = shaft.left + shaft.width / 2 + shaft.height * matrix.c / (2 * matrix.d);
+          if (!actor.classList.contains('lit') || !shaft.height ||
+              Math.hypot(footX - box.left - box.width / 2, shaft.bottom - box.top - box.height * .96) > 1)
+            issues.push({ kind: 'house-light', msg: 'Beam missed the moving dealer at ' + progress });
+          const pose = node => {
+            const style = getComputedStyle(node);
+            return [style.rotate, style.scale, style.transform, style.transformOrigin].join('|');
+          };
+          if (pose(face) !== pose(shadow) || !shadow.getBoundingClientRect().height)
+            issues.push({ kind: 'house-shadow', msg: 'Projected pose differs from dealer' });
+        }
       }
+    }
+    if (!reduced && gameId !== 'derby') {
+      // Interrupt the trip mid-tilt, during travel and while returning. Check
+      // both the full panel and the portrait on the exact frame of each cue.
+      const pose = () => [panel, actor.querySelector('canvas')].flatMap(node => {
+        const b = node.getBoundingClientRect();
+        return [b.left + b.width/2, b.top + b.height/2, b.width, b.height];
+      });
+      const cue = (seq, ms) => {
+        for (const anim of panel.getAnimations({ subtree: true }))
+          if (anim.effect.getTiming().duration > 0) anim.currentTime += ms;
+        const before = pose();
+        if (gameId !== 'pusher') window.driftHouse(root, gameId, { house });
+        const next = gameId === 'pusher' ? { recent: [{ coin: seq + 1, won: 5, ago: 0 }] } : event;
+        window.driftHouse(root, gameId, { house: { ...house, seq, net: 5 }, you: 0, ...next });
+        const jump = Math.max(...pose().map((v, i) => Math.abs(v - before[i])));
+        if (jump > .5) issues.push({ kind: 'house-continuity', msg: 'Cue ' + seq + ' jumped ' + jump.toFixed(2) + 'px' });
+      };
+      cue(1, 350);
+      const approach = panel.getAnimations().find(a => a.id === 'drift-visit');
+      cue(2, 200);
+      cue(3, 160);
+      if (gameId === 'pusher' && (!approach || approach.playState !== 'running' || approach.currentTime < 350))
+        issues.push({ kind: 'house-continuity', msg: 'Payout streak restarted the approach' });
+      cue(4, 2450);
     }
     if (ticket) ticket.classList.remove('on');
     window.driftHouse(root, gameId, null);
@@ -257,7 +333,7 @@ function auditGameUI(rootSel, gameId, firstProfile) {
     const show = hp => window.driftHouse(root, gameId, { house: { hp, max: 200000, remaining: 15000 } });
     const original = Number(meter.getAttribute('aria-valuenow'));
     const portrait = panel.querySelector('canvas');
-    const hover = portrait.getAnimations().find(a => a.animationName === 'mhHover');
+    const hover = portrait.closest('.mhActor').getAnimations().find(a => a.animationName === 'mhHover');
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
       if (hover) issues.push({ kind: 'house-hover', msg: 'Hover active with reduced motion' });
     } else if (hover && panel.dataset.mood === 'idle') {
@@ -343,6 +419,10 @@ function auditGameUI(rootSel, gameId, firstProfile) {
       eye.click();
       if (isVisible(portrait) || !isVisible(meter) || !speech.hidden || !isVisible(eye) || eye.title !== 'Show Mr. House')
         issues.push({ kind: 'house-visibility', msg: 'Dealer did not hide cleanly' });
+      show(0);
+      if (panel.dataset.mood !== 'neutral' || speech.classList.contains('speaking') || meter.getAttribute('aria-valuenow') !== '0')
+        issues.push({ kind: 'house-visibility', msg: 'Hidden dealer reacted or stopped tracking the bank' });
+      show(original);
       eye.click();
       if (!isVisible(portrait) || !isVisible(meter) || speech.hidden || eye.title !== 'Hide Mr. House')
         issues.push({ kind: 'house-visibility', msg: 'Dealer did not return' });
@@ -415,6 +495,23 @@ function auditGameUI(rootSel, gameId, firstProfile) {
       issues.push({ kind: 'house-visit', msg: 'Missing wheel visit' });
     spin();
     if (panel.getAnimations().find(a => a.id === 'drift-visit') !== visit) issues.push({ kind: 'house-visit', msg: 'Repeated visit on unchanged spin' });
+    if (visit) {
+      visit.currentTime = visit.effect.getTiming().duration / 2;
+      const menu = panel.querySelector('.mhControls');
+      const before = panel.getBoundingClientRect();
+      menu.setPointerCapture = () => {};
+      try {
+        const pointer = { pointerId: 8, isPrimary: true, clientX: before.left, clientY: before.top };
+        menu.dispatchEvent(new PointerEvent('pointerdown', pointer));
+        const grabbed = panel.getBoundingClientRect();
+        if (Math.hypot(grabbed.left - before.left, grabbed.top - before.top, grabbed.width - before.width) > 1)
+          issues.push({ kind: 'house-visit', msg: 'Grabbing moving dealer caused a jump' });
+        menu.dispatchEvent(new PointerEvent('pointerup', pointer));
+        const released = panel.getBoundingClientRect();
+        if (Math.hypot(released.left - grabbed.left, released.top - grabbed.top) > 1)
+          issues.push({ kind: 'house-visit', msg: 'Releasing moving dealer caused a jump' });
+      } finally { delete menu.setPointerCapture; }
+    }
     window.driftHouse(root, gameId, null);
     if (panel.getAnimations().some(a => a.id === 'drift-visit')) issues.push({ kind: 'house-visit', msg: 'Visit survived table exit' });
     show(original);
@@ -439,7 +536,7 @@ function auditGameUI(rootSel, gameId, firstProfile) {
     const r = cv.getBoundingClientRect();
     if (cv.width === 0 || cv.height === 0) {
       issues.push({ kind: 'canvas-zero', el: desc(cv), msg: `Canvas backing store is ${cv.width}x${cv.height}` });
-    } else if (!cv.classList.contains('thumb') && (r.width < 40 || r.height < 40)) {
+    } else if (!cv.classList.contains('thumb') && !cv.closest('.mhProjection') && (r.width < 40 || r.height < 40)) {
       issues.push({ kind: 'canvas-tiny', el: desc(cv), msg: `Canvas rect is tiny (${Math.round(r.width)}x${Math.round(r.height)})` });
     }
     if (!insideScroller(cv) && (r.left < -TOL || r.top < -TOL || r.right > vw + TOL || r.bottom > vh + TOL)) {
@@ -573,7 +670,7 @@ exports.run = async function run({ visWins, pageRun, patch, gm, bjAt, sfxSent })
     if (!document.querySelector('#gameUiTestStill')) {
       const s = document.createElement('style');
       s.id = 'gameUiTestStill';
-      s.textContent = '*:not(:where(.mrHouse canvas)),*::before,*::after{animation-duration:0s!important;transition-duration:0s!important}.ptr.self{display:none!important}';
+      s.textContent = '*:not(:where(.mrHouse canvas,.mrHouse .mhActor)),*::before,*::after{animation-duration:0s!important;transition-duration:0s!important}.ptr.self{display:none!important}';
       document.head.append(s);
     }
     const panel = document.querySelector('#panel');

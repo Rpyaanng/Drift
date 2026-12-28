@@ -189,7 +189,7 @@
   const panels = new Map();
   let paletteHighlight;
   let muted = false, quipsHidden = false, hidden = false;
-  const quiet = () => muted && quipsHidden;
+  const quiet = () => hidden || (muted && quipsHidden);
   function setPreferences({ houseMuted = false, houseQuipsHidden = false, houseHidden = false } = {}) {
     if (muted === houseMuted && quipsHidden === houseQuipsHidden && hidden === houseHidden) return;
     const wasQuiet = quiet();
@@ -217,7 +217,7 @@
       if (r > 30) continue;
       wheelIdx[k] = y * 64 + x;
       if (r > 28.5) wheelZone[k] = 0;
-      else if (r > 26) wheelZone[k] = u + v < -5 ? 1 : 2;
+      else if (r > 26) wheelZone[k] = 1;
       else if (r > 21) { wheelZone[k] = 3; wheelAng[k] = (Math.atan2(u, -v) / (2 * Math.PI) + 1) * 37; }
       else if (r > 19.5) wheelZone[k] = 2;
       else if (r > 17) wheelZone[k] = 4;
@@ -264,7 +264,15 @@
     };
     return cachedPal;
   }
-  function portrait(canvas, mood, phase, blink, talking = false, gaze = 0, accentOverride = '', fearOverride) {
+  // Mix packed pixels directly so the wheel keeps its single ImageData upload.
+  function lightPixel(color, amount) {
+    const tint = amount > 0 ? 0xfffff9f5 : 0xff220b10;
+    const a = Math.abs(amount), b = 256 - a;
+    return 0xff000000 |
+      ((((color & 0xff00ff) * b + (tint & 0xff00ff) * a) >>> 8) & 0xff00ff) |
+      ((((color & 0xff00) * b + (tint & 0xff00) * a) >>> 8) & 0xff00);
+  }
+  function portrait(canvas, mood, phase, blink, talking = false, gaze = 0, accentOverride = '', fearOverride, lampX = 0, lit = false) {
     const c = canvas.getContext('2d'), ink = '#180f21';
     const pal = getHousePalette(accentOverride || getComputedStyle(canvas).color);
     const { accent, trim, light, fabric, shade, acc32, trim32, light32, pocketShadow32 } = pal;
@@ -272,19 +280,35 @@
     const fear = down ? 0 : (fearOverride !== undefined ? fearOverride : Number(canvas.closest('.mrHouse').dataset.fear) || 0);
     if (wheelBuf) {
       wheelBuf.fill(0);
+      const lampY = Math.sqrt(1 - lampX * lampX);
       for (let k = 0; k < WHEEL_N; k++) {
         const z = wheelZone[k];
         let col;
         if (z === 0) col = INK_32;
-        else if (z === 1) col = light32;
-        else if (z === 2) col = trim32;
+        else if (z === 1 || z === 2) col = trim32;
         else if (z === 4) col = RIM_DARK_32;
         else if (z === 5) col = CORE_32;
         else {
           const a = (wheelAng[k] + phase) % 37;
           col = (a % 1) < .15 ? trim32 : a < 1 ? GREEN_32 : (Math.floor(a) & 1) ? acc32 : pocketShadow32;
         }
-        wheelBuf[wheelIdx[k]] = col;
+        if (!lit) {
+          wheelBuf[wheelIdx[k]] = col;
+          continue;
+        }
+        // Stepped lighting on the rounded bezel, with a narrower polished
+        // reflection and a softer falloff across the recessed velvet face.
+        const index = wheelIdx[k], x = index & 63, y = index >> 6;
+        const facing = (x - 31.5) * lampX + (32 - y) * 1.045 * lampY;
+        let amount = facing > 18 ? 68 : facing > 9 ? 28 : facing < -15 ? -112 : facing < -5 ? -62 : 0;
+        if (z === 0) amount = facing > 26 ? 176 : facing > 18 ? 82 : 0;
+        else if (z === 1 && facing > 24) col = light32;
+        else if (z === 4) amount = facing < -12 ? 76 : -90;
+        else if (z === 5) amount = facing > 6 ? 26 : facing < -6 ? -88 : 0;
+        // The tilted brim cuts a moving shadow across the top of the wheel.
+        const brimX = x + lampX * 7;
+        if (brimX >= 5 && brimX < 36 && y < 22 - (brimX - 18) / 5) amount = -142;
+        wheelBuf[index] = amount ? lightPixel(col, amount) : col;
       }
       c.putImageData(wheelImg, 0, 0);
     } else {
@@ -306,7 +330,9 @@
       for (let i = 0; i < w; i++) box(x+i, y-Math.round((x+i-18)/5), 1, h, color);
     }
     brim(10, 4, 21, 11, ink); brim(12, 5, 17, 7, '#473251'); brim(14, 5, 3, 6, shade);
-    brim(13, 5, 10, 1, trim); brim(14, 6, 1, 4, trim);
+    const glint = Math.round(lampX * 6);
+    brim(12, 5, 17, 1, trim); brim(17 + glint, 5, 6, 1, '#f5fbff');
+    brim(19 + glint, 6, 2, 4, trim);
     for (let row = 0; row < 11; row++) {
       const x = 29 - Math.floor(row / 3);
       box(x, row, 10, 1, ink);
@@ -315,13 +341,14 @@
     box(30, 2, 1, 2, ink); box(33, 2, 1, 1, ink); box(32, 3, 3, 1, ink);
     box(31, 4, 5, 2, ink); box(33, 6, 1, 1, ink); box(32, 7, 3, 1, ink);
     brim(10, 11, 21, 3, fabric); brim(5, 14, 31, 3, ink); brim(7, 16, 27, 1, trim);
+    if (lit) brim(15 + glint * 2, 14, 10, 1, '#e1eeff');
     for (let i = -3; i <= 3; i++) box(26-3+Math.abs(i), 10+i, 7-2*Math.abs(i), 1, trim);
     box(25, 9, 2, 2, light);
 
     // A round velvet bow under the chin.
     for (const x of [24, 39]) {
       oval(x, 58, 7, 5, ink); oval(x, 58, 5, 4, shade);
-      oval(x, 57, 4, 3, fabric); box(x-2, 55, 3, 2, light);
+      oval(x, 57, 4, 3, fabric); box(x-1 + Math.round(lampX * 3), 55, 3, 2, light);
     }
     for (let i = -5; i <= 5; i++) {
       const w = 5 - Math.abs(i);
@@ -352,7 +379,8 @@
         const pupil = x + (gaze || s), y = gaze ? 31 : 30;
         oval(pupil, y, 3, 4, accent);
         oval(pupil, y-1, 2, 3, ink);
-        box(pupil-2, y-3, 2, 2, '#ffffff'); box(pupil+1, y+2, 1, 1, light);
+        const catchX = pupil - 1 + Math.round(lampX * 2);
+        box(catchX, y-3, 2, 2, '#f5fbff'); box(pupil+1, y+2, 1, 1, light);
         if (!hurt) {
           // Lower the lids toward the nose, leaving the catchlights visible.
           const lift = mood === 'idle' && (fear === 3 || (fear === 2 && s === -1));
@@ -360,7 +388,7 @@
             const lid = 26 + Math.round(i*s*.2) - (lift ? 1 : 0);
             box(x+i, 25, 1, lid-24, ink);
           }
-          box(pupil-2, 28, 2, 1, '#ffffff');
+          box(catchX, 28, 2, 1, '#ffffff');
         }
       }
       // One skeptical eyebrow gives him away even while he's playing it cool.
@@ -491,15 +519,22 @@
     return { pay, clear };
   }
   // Only a running gesture reveals a glove. Cancelling one leaves no visible hand.
+  // Both animations start on the same document timeline tick. Project the
+  // pose after animating it, so rotation and squash use the sprite's pivot.
+  function animatePair(node, frames, timing) {
+    const body = node.animate(frames, timing);
+    const shadow = node.projection.animate(frames, timing);
+    return { cancel() { body.cancel(); shadow.cancel(); } };
+  }
   function gesture(hand, pose, motion) {
     hand.action?.cancel();
-    hand.dataset.pose = pose;
+    hand.projection.dataset.pose = hand.dataset.pose = pose;
     if (pose === 'brush') {
       // The right glove is mirrored. Sweep each lapel from the bow outwards.
       const tucked = { opacity: 0, transform: 'translate(10%, 50%) scale(.5)' };
       const reach = { opacity: 1, transform: 'translate(158%, 5%) rotate(32deg)' };
       const flick = { opacity: 1, transform: 'translate(48%, 65%) rotate(-30deg)' };
-      hand.action = hand.firstElementChild.animate([tucked, reach, flick, reach, flick, tucked],
+      hand.action = animatePair(hand.firstElementChild, [tucked, reach, flick, reach, flick, tucked],
         { delay: hand.classList.contains('right') ? 360 : 0, duration: 660, easing: 'ease-in-out' });
       return;
     }
@@ -509,7 +544,7 @@
     const frames = motion ? [hidden, ...angles.map((angle, i) => ({
       opacity: 1, transform: `translateY(${i % 2 ? -5 : 0}%) rotate(${angle}deg)`,
     })), hidden] : [{ opacity: 1 }, { opacity: 1 }];
-    hand.action = hand.firstElementChild.animate(frames, {
+    hand.action = animatePair(hand.firstElementChild, frames, {
       duration: wave ? 1050 : 520, easing: 'ease-in-out',
     });
   }
@@ -561,7 +596,7 @@
   }
   // Keep the table's layout anchor intact. Drag and inertia share one offset,
   // independent of the dealer's hover and additive reaction animations.
-  function movable(root, el, face, motion, onThrow, placeSpeech) {
+  function movable(root, el, face, motion, onThrow, placeSpeech, cancelVisit) {
     const plaque = el.querySelector('.mhControls'), bar = root.querySelector('.bjBar');
     let x = 0, y = 0, vx = 0, vy = 0, frame, last, drag, bounds;
     const trail = [];
@@ -647,10 +682,34 @@
       highlight('top', y - bounds.top, -impactY);
       highlight('bottom', bounds.bottom - y, impactY);
     }
+    // Reconcile a new anchor with the pose that was actually on screen.
+    // Add to the underlying transform so reactions and dragging can continue.
+    let glide;
+    function cancelGlide() {
+      glide?.cancel();
+      glide = null;
+    }
+    function glideFrom(from) {
+      cancelGlide();
+      if (!motion || !from?.width || el.hidden || !root.classList.contains('on')) return;
+      const to = el.getBoundingClientRect();
+      if (!to.width) return;
+      const dx = from.left - to.left + (from.width - to.width) / 2;
+      const dy = from.top - to.top + (from.height - to.height) / 2;
+      const scale = from.width / to.width, distance = Math.hypot(dx, dy);
+      if (distance < .5 && Math.abs(scale - 1) < .001) return;
+      glide = el.animate([
+        { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + scale + ')' },
+        { transform: 'translate(0px,0px) scale(1)' },
+      ], { id: 'drift-glide', composite: 'add', duration: clamp(220 + distance * .55, 220, 850), easing: 'ease-in-out' });
+      glide.onfinish = placeSpeech;
+    }
     function layout() {
       if (!el.classList.contains('mhMoved') || !el.offsetParent) return;
+      const from = el.getBoundingClientRect(), oldX = x, oldY = y;
       measure();
       render();
+      if (!drag && !airborne && (x !== oldX || y !== oldY)) glideFrom(from);
     }
     function stop() {
       airborne = false;
@@ -661,7 +720,7 @@
       for (const ghost of trail) ghost.remove();
       trail.length = 0;
       lastPrint = -Infinity;
-      if (drag && face.hasPointerCapture(drag.id)) face.releasePointerCapture(drag.id);
+      if (drag && drag.handle.hasPointerCapture(drag.id)) drag.handle.releasePointerCapture(drag.id);
       drag = null;
       el.classList.remove('mhMoving');
       face.style.removeProperty('transform');
@@ -673,7 +732,10 @@
         edge.style.opacity = 0;
       }
     }
-    function reset() {
+    function reset(smooth = false) {
+      const from = smooth && el.getBoundingClientRect();
+      cancelVisit();
+      cancelGlide();
       stop();
       clearEdges();
       x = y = 0;
@@ -682,15 +744,16 @@
       el.style.removeProperty('transform');
       el.style.removeProperty('--mh-center');
       placeSpeech();
+      if (smooth) glideFrom(from);
     }
     function interrupt() {
-      if (airborne) reset();
+      if (airborne || (drag?.interrupted && !drag.moved && !el.classList.contains('mhMoved'))) reset(true);
       else stop();
     }
     function recover(now) {
       const fromX = x, fromY = y;
       const remaining = (angle + 540) % 360 - 180;
-      settle = face.animate([{ transform: 'rotate(' + remaining + 'deg)' }, { transform: 'rotate(0deg)' }],
+      settle = animatePair(face, [{ transform: 'rotate(' + remaining + 'deg)' }, { transform: 'rotate(0deg)' }],
         { duration: 320, easing: 'cubic-bezier(.18,.8,.3,1.2)' });
       face.style.removeProperty('transform');
       function glide(time) {
@@ -751,17 +814,32 @@
       frame = requestAnimationFrame(tick);
     }
     face.title = 'Drag to move · Flick to throw · Double-click to reset';
-    face.addEventListener('pointerdown', e => {
+    plaque.title = 'Drag to move · Double-click to reset';
+    function begin(e) {
       if (e.button !== 0 || !e.isPrimary || drag) return;
       e.preventDefault();
       e.stopPropagation();
+      const from = el.getBoundingClientRect();
+      cancelVisit();
+      cancelGlide();
       stop();
-      face.setPointerCapture(e.pointerId);
-      drag = { id: e.pointerId, start: e, x, y, samples: [e] };
+      const base = el.getBoundingClientRect();
+      const dx = from.left - base.left + (from.width - base.width) / 2;
+      const dy = from.top - base.top + (from.height - base.height) / 2;
+      const interrupted = Math.hypot(dx, dy) > .5 || Math.abs(from.width - base.width) > .5;
+      measure();
+      if (interrupted) {
+        x += dx;
+        y += dy;
+        render(true);
+        glideFrom(from);
+      }
+      const handle = e.currentTarget;
+      handle.setPointerCapture(e.pointerId);
+      drag = { handle, interrupted, id: e.pointerId, start: e, x, y, samples: [e] };
       el.classList.add('mhMoving');
       delete el.querySelector('q').dataset.side;
-      measure();
-    });
+    }
     function move(e) {
       if (drag?.id !== e.pointerId) return;
       e.stopPropagation();
@@ -776,17 +854,17 @@
       samples.push(e);
       while (samples.length > 1 && e.timeStamp - samples[0].timeStamp > 100) samples.shift();
     }
-    face.addEventListener('pointermove', move);
-    face.addEventListener('pointerup', e => {
+    function release(e) {
       if (drag?.id !== e.pointerId) return;
       move(e);
-      const sample = drag.samples[0], moved = drag.moved;
+      if (!drag.moved) return interrupt();
+      const sample = drag.samples[0];
       drag = null;
       const dt = Math.max(12, e.timeStamp - sample.timeStamp) / 1000;
       vx = (e.clientX - sample.clientX) / dt;
       vy = (e.clientY - sample.clientY) / dt;
       const speed = Math.hypot(vx, vy);
-      if (!motion || !moved || speed < 320) return stop();
+      if (e.currentTarget === plaque || !motion || speed < 320) return stop();
       const gain = Math.min(1.35, 6000 / speed);
       vx *= gain;
       vy *= gain;
@@ -796,16 +874,24 @@
       onThrow('launch');
       last = performance.now();
       frame = requestAnimationFrame(tick);
-    });
-    for (const type of ['pointercancel', 'lostpointercapture']) {
-      face.addEventListener(type, e => { if (drag?.id === e.pointerId) stop(); });
     }
-    face.addEventListener('click', e => e.stopPropagation());
-    face.addEventListener('dblclick', e => { e.stopPropagation(); reset(); });
+    for (const handle of [face, plaque]) {
+      handle.addEventListener('pointerdown', begin);
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', release);
+      for (const type of ['pointercancel', 'lostpointercapture']) {
+        handle.addEventListener(type, e => { if (drag?.id === e.pointerId) interrupt(); });
+      }
+      handle.addEventListener('click', e => e.stopPropagation());
+      handle.addEventListener('dblclick', e => {
+        e.stopPropagation();
+        if (!e.target.closest('button')) reset(true);
+      });
+    }
     window.addEventListener('blur', interrupt);
     const observer = new ResizeObserver(layout);
     for (const node of [root, el, plaque, el.parentElement]) observer.observe(node);
-    return { layout, stop: interrupt };
+    return { layout, glideFrom, cancelGlide, stop: interrupt, get airborne() { return airborne; } };
   }
   function create(root, game) {
     const el = document.createElement('aside');
@@ -849,7 +935,79 @@
     }
     const hands = [glove('left'), glove('right')];
     const actor = el.querySelector('.mhActor');
-    actor.append(...hands);
+    const floorShadow = document.createElement('i');
+    floorShadow.className = 'mhFloorShadow';
+    floorShadow.setAttribute('aria-hidden', 'true');
+    const beam = document.createElement('i');
+    beam.className = 'mhBeam';
+    const projection = document.createElement('i');
+    projection.className = 'mhProjection';
+    const face = actor.querySelector('canvas');
+    const silhouette = face.projection = face.cloneNode(false);
+    const shadowCtx = silhouette.getContext('2d');
+    projection.append(silhouette);
+    for (const hand of hands) {
+      const copy = hand.projection = hand.cloneNode(true);
+      copy.classList.replace('mhHand', 'mhShadowHand');
+      hand.firstElementChild.projection = copy.firstElementChild;
+      projection.append(copy);
+    }
+    floorShadow.append(projection);
+    actor.append(...hands, beam, floorShadow);
+    // Map the top centre of the 100vh shaft to a fixed lamp above the screen.
+    // Measure the rendered actor so throws and animated visit scales count too.
+    let lightFrame = 0, lampX = 0, lastPose, lampTimer;
+    function switchLamp(on, silent = false) {
+      clearTimeout(lampTimer);
+      if (on) lampTimer = setTimeout(() => switchLamp(el.classList.contains('mhMoving')), 4700);
+      if (actor.classList.contains('lit') === on) return;
+      actor.classList.toggle('lit', on);
+      if (on) syncLight();
+      if (lastPose) drawFace(...lastPose);
+      if (!silent && !muted && !root.inert && root.classList.contains('on')) {
+        window.drift.cmd({ type: 'sfx', name: on ? 'bjLampOn' : 'bjLampOff' });
+      }
+    }
+    function lightAction() {
+      // Pointer release, impact quips and reactions can all request the lamp.
+      if (!movement.airborne && !el.hidden && !quiet() && mood !== 'down') switchLamp(true);
+    }
+    function syncLight() {
+      if (!actor.classList.contains('lit') || movement.airborne || hidden || el.hidden ||
+          !el.isConnected || !root.classList.contains('on')) return;
+      const box = actor.getBoundingClientRect();
+      if (!box.width || !innerHeight) return;
+      const scale = box.width / parseFloat(getComputedStyle(actor).width);
+      const height = innerHeight * scale;
+      const anchorX = box.left + box.width / 2, anchorY = box.top + box.height * .96;
+      const toLamp = innerWidth / 2 - anchorX;
+      const angle = Math.atan2(toLamp, anchorY + innerHeight * .35);
+      // The beam and pool share the actor's local foot point. Only the
+      // direction to the overhead source changes as he travels.
+      const shear = -toLamp / height;
+      const stretch = (anchorY + innerHeight * .35) / height;
+      beam.style.transform = `matrix(1,0,${shear},${stretch},0,0)`;
+      projection.style.transform = 'skewX(' + (-angle) + 'rad) scaleY(-.3024)';
+      // Quantize to pixel-sized changes and preserve the current expression.
+      const direction = Math.round(16 * Math.sin(angle)) / 16;
+      if (direction !== lampX) {
+        lampX = direction;
+        actor.style.setProperty('--mh-lamp-x', lampX);
+        if (lastPose) drawFace(...lastPose);
+      }
+      if (el.getAnimations().length || root.getAnimations().length) queueLight();
+    }
+    function queueLight() {
+      if (lightFrame || !actor.classList.contains('lit')) return;
+      lightFrame = requestAnimationFrame(() => {
+        lightFrame = 0;
+        syncLight();
+      });
+    }
+    new MutationObserver(queueLight).observe(el, { attributes: true, attributeFilter: ['style', 'hidden'] });
+    const lightSize = new ResizeObserver(queueLight);
+    lightSize.observe(actor);
+    lightSize.observe(root);
     const felt = root.querySelector('.bjFelt,.rlFelt,.pkFelt,.scFelt,.dyFelt,.mnFelt');
     (felt || root).append(el);
     let positionCabinet, tableSide = game === 'roulette' || game === 'derby' ? 1 : -1;
@@ -869,21 +1027,38 @@
         const center = Math.max(half, Math.min(r.width - half, x - r.left));
         tableSide = r.left + center < machine.left + machine.width / 2 ? 1 : -1;
         el.classList.toggle('mhCabRight', center < r.width / 2);
-        el.style.left = center + 'px';
-        el.style.top = (free ? free.bottom - r.top + 18 : machine.top - r.top + machine.height * .32) + 'px';
+        const top = free ? free.bottom - r.top + 18 : machine.top - r.top + machine.height * .32;
+        // Keep the old anchor in proportion when the window itself changes size.
+        if (!r.width || !r.height) return;
+        if (Math.abs(parseFloat(el.style.left) * r.width / 100 - center) < .5 &&
+            Math.abs(parseFloat(el.style.top) * r.height / 100 - top) < .5) return;
+        const from = el.style.left && el.getBoundingClientRect();
+        if (from) {
+          cancelVisit();
+          movement.cancelGlide();
+        }
+        el.style.left = center * 100 / r.width + '%';
+        el.style.top = top * 100 / r.height + '%';
         movement.layout();
         placeSpeech();
+        if (from) movement.glideFrom(from);
       }
       positionCabinet = place;
       window.addEventListener('resize', place);
       const observer = new ResizeObserver(place);
       for (const node of [root, side, players, cab, el]) observer.observe(node);
     }
-    const face = el.querySelector('canvas'), line = el.querySelector('q'), track = el.querySelector('.mhTrack'), bankEl = el.querySelector('.mhBank');
+    const line = el.querySelector('q'), track = el.querySelector('.mhTrack'), bankEl = el.querySelector('.mhBank');
     let phase = 0, mood = '', seq, spoke = -Infinity, lastHp, timer, fear = 0, cachedAccent = '', idleTimer = 0;
     const drawFace = (m, ph, bl, talk = false, gz = 0) => {
       if (!cachedAccent) cachedAccent = getComputedStyle(face).color;
-      portrait(face, m, ph, bl, talk, gz, cachedAccent, fear);
+      lastPose = [m, ph, bl, talk, gz];
+      const lit = actor.classList.contains('lit');
+      portrait(face, m, ph, bl, talk, gz, cachedAccent, fear, lit ? lampX : 0, lit);
+      if (lit) {
+        shadowCtx.clearRect(0, 0, 64, 64);
+        shadowCtx.drawImage(face, 0, 0);
+      }
     };
     const worries = [
       [],
@@ -900,7 +1075,9 @@
     }
     let streak = 0;
     const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const movement = movable(root, el, face, motion, thrown, placeSpeech);
+    const movement = movable(root, el, face, motion, thrown, placeSpeech, cancelVisit);
+    face.addEventListener('pointerdown', lightAction);
+    face.addEventListener('pointerup', lightAction);
     const voices = { idle: 'bjHouse', smug: 'bjHouseLaugh', hurt: 'bjHouseHurt', down: 'bjHouseDown' };
     const flight = payouts(root, face, hands, motion);
     let hideSpeech, mouthTimer, paid, restTimer;
@@ -913,12 +1090,14 @@
       floor: ['The House always lands. Eventually.', 'Who put the floor there?', 'I liked it better up there.', 'The felt looked softer.'],
     };
     function thrown(kind) {
+      if (kind === 'launch') switchLamp(false);
+      else if (kind === 'recover') lightAction();
       if (quiet() || root.inert || mood === 'down') return;
       stopMotion();
       if (kind === 'recover') {
         if (mood === 'hurt') draw('idle');
         for (const hand of hands) gesture(hand, 'brush', motion);
-        tilt = face.animate([{ rotate: '0deg' }, { rotate: '8deg' }, { rotate: '-8deg' },
+        tilt = animatePair(face, [{ rotate: '0deg' }, { rotate: '8deg' }, { rotate: '-8deg' },
           { rotate: '4deg' }, { rotate: '0deg' }], { duration: 1020, easing: 'ease-in-out' });
         return;
       }
@@ -929,7 +1108,7 @@
         for (const hand of hands) gesture(hand, 'wave', motion);
       }
       const squash = launch ? '.85 1.16' : wall ? '.66 1.22' : '1.22 .66';
-      tilt = face.animate([{ scale: '1' }, { scale: squash, offset: .18 },
+      tilt = animatePair(face, [{ scale: '1' }, { scale: squash, offset: .18 },
         { scale: wall ? '1.12 .9' : '.9 1.12' }, { scale: '1' }], 290);
       if (launch || performance.now() - lastOuch < 1550) return;
       lastOuch = performance.now();
@@ -943,19 +1122,24 @@
       gaze = 0;
     }
     function react(kind, direction = 1) {
-      if (hidden || !motion || quiet() || root.inert || !root.classList.contains('on')) return;
-      stopMotion();
+      if (!motion || quiet() || root.inert || !root.classList.contains('on')) return;
+      // Let a reaction finish across rapid payouts instead of resetting the
+      // portrait and the nameplate halfway through a tilt.
       const hurt = kind === 'hurt', down = kind === 'down', watch = kind === 'watch';
+      if (!down && bounce?.playState === 'running') return;
+      const startTilt = getComputedStyle(face).transform;
+      stopMotion();
       const dx = direction * (hurt ? -9 : watch ? 7 : 3);
       const duration = down ? 850 : watch ? 720 : 560;
       const dip = down ? 8 : hurt ? 5 : 3;
-      // Translate the nameplate with the dealer, but keep its lettering upright.
-      bounce = el.animate(['none', 'translate(0, 2px)', 'translate(' + dx + '%, ' + dip + 'px)',
-        'translate(' + (-dx / 3) + '%, 0)', 'none'].map(transform => ({ transform })),
+      // Keep the reaction independent of the visit's transform animation.
+      bounce = el.animate(['0px 0px', '0px 2px', dx + '% ' + dip + 'px',
+        (-dx / 3) + '% 0px', '0px 0px'].map(translate => ({ translate })),
         { duration, easing: 'ease-in-out', composite: 'add' });
+      syncLight();
       const angle = direction * (down ? 32 : hurt ? -19 : watch ? 10 : 14);
-      tilt = face.animate([
-        { transform: 'none' }, { transform: 'scale(1.08,.89)' },
+      tilt = animatePair(face, [
+        { transform: startTilt }, { transform: 'scale(1.08,.89)' },
         { transform: 'rotate(' + angle + 'deg) scale(.95,1.04)' },
         { transform: 'rotate(' + (-angle / 2) + 'deg)' }, { transform: 'none' },
       ], duration);
@@ -969,7 +1153,7 @@
       }, 78);
     }
     // Trigger once per visible play, even when a machine streams physics updates.
-    let visit, trackShot, closeup;
+    let visit, visitCue, trackShot, closeup;
     // Enlarge the reveal inside its own table or cabinet. Never move live
     // aiming surfaces, the betting bar or a tile the player can still pick.
     function framePlay(call) {
@@ -1023,21 +1207,41 @@
         scale: String(scale), transformOrigin: origin, offset: [0, .25, .66, 1][i], easing: 'ease-in-out',
       })), { duration, id: 'drift-closeup' });
     }
-    function recall() {
-      visit?.cancel();
-      visit = trackShot = null;
+    function cancelVisit() {
+      if (!visit) return;
+      visit.cancel();
+      visit = visitCue = trackShot = null;
+      el.style.transition = '';
       el.style.translate = '';
+      queueLight();
+    }
+    function recall() {
+      if (!visit) return;
+      const from = el.getBoundingClientRect();
+      cancelVisit();
+      movement.glideFrom(from);
     }
     window.addEventListener('resize', recall);
-    face.addEventListener('pointerdown', recall, true);
     // Glide Mr. House, his controls/HP bar and speech bubble together toward
     // the play, staying on his side of the table and clear of hands and controls.
     function followPlay(call) {
       if (hidden || !motion || el.matches('.mhMoved,.mhMoving') || root.inert || !root.classList.contains('on')) return;
+      lightAction();
+      // A cascade can pay several coins before he reaches the shelf. Keep
+      // the approach in flight and only extend the stationary part of the visit.
+      if (game === 'pusher' && visit?.playState === 'running' &&
+          visitCue.y === call.y && visitCue.big === call.big) {
+        const duration = visit.effect.getTiming().duration;
+        if (visit.currentTime <= duration * .76) {
+          if (visit.currentTime > duration * .24) visit.currentTime = duration * .24;
+          return;
+        }
+      }
       const target = root.querySelector(call.target)?.getBoundingClientRect();
       if (!target?.height) return;
-      const from = visit?.playState === 'running' ? el.getBoundingClientRect() : null;
-      recall();
+      const from = el.getBoundingClientRect();
+      cancelVisit();
+      movement.cancelGlide();
       const box = el.getBoundingClientRect(), ctrl = controls.getBoundingClientRect();
       const scene = root.getBoundingClientRect(), size = box.width;
       const x = box.left + size / 2, y = box.top + size / 2;
@@ -1127,21 +1331,29 @@
         return d;
       };
       const pose = (a, b, s) => `translate(${a}px,${b}px) scale(${s})`;
-      const fx = from ? from.left + from.width/2 - x : 0, fy = from ? from.top + from.height/2 - y : 0;
-      const start = from ? pose(fx, fy, from.width / size) : 'none';
+      // Aim from the portrait, but interpolate around the whole panel's transform
+      // origin. On cabinet tables and poker the menu adds height below the face.
+      const start = pose(from.left - box.left + (from.width - box.width) / 2,
+        from.top - box.top + (from.height - box.height) / 2, from.width / size);
       const arrive = pose(tx, ty, scale);
       const duration = game === 'derby' ? 4000 : live ? 4400 : 3000;
+      visitCue = call;
       visit = el.animate([start, arrive, arrive, 'none'].map((transform, i) => ({
         transform, offset: [0, .24, .76, 1][i], easing: 'ease-in-out',
       })), { duration, id: 'drift-visit' });
+      syncLight();
       if (live) {
+        el.style.transition = 'translate 160ms ease-out';
         const lo = -room(-1), hi = room(1);
+        let lastOffset;
         trackShot = (u, v) => {
           if (!visit || visit.playState !== 'running') return;
           const t = visit.currentTime / duration;
           const weight = Math.max(0, Math.min(1, (t - .18) / .1, (.82 - t) / .1));
           const span = Math.max(0, Math.min(1, vertical ? v : u));
-          const d = weight * (lo + (hi - lo) * span);
+          const d = Math.round(weight * (lo + (hi - lo) * span));
+          if (d === lastOffset) return;
+          lastOffset = d;
           el.style.translate = vertical ? '0 ' + d + 'px' : d + 'px 0';
         };
         visit.onfinish = e => { if (visit === e.target) recall(); };
@@ -1159,7 +1371,7 @@
       followPlay(call);
     }
     function syncControls(reset) {
-      toggle.title = muted ? 'Unmute Mr. House' : 'Mute Mr. House';
+      toggle.title = muted ? 'Unmute Mr. House and casino music' : 'Mute Mr. House and casino music';
       toggle.setAttribute('aria-label', toggle.title);
       toggle.setAttribute('aria-pressed', String(muted));
       bubble.title = quipsHidden ? 'Show Mr. House’s quips' : 'Hide Mr. House’s quips';
@@ -1168,16 +1380,19 @@
       eye.title = hidden ? 'Show Mr. House' : 'Hide Mr. House';
       eye.setAttribute('aria-label', eye.title);
       eye.setAttribute('aria-pressed', String(hidden));
+      const wasHidden = actor.getAttribute('aria-hidden') === 'true';
       actor.setAttribute('aria-hidden', String(hidden));
+      if (quiet()) switchLamp(false, true);
+      else if (wasHidden && lastHp > 0) lightAction();
+      syncLight();
       line.hidden = quipsHidden || hidden;
       if (hidden) {
-        recall();
         movement.stop();
         stopMotion();
         flight.clear();
       }
       if (quiet()) recall();
-      if (quipsHidden) clearTimeout(storyTimer);
+      if (hidden || quipsHidden) clearTimeout(storyTimer);
       else if (boss && lastHp) scheduleStory();
       if (!reset) return;
       clearInterval(mouthTimer); mouthTimer = null;
@@ -1191,7 +1406,12 @@
     // During a throw the existing movement code keeps the bubble on screen.
     function placeSpeech() {
       if (el.hidden || line.hidden || !line.textContent || el.classList.contains('mhMoving') || !el.offsetWidth) return;
-      const a = el.getBoundingClientRect(), scene = root.getBoundingClientRect();
+      const scene = root.getBoundingClientRect();
+      // Cabinet layout can swap sides on resize. Measure at the new rail
+      // even if the actor is still gliding there from the opposite edge.
+      const a = !felt && !el.classList.contains('mhMoved')
+        ? new DOMRect(scene.left + el.offsetLeft, scene.top + el.offsetTop, el.offsetWidth, el.offsetHeight)
+        : el.getBoundingClientRect();
       const cx = a.left + a.width/2, cy = a.top + a.width*.46;
       const left = Math.max(0, scene.left) + 10, right = Math.min(innerWidth, scene.right) - 10;
       const top = Math.max(0, scene.top) + 10, bottom = Math.min(innerHeight, scene.bottom) - 12;
@@ -1249,6 +1469,7 @@
     }
     function speak(text, greeting = false, storyPart = 0) {
       if (quiet()) return;
+      lightAction();
       scheduleStory(storyPart);
       clearTimeout(hideSpeech);
       clearInterval(mouthTimer); mouthTimer = null;
@@ -1260,7 +1481,7 @@
       line.classList.add('speaking');
       hideSpeech = setTimeout(() => line.classList.remove('speaking'), 4300);
       if (!muted && !root.inert && root.classList.contains('on')) window.drift.cmd({ type: 'sfx', name: voices[mood] });
-      if (hidden || mood === 'down') {
+      if (mood === 'down') {
         for (const hand of hands) hand.action?.cancel();
         return;
       }
@@ -1282,6 +1503,7 @@
       clearTimeout(restTimer);
       if (next === 'hurt' || next === 'smug') restTimer = setTimeout(() => draw('idle'), 2600);
       mood = next;
+      if (mood === 'smug' || mood === 'hurt') lightAction();
       el.dataset.mood = mood;
       drawFace(mood, phase, false);
     }
@@ -1304,13 +1526,15 @@
     }
     if (motion) armIdle(2500);
     function update(h, v) {
-      el.hidden = !h;
+      if (el.hidden !== !h) el.hidden = !h;
       boss = h?.won === true;
       if (!boss) clearTimeout(storyTimer);
       if (!h) {
+        switchLamp(false, true);
         clearTimeout(idleTimer); idleTimer = 0;
         closeup?.cancel();
-        recall();
+        cancelVisit();
+        movement.cancelGlide();
         lastCue = undefined;
         spoke = -Infinity;
         movement.stop();
@@ -1375,6 +1599,8 @@
         }
         lastHp = h.hp;
       }
+      if (!h.hp) switchLamp(false);
+      else if (arriving) lightAction();
       if (quiet()) { seq = h.seq ?? seq; return; }
       if (!h.hp) {
         recall();

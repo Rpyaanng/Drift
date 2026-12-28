@@ -68,6 +68,8 @@
   const METEOR = { targets: [118, 280, 442], radius: 38, bank: 13, full: 7, y: 250, end: 328, width: 54 };
   const SURGE = { y: 180, end: 270, width: 142 };
   const starAt = (x, banking = false) => METEOR.targets.findIndex((cx) => Math.abs(cx - x) <= (banking ? METEOR.bank : METEOR.radius));
-  const B = { METEOR, SURGE, starAt, W, LIP, WALL, WN, PUSH, UP, DISC, STACK, BOX, DROP, BOX_IN, STACK_IN, LEG, pusherAt, upperAt, dropperAt, landY, spillY, wallIn, rev: 'p' + h.toString(36) };
+  const STREAK = { ms: 3200, step: 4, cap: 12, percent: 5 };
+  const multiplier = (count) => 1 + Math.floor(Math.min(count, STREAK.cap) / STREAK.step) * STREAK.percent / 100;
+  const B = { STREAK, multiplier, METEOR, SURGE, starAt, W, LIP, WALL, WN, PUSH, UP, DISC, STACK, BOX, DROP, BOX_IN, STACK_IN, LEG, pusherAt, upperAt, dropperAt, landY, spillY, wallIn, rev: 'p' + h.toString(36) };
   if (typeof module !== 'undefined' && module.exports) module.exports = B; else window.driftPusherBoard = B;
 })();

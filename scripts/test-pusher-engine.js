@@ -52,6 +52,30 @@ ok('the board has a version', /^p[0-9a-z]+$/.test(B.rev));
   ok('nobody at it: idle, nothing changes, no frames', t.phase === 'idle' && !t.run(2000) && t.inkLen === 0);
 }
 
+{ // ---- hot streaks follow the player who earned each chip ----
+  const t = machine({ shelf: [[120, 300, 3, 4], [220, 300, 3, 4], [320, 300, 3, 4], [420, 300, 1], [520, 300], [480, 400], [350, 400]] });
+  t.sit('a', 'Ann'); t.sit('b', 'Bea'); t.drop('a'); t.drop('b');
+  const shelf = t._discs().slice().sort((a, b) => a.id - b.id);
+  function collect(index, by, amount, mult) {
+    const d = shelf[index], from = t.inkLen, id = by === 1 ? 'a' : 'b', before = t.me(id).chips;
+    Object.assign(d, { x: B.W / 2, y: B.LIP - 0.5, vy: 30, sleep: false, by });
+    t.run(150);
+    const event = t.ink(from).flatMap((f) => f.e).find((e) => e[0] === 'p' && e[4] === d.id);
+    ok(`chip group ${index}: wallet and animation agree at ${mult}x`, t.me(id).chips === before + amount && event && event[7] === amount && event[8] === mult, event);
+  }
+  collect(0, 1, 3 * 75 + 79, 1.05);
+  collect(4, 2, 75, 1);
+  collect(1, 1, 3 * 79 + 83, 1.10);
+  collect(2, 1, 3 * 83 + 86, 1.15);
+  collect(3, 1, 460, 1.15);
+  ok('recent wins include every bonus', t.view('a').recent.find((r) => r.mine).won === t.me().won);
+  // Only the first four have aged out. Nine remain, and the next chip still earns 10%.
+  t.run(B.STREAK.ms - 650);
+  collect(5, 1, 83, 1.10);
+  t.run(B.STREAK.ms);
+  collect(6, 1, 75, 1);
+}
+
 { // ---- sitting, the first frame, a coin ----
   const t = machine();
   ok('sits', t.sit('a', 'Ann').seat === 0 && t.phase === 'play');
@@ -338,7 +362,7 @@ ok('the board has a version', /^p[0-9a-z]+$/.test(B.rev));
     const before = u.me().chips;
     stk.x = B.W / 2; stk.y = B.LIP - 0.5; stk.vy = 30; stk.sleep = false; stk.by = 1;
     u.run(300);
-    ok('over the lip whole: all five pay', u.me().chips === before + 5 * RULES.discPay, [before, u.me().chips]);
+    ok('whole stack: chips four and five earn the bonus', u.me().chips === before + 3 * RULES.discPay + 2 * 79, [before, u.me().chips]);
   }
   // knocked hard: five loose chips where it was
   const k = machine({ shelf: [[280, 250, 3, 5]] });

@@ -21,7 +21,7 @@
 // machine drops the prize box in, mid-shelf: heavy (BOXP), so the chips shove it on only slowly. Over the front lip, whoever
 // it's credited to wins `boxPay` chips and a scene token (the view's `tokens`, main.js GM_TOKENS). (It's only ever on the lower
 // shelf, so it can't be lost; the view's token.lost stays for a screen that counts it.)
-// Tuned with scripts/pusher-measure.js: about 86% of the chips come back, and steady dropping alone wins a token about every
+// Tuned with scripts/pusher-measure.js: before streak bonuses about 86% of the chips come back, and steady dropping alone wins a token about every
 // 15 minutes.
 const B = require('./renderer/pusher-board.js');
 
@@ -73,7 +73,7 @@ function createTable(opts = {}) {
   const places = createSeats(opts, {
     count: R.seats, start: R.start, refillBelow: R.cost, back: R.back,
     unqueue: true,
-    fresh: (s) => Object.assign(s, { left: false, stars: 0, dropped: 0, won: 0, best: 0, readyAt: 0, paidAt: 0, dropAt: 0 }),
+    fresh: (s) => Object.assign(s, { left: false, stars: 0, streak: [], dropped: 0, won: 0, best: 0, readyAt: 0, paidAt: 0, dropAt: 0 }),
     seated: () => {
       if (phase === 'idle') { phase = 'play'; simT = now(); frameAt = simT; }
       forceKey = true;       // (a whole frame, so the newcomer's screen has the shelf)
@@ -201,9 +201,20 @@ function createTable(opts = {}) {
       changed();
       return;
     }
-    const n = d.kind === 1 ? R.goldPay : R.discPay * d.n;       // (a stack: each chip in it)
+    const seat = who ? seatOf(who.c.id) : -1, player = seats[seat];
+    const base = d.kind === 1 ? R.goldPay : R.discPay;
+    // Count each chip separately so a stack earns exactly what the same loose chips would.
+    const streak = player ? player.streak : [], at = Math.round(simT);
+    while (streak.length && at - streak[0] >= B.STREAK.ms) streak.shift();
+    let n = 0, mult = 1;
+    for (let i = 0; i < d.n; i++) {
+      if (player) streak.push(at);
+      if (streak.length > B.STREAK.cap) streak.shift();
+      mult = B.multiplier(streak.length);
+      n += Math.round(base * mult);
+    }
     paidN += d.n;
-    events.push(['p', Math.round(d.x), d.kind, who ? seatOf(who.c.id) : -1, d.id, d.n, flagOf(d)]);
+    events.push(['p', Math.round(d.x), d.kind, seat, d.id, d.n, flagOf(d), n, mult, at]);
     if (who) credited(who, n, d);
     changed();
   }
@@ -432,7 +443,7 @@ function createTable(opts = {}) {
   // (half units; flags: the kind (0 a chip, 1 gold, 2 the prize box, 3 a stack), plus 4 × (the seat that dropped it + 1), plus
   // 256 × its colours (colCode: how many chips, and each one's colour)), c: the coins falling [id, kind + 256 × colours, x, y
   // (where it lands, half units), ms since let go, seat, from: 1 off the upper shelf's edge, 2 meteor, 3 surge], e: what happened: ['d', x, seat, gold] a coin let go, ['h', x, y, kind,
-  // the disc it landed on top of, if it did] one landed, ['p', x, kind, seat paid (-1 nobody), disc id, chips, flags] over the
+  // the disc it landed on top of, if it did] one landed, ['p', x, kind, seat paid (-1 nobody), disc id, chips, flags, payout, last chip multiplier, time] over the
   // lip and paid, ['s', x, y,
   // chips] a stack toppled, ['k', x, y, chips] the machine dropped a stack in, ['t', x, y] the prize box dropped in, ['T', x,
   // seat] it went over the lip, ['L', x] it was lost (no longer happens) }
@@ -527,7 +538,7 @@ function createTable(opts = {}) {
       tokens: tokens.get(id) || 0,
       token: { state: token.state, left: token.state === 'wait' ? token.left : 0, placed: token.placed, won: token.won, lost: token.lost,
         last: token.last ? { n: token.last.n, name: token.last.name, mine: token.last.id === id, ago: Math.max(0, Math.round(simT - token.last.at)) } : null },
-      drops, paid: paidN, surge: true, stars: s ? s.stars : 0,
+      drops, paid: paidN, hotStreak: true, surge: true, stars: s ? s.stars : 0,
       readyMs: s ? Math.max(0, Math.round(s.readyAt - simT)) : 0,
       recent: recent.map((r) => ({ coin: r.coin, name: r.name, mine: r.id === id, won: r.won, discs: r.discs, gold: r.gold, box: r.box, ago: Math.max(0, Math.round(simT - r.at)) })),
       seats: seats.map((x) => x && { id: x.id, name: x.name, chips: x.chips, left: x.left, dropped: x.dropped, won: x.won, best: x.best,

@@ -60,6 +60,7 @@ function vmpSign(appDir) {
     extraResource,
     ignore: [
       /^\/dev-build(\/|$)/,
+      /^\/\.venv(\/|$)/,
       /^\/scripts(\/|$)/,
       /^\/\.githooks(\/|$)/,
       /^\/\.github(\/|$)/,

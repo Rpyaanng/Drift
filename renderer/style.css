@@ -4325,7 +4325,7 @@ body.theme-day #panel.resizing .panelResize[data-dir="n"]::after { background: v
 }
 
 /* Shared playback surfaces */
-#watchWait, #watchList, #toast:not(.skip) {
+#watchWait, #watchList, #toast:not(.skip), #achievementNotice {
   color: #f7f9ff; background: linear-gradient(125deg, color-mix(in srgb, var(--accent) 12%, #161923), #10121af5 80%);
   border: 1px solid #ffffff24; box-shadow: 0 12px 40px #0005, inset 0 1px #ffffff08;
 }

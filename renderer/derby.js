@@ -232,11 +232,9 @@
     }
 
     // ---------- the line: the moment the winner reaches it on this screen, and the photo when it's close ----------
-    // Nothing on the table says how it came out before the winner is at the line here (told). On a photo finish (view.photo:
-    // the first two under 80 ms apart) the track gives way to a close-up first: the leaders run in to the line in slow motion
-    // (CU.slow), the photo is taken as the winner's nose touches it, and it's held (CU.hold) with the margin on it, then the
-    // result. main.js DY_CLOSEUP holds the sounds back as long (keep them the same).
-    const CU = { slow: 1400, hold: 1300, span: 260, k: 0.0025 };       // span: ms of the race the slow motion covers; k: of the width a ms
+    // Keep all five lanes visible while the photo verdict is pending.
+    // The combined delay matches DY_CLOSEUP in main.js for sound and payouts.
+    const CU = { reveal: 1400, hold: 1300 };
     let cu = null, lineTimer = 0;
     const lineMs = () => v.fin[v.order[0]];
     const atLine = () => !!(v && v.phase === 'done' && v.order && v.fin && screenMs() >= lineMs());
@@ -255,41 +253,12 @@
       const late = ms - first;
       if (v.photo && late < 1500) {
         const t0 = performance.now() - late;
-        cu = { race: v.race, t0, until: t0 + CU.slow + CU.hold, snapped: false };
+        cu = { race: v.race, t0, until: t0 + CU.reveal + CU.hold, snapped: false };
         photoEl.textContent = 'Photo finish'; photoEl.classList.add('on');
         lineTimer = setTimeout(() => { photoEl.classList.remove('on'); if (v) draw(); }, cu.until - performance.now() + 20);
       } else if (late < 1500) flash();
       return true;
     }
-    // the close-up: the leaders (the first two, and the third if it's near), each in a strip of its own, the line across them
-    function paintCloseup(c, W, H, dpr) {
-      const now = performance.now(), p = Math.min(1, (now - cu.t0) / CU.slow), e = 1 - (1 - p) * (1 - p);
-      const tau = -CU.span * (1 - e), w = v.order[0], f0 = v.fin[w];       // tau: ms before the winner's moment, slowing into it
-      if (p >= 1 && !cu.snapped) { cu.snapped = true; flash(); photoEl.textContent = verdict(); }
-      const who = v.order.slice(0, 3).filter((cat, k) => k < 2 || v.fin[cat] - f0 <= 180);
-      const n = who.length, top = H * 0.07, rowH = (H * 0.86) / n, lineX = W * 0.66, K = W * CU.k;
-      c.fillStyle = '#17141d'; c.fillRect(0, 0, W, H);
-      for (let r = 0; r < n; r++) { c.fillStyle = r % 2 ? pal.lane2 : pal.lane1; c.globalAlpha = 0.55; c.fillRect(0, top + r * rowH, W, rowH); }
-      c.globalAlpha = 1;
-      c.strokeStyle = 'rgba(255,255,255,.18)'; c.lineWidth = dpr;
-      for (let x = lineX % (W * 0.05); x < W; x += W * 0.05) { c.beginPath(); c.moveTo(x, top); c.lineTo(x, top + rowH * n); c.stroke(); }       // the photo's scale
-      c.fillStyle = '#f4f1ea'; c.fillRect(lineX - dpr * 1.5, 0, dpr * 3, H);       // the line
-      c.font = `700 ${Math.round(H * 0.045)}px "Segoe UI Variable Display", "Segoe UI", system-ui`; c.textBaseline = 'middle';
-      who.forEach((i, r) => {
-        const cat = v.cats[i], base = top + (r + 1) * rowH - rowH * 0.1, gap = v.fin[i] - f0;
-        const x = lineX + (tau - gap) * K, ph = (f0 + tau) / 55 + i * 1.3;
-        drawCat(c, x, base, rowH * 0.8, cat.fur, { bob: Math.abs(Math.sin(ph)) * 0.6, stride: Math.sin(ph), lean: 0.6 + 0.4 * Math.cos(ph), happy: cu.snapped && placeOf(i) === 0 });
-        c.textAlign = 'left'; c.fillStyle = 'rgba(255,255,255,.7)';
-        c.fillText(`${i + 1}  ${cat.name}`, W * 0.015, top + r * rowH + rowH * 0.16);
-        if (cu.snapped) {       // the margin, by the nose
-          const txt = placeOf(i) === 0 ? (v.dead ? '1st =' : '1st') : `+${(gap / 1000).toFixed(3)} s`;
-          c.textAlign = 'left'; c.fillStyle = placeOf(i) === 0 ? '#f7cf4a' : '#fff';
-          c.fillText(txt, Math.max(lineX, x) + H * 0.03, top + r * rowH + rowH * 0.5);
-        }
-      });
-      c.fillStyle = 'rgba(255,236,200,.05)'; c.fillRect(0, 0, W, H);       // (a photo's warmth)
-    }
-
     let raf = 0, cw = 0, ch = 0, turf = null, turfKey = '', trackW = 0, trackH = 0, lastFrame = 0;
     if (typeof ResizeObserver === 'function') {
       new ResizeObserver((entries) => {
@@ -297,7 +266,6 @@
         if (r && r.width) { trackW = r.width; trackH = r.height; }
       }).observe(trackBox);
     }
-    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
     function paint() {
       const c = canvas.getContext('2d'); if (!c || !v) return;
       if (!trackW) { const r = trackBox.getBoundingClientRect(); trackW = r.width; trackH = r.height; }
@@ -305,7 +273,12 @@
       const W = Math.max(2, Math.round(trackW * dpr)), H = Math.max(2, Math.round(trackH * dpr));
       if (W !== cw || H !== ch) { canvas.width = cw = W; canvas.height = ch = H; }
       c.clearRect(0, 0, W, H);
-      if (cuOn()) { paintCloseup(c, W, H, dpr); return; }
+      if (cuOn() && !cu.snapped && performance.now() - cu.t0 >= CU.reveal) {
+        cu.snapped = true;
+        flash();
+        const gap = v.fin[v.order[1]] - lineMs();
+        photoEl.textContent = verdict() + (v.dead ? '' : ' · ' + (gap / 1000).toFixed(3) + ' s');
+      }
       const top = H * 0.06, laneH = (H * 0.9) / 5, x0 = W * 0.11, x1 = W * 0.88;
       // the track itself doesn't move: drawn once for this size and these colours, then copied in each frame
       const key = [W, H, dpr, pal.lane1, pal.lane2].join('|');
@@ -316,35 +289,13 @@
         paintTurf(turf.getContext('2d'), W, H, dpr, top, laneH, x0, x1);
       }
       const ms = screenMs(), off = !!v.track && ms >= (v.gate || 0);
-      c.save();
-      // A tracking shot between the wide gate and finish views. Use only
-      // visible positions so the camera never gives away the result.
-      let stretch = 1, shift = 0;
-      if (off && !reducedMotion.matches) {
-        let lead = 0, leadIdx = 0;
-        for (let i = 0; i < v.cats.length; i++) {
-          const p = posAt(i, ms);
-          if (p > lead) { lead = p; leadIdx = i; }
-        }
-        const u = Math.max(0, Math.min(1, (lead - .05) / .2, (.99 - lead) / .18));
-        const zoom = .24 * u * u * (3 - 2 * u);
-        const pan = Math.max(0, Math.min(1, (lead - .14) / .68));
-        const panY = Math.max(0, Math.min(1, (leadIdx + .5) / 5));
-        // Extend the course horizontally without stretching the runners.
-        stretch += 2.6 * zoom;
-        shift = W * (stretch - 1) * pan;
-        window.driftHouse?.track?.(holder, lead, panY);
-        c.translate(-W * zoom * pan, -H * zoom * panY);
-        c.scale(1 + zoom, 1 + zoom);
-      }
-      c.drawImage(turf, -shift, 0, W * stretch, H);
-      const start = x0 * stretch - shift;
+      // Fixed framing from the gate through the run-out, regardless of who leads.
+      c.drawImage(turf, 0, 0);
       // the gate: stalls at the start, lifted once they're off
       c.fillStyle = off ? 'rgba(255,255,255,.12)' : pal.gate;
-      for (let i = 0; i <= 5; i++) c.fillRect(start - laneH * 0.12, top + i * laneH - dpr * 2, laneH * 0.14, dpr * 4);
-      c.fillRect(start + (off ? -laneH * 0.12 : laneH * 0.02), top, laneH * 0.06, laneH * 5);
-      paintCats(c, W, H, dpr, top, laneH, start, x1 * stretch - shift, ms);
-      c.restore();
+      for (let i = 0; i <= 5; i++) c.fillRect(x0 - laneH * 0.12, top + i * laneH - dpr * 2, laneH * 0.14, dpr * 4);
+      c.fillRect(x0 + (off ? -laneH * 0.12 : laneH * 0.02), top, laneH * 0.06, laneH * 5);
+      paintCats(c, W, H, dpr, top, laneH, x0, x1, ms);
       c.font = `700 ${Math.round(laneH * .26)}px "Segoe UI Variable Display", "Segoe UI", system-ui`;
       c.textBaseline = 'middle'; c.textAlign = 'left'; c.fillStyle = 'rgba(255,255,255,.55)';
       for (let i = 0; i < 5; i++) c.fillText(String(i + 1), W * .012, top + (i + .5) * laneH);
@@ -376,14 +327,19 @@
     function paintCats(c, W, H, dpr, top, laneH, x0, x1, ms) {
       // the cats
       const done = v.phase === 'done' && v.order, wall = performance.now();
+      const showPlaces = !cuOn() || cu.snapped;
+      let progress = 0;
       for (let i = 0; i < 5; i++) {
         const cat = v.cats[i], base = top + (i + 1) * laneH - laneH * 0.1;
-        const pos = posAt(i, ms), x = x0 + (x1 - x0) * pos;
+        const pos = posAt(i, ms);
+        progress += Math.min(1, pos);
+        // Keep room for the place badge even on a long run past the post.
+        const x = Math.min(W - laneH, x0 + (x1 - x0) * pos);
         let bob = 0, stride = 0, lean = 0;
         const moving = v.track && ms > (v.gate || 0) && !(done && ms > v.fin[i] + 1400);
         if (moving) { const ph = pos * Math.PI * 2 * 26 + i * 1.3; bob = Math.abs(Math.sin(ph)); stride = Math.sin(ph); lean = 0.6 + 0.4 * Math.cos(ph); }
         else bob = 0.08 * (1 + Math.sin(wall / 420 + i * 1.7)) / 2;       // (waiting: breathing)
-        const crossed = done && ms >= v.fin[i];
+        const crossed = done && showPlaces && ms >= v.fin[i];
         if (moving) {       // turf kicked up behind, drifting back and fading (from where it is in the stride: no state kept)
           const tail = x - laneH * 0.78 * 1.6;
           for (let k = 0; k < 3; k++) {
@@ -401,6 +357,8 @@
           c.fillStyle = k === 0 ? '#2a1a00' : '#fff'; c.textAlign = 'center'; c.fillText(PLACES[k], tx + laneH * 0.36, ty + dpr);
         }
       }
+      // Only the dealer follows the pack. The canvas stays still.
+      if (v.track && ms >= (v.gate || 0)) window.driftHouse?.track?.(holder, progress / v.cats.length, .5);
     }
     let comment = raceCaller();
     function frame(ts) {
@@ -411,7 +369,7 @@
       const cap = df ? df.fps() : 0;
       if (cap > 0 && lastFrame && ts - lastFrame < (1000 / cap) - 2) { raf = requestAnimationFrame(frame); return; }
       lastFrame = ts;
-      if (lineCheck()) draw();       // (the winner at the line: the table says so, or the close-up starts; draw() paints and carries on)
+      if (lineCheck()) draw();       // (the winner at the line: the table says so, or the photo review starts; draw() paints and carries on)
       else { paint(); run(); }
       if (v.phase === 'racing' || v.phase === 'done') {
         const ms = screenMs(), call = comment(v, ms, posAt, told());

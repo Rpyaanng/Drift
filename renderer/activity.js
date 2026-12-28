@@ -1,5 +1,30 @@
 (() => {
   const $ = selector => document.querySelector(selector);
+  const notice = $('#achievementNotice'), awards = [];
+  function showNextAward() {
+    const { badge, credited } = awards[0];
+    notice.className = 'earned tier-' + badge.tier;
+    notice.querySelector('.achArt').innerHTML = window.driftIcons.svg(badge.icon, 28);
+    notice.querySelector('.awardLabel').textContent = badge.id === 'goldenSwirl' ? 'All achievements unlocked' : 'Achievement unlocked';
+    notice.querySelector('.awardTitle').textContent = badge.name;
+    notice.querySelector('.awardCardTitle').replaceChildren('New title', window.driftTitle(badge));
+    notice.querySelector('strong').textContent = credited ? '+1 scene token' : 'Scene token limit reached (999)';
+    notice.showPopover();
+    setTimeout(() => {
+      notice.hidePopover();
+      awards.shift();
+      if (awards.length) showNextAward();
+    }, 4500);
+  }
+  document.addEventListener('DOMContentLoaded', () => {
+    window.drift.on('cmd', c => {
+      if (c.type !== 'achievements') return;
+      const idle = !awards.length;
+      awards.push(...c.awards);
+      if (idle) showNextAward();
+    });
+    window.drift.cmd({ type: 'achievements-ready' });
+  });
   const pane = $('#activityPane'), dialog = $('#settingsDialog');
   const sinceEl = $('#activitySince'), summaryEl = $('#activitySummary'), progressEl = $('#achProgress'), listEl = $('#achList');
   const filters = pane.querySelectorAll('[data-filter]');

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 256" preserveAspectRatio="none" shape-rendering="crispEdges">
+  <defs>
+    <linearGradient id="beam" x2="0" y2="1">
+      <stop stop-color="#ffffff" stop-opacity=".23"/>
+      <stop offset=".75" stop-color="#f4f9ff" stop-opacity=".14"/>
+      <stop offset="1" stop-color="#e1edff" stop-opacity=".09"/>
+    </linearGradient>
+    <path id="shaft" d="M17 0h2v16h1v16h1v16h1v16h1v16h1v16h1v16h1v16h1v16h1v16h1v16h1v16h1v16h1v16h1v16h1v16H2v-16h1v-16h1v-16h1v-16h1v-16h1v-16h1v-16h1v-16h1v-16h1v-16h1v-16h1v-16h1v-16h1v-16h1v-16h1Z"/>
+  </defs>
+  <use href="#shaft" fill="url(#beam)"/>
+  <use href="#shaft" fill="#fff" opacity=".07" transform="translate(6 0) scale(.666667 1)"/>
+</svg>

@@ -14,30 +14,63 @@
   color: var(--mh-trim); font: 600 clamp(11px, 1.6vh, 16px)/1.1 "House Pixel", monospace;
   text-align: center; pointer-events: none; user-select: none;
 }
-.mrHouse .mhActor { position: relative; }
-.mrHouse .mhActor[aria-hidden=true] { visibility: hidden; }
-.mrHouse .mhHand {
-  position: absolute; top: calc(var(--size) * .46); width: 32%; display: block;
-  transform-origin: 50% 85%; filter: drop-shadow(0 2px 1px #0007);
+.mrHouse .mhActor {
+  position: relative;
+  --mh-lamp-x: 0;
 }
-.mhHand svg { display: block; width: 100%; opacity: 0; transform-origin: 50% 85%; }
-.mhHand.left { left: -29%; rotate: -8deg; }
-.mhHand.right { right: -29%; rotate: 8deg; scale: -1 1; }
-.mhHand[data-pose=wave] { top: calc(var(--size) * .28); }
-.mhHand:is([data-pose=offer],[data-pose=brush]) .mhCuff { transform: translateY(-40px); }
-.mhHand :is(.mhWave,.mhOpen,.mhFist) { display: none; }
-.mhHand[data-pose=wave] .mhWave,
-.mhHand:is([data-pose=offer],[data-pose=brush]) .mhOpen,
-.mhHand[data-pose=fist] .mhFist { display: inline; }
+.mrHouse .mhActor[aria-hidden=true] { visibility: hidden; }
+/* Pivot the shaft around the pool. Its top is pinned in viewport space. */
+.mrHouse .mhBeam {
+  position: absolute; z-index: -2; pointer-events: none;
+  left: -55%; bottom: 4%; width: 210%; height: 100vh;
+  transform-origin: center bottom; transform: scaleY(0);
+  background: url("./house-spotlight.svg") center / 100% 100% no-repeat;
+  /* Fade both layers of the shaft into the centre of the floor light. */
+  mask-image: linear-gradient(black 95%, #000b 98%, transparent);
+}
+/* Project a full-size animated copy from the same point as the shaft.
+   The mask clips the entire silhouette, including the moving gloves. */
+.mrHouse .mhFloorShadow {
+  position: absolute; z-index: -1; pointer-events: none;
+  left: -95%; bottom: -42%; width: 290%; height: 72%;
+  background: #edf6ff59;
+  mask-image: radial-gradient(ellipse closest-side, black, #000b 48%, #0006 68%, transparent);
+}
+.mhProjection {
+  position: absolute; width: var(--size); height: var(--size);
+  left: calc(50% - var(--size) * .5); bottom: calc(var(--size) * .46);
+  transform-origin: center bottom; transform: scaleY(-.3024);
+  filter: brightness(0); opacity: .68;
+}
+.mhProjection > canvas { display: block; width: 100%; image-rendering: pixelated; }
+.mhActor:not(.lit) .mhBeam, .mhActor:not(.lit) .mhFloorShadow { opacity: 0; }
+.mrHouse .mhActor:not(.lit) > canvas { filter: brightness(.83); }
+@media (prefers-reduced-motion: no-preference) {
+  .mhBeam, .mhFloorShadow { transition: opacity .16s ease-out; }
+  .mhActor.lit .mhBeam, .mhActor.lit .mhFloorShadow { transition-duration: .07s; }
+}
+.mrHouse :is(.mhHand,.mhShadowHand) {
+  position: absolute; top: calc(var(--size) * .46); width: 32%; display: block;
+  transform-origin: 50% 85%;
+}
+:is(.mhHand,.mhShadowHand) svg { display: block; width: 100%; opacity: 0; transform-origin: 50% 85%; }
+:is(.mhHand,.mhShadowHand).left { left: -29%; rotate: -8deg; --mh-facing: calc(-1 * var(--mh-lamp-x)); }
+:is(.mhHand,.mhShadowHand).right { right: -29%; rotate: 8deg; scale: -1 1; --mh-facing: var(--mh-lamp-x); }
+:is(.mhHand,.mhShadowHand) svg { filter: brightness(calc((.91 + var(--mh-facing) * .24))); }
+:is(.mhHand,.mhShadowHand)[data-pose=wave] { top: calc(var(--size) * .28); }
+:is(.mhHand,.mhShadowHand):is([data-pose=offer],[data-pose=brush]) .mhCuff { transform: translateY(-40px); }
+:is(.mhHand,.mhShadowHand) :is(.mhWave,.mhOpen,.mhFist) { display: none; }
+:is(.mhHand,.mhShadowHand)[data-pose=wave] .mhWave,
+:is(.mhHand,.mhShadowHand):is([data-pose=offer],[data-pose=brush]) .mhOpen,
+:is(.mhHand,.mhShadowHand)[data-pose=fist] .mhFist { display: inline; }
 .mrHouse[hidden] { display: none; }
-.mrHouse canvas {
+.mrHouse .mhActor > canvas {
   color: var(--mh-accent);
   pointer-events: auto; touch-action: none; cursor: grab;
   display: block; width: 100%; image-rendering: pixelated;
-  filter: drop-shadow(0 3px 3px #0009);
 }
-.mrHouse.mhMoving canvas { cursor: grabbing; }
-.mrHouse.mhMoving :is(canvas,.mhHand) { animation-play-state: paused !important; }
+.mrHouse.mhMoving .mhActor > canvas, .mrHouse.mhMoving .mhControls { cursor: grabbing; }
+.mrHouse.mhMoving :is(canvas,.mhActor) { animation-play-state: paused !important; }
 .mrHouse.mhMoved { z-index: 8; }
 .mhEdge {
   position: absolute; z-index: 12; pointer-events: none; opacity: 0; color: white;
@@ -56,6 +89,7 @@
   image-rendering: pixelated; pointer-events: none; filter: saturate(1.5) brightness(1.35);
 }
 .mrHouse .mhControls {
+  pointer-events: auto; touch-action: none; cursor: grab;
   position: absolute; left: calc(100% + var(--size) * .42); top: 46%; transform: translateY(-50%);
   display: grid; grid-template-columns: repeat(3, 1fr); justify-items: center;
   width: max(82px, 7.5em); gap: 4px 5px; padding: 5px;
@@ -96,7 +130,7 @@
   box-shadow: inset 0 2px #fff5, inset 0 -2px #0003;
 }
 .mrHouse.critical .mhTrack i { background: #fc535f; }
-.mrHouse[data-mood=down] canvas { filter: grayscale(1); }
+.mrHouse[data-mood=down] .mhActor > canvas { filter: grayscale(1); }
 
 /* Payouts live above the playing surface and never intercept a bet. */
 .mhPayout {
@@ -136,6 +170,30 @@
   100% { transform: scale(1); }
 }
 
+/* Aim the amber light at the deal, wheel or pot. The cool light picks out
+   the other side of the table. Both layers sit behind the playing pieces. */
+.bjFelt { --mh-key: 50% 34%; --mh-fill: 72% 59%; --mh-source: 19%; --mh-angle: 119deg; }
+.rlFelt { --mh-key: 23% 50%; --mh-fill: 70% 48%; --mh-source: 48%; --mh-angle: 199deg; }
+.pkFelt { --mh-key: 50% 50%; --mh-fill: 86% 49%; --mh-source: 16%; --mh-angle: 123deg; --mh-cool-angle: 176deg; }
+:is(.bjFelt,.rlFelt,.pkFelt):has(> .mrHouse:not([hidden]) .mhActor[aria-hidden=false]) {
+  &::before {
+    content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    background:
+      radial-gradient(ellipse 25% 28% at var(--mh-key), #ffdc8861, #ffc25c30 76%, transparent),
+      radial-gradient(ellipse 18% 26% at var(--mh-fill), #99daff38, #99daff1c 72%, transparent),
+      radial-gradient(ellipse 62% 68% at 50% 45%, transparent 32%, #09051b52 75%, #050317bc);
+  }
+  /* Project from above the rail and feather the shafts into the felt. */
+  & > :is(.bjRail,.rlRail,.pkRail)::after {
+    content: ''; position: absolute; inset: -25% 0 18%; pointer-events: none;
+    background:
+      conic-gradient(from var(--mh-angle) at var(--mh-source) 0,
+        transparent 3deg, #ffe3a940 5deg, #fff3cf59 14deg, #ffd88e38 25deg, transparent 27deg),
+      conic-gradient(from var(--mh-cool-angle, 196deg) at 94% 0,
+        transparent 4deg, #b5deff24 6deg, #9bd8ff38 16deg, #b5deff24 26deg, transparent 28deg);
+    mask-image: linear-gradient(black 17%, #000b 40%, transparent 90%);
+  }
+}
 /* Deal from the rail. At the wheel and track, turn toward the betting area. */
 :is(#bjTable,#rlTable,#scTable,#mnTable,#dyTable) .mrHouse { top: -6.5vh; left: 50%; }
 @media (max-height: 780px) {
@@ -217,23 +275,24 @@
   :is(#paTable,#crTable,#cpTable,#stTable,#pkTable) .mrHouse {
     --rise: calc(var(--size) * -.075); --fall: calc(var(--size) * .045);
   }
-  .mrHouse:not([data-mood=neutral],[data-mood=down]) .mhHand {
+  /* Hover and shiver the entire assembly, including the light, in one layer. */
+  .mrHouse:not([data-mood=neutral],[data-mood=down]) .mhActor {
     animation: mhHover 7.6s ease-in-out infinite;
   }
-  .mrHouse:not([data-mood=neutral],[data-mood=down]) canvas {
-    animation: mhHover 7.6s ease-in-out infinite, mhTilt 7.6s ease-in-out infinite;
+  .mrHouse:not([data-mood=neutral],[data-mood=down]) :is(.mhActor,.mhProjection) > canvas {
+    animation: mhTilt 7.6s ease-in-out infinite;
     transform-origin: 50% 62%;
   }
-  .mrHouse[data-fear="3"][data-mood=idle] canvas {
-    animation: mhHover 7.6s ease-in-out infinite, mhTilt 7.6s ease-in-out infinite, mhShiver 3.8s steps(1) infinite;
-    animation-composition: replace, replace, add;
+  .mrHouse[data-fear="3"][data-mood=idle] .mhActor {
+    animation: mhHover 7.6s ease-in-out infinite, mhShiver 3.8s ease-in-out infinite;
+    animation-composition: replace, add;
   }
   @keyframes mhShiver {
     0%, 8%, 100% { translate: 0; }
     3% { translate: 1px; }
     5% { translate: -1px; }
   }
-  .mrHouse[data-mood=down] canvas { rotate: 18deg; }
+  .mrHouse[data-mood=down] :is(.mhActor,.mhProjection) > canvas { rotate: 18deg; }
   .mhTrack i { transition: width .24s ease-out; }
   .mhTrack.damage::before { transition: width .5s ease-in .28s; }
   @keyframes mhHover {

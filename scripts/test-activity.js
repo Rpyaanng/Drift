@@ -113,6 +113,20 @@ exports.run = async ({ visWins, pageRun, patch, recordBjActivity, recordGameActi
   const wc = visWins[0].win.webContents;
   const tokensAtStart = state.tokens;
   assert.equal(tokensAtStart, 2, 'Expected 1 starter token + 1 token from First light');
+  const expectAward = async name => {
+    const shown = await pageRun(wc, async title => {
+      for (let i = 0; i < 120; i++) {
+        const el = document.querySelector('#achievementNotice:popover-open');
+        if (el?.getClientRects().length && el.querySelector('.awardTitle').textContent === title &&
+            el.querySelector('.awardCardTitle .ccAchievement')?.textContent === title)
+          return el.querySelector('strong').textContent;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      return document.querySelector('#achievementNotice')?.outerHTML;
+    }, name);
+    assert.equal(shown, '+1 scene token', name);
+  };
+  await expectAward('First light');
   for (const scene of ['lake', 'rain', 'snow', 'storm', 'stars']) patch({ mode: 'mirror', scene });
 
   // Exercise main.js game hooks: Pachinko fever, Crane box, Blackjack 5-in-a-row
@@ -182,6 +196,7 @@ exports.run = async ({ visWins, pageRun, patch, recordBjActivity, recordGameActi
     }
   });
   await pageRun(wc, require('./test-avatar').check);
+  await expectAward('Change of scenery');
   const designs = await pageRun(wc, async titles => {
     const gallery = document.createElement('div');
     gallery.style.cssText = 'position:fixed;left:-1000px;width:148px;display:flex;flex-direction:column';

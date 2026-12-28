@@ -40,7 +40,8 @@
     holder.append(lampEl, cab, side, players, bar, noteEl, boardEl);
     const trim = el('div', 'cpTrim'), marquee = el('div', 'cpMarquee'), glass = el('div', 'cpGlass'), canvas = el('canvas', 'cpCanvas'), base = el('div', 'cpBase'), tray = el('div', 'cpTray');
     marquee.innerHTML = window.driftMark || ''; marquee.append(el('span', '', 'COIN PUSHER'));       // (fixed markup: Drift's mark, from renderer/blackjack.js)
-    tray.append(el('span', '', 'PAYS HERE'));
+    const heat = el('i', 'cpHeat');
+    tray.append(el('span', '', 'PAYS HERE'), heat);
     const tokBig = el('div', 'cpTokBig'); tokBig.append(el('i', 'cpCoin'), el('b', '', 'Scene token!'), el('span', '', ''));
     glass.append(canvas, tokBig);
     base.append(tray);
@@ -468,26 +469,47 @@
       pop: { ms: 1200, rise: 60, grow: 0.4, growK: 5, wobble: false, size: 22, big: 30, line: 5 }, shout: { inn: 6, bounce: 0.3, line: 10, half: 220 } });
     function shout(text, big) { shoutText = text; shoutBig = big; shoutAt = performance.now(); }
     const seatColor = (seat) => (seat === (v && v.you) ? selfColor : v && v.seats[seat] ? colorOf(v.seats[seat].name || '') : '#ffd84a');
-    let chain = 0, total = 0, expires = 0;
+    let chain = 0, total = 0;
+    const hits = [];
     function clearRun() {
-      chain = total = expires = 0;
+      hits.length = chain = total = 0;
       tray.firstChild.textContent = 'PAYS HERE';
       tray.classList.remove('hot');
+      heat.style.transform = 'scaleX(0)';
     }
-    function countPay(n, amount, now) {
-      if (now > expires) clearRun();
-      chain += n; total += amount; expires = now + 3200;
-      tray.firstChild.textContent = `${chain >= 6 ? 'AVALANCHE' : chain > 1 ? 'CASCADE' : 'PAID'}  ·  ${chain} CHIP${chain === 1 ? '' : 'S'}  +${fmt(total)}`;
-      tray.classList.toggle('hot', chain >= 3);
-      if (chain >= 6 && chain - n < 6) burst(CW / 2, YL, 64, 420);
+    function updateRun(now, added = false) {
+      const before = chain;
+      while (hits.length && now - hits[0].at >= B.STREAK.ms) {
+        const hit = hits.shift();
+        chain -= hit.n;
+        total -= hit.amount;
+      }
+      if (!chain) { clearRun(); return; }
+      const mult = v.hotStreak ? B.multiplier(chain) : 1;
+      if (added || before !== chain) {
+        const label = mult > 1 ? `HOT STREAK ${mult.toFixed(2)}×` : chain > 1 ? 'CASCADE' : 'PAID';
+        tray.firstChild.textContent = `${label}  ·  ${chain} CHIP${chain === 1 ? '' : 'S'}  +${fmt(total)}`;
+        tray.classList.toggle('hot', mult > 1);
+      }
+      // Time until the current tier drops, even when extra chips keep it active.
+      let spare = chain - Math.min(B.STREAK.cap, chain - chain % B.STREAK.step);
+      let i = 0;
+      while (i + 1 < hits.length && spare >= hits[i].n) spare -= hits[i++].n;
+      heat.style.transform = `scaleX(${Math.min(1, 1 - (now - hits[i].at) / B.STREAK.ms)})`;
     }
     function happen(e, time) {
       const sx = PX(e[1], B.LIP), mine = v && e[3] === v.you && v.you >= 0;
       if (e[0] === 'p') {       // a disc over the lip: paid
         const n = e[2] === 3 ? e[5] || 1 : 1, big = e[2] === 1 || n >= 3;
-        if (mine) countPay(n, e[2] === 1 ? v.pays.gold : v.pays.disc * n, time);
+        const amount = e[7] ?? (e[2] === 1 ? v.pays.gold : v.pays.disc * n), mult = e[8] || 1;
+        if (mine) {
+          hits.push({ at: e[9] ?? time, n, amount });
+          chain += n; total += amount;
+          updateRun(time, true);
+          if (mult > 1 && B.multiplier(chain - n) < mult) burst(sx, YL, 48, 380);
+        }
         falls.push({ x: e[1], kind: e[2], flags: e[6] || e[2], life: 0, lost: false });
-        if (mode !== 'hub' || mine) pop(sx, YL - 20, `+${fmt(e[2] === 1 ? v.pays.gold : v.pays.disc * n)}`, e[2] === 1 ? '#ffd84a' : mine || mode !== 'hub' ? selfColor : seatColor(e[3]), big);
+        if (mode !== 'hub' || mine) pop(sx, YL - 20, `+${fmt(amount)}`, mult > 1 ? '#ffab42' : e[2] === 1 ? '#ffd84a' : mine || mode !== 'hub' ? selfColor : seatColor(e[3]), big || mult > 1);
         if (e[2] === 1) { burst(sx, YL, 40, 340); if (mine || mode !== 'hub') shout('GOLD!', false); }
         else if (e[2] === 3 && n >= 3) { burst(sx, YL, 24, 280); if (mine || mode !== 'hub') shout('STACK!', false); }       // (a pair of chips: just its pop)
       } else if (e[0] === 'bank' && mine) {
@@ -560,7 +582,7 @@
       discsOn(true);
       discsOn(false);
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(front, 0, 0); ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      if (expires && T > expires) clearRun();
+      if (hits.length) updateRun(T);
       fallsDraw(dt, now);
       dropper(T);
       flights(flying, T, now);
@@ -634,11 +656,12 @@
       if (off === null && Number.isFinite(v.clock)) off = v.clock - performance.now();       // (no frames yet: the pusher and dropper by the table's clock)
       sign.firstChild.textContent = mode === 'hub' ? 'Room machine' : 'Just you';
       sign.lastChild.textContent = `${fmt(v.cost)} chips a coin`;
-      const payKey = `${v.surge}:${v.stars != null}:${mode}:${v.pays.disc}:${v.pays.gold}:${v.pays.box}:${v.goldOdds}:${v.stackEvery}`;
+      const payKey = `${v.hotStreak}:${v.surge}:${v.stars != null}:${mode}:${v.pays.disc}:${v.pays.gold}:${v.pays.box}:${v.goldOdds}:${v.stackEvery}`;
       if (payList.dataset.k !== payKey) {
         payList.dataset.k = payKey;
         sprites.clear();
         payList.replaceChildren(el('div', 'cpHead', 'Over the lip'), row('Chip', `+${fmt(v.pays.disc)}`), row('Gold chip', `+${fmt(v.pays.gold)}`), row('Stack', `+${fmt(v.pays.disc)} a chip`), row('Prize box', `+${fmt(v.pays.box || 0)} and a scene token`),
+          ...(v.hotStreak ? [el('div', 'cpSmall', `Hot streak · Collect ${B.STREAK.step} chips in ${B.STREAK.ms / 1000}s for an extra ${B.STREAK.percent}% per set, up to ${B.multiplier(B.STREAK.cap).toFixed(2)}×. Each chip in a stack counts.`)] : []),
           el('div', 'cpSmall', `Press Space, Drop or the glass to release a coin. ${v.surge ? 'Light all three stars. Press Q to switch between Meteor (hard, narrow hit) and Surge (gentle, wide push). Line up a row of chips beyond the outlined area to push them over. Hit the narrow gold stripe to keep a star. ' : v.stars != null ? 'Hit all three stars in any order. Aim your next drop to slam a Meteor straight into the lower shelf. ' : ''}Push chips over the front edge to collect. About 1 in ${v.goldOdds} coins is gold. A stack drops every ${v.stackEvery || 80} coins.${mode === 'hub' ? ' A disc pays whoever\'s coin last touched it.' : ''}`));
       }
       tokDraw();

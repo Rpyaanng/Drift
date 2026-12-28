@@ -137,6 +137,58 @@
       }
     }
   }
+  // One reaction for the whole table event. Ordinary coins, cards and losses
+  // keep their existing sounds, even while the spectators are resting.
+  const reactions = {
+    gasp: new Set(['pkAllIn','paReach','crSlip','scPair','stOn','dyPhoto','dyDead','mnGemHi']),
+    clap: new Set(['bjWin','rlWin','mnCash','stCash','dyWin','scWin','crWin','cpGold','paStreak']),
+    cheer: new Set(['bjBlackjack','rlBig','pkBig','paFever','crGrand','mnBig','mnToken',
+      'scBig','scToken','stTop','dyToken','cpToken']),
+  };
+  function whistle(a, d, t) {
+    voice(a, d, t, { f: 1010, f2: 1490, glide: .14, dur: .25, atk: .12, level: .043, vib: .018 });
+    voice(a, d, t + .19, { f: 1510, f2: 1120, glide: .32, dur: .45, atk: .06, level: .036, vib: .023 });
+  }
+  function spectators(a, d, t, kind, beat) {
+    const sides = [-.58,.54].map(p => {
+      const pan = a.createStereoPanner(); pan.pan.value = p; pan.connect(d); return pan;
+    });
+    if (kind === 'gasp') {
+      // A couple of short, staggered breaths from either side of the table.
+      sides.forEach((pan,i) => {
+        const at = t + .04 + i * .065;
+        noise(a, pan, at, { f: 850 + i * 220, q: 1.3, dur: .48, atk: .19, level: .19 });
+        noise(a, pan, at + .07, { f: 2900, q: .65, dur: .34, atk: .11, level: .061 });
+      });
+      return;
+    }
+    const big = kind === 'cheer';
+    const period = beat?.period || .46;
+    let wait = (beat?.wait ?? .21) - (a.outputLatency || 0);
+    if (wait < .115) wait += period;
+    // Two nearby pairs of hands, one slightly behind the beat.
+    for (let i = 0; i < (big ? 4 : 2); i++) {
+      const at = t + wait + i * period;
+      clap(a, sides[i % 2], at, 1450 + i * 90, .53 - i * .052);
+      clap(a, sides[1 - i % 2], at + .024 + Math.random() * .018, 2070, .36);
+    }
+    if (big) whistle(a, sides[1], t + wait + .13);
+  }
+  function createAudience() {
+    let quietUntil = -Infinity, nextBreath = -Infinity;
+    return (a, dst, names, t, vol, beat) => {
+      if (!(vol > 0)) return;
+      if (names.includes('bjOvation')) { quietUntil = t + 4; return; }
+      if (t < quietUntil) return;
+      const kind = ['cheer','clap','gasp'].find(k => names.some(n => reactions[k].has(n)));
+      if (!kind || (kind === 'gasp' && t < nextBreath)) return;
+      if (kind === 'gasp') nextBreath = t + 12;
+      else quietUntil = t + (kind === 'cheer' ? 6 : 4);
+      const g = a.createGain(); g.gain.value = Math.min(1, vol) * .62; g.connect(dst);
+      spectators(a, g, t, kind, beat);
+      return kind;
+    };
+  }
   // The ball on the wheel: a hollow whirr round the wooden track rather than a hiss (a broad band of noise sounds like
   // sand): the ball's hum, a tone pitched with its speed, and the track ringing in a narrow band under it, pulsing once a
   // lap, getting slower, lower and quieter as it loses speed; then it falls off the track, clatters over the metal
@@ -294,6 +346,11 @@
     bell(a, d, t + .17, N.C6, .35, .85);
   }
   const SOUNDS = {
+    bjOvation: (a, d, t) => {
+      applause(a, d, t + .24, 3.1, .55);
+      whistle(a, d, t + .58);
+      for (const x of [.17,.41,.67,1.12,1.6,2.07]) clap(a, d, t + x, 1630, .35);
+    },
     achievement: unlock,
     achievementAll(a, d, t) {
       unlock(a, d, t);
@@ -360,6 +417,17 @@
     bjHouseLaugh: houseVoice('aoao', [203, 158, 185, 141]),
     bjHouseHurt: houseVoice('eao', [184, 228, 155], .13),
     bjHouseDown: houseVoice('eaou', [182, 155, 135, 120], .24),
+    // Stage lamp relay: a double contact and a brief filament buzz.
+    bjLampOn(a, d, t) {
+      noise(a, d, t, { f: 1550, q: .9, dur: .045, level: .52 });
+      noise(a, d, t + .028, { f: 3400, q: 1.3, dur: .032, level: .32 });
+      voice(a, d, t + .018, { f: 85, f2: 120, glide: .075, atk: .012, dur: .23, level: .24 });
+    },
+    bjLampOff(a, d, t) {
+      noise(a, d, t, { f: 2100, q: .85, dur: .04, level: .38 });
+      noise(a, d, t + .034, { f: 620, q: 1.2, dur: .085, level: .54 });
+      voice(a, d, t, { f: 115, f2: 58, glide: .1, dur: .14, level: .23 });
+    },
     // A flick of air, a rubbery rebound, a hat tap and a soft landing on felt.
     bjThrow(a, d, t) {
       noise(a, d, t, { f: 950, q: .7, atk: .035, dur: .23, level: .55 });
@@ -592,7 +660,8 @@
     // the tables (a spectator sport): cards, chips and shuffles low, a texture (~.2); your turn a nudge like a friend arriving;
     // how a hand went as loud as your own actions or a little over: a win ~.40, the big ones (blackjack, ten times your
     // bet, a big pot) ~.47, a loss or a bust ~.35, a push lower
-    bjHouse: .46, bjHouseLaugh: .4, bjHouseHurt: .32, bjHouseDown: .5,
+    bjHouse: .46, bjHouseLaugh: .4, bjHouseHurt: .32, bjHouseDown: .5, bjOvation: 1.25,
+    bjLampOn: .85, bjLampOff: .8,
     bjThrow: 1.2, bjWall: 1, bjCeiling: 1, bjLand: 1, achievement: 1.4, achievementAll: 1.4,
     bjCard: 1.15 /* .2 (noise: each a little different) */, bjDeal: 1.1 /* .2 */, bjShuffle: 1.53 /* .22 */, bjChip: 1.26 /* .2 */, bjTurn: 0.77 /* .25 */,
     bjWin: 1.86 /* .40 */, bjBlackjack: 1.43 /* .47 */, bjPush: 0.94 /* .25 */, bjLose: 1.4 /* ~.35, by ear, not yet measured */, bjBust: 1.75 /* .35 */, bjOut: 1.5 /* ~.38, by ear, not yet measured */, bjBack: 2.13 /* .33 */,
@@ -638,15 +707,15 @@
     dry.connect(a.destination); dry.connect(wet); wet.connect(rev).connect(dark).connect(a.destination);
     return dry;
   }
-  let houseVoiceGain;
+  const houseGains = new Set();
   // play(a, dst, name, at, vol): for main use and for checks with an OfflineAudioContext
   function play(a, dst, name, at, vol) {
     if (!SOUNDS[name] || !(vol > 0)) return;
     const g = a.createGain(); g.gain.value = Math.min(1, vol) * 0.5 * LEVEL[name]; g.connect(dst);
     SOUNDS[name](a, g, at);
     if (typeof OfflineAudioContext === 'undefined' || !(a instanceof OfflineAudioContext)) {
-      if (name.startsWith('bjHouse')) houseVoiceGain = g.gain;
-      setTimeout(() => { try { g.disconnect(); } catch {} }, 10000);
+      if (/^bj(House|Lamp|Throw|Wall|Ceiling|Land)/.test(name)) houseGains.add(g.gain);
+      setTimeout(() => { houseGains.delete(g.gain); try { g.disconnect(); } catch {} }, 10000);
     }
   }
   // playLoop(a, dst, name, from, to, lvl): a loop's steps from `from` to `to` (seconds on a's clock), for checks offline
@@ -660,12 +729,13 @@
     }
     return n;
   }
-  window.driftSfx = { play, playLoop, chain, names: Object.keys(SOUNDS), loops: Object.keys(LOOPS) };
+  window.driftSfx = { play, playLoop, chain, createAudience, names: Object.keys(SOUNDS), loops: Object.keys(LOOPS) };
 
   const api = window.drift;
   if (!api) return;       // (loaded for a check, without Drift around it)
   let ctx = null, out = null, idleTimer = 0;
   const last = {};
+  const audience = createAudience();
   const bumpIdle = () => {
     clearTimeout(idleTimer);
     if (!ctx || Object.keys(running).length) return;
@@ -684,6 +754,7 @@
   // vol }); a new one starts `in` seconds from now, one left out fades away (0.12 s). Steps are laid down 0.2 s ahead, so a
   // late timer never makes a gap. A loop nobody has asked for again in `ttl` seconds stops by itself (main.js gone quiet).
   const running = {};       // name -> { g, lvl, next, n, until }
+  window.driftSfx.raceActive = () => !!running.dyRun;
   let loopTimer = 0;
   function loopTick() {
     const now = ctx.currentTime, wall = performance.now();
@@ -697,6 +768,7 @@
   function loopStop(name) {
     const r = running[name]; if (!r) return;
     delete running[name];
+    if (name === 'dyRun') window.onRaceMusicChange?.();
     r.g.gain.cancelScheduledValues(ctx.currentTime); r.g.gain.setTargetAtTime(0, ctx.currentTime, 0.04);
     setTimeout(() => r.g.disconnect(), 700);
   }
@@ -715,6 +787,7 @@
       if (!r) {
         const g = ctx.createGain(); g.gain.value = level; g.connect(out);
         r = running[name] = { g, lvl, n: 0, next: ctx.currentTime + 0.02 + Math.min(5, Math.max(0, +(o && o.in) || 0)) };
+        if (name === 'dyRun') window.onRaceMusicChange?.();
       } else { r.lvl = lvl; r.g.gain.setTargetAtTime(level, ctx.currentTime, 0.05); }
       r.until = performance.now() + ttl;
     }
@@ -722,8 +795,9 @@
     if (loopTimer) loopTick();
   });
   api.on('cmd', (c) => {
-    if (c.type === 'house-silence' && ctx && houseVoiceGain) {
-      houseVoiceGain.setTargetAtTime(0, ctx.currentTime, .006);
+    if (c.type === 'house-silence' && ctx) {
+      for (const gain of houseGains) gain.setTargetAtTime(0, ctx.currentTime, .006);
+      houseGains.clear();
       return;
     }
     if (c.type !== 'sfx' || !Array.isArray(c.names) || !(+c.vol > 0)) return;
@@ -731,6 +805,7 @@
     const list = c.names.filter((n) => (SOUNDS[n] || LOOPS[n]) && !(now - (last[n] || 0) < 150)).slice(0, 2);
     if (!list.length) return;
     wake();
+    audience(ctx, out, list, ctx.currentTime + .01, +c.vol, window.houseBeat?.());
     list.forEach((n, i) => {       // never the same one twice at once, at most two together
       last[n] = now;
       const at = ctx.currentTime + 0.01 + i * 0.16;
